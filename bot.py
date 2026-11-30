@@ -2945,6 +2945,7 @@ class OwnerVersionChangelogView(core.SafeView):
         ]
         added = cur.get("added") or []
         changed = cur.get("changed") or []
+        fixed = cur.get("fixed") or []
         sec = cur.get("security") or []
         if added:
             lines.append("**✨ 추가된 기능**")
@@ -2953,6 +2954,10 @@ class OwnerVersionChangelogView(core.SafeView):
         if changed:
             lines.append("**🛠️ 수정 및 개선 사항**")
             lines.extend(f"• {x}" for x in changed)
+            lines.append("")
+        if fixed:
+            lines.append("**🔧 버그 수정 및 안정화**")
+            lines.extend(f"• {x}" for x in fixed)
             lines.append("")
         if sec:
             lines.append("**🛡️ 보안 강화 내역**")

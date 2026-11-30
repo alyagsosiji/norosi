@@ -12,17 +12,24 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-11-30",
-        "title": "서버 기능 ON/OFF 제어판 · 7대 감사로그 채널/상세설정 & 삭제 원본 복원 · 고정메시지 임베드 ON/OFF · 전 파일 무결성 정비",
+        "title": "전 기능 가독성 전면 개선 · 서버 기능 ON/OFF 제어판 · 7대 감사로그 & 고정메시지 임베드 토글 · 상호작용 복구 및 SHA-256 보안 강화",
         "added": [
             "`core.py` & `cogs/dashboard.py` (`GuildFeatureToggleView`): `/설정` ➔ `⚙️ 고급 1p`에 서버 관리자 전용 **`[🎛️ 서버 기능 ON/OFF]`** 통합 제어판 추가 — 16개 모듈 단위 및 84개 세부 기능 단위로 개별 ON/OFF 토글 지원(기본 OFF 서버 자동화 7종 제외 전체 기본 ON, 비활성화된 버튼 `[OFF]` 표시 및 클릭 안내 전송, 👑 봇주인 전용 기능 변경 불가 보호)",
             "`cogs/logger.py` & `core.py`: **7대 카테고리(`Mod/Admin`, `Channels`, `Messages`, `Members`, `Voice`, `Roles`, `Server`)별 전용 로그 채널 지정 · 카테고리별 ON/OFF · 36개 세부 감지 항목 개별 ON/OFF 상세 설정** 지원 및 최신 디스코드 감사 로그(음성 채널 상태 텍스트, 사운드보드, 온보딩, 서버 가이드, 포럼/미디어 태그, 오토모드 격리, 투표 Poll 생성·마감) 전면 반영",
             "`community_core.py` & `cogs/community.py` (`StickyDetailConfigView`, `StickyConfigModal`, `sticky_set_cmd`): 자동 고정 메시지(Sticky)를 **컬러 임베드 박스(`🪪 임베드: ON`)** 로 보낼지 **일반 채팅 텍스트(`📝 임베드: OFF (일반채팅)`)** 로 보낼지 선택·실시간 전환할 수 있는 기능 추가",
         ],
         "changed": [
+            "**전체 18개 기능 모듈(`cogs/*.py`) 가독성 전면 개선 및 사족 정리**: 모든 기능의 확률·쿨타임·수치·규칙·옵션 데이터는 100% 보존하면서, 임베드 내 불필요한 가로 구분선(`━━━━━━━━`, `────────`)과 하단 버튼·드롭다운 이름을 그대로 반복 설명하던 안내 문구·푸터를 일괄 제거하여 한눈에 들어오도록 정리",
             "`cogs/logger.py`: 기존의 상세/요약 모드 구분을 없애고 표준 서버 로그 양식(`카테고리 · 서버명`, 실행 관리자·상세 사유, 메시지/채널/역할/이모지/스티커/일정 삭제 시 원본 내용 복원)으로 일원화하며, **봇/웹훅 메시지 삭제(단일·비캐시·대량삭제)는 서버 로그에서 자동 제외**되도록 개선",
+            "`cogs/help.py` & `README.md`: `/설정` 빠른 페이지 이동 버튼(`1p`~`4p`), 고정 메시지 임베드 ON/OFF, 감사 로그 봇 메시지 제외 등 실제 UI와 안내 문서 최신화 및 Trust 보안 검증 배지 추가",
         ],
         "fixed": [
-            "`core.py`, `economy_core.py`, `ticket_core.py`, `cogs/economy.py`, `cogs/routine.py`, `cogs/tickets.py`: 전체 37개 파일 구문·AST·시그니처 전수 검사를 통해 `safe_send_response`의 `allowed_mentions` 인자 지원, `SafeView.__init_subclass__`의 `discord.py` 버전별 호환성, 중복 `josa` 정의 정리, 칭호 상점·출석 체크·티켓 삭제 코어 함수 연동 정규화 완료",
+            "`core.py` & `cogs/dashboard.py` (`MasterDashboardView`, `reconstruct_safe_view`): `/설정` 대시보드의 빠른 페이지 이동 버튼(`1p`~`4p`) 및 재시작·핫리로드 후 모든 `SafeView`의 메시지 기반 상태 복원(`_restore_from_message`) 무결성 보장",
+            "`bot.py` (`OwnerVersionChangelogView`): `!버전` 변경 기록 열람 시 `version_info.py`의 `fixed`(`🔧 버그 수정 및 안정화`) 항목도 누락 없이 함께 표시되도록 개선",
+            "`core.py`, `economy_core.py`, `ticket_core.py`, `cogs/economy.py`, `cogs/routine.py`, `cogs/tickets.py`: 전체 37개 파일 구문·AST·디스코드 마크다운 무결성 전수 검사를 통해 `safe_send_response`의 `allowed_mentions` 인자 지원, `SafeView.__init_subclass__` 호환성 및 코어 함수 연동 정규화 완료",
+        ],
+        "security": [
+            "`cogs/emoji_upscale.py`, `fishing_core.py`, `scripts/build_fish_db.py`: 약한 해시 알고리즘(`SHA-1`, `MD5`) 호출을 모두 **`hashlib.sha256`** 으로 교체하여 SAST 암호화 보안 기준 준수 (이모지 CDN ETag 생성 및 일일 낚시 퀘스트 결정론적 시드 유지)",
         ],
     },
     {
