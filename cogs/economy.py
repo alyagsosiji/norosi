@@ -20,17 +20,15 @@ import core
 import economy_core
 
 
-async def _send_profile_card(
-    target_send,
-    target_user: Any,
-    guild_id: int,
-    *,
-    is_interaction: bool = True,
-):
-    stats, png_buf = await economy_core.build_unified_profile_card_bytes(target_user, guild_id=guild_id)
+def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> discord.Embed:
     title_info = stats["title"]
     badges = stats.get("badges") or []
     badge_str = " ".join(f"{b['emoji']} `{b['name']}`" for b in badges) if badges else "*(아직 획득한 업적 배지가 없습니다)*"
+    tier_rank = stats.get("tier_rank", "C")
+    net_worth = stats.get("net_worth", stats.get("crystals", 0))
+    partner_name = stats.get("partner_name", "솔로")
+    owned_titles_cnt = len(stats.get("owned_titles") or ["newbie"])
+    total_titles_cnt = len(economy_core.TITLES)
 
     sek = stats["sekai"]
     gen = stats["genshin"]
@@ -50,12 +48,15 @@ async def _send_profile_card(
         if fl.get("best_fish_cm", 0) > 0 else "기록 없음"
     )
 
+    gen_guar = "확정" if gen.get("guaranteed_char") else "반천장"
+    hsr_guar = "확정" if hsr.get("guaranteed_char") else "반천장"
+
     embed = discord.Embed(
-        title=f"{title_info['emoji']} {title_info['tag']} {stats['user_name']}님의 통합 프로필 카드",
+        title=f"{title_info['emoji']} {title_info['tag']} {stats['user_name']}님의 통합 프로필 카드  ·  🏆 RANK {tier_rank}",
         description=(
-            f"• **💎 보유 크리스탈:** **`{stats['crystals']:,}💎`**  ·  **🪙 낚시/생활 골드:** **`{stats['fish_gold']:,}🪙`**\n"
-            f"• **📅 출석 기록:** 누적 **`{stats['att_total']:,}일`** · 연속 **`{stats['att_streak']:,}일 🔥`** (최고 `{stats['att_max_streak']:,}일`)\n"
-            f"• **🏅 보유 배지 ({len(badges)}/{len(economy_core.BADGE_CATALOG)}):** {badge_str}"
+            f"• **💎 크리스탈:** **`{stats['crystals']:,}💎`**  ·  **🪙 골드:** **`{stats['fish_gold']:,}G`**  ·  **💰 순자산:** **`{net_worth:,}💎`**\n"
+            f"• **📅 출석:** 누적 **`{stats['att_total']:,}일`** · 연속 **`{stats['att_streak']:,}일 🔥`** (최고 `{stats['att_max_streak']:,}일`)  ·  **💞 파트너:** `{partner_name}`\n"
+            f"• **🏅 업적 배지 ({len(badges)}/{len(economy_core.BADGE_CATALOG)}) · 칭호 ({owned_titles_cnt}/{total_titles_cnt}):** {badge_str}"
         ),
         color=discord.Color.from_rgb(*title_info.get("rgb", (56, 189, 248))),
         timestamp=datetime.datetime.now(core.KST),
@@ -63,36 +64,149 @@ async def _send_profile_card(
     embed.add_field(
         name="🎶 프로세카 / 🌠 원신 / 🚄 스타레일",
         value=(
-            f"• **프로세카:** 뽑기 `{sek.get('total_pulls', 0):,}회` · `{sek['unique_cards']}종` (★4 `{sek['star4_count']}장`) · 오시 `{sek['oshi']}` · 덱 `{sek['deck_power']:,}`\n"
-            f"• **원신:** 기원 `{gen['total_pulls']:,}회` · ★5 `{gen['star5_count']}종` · 성유물 {art_txt}\n"
-            f"• **스타레일:** 워프 `{hsr['total_pulls']:,}회` · ★5 `{hsr['star5_count']}종` · 유물 {rel_txt}"
+            f"• **프로세카 (Rank.{sek.get('player_rank', 1)}):** 뽑기 `{sek.get('total_pulls', 0):,}회` · 도감 `{sek['unique_cards']}/{sek.get('total_db_cards', 0)}종({sek.get('collect_pct', 0):.1f}%)` · ★4 `{sek['star4_count']}장` · 오시 `{sek['oshi']}` · 덱 `{sek['deck_power']:,}`\n"
+            f"• **원신:** 기원 `{gen['total_pulls']:,}회` · ★5 `{gen['star5_count']}종` · 스택 `캐릭 {gen.get('pity_char', 0)}/90({gen_guar}) · 무기 {gen.get('pity_weapon', 0)}/80` · 성유물 {art_txt}\n"
+            f"• **스타레일:** 워프 `{hsr['total_pulls']:,}회` · ★5 `{hsr['star5_count']}종` · 스택 `캐릭 {hsr.get('pity_char', 0)}/90({hsr_guar}) · 광추 {hsr.get('pity_lc', 0)}/80` · 상시 `{min(300, hsr.get('standard_pulls', 0))}/300` · 유물 {rel_txt}"
         ),
         inline=False,
     )
     embed.add_field(
         name="🎣 낚시 & 🌾 생활 라이프",
         value=(
-            f"• **낚시 Lv.{fl['level']}** (`{fl['catches']:,}마리` · 도감 `{fl['dex_owned']}/{fl['dex_total']}` · 최장 {best_fish_txt})\n"
-            f"• **장비:** `{fl['rod_name']}` · 그물 `{fl['net_name']}`\n"
-            f"• **생활:** 동반 펫 `{fl['pet_label']}` · 개인 농장 `Lv.{fl['farm_level']}` · 공동 농장 `Lv.{fl['guild_farm_level']}`"
+            f"• **낚시 Lv.{fl['level']}:** `{fl['catches']:,}마리` · 도감 `{fl['dex_owned']}/{fl['dex_total']}` · 최장 {best_fish_txt} · 장비 `{fl['rod_name']}`\n"
+            f"• **생활 & 루틴:** 펫 `{fl['pet_label']}` · 개인농장 `Lv.{fl['farm_level']}` · 공동농장 `Lv.{fl['guild_farm_level']}` · 할일잔디 `{fl.get('todo_total_done', 0)}건` · 다른삶 `{fl.get('other_life_endings', 0)}회`"
         ),
         inline=False,
     )
     if stats.get("newly_unlocked_titles"):
-        un_txt = ", ".join(f"{economy_core.TITLES[t]['emoji']} {economy_core.TITLES[t]['name']}" for t in stats["newly_unlocked_titles"] if t in economy_core.TITLES)
+        un_txt = ", ".join(
+            f"{economy_core.TITLES[t]['emoji']} {economy_core.TITLES[t]['name']}"
+            for t in stats["newly_unlocked_titles"]
+            if t in economy_core.TITLES
+        )
         if un_txt:
             embed.add_field(name="🎉 새 업적 칭호 자동 해금!", value=un_txt, inline=False)
 
-    embed.set_footer(text="norosi Unified Profile Card")
+    embed.set_footer(text=f"norosi Unified Profile Card · 종합 티어 RANK {tier_rank} · 하단 버튼으로 칭호/최애/상세 프로필을 바로 열 수 있습니다")
+    return embed
+
+
+class ProfileCardView(core.SafeView):
+    """통합 PNG 프로필 카드 하단 빠른 액션 뷰"""
+
+    def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
+        super().__init__(timeout=None)
+        self.user = user
+        self.guild_id = guild_id
+
+    @discord.ui.button(
+        label="🔄 카드 새로고침",
+        style=discord.ButtonStyle.primary,
+        row=0,
+        custom_id="norosi:ProfileCardView:refresh",
+    )
+    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        target = self.user or interaction.user
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        stats, png_buf = await economy_core.build_unified_profile_card_bytes(target, guild_id=gid)
+        embed = build_profile_card_embed(stats, target)
+        if png_buf is not None:
+            file = discord.File(fp=png_buf, filename="profile_card.png")
+            embed.set_image(url="attachment://profile_card.png")
+            await core.safe_edit_response(interaction, embed=embed, attachments=[file], view=self)
+        else:
+            await core.safe_edit_response(interaction, embed=embed, view=self)
+
+    @discord.ui.button(
+        label="🏷️ 칭호·배지 상점",
+        style=discord.ButtonStyle.success,
+        row=0,
+        custom_id="norosi:ProfileCardView:titles",
+    )
+    async def title_shop_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        gid = interaction.guild.id if interaction.guild else self.guild_id
+        stats = economy_core.collect_user_unified_stats(interaction.user, guild_id=gid)
+        view = TitleStudioView(interaction.user, gid, stats)
+        embed = view.build_embed(stats)
+        await interaction.followup.send(embed=embed, view=view)
+
+    @discord.ui.button(
+        label="💖 최애(오시) 설정",
+        style=discord.ButtonStyle.secondary,
+        row=0,
+        custom_id="norosi:ProfileCardView:oshi",
+    )
+    async def oshi_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        from cogs.dashboard import OshiQuickSelectView
+        uid_str = str(interaction.user.id)
+        u_data = core.get_user_data(uid_str, interaction.user.display_name)
+        cur_oshi = u_data.get("favorite_char") or "미설정"
+        embed = discord.Embed(
+            title="💖 내 최애(오시) 캐릭터 빠른 설정",
+            description=(
+                f"현재 설정된 최애 캐릭터: **`{cur_oshi}`**\n"
+                "아래에서 유닛을 고른 뒤 캐릭터를 선택하면 프로필 카드와 마이세카이에 즉시 반영됩니다."
+            ),
+            color=0xF472B6,
+        )
+        await core.safe_send_response(
+            interaction,
+            embed=embed,
+            view=OshiQuickSelectView(interaction.user),
+            ephemeral=True,
+        )
+
+    @discord.ui.button(
+        label="🎸 프세카 상세 프로필",
+        style=discord.ButtonStyle.secondary,
+        row=0,
+        custom_id="norosi:ProfileCardView:sekai_prof",
+    )
+    async def sekai_prof_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        gacha_cog = interaction.client.get_cog("GachaCog")
+        target = self.user or interaction.user
+        if gacha_cog and hasattr(gacha_cog, "my_profile_cmd"):
+            await gacha_cog.my_profile_cmd.callback(gacha_cog, interaction, target)
+        else:
+            await core.safe_send_response(interaction, "❌ 프로세카 모듈을 불러올 수 없습니다.", ephemeral=True)
+
+    @discord.ui.button(
+        label="🏆 수집품 쇼케이스",
+        style=discord.ButtonStyle.secondary,
+        row=0,
+        custom_id="norosi:ProfileCardView:showcase",
+    )
+    async def showcase_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        from cogs import routine
+        target = self.user or interaction.user
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        view = routine.ShowcaseView(target, gid)
+        embed = view.build_embed()
+        await interaction.followup.send(embed=embed, view=view)
+
+
+async def _send_profile_card(
+    target_send,
+    target_user: Any,
+    guild_id: int,
+    *,
+    is_interaction: bool = True,
+):
+    stats, png_buf = await economy_core.build_unified_profile_card_bytes(target_user, guild_id=guild_id)
+    embed = build_profile_card_embed(stats, target_user)
+    view = ProfileCardView(user=target_user, guild_id=guild_id)
 
     if png_buf is not None:
         file = discord.File(fp=png_buf, filename="profile_card.png")
         embed.set_image(url="attachment://profile_card.png")
-        await target_send(embed=embed, file=file)
+        await target_send(embed=embed, file=file, view=view)
     else:
         if hasattr(target_user, "display_avatar"):
             embed.set_thumbnail(url=target_user.display_avatar.url)
-        await target_send(embed=embed)
+        await target_send(embed=embed, view=view)
 
 
 # ==========================================

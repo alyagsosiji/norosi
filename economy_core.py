@@ -189,15 +189,21 @@ def collect_user_unified_stats(
     att_streak = max(_safe_int(att.get("streak"), 0), _safe_int(g_att.get("streak"), 0))
     att_max_streak = max(_safe_int(att.get("max_streak"), 0), _safe_int(g_att.get("max_streak"), 0))
 
-    # 1. 프로세카 (카드/덱/오시/누적뽑기)
+    # 1. 프로세카 (카드/덱/오시/누적뽑기/라이브/마이세카이)
     g_user = core.safe_get_dict(data, "gacha_users", g_key, u_key)
     cards_map = core.as_dict(g_user.get("cards"))
     sekai_unique = len(cards_map)
+    sekai_total_db = max(1, len(getattr(core, "PROSEKA_KR_CARDS", ()) or ()))
+    sekai_collect_pct = round((sekai_unique / sekai_total_db) * 100.0, 1)
     sekai_pulls = core.get_proseka_user_total_pulls(g_user)
     sekai_star4 = 0
+    sekai_bday = 0
     for c_obj in cards_map.values():
-        if isinstance(c_obj, dict) and _safe_int(c_obj.get("star_num"), 0) >= 4:
-            sekai_star4 += 1
+        if isinstance(c_obj, dict):
+            if _safe_int(c_obj.get("star_num"), 0) >= 4 or c_obj.get("rarity_type") == "rarity_4":
+                sekai_star4 += 1
+            if c_obj.get("rarity_type") == "rarity_birthday":
+                sekai_bday += 1
     deck_ids = [str(cid) for cid in (prof.get("deck") or []) if cid is not None]
     deck_power = 0
     for cid in deck_ids[:5]:
@@ -207,12 +213,27 @@ def collect_user_unified_stats(
     oshi = prof.get("oshi") or "미설정"
     sekai_pity = core.get_user_gacha_pity_state(guild_id, user_id, data=data)
     sekai_rank_flags = core.get_user_equipped_rank_flags(guild_id, user_id, data=data)
+    pr_info = core.get_player_rank_info(g_user.get("player_rank_exp", 0))
+    sekai_player_rank = _safe_int(pr_info.get("rank"), 1)
+    live_stats = core.as_dict(prof.get("sekai_live"))
+    live_best_score = _safe_int(live_stats.get("best_score"), 0)
+    ms_bonus = core.get_my_sekai_daily_bonus(prof)
 
-    # 2. 원신 (기원/★5/최고 성유물)
+    # 2. 원신 (기원/★5/최고 성유물/천장/파티)
     gen_user = core.safe_get_dict(data, "genshin_users", g_key, u_key)
     gen_pulls = _safe_int(gen_user.get("total_pulls"), 0)
     gen_items = core.as_dict(gen_user.get("items"))
+    gen_unique = len(gen_items)
     gen_5star = sum(1 for it in gen_items.values() if isinstance(it, dict) and _safe_int(it.get("rarity", it.get("rank")), 0) >= 5)
+    gen_pity_char = _safe_int(gen_user.get("pity_char"), 0)
+    gen_pity_weapon = _safe_int(gen_user.get("pity_weapon"), 0)
+    gen_guaranteed = bool(gen_user.get("guaranteed_char", False))
+    gen_party_ids = [str(x) for x in (gen_user.get("party") or []) if x]
+    gen_party_names: List[str] = []
+    for pid in gen_party_ids[:4]:
+        it_obj = gen_items.get(pid) or genshin_core.GENSHIN_ALL_ITEMS.get(pid)
+        if isinstance(it_obj, dict) and it_obj.get("name"):
+            gen_party_names.append(str(it_obj["name"]))
     gen_arts = [a for a in core.coerce_list_like(gen_user.get("artifacts")) if isinstance(a, dict)]
     gen_arts.extend(it for it in gen_items.values() if isinstance(it, dict) and it.get("kind") == "artifact")
     gen_best_art = None
@@ -228,11 +249,22 @@ def collect_user_unified_stats(
                 "grade": str(grade).split(" ")[0],
             }
 
-    # 3. 스타레일 (워프/★5/최고 유물)
+    # 3. 스타레일 (워프/★5/최고 유물/천장/편대)
     hsr_user = core.safe_get_dict(data, "hsr_users", g_key, u_key)
     hsr_pulls = _safe_int(hsr_user.get("total_pulls"), 0)
     hsr_items = core.as_dict(hsr_user.get("items"))
+    hsr_unique = len(hsr_items)
     hsr_5star = sum(1 for it in hsr_items.values() if isinstance(it, dict) and _safe_int(it.get("rarity", it.get("rank")), 0) >= 5)
+    hsr_pity_char = _safe_int(hsr_user.get("pity_char"), 0)
+    hsr_pity_lc = _safe_int(hsr_user.get("pity_lc"), 0)
+    hsr_std_pulls = _safe_int(hsr_user.get("standard_total_pulls"), 0)
+    hsr_guaranteed = bool(hsr_user.get("guaranteed_char", False))
+    hsr_party_ids = [str(x) for x in (hsr_user.get("party") or []) if x]
+    hsr_party_names: List[str] = []
+    for pid in hsr_party_ids[:4]:
+        it_obj = hsr_items.get(pid) or hsr_core.HSR_ALL_ITEMS.get(pid)
+        if isinstance(it_obj, dict) and it_obj.get("name"):
+            hsr_party_names.append(str(it_obj["name"]))
     hsr_rels = [r for r in core.coerce_list_like(hsr_user.get("relics")) if isinstance(r, dict)]
     hsr_rels.extend(it for it in hsr_items.values() if isinstance(it, dict) and it.get("kind") == "relic")
     hsr_best_rel = None
@@ -265,10 +297,12 @@ def collect_user_unified_stats(
                 sp = fishing_core.FISH_BY_ID.get(fid)
                 best_fish_name = sp["name"] if sp else fid
     rod = fishing_core.RODS.get(fish_user.get("rod_id", "bamboo"), fishing_core.RODS["bamboo"])
+    reel = fishing_core.REELS.get(fish_user.get("reel_id", "basic_reel"), {"name": "기본 릴"}) if hasattr(fishing_core, "REELS") else {"name": "기본 릴"}
     net = fishing_core.NETS.get(fish_user.get("net_id"))
 
     life_user = core.safe_get_dict(data, "life_users", g_key, u_key)
     farm_lvl = max(1, _safe_int(life_user.get("farm_level"), 1))
+    total_cooked = _safe_int(life_user.get("total_cooked"), 0)
     pets_map = core.as_dict(life_user.get("pets"))
     eq_pet_id = life_user.get("equipped_pet")
     pet_label = "미보유"
@@ -371,11 +405,44 @@ def collect_user_unified_stats(
     }
 
     title_meta = get_equipped_title_info(prof)
+    net_worth = crystals + int(fish_gold * 0.25)
+    partner_id = str(prof.get("partner_id") or "").strip()
+    partner_name = ""
+    if partner_id:
+        p_prof = core.safe_get_dict(data, "user_profiles", partner_id)
+        partner_name = core.as_dict(p_prof.get("attendance")).get("user_name") or f"User({partner_id[:4]})"
+
+    # 통합 티어 등급 산출 (업적, 순자산, 출석, 4대 게임 수집도 종합)
+    tier_score = (
+        unlocked_cnt * 120
+        + min(300, att_total * 5)
+        + min(400, net_worth // 50)
+        + min(300, (sekai_unique + gen_unique + hsr_unique + fish_dex_cnt) * 4)
+    )
+    if tier_score >= 1200 or unlocked_cnt >= 10:
+        tier_rank = "S+"
+    elif tier_score >= 850 or unlocked_cnt >= 7:
+        tier_rank = "S"
+    elif tier_score >= 550 or unlocked_cnt >= 5:
+        tier_rank = "A+"
+    elif tier_score >= 320 or unlocked_cnt >= 3:
+        tier_rank = "A"
+    elif tier_score >= 150 or unlocked_cnt >= 1:
+        tier_rank = "B"
+    else:
+        tier_rank = "C"
+
     return {
         "user_id": u_key,
         "user_name": user_name or prof.get("attendance", {}).get("user_name") or f"User({u_key[:4]})",
         "crystals": crystals,
         "fish_gold": fish_gold,
+        "net_worth": net_worth,
+        "tier_rank": tier_rank,
+        "partner_id": partner_id,
+        "partner_name": partner_name,
+        "other_life_endings": ol_endings_cnt,
+        "todo_total_done": todo_total_done,
         "title": title_meta,
         "owned_titles": list(owned_titles),
         "newly_unlocked_titles": newly_unlocked_titles,
@@ -388,8 +455,14 @@ def collect_user_unified_stats(
             "oshi": oshi,
             "total_pulls": sekai_pulls,
             "unique_cards": sekai_unique,
+            "total_db_cards": sekai_total_db,
+            "collect_pct": sekai_collect_pct,
             "star4_count": sekai_star4,
+            "bday_count": sekai_bday,
             "deck_power": deck_power,
+            "player_rank": sekai_player_rank,
+            "live_best_score": live_best_score,
+            "my_sekai_bonus": ms_bonus,
             "gacha_badges": sekai_pity.get("badges", 0),
             "bonus_gauge": sekai_pity.get("bonus_gauge", 0),
             "rank_flags": sekai_rank_flags,
@@ -397,12 +470,23 @@ def collect_user_unified_stats(
         },
         "genshin": {
             "total_pulls": gen_pulls,
+            "unique_count": gen_unique,
             "star5_count": gen_5star,
+            "pity_char": gen_pity_char,
+            "pity_weapon": gen_pity_weapon,
+            "guaranteed_char": gen_guaranteed,
+            "party_names": gen_party_names,
             "best_art": gen_best_art,
         },
         "hsr": {
             "total_pulls": hsr_pulls,
+            "unique_count": hsr_unique,
             "star5_count": hsr_5star,
+            "pity_char": hsr_pity_char,
+            "pity_lc": hsr_pity_lc,
+            "standard_pulls": hsr_std_pulls,
+            "guaranteed_char": hsr_guaranteed,
+            "party_names": hsr_party_names,
             "best_relic": hsr_best_rel,
         },
         "fishing_life": {
@@ -413,10 +497,14 @@ def collect_user_unified_stats(
             "best_fish_name": best_fish_name,
             "best_fish_cm": best_fish_cm,
             "rod_name": rod["name"],
+            "reel_name": reel.get("name", "기본 릴"),
             "net_name": net["name"] if net else "미장착",
             "farm_level": farm_lvl,
+            "total_cooked": total_cooked,
             "pet_label": pet_label,
             "guild_farm_level": gf_lvl,
+            "other_life_endings": ol_endings_cnt,
+            "todo_total_done": todo_total_done,
         },
     }
 
@@ -853,54 +941,97 @@ def get_economy_leaderboard(guild_id: int | str) -> Dict[str, Any]:
 # ==========================================
 # 5. 통합 프로필 카드 고화질 PNG 렌더러
 # ==========================================
-_PROFILE_BG_CACHE: Dict[Tuple[int, int, int], Any] = {}
+_PROFILE_BG_CACHE: Dict[Tuple[int, int, int, int, int], Any] = {}
 
 
 def _get_profile_base_canvas(w: int, h: int, t_rgb: Tuple[int, int, int]):
     tr, tg, tb = int(t_rgb[0]), int(t_rgb[1]), int(t_rgb[2])
-    key = (tr, tg, tb)
+    key = (w, h, tr, tg, tb)
     base = _PROFILE_BG_CACHE.get(key)
     if base is not None:
         return base.copy()
-    img = Image.new("RGBA", (w, h), (12, 16, 30, 255))
+    img = Image.new("RGBA", (w, h), (10, 14, 26, 255))
     draw = ImageDraw.Draw(img)
     for y in range(h):
         ratio = y / h
-        r = int(12 + tr * 0.10 * (1.0 - ratio) + 18 * ratio)
-        g = int(16 + tg * 0.11 * (1.0 - ratio) + 12 * ratio)
-        b = int(32 + tb * 0.18 * (1.0 - ratio) + 34 * ratio)
+        r = int(11 + tr * 0.12 * (1.0 - ratio) + 14 * ratio)
+        g = int(15 + tg * 0.13 * (1.0 - ratio) + 12 * ratio)
+        b = int(28 + tb * 0.20 * (1.0 - ratio) + 32 * ratio)
         draw.line([(0, y), (w, y)], fill=(min(255, r), min(255, g), min(255, b), 255))
-    draw.rounded_rectangle([14, 14, w - 14, h - 14], radius=24, outline=(tr, tg, tb, 210), width=4)
-    draw.rounded_rectangle([24, 24, w - 24, h - 24], radius=18, outline=(255, 255, 255, 35), width=1)
-    draw.rounded_rectangle([38, 36, w - 38, 212], radius=18, fill=(20, 27, 48, 230), outline=(tr, tg, tb, 140), width=2)
+
+    # 외곽 네온 프레임 & 이중 글래스 보더
+    draw.rounded_rectangle([12, 12, w - 12, h - 12], radius=26, outline=(tr, tg, tb, 225), width=4)
+    draw.rounded_rectangle([22, 22, w - 22, h - 22], radius=20, outline=(255, 255, 255, 38), width=1)
+
+    # 상단 헤더 글래스 패널
+    draw.rounded_rectangle([34, 32, w - 34, 226], radius=20, fill=(18, 25, 45, 238), outline=(tr, tg, tb, 155), width=2)
+    draw.rounded_rectangle([36, 34, w - 36, 40], radius=4, fill=(tr, tg, tb, 190))
+
     _PROFILE_BG_CACHE[key] = img
     return img.copy()
+
+
+def _draw_progress_bar(
+    draw: Any,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    ratio: float,
+    fill_rgb: Tuple[int, int, int],
+    bg_rgba: Tuple[int, int, int, int] = (10, 15, 28, 230),
+) -> None:
+    clamped = max(0.0, min(1.0, float(ratio)))
+    r = max(3, h // 2)
+    draw.rounded_rectangle([x, y, x + w, y + h], radius=r, fill=bg_rgba, outline=(255, 255, 255, 35), width=1)
+    fill_w = int(round(w * clamped))
+    if fill_w > 0:
+        fill_w = max(h, min(w, fill_w))
+        fr, fg, fb = fill_rgb
+        draw.rounded_rectangle([x, y, x + fill_w, y + h], radius=r, fill=(fr, fg, fb, 240))
+
+
+def _fit_text(draw: Any, text: str, font: Any, max_w: int) -> str:
+    clean = core._sanitize_grid_text(text)
+    if not font or not clean:
+        return clean
+    if draw.textbbox((0, 0), clean, font=font)[2] <= max_w:
+        return clean
+    base = clean
+    cut = len(base)
+    while cut > 4 and draw.textbbox((0, 0), clean, font=font)[2] > max_w:
+        cut -= 1
+        clean = base[:cut].rstrip() + "..."
+    return clean
 
 
 def render_unified_profile_card_png(
     stats: Dict[str, Any],
     avatar_bytes: Optional[bytes] = None,
 ) -> Optional[io.BytesIO]:
-    """4대 게임·출석·칭호·배지를 한 장에 시각화하는 1080×720 PNG 프로필 카드 생성."""
+    """4대 게임·출석·칭호·배지·진행률을 한 장에 시각화하는 1120×780 고화질 PNG 프로필 카드 생성."""
     if Image is None or ImageDraw is None:
         return None
     img = None
     try:
-        w, h = 1080, 720
+        w, h = 1120, 780
         t_rgb = stats.get("title", {}).get("rgb", (56, 189, 248))
-        tr, tg, tb = t_rgb
+        tr, tg, tb = int(t_rgb[0]), int(t_rgb[1]), int(t_rgb[2])
         img = _get_profile_base_canvas(w, h, (tr, tg, tb))
         draw = ImageDraw.Draw(img)
 
-        f_name = core._get_grid_font(34, bold=True)
+        f_name = core._get_grid_font(33, bold=True)
         f_sub = core._get_grid_font(20, bold=True)
-        f_card_title = core._get_grid_font(22, bold=True)
-        f_body = core._get_grid_font(18, bold=False)
-        f_sm = core._get_grid_font(15, bold=False)
+        f_card_title = core._get_grid_font(21, bold=True)
+        f_body = core._get_grid_font(17, bold=False)
+        f_sm_bold = core._get_grid_font(15, bold=True)
+        f_sm = core._get_grid_font(14, bold=False)
+        f_xs = core._get_grid_font(13, bold=True)
 
-        # 아바타 원형 크롭 또는 이니셜 벡터 아바타
-        ax, ay, ar = 122, 124, 62
-        draw.ellipse([ax - ar - 5, ay - ar - 5, ax + ar + 5, ay + ar + 5], fill=(tr, tg, tb, 220))
+        # 1. 아바타 이중 링 + 티어 랭크 엠블럼
+        ax, ay, ar = 116, 120, 60
+        draw.ellipse([ax - ar - 7, ay - ar - 7, ax + ar + 7, ay + ar + 7], fill=(tr, tg, tb, 90))
+        draw.ellipse([ax - ar - 4, ay - ar - 4, ax + ar + 4, ay + ar + 4], fill=(tr, tg, tb, 235))
         avatar_loaded = False
         if avatar_bytes:
             try:
@@ -923,149 +1054,264 @@ def render_unified_profile_card_png(
                 iw, ih = ib[2] - ib[0], ib[3] - ib[1]
                 draw.text((ax - iw // 2, ay - ih // 2 - 4), init_ch, font=f_name, fill=(255, 255, 255, 255))
 
-        # 유저명 & 칭호 배지
-        hx = 212
-        title_tag = core._sanitize_grid_text(stats.get("title", {}).get("tag", "[새싹 여행자]"))
-        tb_box = draw.textbbox((0, 0), title_tag, font=f_sm) if f_sm else (0, 0, 120, 20)
-        pill_w = (tb_box[2] - tb_box[0]) + 24
-        draw.rounded_rectangle([hx, 52, hx + pill_w, 82], radius=12, fill=(tr, tg, tb, 235))
-        draw.text((hx + 12, 57), title_tag, font=f_sm, fill=(14, 18, 32, 255))
-
-        uname_clean = core._sanitize_grid_text(stats.get("user_name", "유저"))
-        if f_name and uname_clean:
-            raw_un = uname_clean
-            cut_n = len(raw_un)
-            while cut_n > 5 and draw.textbbox((0, 0), uname_clean, font=f_name)[2] > 420:
-                cut_n -= 1
-                uname_clean = raw_un[:cut_n].rstrip() + "..."
-        draw.text((hx, 92), uname_clean, font=f_name, fill=(255, 255, 255, 255))
-
-        # 배지 요약 행
-        badge_names = [core._sanitize_grid_text(b["name"]) for b in (stats.get("badges") or [])[:4]]
-        badge_line = "  ·  ".join(badge_names) if badge_names else "획득한 업적 배지 없음 (활동 시 자동 해금)"
-        draw.text((hx, 144), core._sanitize_grid_text(f"배지: {badge_line}"), font=f_sm, fill=(195, 215, 245, 230))
-        draw.text(
-            (hx, 172),
-            core._sanitize_grid_text(
-                f"출석: 누적 {stats['att_total']:,}일  |  연속 {stats['att_streak']:,}일 (최고 {stats['att_max_streak']:,}일)"
-            ),
-            font=f_sm,
-            fill=(134, 239, 172, 240),
+        tier_rank = str(stats.get("tier_rank") or "B")
+        tier_lbl = core._sanitize_grid_text(f"RANK {tier_rank}")
+        tw_box = draw.textbbox((0, 0), tier_lbl, font=f_xs) if f_xs else (0, 0, 64, 14)
+        tw_w = (tw_box[2] - tw_box[0]) + 20
+        draw.rounded_rectangle(
+            [ax - tw_w // 2, ay + ar - 8, ax + tw_w // 2, ay + ar + 16],
+            radius=10,
+            fill=(14, 20, 38, 245),
+            outline=(tr, tg, tb, 240),
+            width=2,
         )
+        draw.text((ax - (tw_box[2] - tw_box[0]) // 2, ay + ar - 4), tier_lbl, font=f_xs, fill=(250, 204, 21, 255))
 
-        # 우측 자산 요약 박스 2개 (크리스탈 / 낚시골드)
-        rx_box = 730
-        draw.rounded_rectangle([rx_box, 54, w - 58, 120], radius=14, fill=(15, 23, 42, 235), outline=(56, 189, 248, 160), width=1)
-        draw.text((rx_box + 16, 62), core._sanitize_grid_text("보유 크리스탈 (Crystal)"), font=f_sm, fill=(147, 197, 253, 225))
-        draw.text((rx_box + 16, 84), core._sanitize_grid_text(f"{stats['crystals']:,} 💎"), font=f_sub, fill=(125, 211, 252, 255))
+        # 2. 상단 칭호 배지 · 최애(오시) · 파트너/랭크 칩
+        hx = 202
+        cur_x = hx
+        title_tag = core._sanitize_grid_text(stats.get("title", {}).get("tag", "[새싹 여행자]"))
+        tb_box = draw.textbbox((0, 0), title_tag, font=f_sm_bold) if f_sm_bold else (0, 0, 120, 18)
+        pill_w = (tb_box[2] - tb_box[0]) + 22
+        draw.rounded_rectangle([cur_x, 48, cur_x + pill_w, 76], radius=11, fill=(tr, tg, tb, 240))
+        draw.text((cur_x + 11, 53), title_tag, font=f_sm_bold, fill=(12, 16, 28, 255))
+        cur_x += pill_w + 8
 
-        draw.rounded_rectangle([rx_box, 130, w - 58, 196], radius=14, fill=(15, 23, 42, 235), outline=(250, 204, 21, 160), width=1)
-        draw.text((rx_box + 16, 138), core._sanitize_grid_text("낚시 & 생활 골드 (Gold)"), font=f_sm, fill=(253, 230, 138, 225))
-        draw.text((rx_box + 16, 160), core._sanitize_grid_text(f"{stats['fish_gold']:,} G"), font=f_sub, fill=(250, 204, 21, 255))
-
-        # 2×2 게임 패널
         sek = stats["sekai"]
+        oshi_name = str(sek.get("oshi") or "미설정")
+        oshi_chip = _fit_text(draw, f"★ 최애: {oshi_name}", f_xs, 185)
+        ob_box = draw.textbbox((0, 0), oshi_chip, font=f_xs) if f_xs else (0, 0, 100, 14)
+        o_w = (ob_box[2] - ob_box[0]) + 18
+        draw.rounded_rectangle([cur_x, 50, cur_x + o_w, 75], radius=10, fill=(30, 41, 68, 235), outline=(244, 114, 182, 180), width=1)
+        draw.text((cur_x + 9, 54), oshi_chip, font=f_xs, fill=(251, 207, 232, 255))
+        cur_x += o_w + 8
+
+        partner_name = str(stats.get("partner_name") or "").strip()
+        if partner_name and cur_x < 620:
+            p_chip = _fit_text(draw, f"♥ 파트너: {partner_name}", f_xs, max(90, 710 - cur_x))
+            pb_box = draw.textbbox((0, 0), p_chip, font=f_xs) if f_xs else (0, 0, 90, 14)
+            p_w = (pb_box[2] - pb_box[0]) + 18
+            draw.rounded_rectangle([cur_x, 50, cur_x + p_w, 75], radius=10, fill=(30, 41, 68, 235), outline=(251, 113, 133, 180), width=1)
+            draw.text((cur_x + 9, 54), p_chip, font=f_xs, fill=(254, 205, 211, 255))
+
+        # 3. 유저 이름 & 출석/목표/타인의 삶 요약
+        uname_clean = _fit_text(draw, stats.get("user_name", "유저"), f_name, 510)
+        draw.text((hx, 84), uname_clean, font=f_name, fill=(255, 255, 255, 255))
+
+        ol_cnt = _safe_int(stats.get("other_life_endings"), 0)
+        todo_cnt = _safe_int(stats.get("todo_total_done"), 0)
+        att_meta = _fit_text(
+            draw,
+            f"출석 누적 {stats['att_total']:,}일 · 연속 {stats['att_streak']:,}일 (최고 {stats['att_max_streak']:,}일)  |  목표달성 {todo_cnt:,}회  |  타인의삶 {ol_cnt:,}종",
+            f_sm,
+            525,
+        )
+        draw.text((hx, 130), att_meta, font=f_sm, fill=(134, 239, 172, 245))
+
+        # 4. 업적 프로그레스 바 + 보유 배지 칩 스트립
+        ach = stats.get("achievements") or {}
+        ach_u = _safe_int(ach.get("unlocked_count"), len(stats.get("badges") or []))
+        ach_t = max(1, _safe_int(ach.get("total_count"), len(BADGE_CATALOG)))
+        ach_pct = ach.get("completion_pct", round((ach_u / ach_t) * 100, 1))
+
+        ach_lbl = core._sanitize_grid_text(f"업적 {ach_u}/{ach_t} ({ach_pct}%)")
+        draw.text((hx, 158), ach_lbl, font=f_xs, fill=(191, 219, 254, 240))
+        _draw_progress_bar(draw, hx + 135, 161, 380, 10, ach_u / ach_t, (tr, tg, tb))
+
+        badges = stats.get("badges") or []
+        bx = hx
+        by = 184
+        if badges:
+            for b in badges[:5]:
+                b_txt = _fit_text(draw, f"★ {b['name']}", f_xs, 135)
+                bb = draw.textbbox((0, 0), b_txt, font=f_xs) if f_xs else (0, 0, 80, 13)
+                bw = (bb[2] - bb[0]) + 16
+                if bx + bw > 732:
+                    break
+                draw.rounded_rectangle([bx, by, bx + bw, by + 24], radius=8, fill=(24, 35, 62, 240), outline=(tr, tg, tb, 165), width=1)
+                draw.text((bx + 8, by + 4), b_txt, font=f_xs, fill=(224, 242, 254, 250))
+                bx += bw + 6
+            if len(badges) > 5 and bx + 44 <= 740:
+                more_txt = f"+{len(badges) - 5}"
+                draw.rounded_rectangle([bx, by, bx + 38, by + 24], radius=8, fill=(tr, tg, tb, 210))
+                draw.text((bx + 8, by + 4), more_txt, font=f_xs, fill=(12, 16, 28, 255))
+        else:
+            draw.text((hx, by + 3), core._sanitize_grid_text("획득한 업적 배지 없음 (출석·가챠·낚시·목표 달성 시 자동 해금)"), font=f_sm, fill=(148, 163, 184, 220))
+
+        # 5. 우측 자산 요약 박스 3단 (크리스탈 / 낚시골드 / 통합 순자산)
+        rx_box = 746
+        rx_end = w - 50
+
+        # (A) 크리스탈 카드 + 벡터 다이아몬드 아이콘
+        draw.rounded_rectangle([rx_box, 46, rx_end, 102], radius=13, fill=(13, 20, 38, 242), outline=(56, 189, 248, 185), width=1)
+        cx_i, cy_i = rx_box + 22, 74
+        draw.polygon([(cx_i, cy_i - 12), (cx_i + 11, cy_i), (cx_i, cy_i + 12), (cx_i - 11, cy_i)], fill=(56, 189, 248, 245), outline=(186, 230, 253, 255))
+        draw.text((rx_box + 42, 52), core._sanitize_grid_text("보유 크리스탈 (CRYSTAL)"), font=f_xs, fill=(147, 197, 253, 230))
+        draw.text((rx_box + 42, 70), core._sanitize_grid_text(f"{stats['crystals']:,} CR"), font=f_sub, fill=(125, 211, 252, 255))
+
+        # (B) 낚시 & 생활 골드 카드 + 벡터 코인 아이콘
+        draw.rounded_rectangle([rx_box, 110, rx_end, 166], radius=13, fill=(13, 20, 38, 242), outline=(250, 204, 21, 185), width=1)
+        gx_i, gy_i = rx_box + 22, 138
+        draw.ellipse([gx_i - 11, gy_i - 11, gx_i + 11, gy_i + 11], fill=(250, 204, 21, 245), outline=(254, 240, 138, 255), width=2)
+        draw.text((gx_i - 4, gy_i - 8), "G", font=f_xs, fill=(20, 24, 38, 255))
+        draw.text((rx_box + 42, 116), core._sanitize_grid_text("낚시 & 생활 골드 (GOLD)"), font=f_xs, fill=(253, 230, 138, 230))
+        draw.text((rx_box + 42, 134), core._sanitize_grid_text(f"{stats['fish_gold']:,} G"), font=f_sub, fill=(250, 204, 21, 255))
+
+        # (C) 통합 순자산 & 보유 칭호 미니 바
+        net_worth = _safe_int(stats.get("net_worth"), stats["crystals"] + int(stats["fish_gold"] * 0.25))
+        owned_t_cnt = len(stats.get("owned_titles") or ["newbie"])
+        draw.rounded_rectangle([rx_box, 174, rx_end, 212], radius=11, fill=(16, 24, 45, 240), outline=(tr, tg, tb, 145), width=1)
+        nw_txt = _fit_text(draw, f"★ 순자산 {net_worth:,} CR  ·  칭호 {owned_t_cnt}/{len(TITLES)}종", f_sm_bold, rx_end - rx_box - 24)
+        draw.text((rx_box + 14, 184), nw_txt, font=f_sm_bold, fill=(226, 232, 240, 245))
+
+        # 6. 2×2 게임 패널 (실제 유저 데이터 + 헤더 우측 요약 칩 + 하단 미니 게이지 바)
         gen = stats["genshin"]
         hsr = stats["hsr"]
         fl = stats["fishing_life"]
 
-        art_line = (
-            f"최고 성유물: {gen['best_art']['name']} ({gen['best_art']['grade']}, CV {gen['best_art']['cv']})"
-            if gen.get("best_art")
-            else "최고 성유물: 미보유 (/설정)"
-        )
-        rel_line = (
-            f"최고 유물: {hsr['best_relic']['name']} ({hsr['best_relic']['grade']}, RV {hsr['best_relic']['rv']})"
-            if hsr.get("best_relic")
-            else "최고 유물: 미보유 (/설정)"
-        )
-        best_fish_line = (
-            f"최장 기록: {fl['best_fish_name']} ({fl['best_fish_cm']:.1f} cm)"
-            if fl.get("best_fish_cm", 0) > 0
-            else "최장 기록: 출조 대기 중 (/설정)"
-        )
-
+        sek_rank = _safe_int(sek.get("player_rank"), 1)
+        sek_pct = _safe_float(sek.get("collect_pct"), 0.0)
+        sek_bday = _safe_int(sek.get("bday_count"), 0)
+        sek_live = _safe_int(sek.get("live_best_score"), 0)
+        sek_ms_bonus = _safe_int(sek.get("my_sekai_bonus"), 0)
+        sek_line3_right = f"라이브 최고 {sek_live:,}점" if sek_live > 0 else f"마이세카이 +{sek_ms_bonus}CR/일"
         sekai_flag_line = (
             f"캐랭 깃발: {sek['rank_flag_line']}"
             if sek.get("rank_flag_line")
-            else f"가챠 배지: {sek.get('gacha_badges', 0):,}/200  |  보너스 {sek.get('bonus_gauge', 0)}/100pt"
+            else f"천장 배지: {sek.get('gacha_badges', 0):,}/200  |  보너스 게이지: {sek.get('bonus_gauge', 0)}/100pt"
         )
+
+        gen_pity_c = _safe_int(gen.get("pity_char"), 0)
+        gen_pity_w = _safe_int(gen.get("pity_weapon"), 0)
+        gen_guar = "확정" if gen.get("guaranteed_char") else "반천장"
+        gen_art_line = (
+            f"최고 성유물: {gen['best_art']['name']} ({gen['best_art']['grade']} · CV {gen['best_art']['cv']})"
+            if gen.get("best_art")
+            else "최고 성유물: 비경 성유물 미보유"
+        )
+        gen_party = gen.get("party_names") or []
+        gen_line4 = (
+            f"4인 파티: {' · '.join(gen_party[:4])}"
+            if gen_party
+            else f"천장 스택: 캐릭터 {gen_pity_c}/90 ({gen_guar})  |  무기 {gen_pity_w}/80"
+        )
+
+        hsr_pity_c = _safe_int(hsr.get("pity_char"), 0)
+        hsr_pity_l = _safe_int(hsr.get("pity_lc"), 0)
+        hsr_std = min(300, _safe_int(hsr.get("standard_pulls"), 0))
+        hsr_guar = "확정" if hsr.get("guaranteed_char") else "반천장"
+        hsr_rel_line = (
+            f"최고 유물: {hsr['best_relic']['name']} ({hsr['best_relic']['grade']} · RV {hsr['best_relic']['rv']})"
+            if hsr.get("best_relic")
+            else "최고 유물: 터널 유물 미보유"
+        )
+        hsr_party = hsr.get("party_names") or []
+        hsr_line4 = (
+            f"4인 편대: {' · '.join(hsr_party[:4])}"
+            if hsr_party
+            else f"천장 스택: 캐릭터 {hsr_pity_c}/90 ({hsr_guar})  |  광추 {hsr_pity_l}/80"
+        )
+
+        best_fish_line = (
+            f"최장 대물: {fl['best_fish_name']} ({fl['best_fish_cm']:.1f} cm)"
+            if fl.get("best_fish_cm", 0) > 0
+            else "최장 대물: 아직 포획 기록 없음"
+        )
+
         panels = [
             {
                 "title": "프로세카 (Project SEKAI)",
+                "badge": f"Rank.{sek_rank} · 도감 {sek_pct}%",
                 "color": (56, 189, 248),
+                "progress": min(1.0, (sek.get("bonus_gauge", 0) / 100.0) if sek.get("unique_cards", 0) == 0 else max(sek_pct / 100.0, (sek.get("bonus_gauge", 0) / 100.0))),
                 "lines": [
-                    f"누적 뽑기: {sek.get('total_pulls', 0):,}회  |  최애: {sek['oshi']}",
-                    f"보유 카드: {sek['unique_cards']:,}종  |  ★4 카드: {sek['star4_count']:,}장",
-                    f"5인 덱 종합력: {sek['deck_power']:,}",
+                    f"누적 뽑기: {sek.get('total_pulls', 0):,}회  |  최애(오시): {sek['oshi']}",
+                    f"보유 카드: {sek['unique_cards']:,}종  |  ★4: {sek['star4_count']:,}장  |  생일: {sek_bday:,}장",
+                    f"5인 덱 종합력: {sek['deck_power']:,}  |  {sek_line3_right}",
                     sekai_flag_line,
                 ],
             },
             {
                 "title": "원신 (Genshin Impact)",
+                "badge": f"천장 {gen_pity_c}/90 ({gen_guar})",
                 "color": (250, 204, 21),
+                "progress": gen_pity_c / 90.0,
                 "lines": [
-                    f"누적 기원 횟수: {gen['total_pulls']:,}회",
-                    f"★5 캐릭터·무기 보유: {gen['star5_count']:,}종",
-                    art_line,
-                    "운명의 궤도 & 축성의 엘릭서 연동",
+                    f"누적 기원: {gen['total_pulls']:,}회  |  보유 도감: {gen.get('unique_count', 0):,}종",
+                    f"★5 보유: {gen['star5_count']:,}종  |  캐릭터 {gen_pity_c}/90 · 무기 {gen_pity_w}/80",
+                    gen_art_line,
+                    gen_line4,
                 ],
             },
             {
-                "title": "스타레일 (Honkai: Star Rail)",
+                "title": "붕괴: 스타레일 (Star Rail)",
+                "badge": f"천장 {hsr_pity_c}/90 · 상시 {hsr_std}/300",
                 "color": (167, 139, 250),
+                "progress": hsr_pity_c / 90.0,
                 "lines": [
-                    f"누적 워프 횟수: {hsr['total_pulls']:,}회",
-                    f"★5 캐릭터·광추 보유: {hsr['star5_count']:,}종",
-                    rel_line,
-                    "상시 300선택 & 자가조형 레진 연동",
+                    f"누적 워프: {hsr['total_pulls']:,}회  |  보유 도감: {hsr.get('unique_count', 0):,}종",
+                    f"★5 보유: {hsr['star5_count']:,}종  |  캐릭터 {hsr_pity_c}/90 · 광추 {hsr_pity_l}/80",
+                    hsr_rel_line,
+                    hsr_line4,
                 ],
             },
             {
                 "title": "낚시 & 생활 라이프",
+                "badge": f"낚시 Lv.{fl['level']} · 농장 Lv.{fl['farm_level']}",
                 "color": (52, 211, 153),
+                "progress": min(1.0, (fl["dex_owned"] / max(1, min(100, fl["dex_total"]))) if fl["dex_owned"] > 0 else (fl["level"] / 10.0)),
                 "lines": [
-                    f"낚시 Lv.{fl['level']} ({fl['catches']:,}마리)  |  도감 {fl['dex_owned']}/{fl['dex_total']}종",
+                    f"누적 포획: {fl['catches']:,}마리  |  어류도감: {fl['dex_owned']:,} / {fl['dex_total']:,}종",
                     best_fish_line,
-                    f"장비: {fl['rod_name']} / 그물: {fl['net_name']}",
-                    f"동반 펫: {fl['pet_label']}  |  농장 Lv.{fl['farm_level']} (공동 Lv.{fl['guild_farm_level']})",
+                    f"장비: {fl['rod_name']}  |  그물: {fl['net_name']}",
+                    f"동반 펫: {fl['pet_label']}  |  개인농장 Lv.{fl['farm_level']} · 공동농장 Lv.{fl['guild_farm_level']}",
                 ],
             },
         ]
 
-        pw, ph = 492, 206
-        positions = [(38, 232), (550, 232), (38, 456), (550, 456)]
+        pw, ph = 516, 224
+        positions = [(34, 244), (570, 244), (34, 486), (570, 486)]
         for idx, p_info in enumerate(panels):
             px, py = positions[idx]
             cr, cg, cb = p_info["color"]
-            draw.rounded_rectangle([px, py, px + pw, py + ph], radius=18, fill=(18, 25, 44, 230), outline=(cr, cg, cb, 165), width=2)
+            draw.rounded_rectangle([px, py, px + pw, py + ph], radius=18, fill=(16, 23, 42, 236), outline=(cr, cg, cb, 175), width=2)
             draw.rounded_rectangle([px + 14, py + 14, px + 22, py + 44], radius=4, fill=(cr, cg, cb, 255))
-            draw.text((px + 34, py + 16), core._sanitize_grid_text(p_info["title"]), font=f_card_title, fill=(255, 255, 255, 255))
-            draw.line([(px + 18, py + 54), (px + pw - 18, py + 54)], fill=(255, 255, 255, 32), width=1)
+            draw.text((px + 32, py + 16), core._sanitize_grid_text(p_info["title"]), font=f_card_title, fill=(255, 255, 255, 255))
+
+            # 우측 상단 패널 배지
+            p_badge = core._sanitize_grid_text(p_info.get("badge", ""))
+            if p_badge and f_xs:
+                pb_b = draw.textbbox((0, 0), p_badge, font=f_xs)
+                pb_w = (pb_b[2] - pb_b[0]) + 18
+                draw.rounded_rectangle(
+                    [px + pw - pb_w - 14, py + 15, px + pw - 14, py + 41],
+                    radius=9,
+                    fill=(11, 17, 32, 240),
+                    outline=(cr, cg, cb, 160),
+                    width=1,
+                )
+                draw.text((px + pw - pb_w - 5, py + 20), p_badge, font=f_xs, fill=(cr, cg, cb, 255))
+
+            draw.line([(px + 16, py + 52), (px + pw - 16, py + 52)], fill=(255, 255, 255, 32), width=1)
 
             for l_idx, raw_line in enumerate(p_info["lines"]):
-                ly = py + 68 + l_idx * 32
-                line_clean = core._sanitize_grid_text(raw_line)
-                if f_body and line_clean:
-                    base_l = line_clean
-                    cut = len(base_l)
-                    while cut > 8 and draw.textbbox((0, 0), line_clean, font=f_body)[2] > (pw - 36):
-                        cut -= 1
-                        line_clean = base_l[:cut].rstrip() + "..."
-                draw.text((px + 18, ly), line_clean, font=f_body, fill=(226, 232, 240, 240))
+                ly = py + 64 + l_idx * 32
+                line_clean = _fit_text(draw, raw_line, f_body, pw - 36)
+                draw.text((px + 18, ly), line_clean, font=f_body, fill=(226, 232, 240, 245))
 
-        # 하단 푸터 (크로스 기능 업적 달성도 연동 표시)
-        ach = stats.get("achievements") or {}
-        ach_u = ach.get("unlocked_count", len(stats.get("badges") or []))
-        ach_t = ach.get("total_count", len(BADGE_CATALOG))
-        ach_pct = ach.get("completion_pct", round((ach_u / ach_t) * 100, 1) if ach_t else 0.0)
+            # 패널 하단 미니 게이지 바
+            _draw_progress_bar(draw, px + 18, py + ph - 20, pw - 36, 7, p_info.get("progress", 0.0), (cr, cg, cb))
+
+        # 7. 하단 푸터
         now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M KST")
-        draw.text(
-            (44, h - 42),
-            core._sanitize_grid_text(f"norosi Unified Profile Card  ·  업적 {ach_u}/{ach_t} ({ach_pct}%)  ·  Issued at {now_str}"),
-            font=f_sm,
-            fill=(148, 163, 184, 220),
+        footer_left = core._sanitize_grid_text(
+            f"norosi Unified Profile Card  ·  RANK {tier_rank}  ·  업적 {ach_u}/{ach_t} ({ach_pct}%)"
         )
+        footer_right = core._sanitize_grid_text(f"Issued at {now_str}")
+        draw.text((40, h - 42), footer_left, font=f_sm, fill=(148, 163, 184, 225))
+        if f_sm:
+            fr_box = draw.textbbox((0, 0), footer_right, font=f_sm)
+            draw.text((w - 40 - (fr_box[2] - fr_box[0]), h - 42), footer_right, font=f_sm, fill=(148, 163, 184, 200))
 
         buf = io.BytesIO()
         img.save(buf, format="PNG", compress_level=1)

@@ -12,8 +12,9 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-11-30",
-        "title": "전 기능 가독성 전면 개선 · 서버 기능 ON/OFF 제어판 · 7대 감사로그 & 고정메시지 임베드 토글 · 상호작용 복구 및 SHA-256 보안 강화",
+        "title": "통합 PNG 프로필 카드 전면 리뉴얼 · 전 기능 가독성 개선 · 서버 기능 ON/OFF 제어판 · 7대 감사로그 & 고정메시지 임베드 토글 · 상호작용 복구 및 SHA-256 보안 강화",
         "added": [
+            "`economy_core.py` & `cogs/economy.py` (`render_unified_profile_card_png`, `collect_user_unified_stats`, `ProfileCardView`): **`/프로필카드` 통합 PNG 프로필 카드(1120×780) 전면 리뉴얼 및 하단 원클릭 액션 바(`🔄 카드 새로고침`, `🏷️ 칭호·배지 상점`, `💖 최애(오시) 설정`, `🎸 프세카 상세 프로필`, `🏆 수집품 쇼케이스`) 추가** — 종합 티어 랭크(`RANK S+`~`C`), 벡터 크리스탈(`CR`)·골드(`G`) 아이콘 및 순자산·칭호 요약 바, 파트너(`♥ 파트너`)·오시(`★ 최애`) 칩, 업적 달성 프로그레스 바 & 라운드 배지 칩, 프로세카(플레이어 Rank·도감 수집률·생일 카드·라이브 최고점/마이세카이 보너스), 원신·스타레일(실시간 캐릭터/무기/광추 천장 스택·상시 300스택·4인 파티 편성), 낚시&생활(할일 잔디·다른삶 엔딩·어류 도감 진행 바) 실시간 연동",
             "`core.py` & `cogs/dashboard.py` (`GuildFeatureToggleView`): `/설정` ➔ `⚙️ 고급 1p`에 서버 관리자 전용 **`[🎛️ 서버 기능 ON/OFF]`** 통합 제어판 추가 — 16개 모듈 단위 및 84개 세부 기능 단위로 개별 ON/OFF 토글 지원(기본 OFF 서버 자동화 7종 제외 전체 기본 ON, 비활성화된 버튼 `[OFF]` 표시 및 클릭 안내 전송, 👑 봇주인 전용 기능 변경 불가 보호)",
             "`cogs/logger.py` & `core.py`: **7대 카테고리(`Mod/Admin`, `Channels`, `Messages`, `Members`, `Voice`, `Roles`, `Server`)별 전용 로그 채널 지정 · 카테고리별 ON/OFF · 36개 세부 감지 항목 개별 ON/OFF 상세 설정** 지원 및 최신 디스코드 감사 로그(음성 채널 상태 텍스트, 사운드보드, 온보딩, 서버 가이드, 포럼/미디어 태그, 오토모드 격리, 투표 Poll 생성·마감) 전면 반영",
             "`community_core.py` & `cogs/community.py` (`StickyDetailConfigView`, `StickyConfigModal`, `sticky_set_cmd`): 자동 고정 메시지(Sticky)를 **컬러 임베드 박스(`🪪 임베드: ON`)** 로 보낼지 **일반 채팅 텍스트(`📝 임베드: OFF (일반채팅)`)** 로 보낼지 선택·실시간 전환할 수 있는 기능 추가",
