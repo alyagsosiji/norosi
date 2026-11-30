@@ -11,6 +11,22 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-11-30",
+        "title": "서버 기능 ON/OFF 제어판 · 7대 감사로그 채널/상세설정 & 삭제 원본 복원 · 고정메시지 임베드 ON/OFF · 전 파일 무결성 정비",
+        "added": [
+            "`core.py` & `cogs/dashboard.py` (`GuildFeatureToggleView`): `/설정` ➔ `⚙️ 고급 1p`에 서버 관리자 전용 **`[🎛️ 서버 기능 ON/OFF]`** 통합 제어판 추가 — 16개 모듈 단위 및 84개 세부 기능 단위로 개별 ON/OFF 토글 지원(기본 OFF 서버 자동화 7종 제외 전체 기본 ON, 비활성화된 버튼 `[OFF]` 표시 및 클릭 안내 전송, 👑 봇주인 전용 기능 변경 불가 보호)",
+            "`cogs/logger.py` & `core.py`: **7대 카테고리(`Mod/Admin`, `Channels`, `Messages`, `Members`, `Voice`, `Roles`, `Server`)별 전용 로그 채널 지정 · 카테고리별 ON/OFF · 36개 세부 감지 항목 개별 ON/OFF 상세 설정** 지원 및 최신 디스코드 감사 로그(음성 채널 상태 텍스트, 사운드보드, 온보딩, 서버 가이드, 포럼/미디어 태그, 오토모드 격리, 투표 Poll 생성·마감) 전면 반영",
+            "`community_core.py` & `cogs/community.py` (`StickyDetailConfigView`, `StickyConfigModal`, `sticky_set_cmd`): 자동 고정 메시지(Sticky)를 **컬러 임베드 박스(`🪪 임베드: ON`)** 로 보낼지 **일반 채팅 텍스트(`📝 임베드: OFF (일반채팅)`)** 로 보낼지 선택·실시간 전환할 수 있는 기능 추가",
+        ],
+        "changed": [
+            "`cogs/logger.py`: 기존의 상세/요약 모드 구분을 없애고 표준 서버 로그 양식(`카테고리 · 서버명`, 실행 관리자·상세 사유, 메시지/채널/역할/이모지/스티커/일정 삭제 시 원본 내용 복원)으로 일원화하며, **봇/웹훅 메시지 삭제(단일·비캐시·대량삭제)는 서버 로그에서 자동 제외**되도록 개선",
+        ],
+        "fixed": [
+            "`core.py`, `economy_core.py`, `ticket_core.py`, `cogs/economy.py`, `cogs/routine.py`, `cogs/tickets.py`: 전체 37개 파일 구문·AST·시그니처 전수 검사를 통해 `safe_send_response`의 `allowed_mentions` 인자 지원, `SafeView.__init_subclass__`의 `discord.py` 버전별 호환성, 중복 `josa` 정의 정리, 칭호 상점·출석 체크·티켓 삭제 코어 함수 연동 정규화 완료",
+        ],
+    },
+    {
+        "commit": "f9a8c12",
         "date": "2026-11-27",
         "title": "환영·작별 임베드 제목 커스텀·숨김(삭제) 및 카드 이미지 안 환영·작별 멘트 개별 편집 지원",
         "added": [

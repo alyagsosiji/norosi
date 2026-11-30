@@ -3578,7 +3578,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📌",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 채널 하단에 항상 유지되는 안내 고정 메시지(Sticky) 관리",
+                            "desc": "[🛡️서버관리자] 채널 하단에 항상 유지되는 안내 고정 메시지(임베드 ON/OFF·개수·대기초·색상) 관리",
                             "cb": self._act_admin_sticky_hub,
                         },
                         {
@@ -3610,7 +3610,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📜",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 메시지 삭제/수정·입퇴장·음성 등 7대 카테고리별 감사 로그 채널 · 상세 설정",
+                            "desc": "[🛡️서버관리자] 7대 카테고리별 감사 로그 채널·ON/OFF·36개 세부 항목 설정 (삭제 원본·상세 사유 복원)",
                             "cb": self._act_admin_audit_log,
                         },
                     ],
@@ -3624,7 +3624,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "👋",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 신규 멤버 입장/퇴장 시 PNG 환영 배너 카드 & 자동 역할 설정",
+                            "desc": "[🛡️서버관리자] 신규 멤버 입장/퇴장 PNG 배너 카드 · 임베드 제목 커스텀/숨김 · 카드 문구 · 자동 역할 설정",
                             "cb": self._act_admin_welcome,
                         },
                         {
@@ -4683,7 +4683,7 @@ class MasterDashboardView(core.SafeView):
             },
             "admin_sticky": {
                 "title": "📌 [서버 관리자] 채널 자동 고정메시지(Sticky) 제어판",
-                "desc": "대화가 올라와도 채널 맨 아래에 항상 유지되는 공지/안내 고정 메시지를 설정·일시중지·해제합니다.",
+                "desc": "대화가 올라와도 채널 맨 아래에 항상 유지되는 공지/안내 고정 메시지를 설정(임베드 ON/OFF·개수·대기초·색상)·일시중지·해제합니다.",
                 "perm": PERM_ADMIN,
                 "buttons": [
                     ("고정메시지 상세 설정 패널", "⚙️", discord.ButtonStyle.success, self._sub_sticky_detail_panel),
