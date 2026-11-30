@@ -1219,28 +1219,79 @@ ATTR_KR_MAP = {
 
 
 def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
-    """감사 로그 항목의 세부 변경 내역(diff)을 읽기 쉬운 한국어로 포맷팅"""
+    """감사 로그 항목의 세부 변경 내역(diff) 및 삭제된 원본 속성(before)을 읽기 쉬운 한국어로 포맷팅"""
     diff_lines = []
-    if not hasattr(entry, "after") or not entry.after:
+    has_after = hasattr(entry, "after") and bool(entry.after)
+    has_before = hasattr(entry, "before") and bool(entry.before)
+    if not has_after and not has_before:
         return diff_lines
 
-    after_dict = dict(entry.after)
-    before_dict = dict(entry.before) if hasattr(entry, "before") and entry.before else {}
+    after_dict = dict(entry.after) if has_after else {}
+    before_dict = dict(entry.before) if has_before else {}
+    raw_action = str(getattr(entry, "action", "")).replace("AuditLogAction.", "")
+    is_delete_action = raw_action.endswith("_delete") or (has_before and not has_after)
 
-    for attr, val in after_dict.items():
+    all_keys = list(dict.fromkeys(list(after_dict.keys()) + list(before_dict.keys())))
+
+    for attr in all_keys:
         if attr.startswith("_"):
             continue
         b_val = before_dict.get(attr)
+        has_a_key = attr in after_dict
+        val = after_dict.get(attr) if has_a_key else None
+
+        # 삭제 이벤트이거나 after에 해당 키가 없는 경우: 삭제된 원본(before) 정보를 상세히 표시
+        if is_delete_action and not has_a_key:
+            if b_val is None or b_val == "" or b_val == []:
+                continue
+            if attr == "name":
+                diff_lines.append(f"• **삭제된 이름:** `{b_val}`")
+            elif attr == "topic":
+                diff_lines.append(f"• **삭제된 주제/설명:** `{str(b_val)[:120]}`")
+            elif attr == "description":
+                diff_lines.append(f"• **삭제된 설명:** `{str(b_val)[:120]}`")
+            elif attr in ("color", "colour"):
+                b_hex = f"#{b_val.value:06x}" if hasattr(b_val, "value") and b_val.value else str(b_val)
+                diff_lines.append(f"• **삭제 전 색상:** `{b_hex}`")
+            elif attr == "permissions" and isinstance(b_val, discord.Permissions):
+                p_list = [PERM_KR_MAP.get(name, name) for name, p in b_val if p]
+                if p_list:
+                    diff_lines.append(f"• **보유했던 권한:** `{', '.join(p_list[:20])}`")
+            elif attr in ("allow", "deny") and isinstance(b_val, discord.Permissions):
+                mode_kr = "허용" if attr == "allow" else "거부"
+                p_list = [PERM_KR_MAP.get(name, name) for name, p in b_val if p]
+                if p_list:
+                    diff_lines.append(f"• **삭제 전 권한 {mode_kr}:** `{', '.join(p_list[:20])}`")
+            elif attr == "volume":
+                b_v = f"{int(float(b_val) * 100)}%" if isinstance(b_val, (int, float)) and b_val <= 1.0 else f"{b_val}"
+                diff_lines.append(f"• **삭제된 사운드 볼륨:** `{b_v}`")
+            elif attr == "available_tags" and isinstance(b_val, (list, tuple)):
+                tag_names = [getattr(t, "name", str(t)) for t in b_val]
+                if tag_names:
+                    diff_lines.append(f"• **삭제된 태그({len(tag_names)}개):** `{', '.join(tag_names[:15])}`")
+            elif attr == "trigger_metadata":
+                meta_str = _format_automod_metadata_kr(b_val)
+                if meta_str:
+                    diff_lines.append(f"• **삭제된 오토모드 감지 조건:** {meta_str}")
+            elif attr == "actions" and isinstance(b_val, (list, tuple)):
+                diff_lines.append(f"• **삭제된 오토모드 조치 수:** `{len(b_val)}개`")
+            else:
+                kr_name = ATTR_KR_MAP.get(attr, attr)
+                diff_lines.append(f"• **삭제 전 {kr_name}:** `{str(b_val)[:120]}`")
+            continue
 
         if attr == "name":
-            diff_lines.append(f"• **이름:** `{b_val or '(없음)'}` ➡️ `{val}`")
+            if b_val is not None:
+                diff_lines.append(f"• **이름:** `{b_val or '(없음)'}` ➡️ `{val}`")
+            else:
+                diff_lines.append(f"• **이름:** `{val}`")
         elif attr == "topic":
-            b_top = (b_val or "(없음)")[:80]
-            a_top = (val or "(없음)")[:80]
+            b_top = (b_val or "(없음)")[:100]
+            a_top = (val or "(없음)")[:100]
             diff_lines.append(f"• **채널 주제:** `{b_top}` ➡️ `{a_top}`")
         elif attr in ("rate_limit_per_user", "slowmode_delay", "default_thread_rate_limit_per_user"):
             lbl = "게시글 기본 슬로우 모드" if attr == "default_thread_rate_limit_per_user" else "슬로우 모드(느린 모드)"
-            diff_lines.append(f"• **{lbl}:** `{b_val or 0}초` ➡️ `{val}초`")
+            diff_lines.append(f"• **{lbl}:** `{b_val or 0}초` ➡️ `{val or 0}초`")
         elif attr == "nsfw":
             b_n = "설정" if b_val else "해제"
             a_n = "설정" if val else "해제"
@@ -1265,6 +1316,10 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
                     diff_lines.append(f"• **➕ 새로 부여된 권한:** `{', '.join(granted)}`")
                 if revoked:
                     diff_lines.append(f"• **➖ 회수/제거된 권한:** `{', '.join(revoked)}`")
+            elif isinstance(val, discord.Permissions):
+                granted = [PERM_KR_MAP.get(name, name) for name, p in val if p]
+                if granted:
+                    diff_lines.append(f"• **설정된 권한:** `{', '.join(granted[:20])}`")
             else:
                 diff_lines.append("• **역할 권한(Permissions) 변경**")
         elif attr == "verification_level":
@@ -1280,11 +1335,11 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
             a_ec = CONTENT_FILTER_KR.get(val, str(val))
             diff_lines.append(f"• **유해 콘텐츠 필터:** `{b_ec}` ➡️ `{a_ec}`")
         elif attr == "afk_timeout":
-            diff_lines.append(f"• **잠수(AFK) 시간:** `{(b_val or 0) // 60}분` ➡️ `{val // 60}분`")
+            diff_lines.append(f"• **잠수(AFK) 시간:** `{(b_val or 0) // 60}분` ➡️ `{(val or 0) // 60}분`")
         elif attr == "description":
-            b_d = (b_val or "(없음)")[:80]
-            a_d = (val or "(없음)")[:80]
-            diff_lines.append(f"• **서버 설명:** `{b_d}` ➡️ `{a_d}`")
+            b_d = (b_val or "(없음)")[:100]
+            a_d = (val or "(없음)")[:100]
+            diff_lines.append(f"• **설명:** `{b_d}` ➡️ `{a_d}`")
         elif attr == "vanity_url_code":
             diff_lines.append(f"• **커스텀 초대 코드:** `{b_val or '(없음)'}` ➡️ `{val or '(없음)'}`")
         elif attr == "roles":
@@ -1320,6 +1375,10 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
             if isinstance(val, (list, tuple)):
                 tag_names = [getattr(t, "name", str(t)) for t in val]
                 diff_lines.append(f"• **포럼/미디어 태그({len(tag_names)}개):** `{', '.join(tag_names[:15])}`")
+        elif attr == "trigger_metadata":
+            meta_str = _format_automod_metadata_kr(val or b_val)
+            if meta_str:
+                diff_lines.append(f"• **오토모드 감지 설정:** {meta_str}")
         elif attr in ("allow", "deny"):
             mode_kr = "허용" if attr == "allow" else "거부"
             if isinstance(val, discord.Permissions):
@@ -1327,19 +1386,41 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
                 if p_list:
                     diff_lines.append(f"• **권한 {mode_kr}:** `{', '.join(p_list)}`")
         elif attr in ("bitrate",):
-            diff_lines.append(f"• **비트레이트:** `{(b_val or 0) // 1000}kbps` ➡️ `{val // 1000}kbps`")
+            diff_lines.append(f"• **비트레이트:** `{(b_val or 0) // 1000}kbps` ➡️ `{(val or 0) // 1000}kbps`")
         elif attr in ("user_limit",):
             b_u = f"{b_val}명" if b_val else "무제한"
             a_u = f"{val}명" if val else "무제한"
             diff_lines.append(f"• **인원 제한:** `{b_u}` ➡️ `{a_u}`")
         else:
             kr_name = ATTR_KR_MAP.get(attr, attr)
-            if b_val is not None:
+            if b_val is not None and val is not None:
                 diff_lines.append(f"• **{kr_name}:** `{b_val}` ➡️ `{val}`")
-            else:
+            elif val is not None:
                 diff_lines.append(f"• **{kr_name}:** `{val}`")
+            elif b_val is not None:
+                diff_lines.append(f"• **삭제 전 {kr_name}:** `{b_val}`")
 
     return diff_lines
+
+
+def _format_automod_metadata_kr(meta) -> str:
+    """오토모드 trigger_metadata 객체 또는 딕셔너리에서 키워드·정규식·멘션 제한 등을 추출합니다."""
+    if not meta:
+        return ""
+    parts = []
+    kw = getattr(meta, "keyword_filter", None) or (meta.get("keyword_filter") if isinstance(meta, dict) else None)
+    if kw:
+        parts.append(f"차단 키워드({len(kw)}개): `{', '.join(str(k) for k in list(kw)[:10])}`")
+    regex = getattr(meta, "regex_patterns", None) or (meta.get("regex_patterns") if isinstance(meta, dict) else None)
+    if regex:
+        parts.append(f"정규식({len(regex)}개): `{', '.join(str(r) for r in list(regex)[:5])}`")
+    allow = getattr(meta, "allow_list", None) or (meta.get("allow_list") if isinstance(meta, dict) else None)
+    if allow:
+        parts.append(f"예외 단어({len(allow)}개): `{', '.join(str(a) for a in list(allow)[:10])}`")
+    m_limit = getattr(meta, "mention_total_limit", None) or (meta.get("mention_total_limit") if isinstance(meta, dict) else None)
+    if m_limit:
+        parts.append(f"멘션 상한: `{m_limit}회`")
+    return " / ".join(parts) if parts else f"`{str(meta)[:100]}`"
 
 
 class GithubWebhookView(core.SafeView):
@@ -1463,6 +1544,65 @@ class LoggerCog(commands.Cog):
         self._voice_join_times: dict[tuple[int, int], datetime.datetime] = {}
         self._handled_deleted_msg_ids: set[int] = set()
         self._handled_bulk_msg_ids: set[int] = set()
+        self._recent_messages: dict[int, dict] = {}
+
+    def _cache_message_snapshot(self, message: discord.Message) -> None:
+        """메시지 삭제/대량삭제 시 캐시에서 만료되었더라도 삭제된 원본 내용·첨부파일·스티커·답장 대상을 복원하기 위해 스냅샷을 보관합니다."""
+        if not message or not getattr(message, "id", None) or not getattr(message, "guild", None):
+            return
+        author = getattr(message, "author", None)
+        if getattr(author, "bot", False):
+            return
+        if len(self._recent_messages) >= 5000 and message.id not in self._recent_messages:
+            oldest_key = next(iter(self._recent_messages), None)
+            if oldest_key is not None:
+                self._recent_messages.pop(oldest_key, None)
+
+        att_str, img_url = self._format_attachments(getattr(message, "attachments", []) or [])
+        stickers = [f"`{getattr(s, 'name', str(s))}`" for s in (getattr(message, "stickers", None) or [])]
+        embeds_summary = []
+        for emb in (getattr(message, "embeds", None) or [])[:3]:
+            e_title = getattr(emb, "title", None) or ""
+            e_desc = getattr(emb, "description", None) or ""
+            if e_title or e_desc:
+                embeds_summary.append(f"{e_title}: {e_desc[:80]}".strip(": "))
+
+        poll = getattr(message, "poll", None)
+        poll_q = None
+        if poll is not None:
+            q_obj = getattr(poll, "question", None)
+            poll_q = getattr(q_obj, "text", None) if hasattr(q_obj, "text") else str(q_obj or "")
+
+        ref = getattr(message, "reference", None)
+        ref_msg_id = getattr(ref, "message_id", None) if ref else None
+
+        created_at = getattr(message, "created_at", None)
+        created_unix = int(created_at.timestamp()) if created_at and hasattr(created_at, "timestamp") else None
+        created_hms = created_at.astimezone(core.KST).strftime("%H:%M:%S") if created_at and hasattr(created_at, "astimezone") else ""
+
+        self._recent_messages[message.id] = {
+            "id": message.id,
+            "guild_id": message.guild.id,
+            "channel_id": getattr(message.channel, "id", None),
+            "author_id": getattr(author, "id", None),
+            "author_name": getattr(author, "name", "알 수 없음"),
+            "author_display_name": getattr(author, "display_name", getattr(author, "name", "알 수 없음")),
+            "author_mention": getattr(author, "mention", f"<@{getattr(author, 'id', 0)}>"),
+            "author_avatar": (
+                author.display_avatar.url
+                if author and hasattr(author, "display_avatar") and getattr(author, "display_avatar", None)
+                else None
+            ),
+            "content": getattr(message, "content", "") or "",
+            "att_str": att_str,
+            "img_url": img_url,
+            "stickers": stickers,
+            "embeds_summary": embeds_summary,
+            "poll_question": poll_q,
+            "ref_message_id": ref_msg_id,
+            "created_unix": created_unix,
+            "created_hms": created_hms,
+        }
 
     def _is_configured_log_channel(self, guild: discord.Guild, data: dict, channel_id: int | None) -> bool:
         """로그 채널 자체에서 발생하는 봇 메시지 등으로 인한 재귀 로그를 방지합니다."""
@@ -1514,19 +1654,25 @@ class LoggerCog(commands.Cog):
         action: discord.AuditLogAction,
         target_id: int | None = None,
         max_age_sec: float = 12.0,
+        extra_channel_id: int | None = None,
     ) -> discord.AuditLogEntry | None:
         """권한이 있을 때 최근 감사 로그에서 실행자(Mod/Admin)와 사유를 안전하게 조회합니다."""
         if not guild or not guild.me or not guild.me.guild_permissions.view_audit_log:
             return None
         now_utc = datetime.datetime.now(datetime.timezone.utc)
         try:
-            async for entry in guild.audit_logs(limit=4, action=action):
+            async for entry in guild.audit_logs(limit=5, action=action):
                 age = (now_utc - entry.created_at).total_seconds()
                 if age > max_age_sec:
                     continue
                 if target_id is not None:
                     t_id = getattr(entry.target, "id", None)
                     if t_id != target_id:
+                        continue
+                if extra_channel_id is not None:
+                    ex_ch = getattr(getattr(entry, "extra", None), "channel", None)
+                    ex_ch_id = getattr(ex_ch, "id", None)
+                    if ex_ch_id is not None and ex_ch_id != extra_channel_id:
                         continue
                 return entry
         except Exception:
@@ -2180,6 +2326,7 @@ class LoggerCog(commands.Cog):
     async def on_message(self, message: discord.Message):
         if not message.guild or message.author.bot:
             return
+        self._cache_message_snapshot(message)
         poll = getattr(message, "poll", None)
         if poll is None:
             return
@@ -2226,6 +2373,7 @@ class LoggerCog(commands.Cog):
     async def on_message_delete(self, message: discord.Message):
         if not message.guild or message.author.bot:
             return
+        snap = self._recent_messages.pop(message.id, None)
         if core.consume_suppressed_delete_log(message.id):
             return
         self._handled_deleted_msg_ids.add(message.id)
@@ -2234,25 +2382,88 @@ class LoggerCog(commands.Cog):
             self._handled_deleted_msg_ids.add(message.id)
 
         data = core.get_cached_data_ro()
-        if self._is_configured_log_channel(message.guild, data, getattr(message.channel, "id", None)):
+        ch_id = getattr(message.channel, "id", None)
+        if self._is_configured_log_channel(message.guild, data, ch_id):
             return
         ch = self._get_log_channel(message.guild, data, category_key="messages", sub_event_key="message_delete")
         if not ch:
             return
 
-        content_str = message.content if message.content else "*(텍스트 내용 없음)*"
+        raw_content = message.content or (snap.get("content", "") if snap else "")
+        content_str = raw_content if raw_content else "*(텍스트 내용 없음)*"
         if len(content_str) > 1000:
             content_str = content_str[:1000] + "..."
 
-        att_str, img_url = self._format_attachments(message.attachments)
-        att_section = f"\n\n📎 **첨부파일 및 미디어:**\n{att_str}" if att_str else ""
+        att_str, img_url = self._format_attachments(getattr(message, "attachments", []) or [])
+        if not att_str and snap:
+            att_str = snap.get("att_str", "")
+            img_url = snap.get("img_url")
+        att_section = f"\n\n📎 **삭제된 첨부파일 및 미디어:**\n{att_str}" if att_str else ""
+
+        extra_meta_lines = []
+        created_at = getattr(message, "created_at", None)
+        created_unix = int(created_at.timestamp()) if created_at and hasattr(created_at, "timestamp") else (snap.get("created_unix") if snap else None)
+        if created_unix:
+            extra_meta_lines.append(f"🕒 **원본 작성 시각:** <t:{created_unix}:F> (<t:{created_unix}:R>)")
+
+        ref = getattr(message, "reference", None)
+        ref_msg_id = getattr(ref, "message_id", None) if ref else (snap.get("ref_message_id") if snap else None)
+        if ref_msg_id:
+            extra_meta_lines.append(f"↩️ **답장 대상 메시지 ID:** `{ref_msg_id}`")
+
+        # 감사 로그에서 관리자가 타인의 메시지를 삭제했는지 및 사유 조회
+        del_entry = await self._fetch_recent_audit_entry(
+            message.guild,
+            discord.AuditLogAction.message_delete,
+            target_id=message.author.id,
+            max_age_sec=12.0,
+            extra_channel_id=ch_id,
+        )
+        if del_entry and del_entry.user:
+            extra_meta_lines.append(
+                f"👮 **삭제 실행자:** {del_entry.user.mention} (`{del_entry.user}` / **ID: `{del_entry.user.id}`**)"
+            )
+            extra_meta_lines.append(f"💬 **상세 사유:** `{del_entry.reason or '관리자 메시지 삭제 (사유 미입력)'}`")
+        else:
+            extra_meta_lines.append("👮 **삭제 실행자:** 작성자 본인 (또는 시스템)")
+
+        extra_content_lines = []
+        stickers = [f"`{getattr(s, 'name', str(s))}`" for s in (getattr(message, "stickers", None) or [])] or (snap.get("stickers", []) if snap else [])
+        if stickers:
+            extra_content_lines.append(f"🏷️ **삭제된 스티커:** {', '.join(stickers)}")
+
+        poll = getattr(message, "poll", None)
+        poll_q = None
+        if poll is not None:
+            q_obj = getattr(poll, "question", None)
+            poll_q = getattr(q_obj, "text", None) if hasattr(q_obj, "text") else str(q_obj or "")
+        elif snap:
+            poll_q = snap.get("poll_question")
+        if poll_q:
+            extra_content_lines.append(f"📊 **삭제된 투표 질문:** `{poll_q}`")
+
+        embeds_summary = []
+        for emb in (getattr(message, "embeds", None) or [])[:3]:
+            e_title = getattr(emb, "title", None) or ""
+            e_desc = getattr(emb, "description", None) or ""
+            if e_title or e_desc:
+                embeds_summary.append(f"{e_title}: {e_desc[:80]}".strip(": "))
+        if not embeds_summary and snap:
+            embeds_summary = snap.get("embeds_summary", [])
+        if embeds_summary:
+            extra_content_lines.append(f"🗂️ **포함됐던 임베드:** `{' / '.join(embeds_summary)}`")
+
+        meta_block = ("\n" + "\n".join(extra_meta_lines)) if extra_meta_lines else ""
+        extra_content_block = ("\n" + "\n".join(extra_content_lines)) if extra_content_lines else ""
 
         embed = discord.Embed(
             title="🗑️ 메시지 삭제",
             description=(
                 f"👤 **작성자:** {message.author.mention} (`{message.author.display_name}` / **ID: `{message.author.id}`**)\n"
-                f"📢 **채널:** {message.channel.mention} (**메시지 ID: `{message.id}`**)\n\n"
+                f"📢 **채널:** {message.channel.mention} (**메시지 ID: `{message.id}`**)"
+                f"{meta_block}\n\n"
                 f"📝 **삭제된 내용 원본:**\n```text\n{content_str}\n```"
+                f"{extra_content_block}"
                 f"{att_section}"
             ),
             color=discord.Color.red(),
@@ -2268,7 +2479,7 @@ class LoggerCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
-        """봇 재시작 이전의 오래된(캐시되지 않은) 메시지가 삭제되었을 때도 누락 없이 감지합니다."""
+        """봇 재시작 이전 또는 캐시에서 밀려난 메시지가 삭제되었을 때도 스냅샷/감사로그로 삭제된 내용과 사유를 복원합니다."""
         if not payload.guild_id:
             return
         if payload.message_id in self._handled_deleted_msg_ids:
@@ -2276,6 +2487,7 @@ class LoggerCog(commands.Cog):
             return
         if payload.cached_message is not None:
             return
+        snap = self._recent_messages.pop(payload.message_id, None)
         if core.consume_suppressed_delete_log(payload.message_id):
             return
 
@@ -2291,18 +2503,79 @@ class LoggerCog(commands.Cog):
 
         target_ch = guild.get_channel_or_thread(payload.channel_id) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(payload.channel_id)
         ch_mention = target_ch.mention if target_ch else f"<#{payload.channel_id}>"
-        created_unix = int(((int(payload.message_id) >> 22) + 1420070400000) // 1000)
+        created_unix = (snap.get("created_unix") if snap else None) or int(((int(payload.message_id) >> 22) + 1420070400000) // 1000)
 
-        embed = discord.Embed(
-            title="🗑️ 메시지 삭제 (이전 기록 메시지)",
-            description=(
-                f"📢 **채널:** {ch_mention}\n"
-                f"🆔 **삭제된 메시지 ID:** `{payload.message_id}` (작성 시각: <t:{created_unix}:F> · <t:{created_unix}:R>)\n"
-                f"ℹ️ *봇 시작 이전에 작성되어 메모리 캐시에 없는 메시지가 삭제되었습니다.*"
-            ),
-            color=discord.Color.dark_orange(),
-            timestamp=datetime.datetime.now(core.KST),
+        del_entry = await self._fetch_recent_audit_entry(
+            guild,
+            discord.AuditLogAction.message_delete,
+            target_id=snap.get("author_id") if snap else None,
+            max_age_sec=12.0,
+            extra_channel_id=payload.channel_id,
         )
+        mod_lines = []
+        if del_entry and del_entry.user:
+            mod_lines.append(f"👮 **삭제 실행자:** {del_entry.user.mention} (`{del_entry.user}` / **ID: `{del_entry.user.id}`**)")
+            mod_lines.append(f"💬 **상세 사유:** `{del_entry.reason or '관리자 메시지 삭제 (사유 미입력)'}`")
+        else:
+            mod_lines.append("👮 **삭제 실행자:** 작성자 본인 (또는 시스템)")
+        mod_block = "\n" + "\n".join(mod_lines)
+
+        if snap:
+            raw_content = snap.get("content", "")
+            content_str = raw_content if raw_content else "*(텍스트 내용 없음)*"
+            if len(content_str) > 1000:
+                content_str = content_str[:1000] + "..."
+            att_str = snap.get("att_str", "")
+            att_section = f"\n\n📎 **삭제된 첨부파일 및 미디어:**\n{att_str}" if att_str else ""
+
+            extra_lines = []
+            if snap.get("ref_message_id"):
+                extra_lines.append(f"↩️ **답장 대상 메시지 ID:** `{snap['ref_message_id']}`")
+            if snap.get("stickers"):
+                extra_lines.append(f"🏷️ **삭제된 스티커:** {', '.join(snap['stickers'])}")
+            if snap.get("poll_question"):
+                extra_lines.append(f"📊 **삭제된 투표 질문:** `{snap['poll_question']}`")
+            if snap.get("embeds_summary"):
+                extra_lines.append(f"🗂️ **포함됐던 임베드:** `{' / '.join(snap['embeds_summary'])}`")
+            extra_block = ("\n" + "\n".join(extra_lines)) if extra_lines else ""
+
+            embed = discord.Embed(
+                title="🗑️ 메시지 삭제",
+                description=(
+                    f"👤 **작성자:** {snap['author_mention']} (`{snap['author_display_name']}` / **ID: `{snap['author_id']}`**)\n"
+                    f"📢 **채널:** {ch_mention} (**메시지 ID: `{payload.message_id}`**)\n"
+                    f"🕒 **원본 작성 시각:** <t:{created_unix}:F> (<t:{created_unix}:R>)"
+                    f"{mod_block}\n\n"
+                    f"📝 **삭제된 내용 원본:**\n```text\n{content_str}\n```"
+                    f"{extra_block}"
+                    f"{att_section}"
+                ),
+                color=discord.Color.red(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            if snap.get("img_url"):
+                embed.set_image(url=snap["img_url"])
+            if snap.get("author_avatar"):
+                embed.set_thumbnail(url=snap["author_avatar"])
+        else:
+            target_author_line = ""
+            if del_entry and getattr(del_entry, "target", None):
+                t_usr = del_entry.target
+                t_mention = getattr(t_usr, "mention", f"<@{getattr(t_usr, 'id', '')}>")
+                target_author_line = f"👤 **작성자(감사로그 확인):** {t_mention} (`{t_usr}` / **ID: `{getattr(t_usr, 'id', '?')}`**)\n"
+            embed = discord.Embed(
+                title="🗑️ 메시지 삭제 (이전 기록 메시지)",
+                description=(
+                    f"{target_author_line}"
+                    f"📢 **채널:** {ch_mention}\n"
+                    f"🆔 **삭제된 메시지 ID:** `{payload.message_id}`\n"
+                    f"🕒 **원본 작성 시각:** <t:{created_unix}:F> (<t:{created_unix}:R>)"
+                    f"{mod_block}\n\n"
+                    f"📝 **삭제된 내용 원본:**\n```text\n(봇 시작 이전에 작성되어 디스코드가 본문을 제공하지 않은 메시지입니다)\n```"
+                ),
+                color=discord.Color.dark_orange(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
         try:
             await ch.send(embed=embed)
         except Exception:
@@ -2312,6 +2585,8 @@ class LoggerCog(commands.Cog):
     async def on_message_edit(self, before: discord.Message, after: discord.Message):
         if not before.guild:
             return
+        if not getattr(after.author, "bot", False):
+            self._cache_message_snapshot(after)
         data = core.get_cached_data_ro()
         if self._is_configured_log_channel(before.guild, data, getattr(before.channel, "id", None)):
             return
@@ -2322,13 +2597,24 @@ class LoggerCog(commands.Cog):
             if ch_pin:
                 is_pinned = bool(after.pinned)
                 pin_title = "📌 메시지 고정됨" if is_pinned else "📍 메시지 고정 해제됨"
+                pin_act = discord.AuditLogAction.message_pin if is_pinned else discord.AuditLogAction.message_unpin
+                pin_entry = await self._fetch_recent_audit_entry(
+                    before.guild, pin_act, max_age_sec=12.0, extra_channel_id=getattr(after.channel, "id", None)
+                )
+                mod_line = ""
+                if pin_entry and pin_entry.user:
+                    mod_line = (
+                        f"\n👮 **실행 관리자:** {pin_entry.user.mention} (`{pin_entry.user}`)"
+                        + (f"\n💬 **상세 사유:** `{pin_entry.reason}`" if pin_entry.reason else "")
+                    )
                 preview = (after.content or "*(텍스트 내용 없음)*")[:300]
                 embed = discord.Embed(
                     title=pin_title,
                     description=(
                         f"👤 **메시지 작성자:** {after.author.mention} (`{after.author.display_name}` / **ID: `{after.author.id}`**)\n"
-                        f"📢 **채널:** {after.channel.mention} · [🔗 메시지 바로가기]({after.jump_url})\n\n"
-                        f"📝 **메시지 요약:**\n```text\n{preview}\n```"
+                        f"📢 **채널:** {after.channel.mention} · [🔗 메시지 바로가기]({after.jump_url})"
+                        f"{mod_line}\n\n"
+                        f"📝 **메시지 내용:**\n```text\n{preview}\n```"
                     ),
                     color=discord.Color.teal() if is_pinned else discord.Color.greyple(),
                     timestamp=datetime.datetime.now(core.KST),
@@ -2400,8 +2686,8 @@ class LoggerCog(commands.Cog):
             description=(
                 f"👤 **작성자:** {before.author.mention} (`{before.author.display_name}` / **ID: `{before.author.id}`**)\n"
                 f"📢 **채널:** {before.channel.mention} · [🔗 메시지 바로가기]({after.jump_url})\n\n"
-                f"🔴 **수정 전:**\n```text\n{before_text}\n```\n"
-                f"🟢 **수정 후:**\n```text\n{after_text}\n```"
+                f"🔴 **수정 전 (원본 내용):**\n```text\n{before_text}\n```\n"
+                f"🟢 **수정 후 (변경 내용):**\n```text\n{after_text}\n```"
                 f"{att_section}"
             ),
             color=discord.Color.gold(),
@@ -2433,23 +2719,99 @@ class LoggerCog(commands.Cog):
         if not ch:
             return
 
-        authors = {m.author.display_name for m in messages if getattr(m, "author", None) and not m.author.bot}
-        author_line = f"\n👥 **포함된 작성자:** `{', '.join(list(authors)[:8])}`" if authors else ""
+        target_ch = messages[0].channel
+        ch_id = getattr(target_ch, "id", None)
+        bulk_entry = await self._fetch_recent_audit_entry(
+            guild, discord.AuditLogAction.message_bulk_delete, target_id=ch_id, max_age_sec=12.0
+        )
+        mod_lines = ""
+        if bulk_entry and bulk_entry.user:
+            mod_lines = (
+                f"\n👮 **실행 관리자:** {bulk_entry.user.mention} (`{bulk_entry.user}` / **ID: `{bulk_entry.user.id}`**)"
+                f"\n💬 **상세 사유:** `{bulk_entry.reason or '대량 메시지 정리 (사유 미입력)'}`"
+            )
+
+        authors = []
+        seen_authors = set()
+        transcript_lines = []
+        preview_lines = []
+
+        sorted_msgs = sorted(messages, key=lambda x: getattr(x, "id", 0))
+        for m in sorted_msgs:
+            snap = self._recent_messages.pop(getattr(m, "id", 0), None)
+            m_author = getattr(m, "author", None)
+            if m_author and not getattr(m_author, "bot", False):
+                a_disp = getattr(m_author, "display_name", getattr(m_author, "name", "알 수 없음"))
+                if a_disp not in seen_authors:
+                    seen_authors.add(a_disp)
+                    authors.append(a_disp)
+            else:
+                a_disp = (snap.get("author_display_name") if snap else None) or getattr(m_author, "display_name", "봇/시스템")
+
+            c_at = getattr(m, "created_at", None)
+            ts_hms = (
+                c_at.astimezone(core.KST).strftime("%H:%M:%S")
+                if c_at and hasattr(c_at, "astimezone")
+                else (snap.get("created_hms", "") if snap else "")
+            )
+            ts_prefix = f"[{ts_hms}] " if ts_hms else ""
+
+            raw_txt = (getattr(m, "content", None) or (snap.get("content", "") if snap else "") or "").replace("\n", " ")
+            atts = getattr(m, "attachments", None) or []
+            att_names = [getattr(a, "filename", "파일") for a in atts]
+            if not raw_txt and att_names:
+                raw_txt = f"(첨부파일: {', '.join(att_names)})"
+            elif att_names:
+                raw_txt = f"{raw_txt} [첨부: {', '.join(att_names)}]"
+            if not raw_txt:
+                raw_txt = "(내용 없음/임베드)"
+
+            full_line = f"{ts_prefix}{a_disp}: {raw_txt}"
+            transcript_lines.append(full_line)
+            if len(preview_lines) < 15:
+                short_line = full_line[:110] + ("..." if len(full_line) > 110 else "")
+                preview_lines.append(short_line)
+
+        author_line = f"\n👥 **포함된 작성자:** `{', '.join(authors[:8])}`" if authors else ""
+        preview_block = ""
+        if preview_lines:
+            joined_preview = "\n".join(preview_lines)
+            if len(joined_preview) > 950:
+                joined_preview = joined_preview[:950] + "\n..."
+            extra_cnt = len(transcript_lines) - len(preview_lines)
+            more_hint = f"\n*(외 {extra_cnt}건 — 전체 내용은 첨부된 텍스트 파일 참조)*" if extra_cnt > 0 else ""
+            preview_block = f"\n\n📝 **삭제된 메시지 내용 내역:**\n```text\n{joined_preview}\n```{more_hint}"
 
         embed = discord.Embed(
             title="🧹 메시지 대량 삭제",
             description=(
-                f"📢 **채널:** {messages[0].channel.mention}\n"
+                f"📢 **채널:** {target_ch.mention}\n"
                 f"🗑️ **삭제된 메시지 수:** **`{len(messages):,}개`**"
                 f"{author_line}"
+                f"{mod_lines}"
+                f"{preview_block}"
             ),
             color=discord.Color.dark_red(),
             timestamp=datetime.datetime.now(core.KST),
         )
         try:
-            await ch.send(embed=embed)
+            if len(transcript_lines) > 1:
+                header = (
+                    f"=== 대량 삭제된 메시지 원본 로그 ({len(messages)}건) ===\n"
+                    f"채널: #{getattr(target_ch, 'name', ch_id)} (ID: {ch_id})\n"
+                    + "=" * 52
+                    + "\n"
+                )
+                buf = io.BytesIO((header + "\n".join(transcript_lines)).encode("utf-8"))
+                file_obj = discord.File(fp=buf, filename=f"deleted_messages_{ch_id or 'log'}.txt")
+                await ch.send(embed=embed, file=file_obj)
+            else:
+                await ch.send(embed=embed)
         except Exception:
-            pass
+            try:
+                await ch.send(embed=embed)
+            except Exception:
+                pass
 
     @commands.Cog.listener()
     async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent):
@@ -2472,11 +2834,46 @@ class LoggerCog(commands.Cog):
         target_ch = guild.get_channel_or_thread(payload.channel_id) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(payload.channel_id)
         ch_mention = target_ch.mention if target_ch else f"<#{payload.channel_id}>"
 
+        bulk_entry = await self._fetch_recent_audit_entry(
+            guild, discord.AuditLogAction.message_bulk_delete, target_id=payload.channel_id, max_age_sec=12.0
+        )
+        mod_lines = ""
+        if bulk_entry and bulk_entry.user:
+            mod_lines = (
+                f"\n👮 **실행 관리자:** {bulk_entry.user.mention} (`{bulk_entry.user}` / **ID: `{bulk_entry.user.id}`**)"
+                f"\n💬 **상세 사유:** `{bulk_entry.reason or '대량 메시지 정리 (사유 미입력)'}`"
+            )
+
+        recovered_lines = []
+        authors = []
+        seen_authors = set()
+        for mid in sorted(payload.message_ids or []):
+            snap = self._recent_messages.pop(mid, None)
+            if snap:
+                a_disp = snap.get("author_display_name", "알 수 없음")
+                if a_disp not in seen_authors:
+                    seen_authors.add(a_disp)
+                    authors.append(a_disp)
+                ts_prefix = f"[{snap['created_hms']}] " if snap.get("created_hms") else ""
+                raw_txt = (snap.get("content") or "(첨부파일/임베드)").replace("\n", " ")
+                recovered_lines.append(f"{ts_prefix}{a_disp}: {raw_txt}")
+
+        author_line = f"\n👥 **포함된 작성자:** `{', '.join(authors[:8])}`" if authors else ""
+        preview_block = ""
+        if recovered_lines:
+            joined_preview = "\n".join(recovered_lines[:15])
+            if len(joined_preview) > 950:
+                joined_preview = joined_preview[:950] + "\n..."
+            preview_block = f"\n\n📝 **삭제된 메시지 내용 내역:**\n```text\n{joined_preview}\n```"
+
         embed = discord.Embed(
             title="🧹 메시지 대량 삭제",
             description=(
                 f"📢 **채널:** {ch_mention}\n"
                 f"🗑️ **삭제된 메시지 수:** **`{len(payload.message_ids):,}개`**"
+                f"{author_line}"
+                f"{mod_lines}"
+                f"{preview_block}"
             ),
             color=discord.Color.dark_red(),
             timestamp=datetime.datetime.now(core.KST),
@@ -2544,7 +2941,7 @@ class LoggerCog(commands.Cog):
                     description=(
                         f"👤 **추방된 유저:** {member.mention} (`{member.name}` / **ID: `{member.id}`**)\n"
                         f"👮 **실행 관리자:** {kick_entry.user.mention} (`{kick_entry.user}` / **ID: `{kick_entry.user.id}`**)\n"
-                        f"💬 **추방 사유:** `{kick_entry.reason or '사유 미입력'}`\n"
+                        f"💬 **상세 사유:** `{kick_entry.reason or '사유 미입력'}`\n"
                         f"📊 **현재 서버 인원:** **`{member.guild.member_count:,}명`**"
                     ),
                     color=discord.Color.dark_orange(),
@@ -2567,13 +2964,20 @@ class LoggerCog(commands.Cog):
 
         roles = [r.mention for r in getattr(member, "roles", []) if not r.is_default()]
         role_line = f"\n🛡️ **보유했던 역할({len(roles)}개):** {', '.join(roles[:15])}" if roles else ""
+        kick_reason_line = ""
+        if kick_entry and kick_entry.user:
+            kick_reason_line = (
+                f"\n👮 **추방 실행 관리자:** {kick_entry.user.mention} (`{kick_entry.user}`)"
+                f"\n💬 **추방 사유:** `{kick_entry.reason or '사유 미입력'}`"
+            )
 
         embed = discord.Embed(
             title="📤 유저 퇴장" if not kick_entry else "📤 유저 퇴장 (강제 추방됨)",
             description=(
                 f"👤 **유저:** `{member.display_name}` (`{member.name}` / **ID: `{member.id}`**)"
                 f"{stay_line}"
-                f"{role_line}\n"
+                f"{role_line}"
+                f"{kick_reason_line}\n"
                 f"📊 **현재 서버 인원:** **`{member.guild.member_count:,}명`**"
             ),
             color=discord.Color.orange(),
@@ -2593,12 +2997,22 @@ class LoggerCog(commands.Cog):
             return
 
         ban_entry = await self._fetch_recent_audit_entry(guild, discord.AuditLogAction.ban, target_id=user.id)
+        ban_reason = getattr(ban_entry, "reason", None) if ban_entry else None
+        if not ban_reason and hasattr(guild, "fetch_ban"):
+            try:
+                ban_info = await guild.fetch_ban(user)
+                ban_reason = getattr(ban_info, "reason", None)
+            except Exception:
+                pass
+
         mod_lines = ""
         if ban_entry and ban_entry.user:
             mod_lines = (
                 f"\n👮 **실행 관리자:** {ban_entry.user.mention} (`{ban_entry.user}` / **ID: `{ban_entry.user.id}`**)"
-                f"\n💬 **차단 사유:** `{ban_entry.reason or '사유 미입력'}`"
+                f"\n💬 **차단 상세 사유:** `{ban_reason or '사유 미입력'}`"
             )
+        else:
+            mod_lines = f"\n💬 **차단 상세 사유:** `{ban_reason or '사유 미입력'}`"
 
         embed = discord.Embed(
             title="🔨 유저 차단 (Ban)",
@@ -2627,8 +3041,10 @@ class LoggerCog(commands.Cog):
         if unban_entry and unban_entry.user:
             mod_lines = (
                 f"\n👮 **실행 관리자:** {unban_entry.user.mention} (`{unban_entry.user}` / **ID: `{unban_entry.user.id}`**)"
-                f"\n💬 **해제 사유:** `{unban_entry.reason or '사유 미입력'}`"
+                f"\n💬 **해제 상세 사유:** `{unban_entry.reason or '사유 미입력'}`"
             )
+        else:
+            mod_lines = "\n💬 **해제 상세 사유:** `사유 미입력`"
 
         embed = discord.Embed(
             title="🔓 유저 차단 해제 (Unban)",
@@ -2656,14 +3072,24 @@ class LoggerCog(commands.Cog):
         if before.nick != after.nick:
             ch_mod = self._get_log_channel(before.guild, data, category_key="mod_admin", sub_event_key="nickname")
             if ch_mod:
-                b_nick = before.nick or before.name
-                a_nick = after.nick or after.name
+                b_nick = before.nick or f"{before.name} (기본 이름)"
+                a_nick = after.nick or f"{after.name} (기본 이름으로 초기화)"
+                nick_entry = await self._fetch_recent_audit_entry(
+                    before.guild, discord.AuditLogAction.member_update, target_id=after.id
+                )
+                mod_line = ""
+                if nick_entry and nick_entry.user:
+                    actor_label = "본인 변경" if nick_entry.user.id == after.id else "관리자 변경"
+                    mod_line = f"\n👮 **변경 실행자:** {nick_entry.user.mention} (`{nick_entry.user}` · `{actor_label}`)"
+                    if nick_entry.reason:
+                        mod_line += f"\n💬 **상세 사유:** `{nick_entry.reason}`"
                 embed = discord.Embed(
                     title="🏷️ 닉네임 변경",
                     description=(
                         f"👤 **유저:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)\n"
                         f"🔴 **변경 전:** `{b_nick}`\n"
                         f"🟢 **변경 후:** `{a_nick}`"
+                        f"{mod_line}"
                     ),
                     color=discord.Color.blue(),
                     timestamp=now_kst,
@@ -2693,7 +3119,8 @@ class LoggerCog(commands.Cog):
                     before.guild, discord.AuditLogAction.member_role_update, target_id=after.id
                 )
                 if role_entry and role_entry.user:
-                    lines.append(f"👮 **실행자:** {role_entry.user.mention} (`{role_entry.user}`)")
+                    lines.append(f"👮 **실행자:** {role_entry.user.mention} (`{role_entry.user}` / **ID: `{role_entry.user.id}`**)")
+                    lines.append(f"💬 **상세 사유:** `{role_entry.reason or '사유 미입력'}`")
 
                 embed = discord.Embed(
                     title="🛡️ 멤버 역할 변경",
@@ -2719,14 +3146,16 @@ class LoggerCog(commands.Cog):
                 mod_line = ""
                 if to_entry and to_entry.user:
                     mod_line = (
-                        f"\n👮 **실행 관리자:** {to_entry.user.mention} (`{to_entry.user}`)"
-                        f"\n💬 **사유:** `{to_entry.reason or '사유 미입력'}`"
+                        f"\n👮 **실행 관리자:** {to_entry.user.mention} (`{to_entry.user}` / **ID: `{to_entry.user.id}`**)"
+                        f"\n💬 **상세 사유:** `{to_entry.reason or '사유 미입력'}`"
                     )
                 if a_timeout:
                     ts_str = a_timeout.astimezone(core.KST).strftime("%Y-%m-%d %H:%M:%S KST")
+                    rem_sec = max(0, (a_timeout.astimezone(core.KST) - now_kst).total_seconds())
+                    dur_str = self._format_duration_kr(rem_sec)
                     desc = (
                         f"👤 **대상 멤버:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)\n"
-                        f"⏳ **타임아웃(활동 제한) 적용:** `{ts_str}`까지"
+                        f"⏳ **타임아웃(활동 제한) 해제 시각:** `{ts_str}` (약 `{dur_str}` 동안)"
                         f"{mod_line}"
                     )
                     col = discord.Color.red()
@@ -2854,6 +3283,7 @@ class LoggerCog(commands.Cog):
         matched_kw = getattr(execution, "matched_keyword", None)
         matched_cnt = getattr(execution, "matched_content", None)
         raw_cnt = getattr(execution, "content", None)
+        custom_msg = getattr(action_obj, "custom_message", None)
 
         detail_lines = [
             f"👤 **대상 유저:** {user_str}",
@@ -2861,12 +3291,14 @@ class LoggerCog(commands.Cog):
             f"🛡️ **적용 조치:** `{act_kr}`" + (f" (규칙 ID: `{rule_id}`)" if rule_id else ""),
         ]
         if matched_kw:
-            detail_lines.append(f"🔑 **감지된 키워드/패턴:** `{matched_kw}`")
+            detail_lines.append(f"🔑 **감지 사유(키워드/패턴):** `{matched_kw}`")
         if matched_cnt:
             detail_lines.append(f"🎯 **매칭된 텍스트:** `{str(matched_cnt)[:200]}`")
+        if custom_msg:
+            detail_lines.append(f"💬 **표시된 차단 안내 메시지:** `{custom_msg}`")
         if raw_cnt:
             snippet = str(raw_cnt)[:600]
-            detail_lines.append(f"\n📝 **원본 메시지 내용:**\n```text\n{snippet}\n```")
+            detail_lines.append(f"\n📝 **차단/감지된 원본 메시지 내용:**\n```text\n{snippet}\n```")
 
         embed = discord.Embed(
             title=f"🤖 오토모드(AutoMod) 작동: {act_kr}",
@@ -2930,6 +3362,8 @@ class LoggerCog(commands.Cog):
             target_info = f"{target.mention} (`{target}` / **ID: `{target.id}`**)"
         elif hasattr(target, "id") and getattr(target, "id", None):
             t_name = getattr(target, "name", None)
+            if not t_name and hasattr(entry, "before") and entry.before:
+                t_name = getattr(entry.before, "name", None)
             target_info = f"`{t_name}` (**ID: `{target.id}`**)" if t_name else f"**ID: `{target.id}`**"
         else:
             target_info = f"`{target}`"
@@ -2954,14 +3388,14 @@ class LoggerCog(commands.Cog):
                 extra_lines.append(f"• **정리된 멤버 수:** `{extra.members_removed}명`")
 
         diff_lines = extra_lines + format_audit_log_diff(entry)
-        diff_str = ("\n\n📝 **상세 내역:**\n" + "\n".join(diff_lines)) if diff_lines else ""
+        diff_str = ("\n\n📝 **상세 내용 및 변경 내역:**\n" + "\n".join(diff_lines)) if diff_lines else ""
 
         embed = discord.Embed(
             title=f"⚖️ 감사 로그 감지: {kr_action}",
             description=(
                 f"👮 **실행자:** {mod_info}\n"
                 f"🎯 **대상:** {target_info}\n"
-                f"💬 **사유:** `{entry.reason or '사유 미입력'}`"
+                f"💬 **상세 사유:** `{entry.reason or '사유 미입력'}`"
                 f"{diff_str}"
             ),
             color=discord.Color.dark_gold(),
@@ -2989,7 +3423,13 @@ class LoggerCog(commands.Cog):
         audit_entry = await self._fetch_recent_audit_entry(
             channel.guild, discord.AuditLogAction.channel_create, target_id=channel.id
         )
-        mod_line = f"\n👮 **생성자:** {audit_entry.user.mention} (`{audit_entry.user}`)" if (audit_entry and audit_entry.user) else ""
+        mod_line = ""
+        if audit_entry and audit_entry.user:
+            mod_line = (
+                f"\n👮 **생성 실행자:** {audit_entry.user.mention} (`{audit_entry.user}` / **ID: `{audit_entry.user.id}`**)"
+                f"\n💬 **상세 사유:** `{audit_entry.reason or '사유 미입력'}`"
+            )
+        topic_line = f"\n📝 **채널 주제:** `{channel.topic[:120]}`" if getattr(channel, "topic", None) else ""
 
         embed = discord.Embed(
             title="➕ 채널 생성",
@@ -2997,6 +3437,7 @@ class LoggerCog(commands.Cog):
                 f"📢 **생성된 채널:** {channel.mention} (`#{channel.name}` / **ID: `{channel.id}`**)\n"
                 f"🏷️ **채널 유형:** `{ch_type_kr}`"
                 f"{cat_line}"
+                f"{topic_line}"
                 f"{mod_line}"
             ),
             color=discord.Color.teal(),
@@ -3021,7 +3462,37 @@ class LoggerCog(commands.Cog):
         audit_entry = await self._fetch_recent_audit_entry(
             channel.guild, discord.AuditLogAction.channel_delete, target_id=channel.id
         )
-        mod_line = f"\n👮 **삭제 실행자:** {audit_entry.user.mention} (`{audit_entry.user}`)" if (audit_entry and audit_entry.user) else ""
+        mod_line = ""
+        if audit_entry and audit_entry.user:
+            mod_line = (
+                f"\n👮 **삭제 실행자:** {audit_entry.user.mention} (`{audit_entry.user}` / **ID: `{audit_entry.user.id}`**)"
+                f"\n💬 **상세 사유:** `{audit_entry.reason or '사유 미입력'}`"
+            )
+
+        deleted_details = []
+        if getattr(channel, "topic", None):
+            deleted_details.append(f"• **삭제된 채널 주제:** `{str(channel.topic)[:150]}`")
+        if getattr(channel, "slowmode_delay", 0):
+            deleted_details.append(f"• **슬로우 모드:** `{channel.slowmode_delay}초`")
+        if getattr(channel, "nsfw", False):
+            deleted_details.append("• **연령 제한(NSFW):** `활성화되어 있었음`")
+        if getattr(channel, "bitrate", 0):
+            deleted_details.append(f"• **음성 비트레이트:** `{channel.bitrate // 1000}kbps`")
+        if getattr(channel, "user_limit", 0):
+            deleted_details.append(f"• **음성 인원 제한:** `{channel.user_limit}명`")
+        if getattr(channel, "available_tags", None):
+            t_names = [getattr(t, "name", str(t)) for t in channel.available_tags]
+            if t_names:
+                deleted_details.append(f"• **삭제된 포럼/미디어 태그({len(t_names)}개):** `{', '.join(t_names[:15])}`")
+        if getattr(channel, "overwrites", None):
+            ow_targets = [
+                (t.mention if hasattr(t, "mention") else f"`{getattr(t, 'name', str(t))}`")
+                for t in list(channel.overwrites.keys())[:10]
+            ]
+            if ow_targets:
+                deleted_details.append(f"• **설정되어 있던 권한 덮어쓰기 대상:** {', '.join(ow_targets)}")
+
+        details_block = ("\n\n📝 **삭제된 채널 상세 정보:**\n" + "\n".join(deleted_details)) if deleted_details else ""
 
         embed = discord.Embed(
             title="➖ 채널 삭제",
@@ -3030,6 +3501,7 @@ class LoggerCog(commands.Cog):
                 f"🏷️ **채널 유형:** `{ch_type_kr}`"
                 f"{cat_line}"
                 f"{mod_line}"
+                f"{details_block}"
             ),
             color=discord.Color.dark_red(),
             timestamp=datetime.datetime.now(core.KST),
@@ -3052,8 +3524,8 @@ class LoggerCog(commands.Cog):
         if before.name != after.name:
             changes.append(f"• **채널 이름:** `#{before.name}` ➡️ `#{after.name}`")
         if hasattr(before, "topic") and hasattr(after, "topic") and before.topic != after.topic:
-            b_top = f"`{before.topic[:80]}`" if before.topic else "(없음)"
-            a_top = f"`{after.topic[:80]}`" if after.topic else "(없음)"
+            b_top = f"`{before.topic[:120]}`" if before.topic else "(없음)"
+            a_top = f"`{after.topic[:120]}`" if after.topic else "(없음)"
             changes.append(f"• **채널 주제:** {b_top} ➡️ {a_top}")
         if getattr(before, "category", None) != getattr(after, "category", None):
             b_cat = f"`{before.category.name}`" if getattr(before, "category", None) else "(카테고리 없음)"
@@ -3104,17 +3576,37 @@ class LoggerCog(commands.Cog):
             )
 
         # 권한 덮어쓰기(Permissions Overwrites) 비교
+        has_ow_change = False
         if hasattr(before, "overwrites") and hasattr(after, "overwrites") and before.overwrites != after.overwrites:
+            has_ow_change = True
             b_targets = set(before.overwrites.keys())
             a_targets = set(after.overwrites.keys())
 
             for target in a_targets - b_targets:
                 target_str = target.mention if hasattr(target, "mention") else f"`{getattr(target, 'name', str(target))}`"
-                changes.append(f"• **🔐 권한 덮어쓰기 추가:** {target_str}")
+                a_ow = after.overwrites[target]
+                p_allow = [PERM_KR_MAP.get(perm, perm) for perm, val in a_ow if val is True]
+                p_deny = [PERM_KR_MAP.get(perm, perm) for perm, val in a_ow if val is False]
+                ow_extra = []
+                if p_allow:
+                    ow_extra.append(f"✅ 허용: {', '.join(p_allow)}")
+                if p_deny:
+                    ow_extra.append(f"❌ 거부: {', '.join(p_deny)}")
+                detail_sfx = f" ({' / '.join(ow_extra)})" if ow_extra else ""
+                changes.append(f"• **🔐 권한 덮어쓰기 추가:** {target_str}{detail_sfx}")
 
             for target in b_targets - a_targets:
                 target_str = target.mention if hasattr(target, "mention") else f"`{getattr(target, 'name', str(target))}`"
-                changes.append(f"• **🔓 권한 덮어쓰기 제거:** {target_str}")
+                b_ow = before.overwrites[target]
+                p_allow = [PERM_KR_MAP.get(perm, perm) for perm, val in b_ow if val is True]
+                p_deny = [PERM_KR_MAP.get(perm, perm) for perm, val in b_ow if val is False]
+                ow_extra = []
+                if p_allow:
+                    ow_extra.append(f"삭제 전 허용: {', '.join(p_allow)}")
+                if p_deny:
+                    ow_extra.append(f"삭제 전 거부: {', '.join(p_deny)}")
+                detail_sfx = f" ({' / '.join(ow_extra)})" if ow_extra else ""
+                changes.append(f"• **🔓 권한 덮어쓰기 제거:** {target_str}{detail_sfx}")
 
             for target in a_targets & b_targets:
                 b_ow, a_ow = before.overwrites[target], after.overwrites[target]
@@ -3141,9 +3633,32 @@ class LoggerCog(commands.Cog):
                     changes.append(f"• **🔐 권한 덮어쓰기 변경 ({target_str}):** {' / '.join(ow_details)}")
 
         if changes:
+            audit_entry = await self._fetch_recent_audit_entry(
+                before.guild, discord.AuditLogAction.channel_update, target_id=after.id
+            )
+            if not audit_entry and has_ow_change:
+                for ow_act in (
+                    discord.AuditLogAction.overwrite_update,
+                    discord.AuditLogAction.overwrite_create,
+                    discord.AuditLogAction.overwrite_delete,
+                ):
+                    audit_entry = await self._fetch_recent_audit_entry(before.guild, ow_act, target_id=after.id)
+                    if audit_entry:
+                        break
+            mod_line = ""
+            if audit_entry and audit_entry.user:
+                mod_line = (
+                    f"\n👮 **실행 관리자:** {audit_entry.user.mention} (`{audit_entry.user}` / **ID: `{audit_entry.user.id}`**)"
+                    + (f"\n💬 **상세 사유:** `{audit_entry.reason}`" if audit_entry.reason else "")
+                )
+
             embed = discord.Embed(
                 title="✏️ 채널 설정 변경",
-                description=f"📢 **대상 채널:** {after.mention} (`#{after.name}` / **ID: `{after.id}`**)\n\n" + "\n".join(changes),
+                description=(
+                    f"📢 **대상 채널:** {after.mention} (`#{after.name}` / **ID: `{after.id}`**)"
+                    f"{mod_line}\n\n"
+                    + "\n".join(changes)
+                ),
                 color=discord.Color.gold(),
                 timestamp=datetime.datetime.now(core.KST),
             )
@@ -3188,11 +3703,23 @@ class LoggerCog(commands.Cog):
             return
 
         parent_str = thread.parent.mention if thread.parent else "*(상위 채널 없음)*"
+        owner_line = f"\n👤 **원본 스레드 작성자:** <@{thread.owner_id}>" if getattr(thread, "owner_id", None) else ""
+        audit_entry = await self._fetch_recent_audit_entry(
+            thread.guild, discord.AuditLogAction.thread_delete, target_id=thread.id
+        )
+        mod_line = ""
+        if audit_entry and audit_entry.user:
+            mod_line = (
+                f"\n👮 **삭제 실행자:** {audit_entry.user.mention} (`{audit_entry.user}` / **ID: `{audit_entry.user.id}`**)"
+                f"\n💬 **상세 사유:** `{audit_entry.reason or '사유 미입력'}`"
+            )
         embed = discord.Embed(
             title="🗑️ 스레드 삭제",
             description=(
                 f"🧵 **삭제된 스레드:** `{thread.name}` (**ID: `{thread.id}`**)\n"
                 f"📢 **상위 채널:** {parent_str}"
+                f"{owner_line}"
+                f"{mod_line}"
             ),
             color=discord.Color.dark_red(),
             timestamp=datetime.datetime.now(core.KST),
@@ -3222,9 +3749,22 @@ class LoggerCog(commands.Cog):
             changes.append(f"• **슬로우 모드:** `{before.slowmode_delay}초` ➡️ `{after.slowmode_delay}초`")
 
         if changes:
+            audit_entry = await self._fetch_recent_audit_entry(
+                before.guild, discord.AuditLogAction.thread_update, target_id=after.id
+            )
+            mod_line = ""
+            if audit_entry and audit_entry.user:
+                mod_line = (
+                    f"\n👮 **실행자:** {audit_entry.user.mention} (`{audit_entry.user}`)"
+                    + (f"\n💬 **상세 사유:** `{audit_entry.reason}`" if audit_entry.reason else "")
+                )
             embed = discord.Embed(
                 title="✏️ 스레드 상태/설정 변경",
-                description=f"🧵 **스레드:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)\n\n" + "\n".join(changes),
+                description=(
+                    f"🧵 **스레드:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)"
+                    f"{mod_line}\n\n"
+                    + "\n".join(changes)
+                ),
                 color=discord.Color.gold(),
                 timestamp=datetime.datetime.now(core.KST),
             )
@@ -3277,11 +3817,24 @@ class LoggerCog(commands.Cog):
             return
 
         ch_str = invite.channel.mention if hasattr(invite.channel, "mention") else f"`{invite.channel}`"
+        audit_entry = await self._fetch_recent_audit_entry(invite.guild, discord.AuditLogAction.invite_delete)
+        mod_line = ""
+        if audit_entry and audit_entry.user:
+            mod_line = (
+                f"\n👮 **삭제 실행자:** {audit_entry.user.mention} (`{audit_entry.user}` / **ID: `{audit_entry.user.id}`**)"
+                f"\n💬 **상세 사유:** `{audit_entry.reason or '사유 미입력'}`"
+            )
+        inviter_line = f"\n👤 **초대장 생성자:** {invite.inviter.mention} (`{invite.inviter}`)" if getattr(invite, "inviter", None) else ""
+        uses_line = f"\n📊 **누적 사용 횟수:** `{invite.uses}회`" if getattr(invite, "uses", None) is not None else ""
+
         embed = discord.Embed(
             title="🗑️ 초대 링크 삭제/만료",
             description=(
                 f"🔑 **삭제된 초대 코드:** `{invite.code}`\n"
                 f"📢 **대상 채널:** {ch_str}"
+                f"{inviter_line}"
+                f"{uses_line}"
+                f"{mod_line}"
             ),
             color=discord.Color.orange(),
             timestamp=datetime.datetime.now(core.KST),
@@ -3304,7 +3857,12 @@ class LoggerCog(commands.Cog):
             return
 
         audit_entry = await self._fetch_recent_audit_entry(role.guild, discord.AuditLogAction.role_create, target_id=role.id)
-        mod_line = f"\n👮 **생성자:** {audit_entry.user.mention} (`{audit_entry.user}`)" if (audit_entry and audit_entry.user) else ""
+        mod_line = ""
+        if audit_entry and audit_entry.user:
+            mod_line = (
+                f"\n👮 **생성 실행자:** {audit_entry.user.mention} (`{audit_entry.user}` / **ID: `{audit_entry.user.id}`**)"
+                f"\n💬 **상세 사유:** `{audit_entry.reason or '사유 미입력'}`"
+            )
 
         embed = discord.Embed(
             title="➕ 역할 생성",
@@ -3327,11 +3885,29 @@ class LoggerCog(commands.Cog):
             return
 
         audit_entry = await self._fetch_recent_audit_entry(role.guild, discord.AuditLogAction.role_delete, target_id=role.id)
-        mod_line = f"\n👮 **삭제 실행자:** {audit_entry.user.mention} (`{audit_entry.user}`)" if (audit_entry and audit_entry.user) else ""
+        mod_line = ""
+        if audit_entry and audit_entry.user:
+            mod_line = (
+                f"\n👮 **삭제 실행자:** {audit_entry.user.mention} (`{audit_entry.user}` / **ID: `{audit_entry.user.id}`**)"
+                f"\n💬 **상세 사유:** `{audit_entry.reason or '사유 미입력'}`"
+            )
+
+        color_hex = f"#{role.color.value:06x}" if getattr(role, "color", None) and role.color.value else "기본값"
+        flags_str = (
+            f"색상: `{color_hex}` · 분리 표시: `{'예' if getattr(role, 'hoist', False) else '아니오'}` · "
+            f"멘션 허용: `{'예' if getattr(role, 'mentionable', False) else '아니오'}`"
+        )
+        perms = [PERM_KR_MAP.get(name, name) for name, p in getattr(role, "permissions", []) if p]
+        perm_line = f"\n🔐 **보유했던 권한({len(perms)}개):** `{', '.join(perms[:20])}`" if perms else ""
 
         embed = discord.Embed(
             title="➖ 역할 삭제",
-            description=f"🛡️ **삭제된 역할:** `{role.name}` (**ID: `{role.id}`**){mod_line}",
+            description=(
+                f"🛡️ **삭제된 역할:** `{role.name}` (**ID: `{role.id}`**)"
+                f"{mod_line}\n"
+                f"⚙️ **삭제된 역할 속성:** {flags_str}"
+                f"{perm_line}"
+            ),
             color=discord.Color.dark_magenta(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -3396,9 +3972,22 @@ class LoggerCog(commands.Cog):
             ch = self._get_log_channel(before.guild, data, category_key="roles")
             if not ch:
                 return
+            audit_entry = await self._fetch_recent_audit_entry(
+                before.guild, discord.AuditLogAction.role_update, target_id=after.id
+            )
+            mod_line = ""
+            if audit_entry and audit_entry.user:
+                mod_line = (
+                    f"\n👮 **실행 관리자:** {audit_entry.user.mention} (`{audit_entry.user}` / **ID: `{audit_entry.user.id}`**)"
+                    + (f"\n💬 **상세 사유:** `{audit_entry.reason}`" if audit_entry.reason else "")
+                )
             embed = discord.Embed(
                 title="✏️ 역할 설정 변경",
-                description=f"🛡️ **대상 역할:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)\n\n" + "\n".join(changes),
+                description=(
+                    f"🛡️ **대상 역할:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)"
+                    f"{mod_line}\n\n"
+                    + "\n".join(changes)
+                ),
                 color=after.color if after.color.value else discord.Color.gold(),
                 timestamp=datetime.datetime.now(core.KST),
             )
@@ -3501,22 +4090,29 @@ class LoggerCog(commands.Cog):
         if getattr(before, "premium_subscription_count", 0) != getattr(after, "premium_subscription_count", 0):
             changes.append(f"• **서버 부스트 개수:** `{before.premium_subscription_count}개` ➡️ `{after.premium_subscription_count}개`")
 
-        if not changes:
-            try:
-                async for entry in after.audit_logs(limit=2, action=discord.AuditLogAction.guild_update):
-                    audit_changes = format_audit_log_diff(entry)
-                    if audit_changes:
-                        changes.extend(audit_changes)
-                        break
-            except Exception:
-                pass
+        guild_entry = await self._fetch_recent_audit_entry(after, discord.AuditLogAction.guild_update)
+        if not changes and guild_entry:
+            audit_changes = format_audit_log_diff(guild_entry)
+            if audit_changes:
+                changes.extend(audit_changes)
 
         if not changes:
             changes.append("• **서버 위젯 / 커뮤니티 활성화 / 기타 내부 설정 변경**")
 
+        mod_line = ""
+        if guild_entry and guild_entry.user:
+            mod_line = (
+                f"\n👮 **실행 관리자:** {guild_entry.user.mention} (`{guild_entry.user}` / **ID: `{guild_entry.user.id}`**)"
+                + (f"\n💬 **상세 사유:** `{guild_entry.reason}`" if guild_entry.reason else "")
+            )
+
         embed = discord.Embed(
             title="🌐 서버 설정 변경",
-            description=f"🏠 **서버:** **{after.name}** (**ID: `{after.id}`**)\n\n" + "\n".join(changes),
+            description=(
+                f"🏠 **서버:** **{after.name}** (**ID: `{after.id}`**)"
+                f"{mod_line}\n\n"
+                + "\n".join(changes)
+            ),
             color=discord.Color.blue(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -3548,11 +4144,22 @@ class LoggerCog(commands.Cog):
         if added or removed or renamed:
             lines = []
             if added:
-                lines.append(f"➕ **이모지 추가({len(added)}개):** {', '.join([f'{e} (`:{e.name}:`)' for e in added])}")
+                lines.append(f"➕ **이모지 추가({len(added)}개):** {', '.join([f'{e} (`:{e.name}:` / ID: `{e.id}`)' for e in added])}")
             if removed:
-                lines.append(f"➖ **이모지 삭제({len(removed)}개):** {', '.join([f'`:{e.name}:`' for e in removed])}")
+                lines.append(f"➖ **이모지 삭제({len(removed)}개):** {', '.join([f'`:{e.name}:` (ID: `{e.id}`)' for e in removed])}")
             if renamed:
                 lines.extend(renamed)
+
+            act = (
+                discord.AuditLogAction.emoji_create
+                if added
+                else (discord.AuditLogAction.emoji_delete if removed else discord.AuditLogAction.emoji_update)
+            )
+            audit_entry = await self._fetch_recent_audit_entry(guild, act)
+            if audit_entry and audit_entry.user:
+                lines.append(f"👮 **실행 관리자:** {audit_entry.user.mention} (`{audit_entry.user}`)")
+                if audit_entry.reason:
+                    lines.append(f"💬 **상세 사유:** `{audit_entry.reason}`")
 
             embed = discord.Embed(
                 title="🎨 커스텀 이모지 변경",
@@ -3585,11 +4192,22 @@ class LoggerCog(commands.Cog):
         if added or removed or renamed:
             lines = []
             if added:
-                lines.append(f"➕ **스티커 추가({len(added)}개):** {', '.join([f'`{s.name}`' for s in added])}")
+                lines.append(f"➕ **스티커 추가({len(added)}개):** {', '.join([f'`{s.name}` (ID: `{s.id}`)' for s in added])}")
             if removed:
-                lines.append(f"➖ **스티커 삭제({len(removed)}개):** {', '.join([f'`{s.name}`' for s in removed])}")
+                lines.append(f"➖ **스티커 삭제({len(removed)}개):** {', '.join([f'`{s.name}` (ID: `{s.id}`)' for s in removed])}")
             for b_s, a_s in renamed:
                 lines.append(f"✏️ **스티커 이름 변경:** `{b_s.name}` ➡️ `{a_s.name}`")
+
+            act = (
+                discord.AuditLogAction.sticker_create
+                if added
+                else (discord.AuditLogAction.sticker_delete if removed else discord.AuditLogAction.sticker_update)
+            )
+            audit_entry = await self._fetch_recent_audit_entry(guild, act)
+            if audit_entry and audit_entry.user:
+                lines.append(f"👮 **실행 관리자:** {audit_entry.user.mention} (`{audit_entry.user}`)")
+                if audit_entry.reason:
+                    lines.append(f"💬 **상세 사유:** `{audit_entry.reason}`")
 
             embed = discord.Embed(
                 title="🏷️ 커스텀 스티커 변경",
@@ -3616,6 +4234,15 @@ class LoggerCog(commands.Cog):
         start_unix = int(event.start_time.timestamp()) if event.start_time else None
         time_str = f"<t:{start_unix}:F> (<t:{start_unix}:R>)" if start_unix else "미정"
         loc_str = event.channel.mention if getattr(event, "channel", None) else f"`{getattr(event, 'location', '외부 장소')}`"
+        audit_entry = await self._fetch_recent_audit_entry(
+            event.guild, discord.AuditLogAction.scheduled_event_create, target_id=event.id
+        )
+        mod_line = ""
+        if audit_entry and audit_entry.user:
+            mod_line = (
+                f"\n👮 **생성자:** {audit_entry.user.mention} (`{audit_entry.user}`)"
+                + (f"\n💬 **상세 사유:** `{audit_entry.reason}`" if audit_entry.reason else "")
+            )
 
         embed = discord.Embed(
             title="📅 서버 일정 이벤트 생성",
@@ -3624,6 +4251,7 @@ class LoggerCog(commands.Cog):
                 f"⏰ **시작 일시:** {time_str}\n"
                 f"📍 **장소/채널:** {loc_str}"
                 + (f"\n📝 **설명:** `{event.description[:200]}`" if event.description else "")
+                + mod_line
             ),
             color=discord.Color.teal(),
             timestamp=datetime.datetime.now(core.KST),
@@ -3642,9 +4270,34 @@ class LoggerCog(commands.Cog):
         if not ch:
             return
 
+        start_unix = int(event.start_time.timestamp()) if getattr(event, "start_time", None) else None
+        time_line = f"\n⏰ **예정되어 있던 시각:** <t:{start_unix}:F>" if start_unix else ""
+        loc_obj = getattr(event, "channel", None)
+        loc_line = (
+            f"\n📍 **예정 장소/채널:** {loc_obj.mention}"
+            if loc_obj and hasattr(loc_obj, "mention")
+            else (f"\n📍 **예정 장소:** `{event.location}`" if getattr(event, "location", None) else "")
+        )
+        desc_line = f"\n📝 **삭제된 이벤트 설명:** `{event.description[:200]}`" if getattr(event, "description", None) else ""
+        audit_entry = await self._fetch_recent_audit_entry(
+            event.guild, discord.AuditLogAction.scheduled_event_delete, target_id=event.id
+        )
+        mod_line = ""
+        if audit_entry and audit_entry.user:
+            mod_line = (
+                f"\n👮 **삭제 실행자:** {audit_entry.user.mention} (`{audit_entry.user}`)"
+                f"\n💬 **상세 사유:** `{audit_entry.reason or '사유 미입력'}`"
+            )
+
         embed = discord.Embed(
             title="🗑️ 서버 일정 이벤트 취소/삭제",
-            description=f"📌 **삭제된 이벤트:** `{event.name}` (**ID: `{event.id}`**)",
+            description=(
+                f"📌 **삭제된 이벤트:** `{event.name}` (**ID: `{event.id}`**)"
+                f"{time_line}"
+                f"{loc_line}"
+                f"{desc_line}"
+                f"{mod_line}"
+            ),
             color=discord.Color.dark_red(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -3670,12 +4323,27 @@ class LoggerCog(commands.Cog):
         if before.start_time != after.start_time and after.start_time:
             changes.append(f"• **시작 시각 변경:** <t:{int(after.start_time.timestamp())}:F>")
         if (before.description or "") != (after.description or ""):
-            changes.append("• **이벤트 설명 변경됨**")
+            b_d = (before.description or "(없음)")[:100]
+            a_d = (after.description or "(없음)")[:100]
+            changes.append(f"• **이벤트 설명:** `{b_d}` ➡️ `{a_d}`")
 
         if changes:
+            audit_entry = await self._fetch_recent_audit_entry(
+                after.guild, discord.AuditLogAction.scheduled_event_update, target_id=after.id
+            )
+            mod_line = ""
+            if audit_entry and audit_entry.user:
+                mod_line = (
+                    f"\n👮 **실행자:** {audit_entry.user.mention} (`{audit_entry.user}`)"
+                    + (f"\n💬 **상세 사유:** `{audit_entry.reason}`" if audit_entry.reason else "")
+                )
             embed = discord.Embed(
                 title="✏️ 서버 일정 이벤트 변경",
-                description=f"📌 **이벤트:** **{after.name}** (**ID: `{after.id}`**)\n\n" + "\n".join(changes),
+                description=(
+                    f"📌 **이벤트:** **{after.name}** (**ID: `{after.id}`**)"
+                    f"{mod_line}\n\n"
+                    + "\n".join(changes)
+                ),
                 color=discord.Color.gold(),
                 timestamp=datetime.datetime.now(core.KST),
             )
