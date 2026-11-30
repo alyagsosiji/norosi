@@ -99,42 +99,291 @@ ANNOUNCEMENT_TEMPLATES = {
 
 
 LOG_CATEGORY_META = [
-    ("mod_admin", "🛡️ Mod/Admin", "경고, 뮤트, 킥, 밴, 닉네임 변경 감지"),
-    ("channels", "📢 Channels", "채널 생성, 삭제, 설정 변경 감지"),
-    ("messages", "💬 Messages", "메시지 삭제, 수정, 대량 삭제 감지"),
-    ("members", "👥 Members", "멤버 입·퇴장, 차단, 역할 부여/제거 감지"),
-    ("voice", "🔊 Voice", "음성 채널 입장, 퇴장, 이동 감지"),
-    ("roles", "🛡️ Roles", "역할 생성, 삭제, 권한 변경 감지"),
-    ("server", "🌐 Server", "서버 설정 및 커스텀 이모지 변동 감지"),
+    ("mod_admin", "🛡️ Mod/Admin", "타임아웃, 닉네임, 추방/정리, 음성 강제조치, 오토모드·레이드 보안 감지"),
+    ("channels", "📢 Channels", "채널(포럼·미디어 포함) 생성/삭제/수정, 권한, 음성방 상태, 스레드, 초대 감지"),
+    ("messages", "💬 Messages", "메시지 삭제, 수정, 대량 삭제, 고정/해제, 투표(Poll) 감지"),
+    ("members", "👥 Members", "멤버 입·퇴장, 차단/해제, 역할 부여/제거, 서버 전용 프로필 감지"),
+    ("voice", "🔊 Voice", "음성 채널 입장, 퇴장, 이동, 화면공유/카메라/스테이지 감지"),
+    ("roles", "🛡️ Roles", "역할 생성, 삭제, 이름·색상·아이콘·권한·순서 변경 감지"),
+    ("server", "🌐 Server", "서버·보안 설정, 이모지, 스티커·사운드보드, 이벤트, 온보딩·연동 감지"),
 ]
+
+LOG_CATEGORY_KEYS = tuple(k for k, _, _ in LOG_CATEGORY_META)
+LOG_CATEGORY_MAP = {k: (lbl, dsc) for k, lbl, dsc in LOG_CATEGORY_META}
+
+# 카테고리 ON 시 활성화되는 세부 감지 항목(Sub-Events) 메타데이터
+LOG_SUB_EVENTS_META: dict[str, list[tuple[str, str, str, bool]]] = {
+    "mod_admin": [
+        ("timeout", "⏳ 타임아웃 적용/해제", "멤버 타임아웃(활동 제한) 적용 및 해제 감지", True),
+        ("nickname", "🏷️ 닉네임(별명) 변경", "멤버 서버 별명 변경 전·후 비교 감지", True),
+        ("kick_prune", "🥾 멤버 추방 / 정리", "강제 추방(Kick) 및 비활성 멤버 정리(Prune) 감지", True),
+        ("voice_mod", "🔇 음성 강제 조치", "관리자에 의한 서버 음소거·강제 이동·연결 끊기 감지", True),
+        ("automod_action", "🤖 오토모드 & 레이드 보안 조치", "오토모드 실시간 차단·규칙 변경 및 레이드 초대/DM 일시중지 조치 감지", True),
+    ],
+    "channels": [
+        ("channel_create", "➕ 채널 생성", "텍스트·음성·공지·포럼·미디어·스테이지 채널 생성 감지", True),
+        ("channel_delete", "➖ 채널 삭제", "채널 영구 삭제 및 유형·이름 기록 감지", True),
+        ("channel_update", "✏️ 채널 설정/권한/태그/상태 변경", "이름, 주제, 슬로우모드, 권한 덮어쓰기, 포럼 태그, 음성 채널 상태 변경 감지", True),
+        ("threads", "🧵 스레드 생성/삭제/상태", "공개·비공개·포럼 스레드 생성, 삭제, 잠금/보관 상태 감지", True),
+        ("invites_webhooks", "🔗 초대 링크 & 웹훅", "초대 코드 생성/만료 및 채널 웹훅 생성/수정/삭제 감지", True),
+    ],
+    "messages": [
+        ("message_delete", "🗑️ 메시지 삭제 (캐시/비캐시)", "삭제된 메시지 원문, 첨부파일 및 오래된 메시지 삭제 감지", True),
+        ("message_edit", "✏️ 메시지 수정", "메시지 수정 전·후 원문 비교 및 첨부파일 변동 감지", True),
+        ("bulk_delete", "🧹 메시지 대량 삭제", "청소 명령어 등으로 한 번에 삭제된 메시지 수량 감지", True),
+        ("message_pin", "📌 메시지 고정 / 해제", "채널 내 중요 메시지 고정(Pin) 및 고정 해제 감지", True),
+        ("message_poll", "📊 투표(Poll) 생성 / 마감", "디스코드 공식 투표(Poll) 생성, 선택지 및 투표 종료 결과 감지", True),
+    ],
+    "members": [
+        ("member_join", "📥 멤버 입장 (신규 계정 배지)", "서버 입장, 계정 생성일, 7일 미만 신규 계정 경고 감지", True),
+        ("member_leave", "📤 멤버 퇴장 (체류 기간/역할)", "서버 퇴장, 체류 기간 및 보유했던 역할 목록 기록", True),
+        ("member_ban", "🔨 멤버 차단 / 차단 해제", "서버 영구 차단(Ban) 및 차단 해제(Unban), 실행자·사유 감지", True),
+        ("member_roles", "🛡️ 멤버 역할 부여 / 회수", "멤버에게 추가되거나 제거된 역할 실시간 감지", True),
+        ("member_avatar", "🖼️ 서버 전용 프로필 변경", "멤버의 서버 전용 아바타 변경 감지", True),
+    ],
+    "voice": [
+        ("voice_join", "🔊 음성 채널 입장", "음성 및 스테이지 채널 입장 감지", True),
+        ("voice_leave", "🔇 음성 채널 퇴장 (체류 시간)", "음성 채널 퇴장 및 통화 체류 시간 자동 계산", True),
+        ("voice_move", "🔄 음성 채널 이동", "음성 채널 간 이동 전·후 경로 감지", True),
+        ("voice_stream", "📺 화면 공유 & 카메라", "방송(Go Live) 화면 공유 및 카메라 비디오 ON/OFF 감지", True),
+        ("voice_state", "🎙️ 개인 마이크/헤드셋 상태", "본인 마이크 음소거·헤드셋 끄기 상태 변경 (스팸 방지 기본 OFF)", False),
+    ],
+    "roles": [
+        ("role_create", "➕ 역할 생성", "신규 역할 생성 및 실행자 감지", True),
+        ("role_delete", "➖ 역할 삭제", "기존 역할 삭제 및 실행자 감지", True),
+        ("role_update", "✏️ 역할 설정 변경", "역할 이름, 색상, 분리 표시, 멘션 허용, 아이콘 변경 감지", True),
+        ("role_permissions", "🔐 역할 권한 변경", "역할에 새로 부여되거나 회수된 세부 권한 한국어 비교", True),
+        ("role_position", "↕️ 역할 서열/순서 변경", "역할 목록 드래그 순서 변경 감지 (대량 알림 방지 기본 OFF)", False),
+    ],
+    "server": [
+        ("guild_update", "🏠 서버 기본/보안/알림 설정", "서버 이름, 아이콘, 배너, 보안 수준, 보안 알림 채널, 부스트 레벨 변경 감지", True),
+        ("emojis", "🎨 커스텀 이모지 변동", "서버 이모지 추가, 삭제, 이름 변경 감지", True),
+        ("stickers_sounds", "🏷️ 스티커 & 사운드보드", "커스텀 스티커 및 사운드보드 추가·삭제·수정 감지", True),
+        ("scheduled_events", "📅 서버 일정 이벤트 & 스테이지", "서버 공식 이벤트 및 스테이지 시작·수정·종료 감지", True),
+        ("integrations_bots", "🤖 외부 봇·연동 & 온보딩 설정", "신규 봇 초대, 외부 서비스 연동, 서버 온보딩 및 서버 가이드 변경 감지", True),
+    ],
+}
+
+CHANNEL_TYPE_KR = {
+    discord.ChannelType.text: "채팅 채널",
+    discord.ChannelType.voice: "음성 채널",
+    discord.ChannelType.category: "카테고리",
+    discord.ChannelType.news: "공지 채널",
+    discord.ChannelType.stage_voice: "스테이지 채널",
+    discord.ChannelType.forum: "포럼 채널",
+    discord.ChannelType.public_thread: "공개 스레드",
+    discord.ChannelType.private_thread: "비공개 스레드",
+    discord.ChannelType.news_thread: "공지 스레드",
+}
+if hasattr(discord.ChannelType, "media"):
+    CHANNEL_TYPE_KR[getattr(discord.ChannelType, "media")] = "미디어 채널"
+
+
+def normalize_guild_log_cfg(raw_cfg: dict | None) -> dict:
+    """core.normalize_server_log_config를 호출하여 항상 최신 스키마를 보장합니다."""
+    return core.normalize_server_log_config(raw_cfg)
+
+
+def is_category_enabled(guild_cfg: dict, category_key: str) -> bool:
+    events = core.as_dict(guild_cfg.get("events"))
+    return bool(events.get(category_key, True))
+
+
+def is_sub_event_enabled(guild_cfg: dict, category_key: str, sub_key: str | None) -> bool:
+    if not sub_key:
+        return True
+    sub_root = core.as_dict(guild_cfg.get("sub_events"))
+    cat_subs = core.as_dict(sub_root.get(category_key))
+    default_map = core.SERVER_LOG_SUB_EVENTS_DEFAULT.get(category_key, {})
+    default_val = default_map.get(sub_key, True)
+    return bool(cat_subs.get(sub_key, default_val))
+
+
+def resolve_category_channel_id(guild_cfg: dict, category_key: str | None = None) -> int | None:
+    """카테고리별 개별 지정 채널이 있으면 우선 반환하고, 없으면 기본 channel_id로 폴백합니다."""
+    if category_key:
+        ch_map = core.as_dict(guild_cfg.get("channels"))
+        cat_ch = ch_map.get(category_key)
+        if isinstance(cat_ch, int) and cat_ch > 0:
+            return cat_ch
+    base_ch = guild_cfg.get("channel_id")
+    if isinstance(base_ch, int) and base_ch > 0:
+        return base_ch
+    return None
+
+
+def has_any_active_log_route(guild_cfg: dict) -> bool:
+    """기본 채널 또는 활성 카테고리에 지정된 채널이 최소 1개라도 존재하는지 확인합니다."""
+    if not guild_cfg.get("enabled", False):
+        return False
+    if guild_cfg.get("channel_id"):
+        return True
+    ch_map = core.as_dict(guild_cfg.get("channels"))
+    ev_map = core.as_dict(guild_cfg.get("events"))
+    for k in LOG_CATEGORY_KEYS:
+        if ev_map.get(k, True) and ch_map.get(k):
+            return True
+    return False
+
+
+def _has_log_admin_perm(interaction: discord.Interaction) -> bool:
+    if not interaction.guild or not isinstance(interaction.user, discord.Member):
+        return False
+    if interaction.user.guild_permissions.administrator:
+        return True
+    bot = getattr(interaction, "client", None)
+    if bot and hasattr(bot, "is_bot_owner_id") and bot.is_bot_owner_id(interaction.user.id):
+        return True
+    return False
+
+
+class ServerLogCategoryFocusSelect(discord.ui.Select):
+    """통합 보드 또는 7대 개별 카테고리 상세 설정(채널·ON/OFF·세부 항목)으로 전환하는 드롭다운"""
+    def __init__(self, parent_view: "ServerLogHubView"):
+        self.parent_view = parent_view
+        cfg = parent_view.guild_cfg
+        events = core.as_dict(cfg.get("events"))
+        ch_map = core.as_dict(cfg.get("channels"))
+        sub_root = core.as_dict(cfg.get("sub_events"))
+        base_ch = cfg.get("channel_id")
+
+        options = [
+            discord.SelectOption(
+                label="📊 전체 7대 카테고리 통합 현황판 (기본 설정)",
+                value="__overview__",
+                description="전체 카테고리 요약, 기본 수신 채널 및 일괄 ON/OFF 설정",
+                default=(parent_view.selected_category is None),
+            )
+        ]
+        for key, label, desc in LOG_CATEGORY_META:
+            is_on = bool(events.get(key, True))
+            cat_ch = ch_map.get(key)
+            if cat_ch:
+                ch_obj = parent_view.guild.get_channel(cat_ch) if parent_view.guild else None
+                ch_tag = f"전용 #{ch_obj.name}" if ch_obj else f"전용 ID:{cat_ch}"
+            elif base_ch:
+                ch_obj = parent_view.guild.get_channel(base_ch) if parent_view.guild else None
+                ch_tag = f"기본 #{ch_obj.name}" if ch_obj else "기본 채널 공유"
+            else:
+                ch_tag = "채널 미지정"
+
+            sub_meta = LOG_SUB_EVENTS_META.get(key, [])
+            cat_subs = core.as_dict(sub_root.get(key))
+            on_cnt = sum(1 for sk, _, _, df in sub_meta if cat_subs.get(sk, df))
+            total_cnt = len(sub_meta)
+
+            st_badge = "🟢ON" if is_on else "🔴OFF"
+            opt_label = f"{label} [{st_badge} · {on_cnt}/{total_cnt}]"[:100]
+            opt_desc = f"[{ch_tag}] {desc}"[:100]
+            options.append(
+                discord.SelectOption(
+                    label=opt_label,
+                    value=key,
+                    description=opt_desc,
+                    default=(parent_view.selected_category == key),
+                )
+            )
+        super().__init__(
+            placeholder="🎯 개별 채널·ON/OFF·상세 항목을 설정할 카테고리를 선택하세요...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if not _has_log_admin_perm(interaction):
+            await core.safe_send_response(interaction, "❌ 서버 관리자(Administrator)만 변경할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        chosen = self.values[0]
+        self.parent_view.selected_category = None if chosen == "__overview__" else chosen
+        self.parent_view.rebuild_components()
+        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+
+
+class ServerLogChannelPicker(discord.ui.ChannelSelect):
+    """기본 채널(통합 보드) 또는 선택된 카테고리의 전용 수신 채널을 지정하는 채널 선택기"""
+    def __init__(self, parent_view: "ServerLogHubView", category_key: str | None = None):
+        self.parent_view = parent_view
+        self.category_key = category_key
+        if category_key:
+            cat_label = LOG_CATEGORY_MAP.get(category_key, (category_key, ""))[0]
+            ph = f"📢 [{cat_label}] 전용 수신 채널 선택 (선택 시 해당 카테고리 자동 ON)..."
+        else:
+            ph = "📢 기본 통합 로그 수신 채널 선택 (개별 채널 미지정 카테고리에 적용)..."
+        super().__init__(
+            placeholder=ph[:100],
+            channel_types=[discord.ChannelType.text, discord.ChannelType.news],
+            min_values=1,
+            max_values=1,
+            row=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if not _has_log_admin_perm(interaction):
+            await core.safe_send_response(interaction, "❌ 서버 관리자(Administrator)만 변경할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        picked_ch = self.values[0]
+        cat_key = self.category_key
+
+        def _save_picked_channel() -> dict:
+            with core._DATA_LOCK:
+                data = core.load_data()
+                g_key = str(interaction.guild_id)
+                logs_root = core.ensure_dict_path(data, "server_logs")
+                guild_cfg = normalize_guild_log_cfg(logs_root.get(g_key))
+                if cat_key:
+                    guild_cfg["channels"][cat_key] = picked_ch.id
+                    guild_cfg["events"][cat_key] = True
+                    guild_cfg["enabled"] = True
+                else:
+                    guild_cfg["channel_id"] = picked_ch.id
+                    guild_cfg["enabled"] = True
+                logs_root[g_key] = guild_cfg
+                core.save_data(data)
+                return copy.deepcopy(guild_cfg)
+
+        self.parent_view.guild_cfg = await asyncio.to_thread(_save_picked_channel)
+        self.parent_view.rebuild_components()
+        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+        if self.parent_view.parent_dashboard is not None:
+            try:
+                await self.parent_view.parent_dashboard.refresh_dashboard_message()
+            except Exception:
+                pass
 
 
 class ServerLogCategorySelect(discord.ui.Select):
     """7대 감사 로그 카테고리를 1클릭 멀티 선택으로 즉시 켜고 끄는 드롭다운"""
     def __init__(self, parent_view: "ServerLogHubView"):
         self.parent_view = parent_view
-        events = parent_view.guild_cfg.get("events", {})
+        events = core.as_dict(parent_view.guild_cfg.get("events"))
+        ch_map = core.as_dict(parent_view.guild_cfg.get("channels"))
         options = []
         for key, label, desc in LOG_CATEGORY_META:
-            is_on = events.get(key, True)
+            is_on = bool(events.get(key, True))
+            cat_ch = ch_map.get(key)
+            ch_prefix = "[전용채널] " if cat_ch else ""
             options.append(
                 discord.SelectOption(
-                    label=f"{label} ({'ON' if is_on else 'OFF'})",
+                    label=f"{label} ({'🟢 ON' if is_on else '🔴 OFF'})"[:100],
                     value=key,
-                    description=desc,
-                    default=bool(is_on)
+                    description=f"{ch_prefix}{desc}"[:100],
+                    default=is_on,
                 )
             )
         super().__init__(
-            placeholder="📋 감지할 로그 카테고리를 선택하세요 (복수 선택 가능)...",
+            placeholder="📋 일괄 ON/OFF 할 로그 카테고리를 선택하세요 (복수 선택 가능)...",
             min_values=0,
             max_values=len(LOG_CATEGORY_META),
             options=options,
-            row=0
+            row=2,
         )
 
     async def callback(self, interaction: discord.Interaction):
-        if not interaction.user.guild_permissions.administrator:
+        if not _has_log_admin_perm(interaction):
             await core.safe_send_response(interaction, "❌ 서버 관리자만 변경할 수 있습니다.", ephemeral=True)
             return
 
@@ -146,18 +395,82 @@ class ServerLogCategorySelect(discord.ui.Select):
                 data = core.load_data()
                 g_key = str(interaction.guild_id)
                 logs_root = core.ensure_dict_path(data, "server_logs")
-                if not isinstance(logs_root.get(g_key), dict):
-                    logs_root[g_key] = {"channel_id": None, "enabled": False}
-                guild_cfg = logs_root[g_key]
+                guild_cfg = normalize_guild_log_cfg(logs_root.get(g_key))
                 ev_map = core.ensure_dict_path(guild_cfg, "events")
                 for key, _, _ in LOG_CATEGORY_META:
                     ev_map[key] = (key in selected_set)
+                logs_root[g_key] = guild_cfg
                 core.save_data(data)
                 return copy.deepcopy(guild_cfg)
 
         guild_cfg = await asyncio.to_thread(_update_categories)
         self.parent_view.guild_cfg = guild_cfg
-        self.parent_view.refresh_select_options()
+        self.parent_view.rebuild_components()
+        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+
+
+class ServerLogSubEventSelect(discord.ui.Select):
+    """특정 카테고리가 ON일 때 활성화되는 세부 감지 항목(Sub-Events) 멀티 선택 드롭다운"""
+    def __init__(self, parent_view: "ServerLogHubView", category_key: str):
+        self.parent_view = parent_view
+        self.category_key = category_key
+        cfg = parent_view.guild_cfg
+        cat_on = is_category_enabled(cfg, category_key)
+        sub_meta = LOG_SUB_EVENTS_META.get(category_key, [])
+        sub_root = core.as_dict(cfg.get("sub_events"))
+        cat_subs = core.as_dict(sub_root.get(category_key))
+
+        options = []
+        for sub_key, sub_label, sub_desc, default_val in sub_meta:
+            is_sub_on = bool(cat_subs.get(sub_key, default_val))
+            options.append(
+                discord.SelectOption(
+                    label=f"{sub_label} ({'ON' if is_sub_on else 'OFF'})"[:100],
+                    value=sub_key,
+                    description=sub_desc[:100],
+                    default=is_sub_on,
+                )
+            )
+
+        cat_title = LOG_CATEGORY_MAP.get(category_key, (category_key, ""))[0]
+        if cat_on:
+            ph = f"🎛️ [{cat_title}] 감지할 세부 이벤트를 선택하세요 (복수 선택)..."
+        else:
+            ph = f"🔒 [{cat_title}] 카테고리를 ON으로 켜면 세부 항목을 설정할 수 있습니다."
+
+        super().__init__(
+            placeholder=ph[:100],
+            min_values=0,
+            max_values=max(1, len(options)),
+            options=options,
+            disabled=(not cat_on),
+            row=2,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if not _has_log_admin_perm(interaction):
+            await core.safe_send_response(interaction, "❌ 서버 관리자만 변경할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        selected_subs = set(self.values)
+        cat_key = self.category_key
+        sub_meta = LOG_SUB_EVENTS_META.get(cat_key, [])
+
+        def _save_sub_events() -> dict:
+            with core._DATA_LOCK:
+                data = core.load_data()
+                g_key = str(interaction.guild_id)
+                logs_root = core.ensure_dict_path(data, "server_logs")
+                guild_cfg = normalize_guild_log_cfg(logs_root.get(g_key))
+                cat_subs = core.ensure_dict_path(guild_cfg, "sub_events", cat_key)
+                for sk, _, _, _ in sub_meta:
+                    cat_subs[sk] = (sk in selected_subs)
+                logs_root[g_key] = guild_cfg
+                core.save_data(data)
+                return copy.deepcopy(guild_cfg)
+
+        self.parent_view.guild_cfg = await asyncio.to_thread(_save_sub_events)
+        self.parent_view.rebuild_components()
         await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
 
 
@@ -216,7 +529,7 @@ class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고�
         return v in ("O", "ON", "Y", "YES", "TRUE", "1", "ㅇ", "예")
 
     async def on_submit(self, interaction: discord.Interaction):
-        if not interaction.guild or not interaction.user.guild_permissions.administrator:
+        if not _has_log_admin_perm(interaction):
             await core.safe_send_response(interaction, "❌ 서버 관리자(Administrator)만 변경할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
@@ -241,9 +554,7 @@ class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고�
                 data = core.load_data()
                 g_key = str(interaction.guild_id)
                 logs_root = core.ensure_dict_path(data, "server_logs")
-                if not isinstance(logs_root.get(g_key), dict):
-                    logs_root[g_key] = {"channel_id": None, "enabled": False}
-                guild_cfg = logs_root[g_key]
+                guild_cfg = normalize_guild_log_cfg(logs_root.get(g_key))
                 ev_map = core.ensure_dict_path(guild_cfg, "events")
                 ev_map["mod_admin"] = mod_val
                 ev_map["messages"] = msg_val
@@ -252,179 +563,445 @@ class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고�
                 ev_map["channels"] = chan_val
                 ev_map["roles"] = role_val
                 ev_map["server"] = srv_val
+                logs_root[g_key] = guild_cfg
                 core.save_data(data)
                 return copy.deepcopy(guild_cfg)
 
         guild_cfg = await asyncio.to_thread(_save_modal_cfg)
         self.parent_view.guild_cfg = guild_cfg
-        self.parent_view.refresh_select_options()
+        self.parent_view.rebuild_components()
         await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
 
 
 class ServerLogHubView(core.SafeView):
-    """서버 관리자를 위한 7대 카테고리 감사 로그 통합 설정 관리 뷰"""
-    def __init__(self, guild: discord.Guild, guild_cfg: dict):
+    """서버 관리자를 위한 7대 카테고리 감사 로그 통합 & 카테고리별 개별 채널·상세 설정 스튜디오 뷰"""
+    def __init__(
+        self,
+        guild: discord.Guild,
+        guild_cfg: dict,
+        selected_category: str | None = None,
+        parent_dashboard: object | None = None,
+    ):
         super().__init__(timeout=600)
         self.guild = guild
-        self.guild_cfg = dict(guild_cfg)
-        self.category_select = ServerLogCategorySelect(self)
-        self.add_item(self.category_select)
-        self._sync_mode_buttons()
-
-    def _sync_mode_buttons(self):
-        cur_mode = self.guild_cfg.get("detail_mode", "summary")
-        self.mode_detailed_btn.disabled = (cur_mode != "summary")
-        self.mode_summary_btn.disabled = (cur_mode == "summary")
+        self.guild_cfg = normalize_guild_log_cfg(guild_cfg)
+        self.selected_category = selected_category if selected_category in LOG_CATEGORY_MAP else None
+        self.parent_dashboard = parent_dashboard
+        self.category_select: ServerLogCategorySelect | None = None
+        self.rebuild_components()
 
     def refresh_select_options(self):
-        events = self.guild_cfg.get("events", {})
-        new_opts = []
-        for key, label, desc in LOG_CATEGORY_META:
-            is_on = events.get(key, True)
-            new_opts.append(
-                discord.SelectOption(
-                    label=f"{label} ({'ON' if is_on else 'OFF'})",
-                    value=key,
-                    description=desc,
-                    default=bool(is_on)
-                )
+        self.rebuild_components()
+
+    def _format_channel_label(self, ch_id: int | None) -> str:
+        if not ch_id:
+            return "*(미지정)*"
+        ch_obj = self.guild.get_channel(ch_id) if self.guild else None
+        if ch_obj:
+            return f"{ch_obj.mention} (`#{ch_obj.name}`)"
+        return f"<#{ch_id}> (`ID: {ch_id}`)"
+
+    def rebuild_components(self):
+        self.clear_items()
+        self.guild_cfg = normalize_guild_log_cfg(self.guild_cfg)
+
+        # Row 0: 통합 현황판 <-> 7대 카테고리별 상세 설정 전환 드롭다운
+        self.add_item(ServerLogCategoryFocusSelect(self))
+
+        if self.selected_category is None:
+            # === 통합 현황판 모드 ===
+            # Row 1: 기본 로그 채널 선택기
+            self.add_item(ServerLogChannelPicker(self, category_key=None))
+            # Row 2: 7대 카테고리 일괄 ON/OFF 멀티 선택기
+            self.category_select = ServerLogCategorySelect(self)
+            self.add_item(self.category_select)
+
+            # Row 3: 기본 채널 현재 채널로 지정 / 전체 로그 마스터 ON·OFF
+            btn_set_here = discord.ui.Button(
+                label="📢 현재 채널을 기본 채널로",
+                style=discord.ButtonStyle.primary,
+                row=3,
             )
-        self.category_select.options = new_opts
-        self._sync_mode_buttons()
+            btn_set_here.callback = self._on_set_global_here
+            self.add_item(btn_set_here)
 
-    def build_embed(self):
-        self._sync_mode_buttons()
-        enabled = self.guild_cfg.get("enabled", False)
-        ch_id = self.guild_cfg.get("channel_id")
-        ch_mention = f"<#{ch_id}>" if ch_id else "*(미지정)*"
-        status_str = "✅ **활성화됨**" if (enabled and ch_id) else "❌ **비활성화됨**"
-        cur_mode = self.guild_cfg.get("detail_mode", "summary")
-        mode_str = (
-            "⚡ **요약 모드** *(핵심 정보만 1~3줄 간결 요약)*"
-            if cur_mode == "summary"
-            else "📋 **상세 모드** *(원본 전문·코드블록·썸네일·미디어 포함)*"
-        )
+            is_enabled = bool(self.guild_cfg.get("enabled", False))
+            btn_toggle_master = discord.ui.Button(
+                label="🔴 전체 로그 끄기" if is_enabled else "🟢 전체 로그 켜기",
+                style=discord.ButtonStyle.danger if is_enabled else discord.ButtonStyle.success,
+                row=3,
+            )
+            btn_toggle_master.callback = self._on_toggle_master
+            self.add_item(btn_toggle_master)
 
-        e = self.guild_cfg.get("events", {})
-        mod_st = "🟢 ON" if e.get("mod_admin", True) else "🔴 OFF"
-        chan_st = "🟢 ON" if e.get("channels", True) else "🔴 OFF"
-        msg_st = "🟢 ON" if e.get("messages", True) else "🔴 OFF"
-        mem_st = "🟢 ON" if e.get("members", True) else "🔴 OFF"
-        voice_st = "🟢 ON" if e.get("voice", True) else "🔴 OFF"
-        roles_st = "🟢 ON" if e.get("roles", True) else "🔴 OFF"
-        server_st = "🟢 ON" if e.get("server", True) else "🔴 OFF"
+            # Row 4: O/X 모달 / 테스트 로그 발송 / 전체 초기화
+            btn_modal = discord.ui.Button(
+                label="⚙️ O/X 모달 설정",
+                style=discord.ButtonStyle.secondary,
+                row=4,
+            )
+            btn_modal.callback = self._on_open_modal
+            self.add_item(btn_modal)
 
+            btn_test = discord.ui.Button(
+                label="🧪 테스트 로그 발송",
+                style=discord.ButtonStyle.success,
+                row=4,
+            )
+            btn_test.callback = self._on_send_test_log
+            self.add_item(btn_test)
+
+            btn_reset_all = discord.ui.Button(
+                label="🔄 전체 세부설정 초기화",
+                style=discord.ButtonStyle.secondary,
+                row=4,
+            )
+            btn_reset_all.callback = self._on_reset_all_defaults
+            self.add_item(btn_reset_all)
+        else:
+            # === 개별 카테고리 상세 설정 모드 (채널 + ON/OFF + ON시 세부 항목) ===
+            cat_key = self.selected_category
+            cat_on = is_category_enabled(self.guild_cfg, cat_key)
+            cat_ch_id = core.as_dict(self.guild_cfg.get("channels")).get(cat_key)
+
+            # Row 1: 이 카테고리 전용 채널 선택기
+            self.add_item(ServerLogChannelPicker(self, category_key=cat_key))
+            # Row 2: 이 카테고리 세부 감지 이벤트 멀티 선택기 (ON일 때만 활성)
+            self.add_item(ServerLogSubEventSelect(self, category_key=cat_key))
+
+            # Row 3: 카테고리 ON/OFF 토글 / 현재 채널 지정 / 기본 채널 공유 복귀
+            btn_cat_toggle = discord.ui.Button(
+                label="🟢 이 카테고리 ON (클릭 시 OFF)" if cat_on else "🔴 이 카테고리 OFF (클릭 시 ON & 상세설정 활성화)",
+                style=discord.ButtonStyle.success if cat_on else discord.ButtonStyle.danger,
+                row=3,
+            )
+            btn_cat_toggle.callback = self._on_toggle_selected_category
+            self.add_item(btn_cat_toggle)
+
+            btn_cat_here = discord.ui.Button(
+                label="📢 현재 채널로 지정",
+                style=discord.ButtonStyle.primary,
+                row=3,
+            )
+            btn_cat_here.callback = self._on_set_category_here
+            self.add_item(btn_cat_here)
+
+            btn_cat_clear_ch = discord.ui.Button(
+                label="🔗 기본 채널 공유로 전환",
+                style=discord.ButtonStyle.secondary,
+                disabled=(not cat_ch_id),
+                row=3,
+            )
+            btn_cat_clear_ch.callback = self._on_clear_category_channel
+            self.add_item(btn_cat_clear_ch)
+
+            # Row 4: 통합 현황판 복귀 / 세부 항목 전체 켜기 / 세부 항목 기본값 / 이 카테고리 테스트 발송
+            btn_back = discord.ui.Button(
+                label="⬅️ 전체 카테고리 목록",
+                style=discord.ButtonStyle.secondary,
+                row=4,
+            )
+            btn_back.callback = self._on_back_overview
+            self.add_item(btn_back)
+
+            btn_sub_all_on = discord.ui.Button(
+                label="✅ 세부항목 전체 ON",
+                style=discord.ButtonStyle.success,
+                disabled=(not cat_on),
+                row=4,
+            )
+            btn_sub_all_on.callback = self._on_enable_all_sub_events
+            self.add_item(btn_sub_all_on)
+
+            btn_sub_default = discord.ui.Button(
+                label="🔄 세부항목 기본값",
+                style=discord.ButtonStyle.secondary,
+                disabled=(not cat_on),
+                row=4,
+            )
+            btn_sub_default.callback = self._on_reset_category_sub_events
+            self.add_item(btn_sub_default)
+
+            btn_cat_test = discord.ui.Button(
+                label="🧪 이 카테고리 테스트 발송",
+                style=discord.ButtonStyle.primary,
+                disabled=(not cat_on),
+                row=4,
+            )
+            btn_cat_test.callback = self._on_send_test_log
+            self.add_item(btn_cat_test)
+
+    def build_embed(self) -> discord.Embed:
+        self.guild_cfg = normalize_guild_log_cfg(self.guild_cfg)
+        enabled = bool(self.guild_cfg.get("enabled", False))
+        base_ch_id = self.guild_cfg.get("channel_id")
+        base_ch_str = self._format_channel_label(base_ch_id)
+        active_route = has_any_active_log_route(self.guild_cfg)
+        status_str = "✅ **활성화됨**" if active_route else ("⚠️ **켜짐 (수신 채널을 지정해 주세요)**" if enabled else "❌ **비활성화됨**")
         guild_name = self.guild.name if self.guild else "현재 서버"
+
+        if self.selected_category is None:
+            e = core.as_dict(self.guild_cfg.get("events"))
+            ch_map = core.as_dict(self.guild_cfg.get("channels"))
+            sub_root = core.as_dict(self.guild_cfg.get("sub_events"))
+
+            cat_lines = []
+            for key, label, desc in LOG_CATEGORY_META:
+                is_on = bool(e.get(key, True))
+                st_badge = "🟢 ON" if is_on else "🔴 OFF"
+                cat_ch_id = ch_map.get(key)
+                if cat_ch_id:
+                    ch_part = f"📢 전용: {self._format_channel_label(cat_ch_id)}"
+                elif base_ch_id:
+                    ch_part = f"🔗 기본 채널 공유 (<#{base_ch_id}>)"
+                else:
+                    ch_part = "⚠️ 채널 미지정"
+
+                sub_meta = LOG_SUB_EVENTS_META.get(key, [])
+                cat_subs = core.as_dict(sub_root.get(key))
+                on_cnt = sum(1 for sk, _, _, df in sub_meta if cat_subs.get(sk, df))
+                total_cnt = len(sub_meta)
+
+                cat_lines.append(
+                    f"• **{label}:** `{st_badge}` · 세부 `{on_cnt}/{total_cnt}개` ➡️ {ch_part}"
+                )
+
+            embed = discord.Embed(
+                title=f"🛡️ {guild_name} 7대 카테고리 통합 감사 로그 설정",
+                description=(
+                    f"📢 **기본 통합 로그 채널:** {base_ch_str}\n"
+                    f"⚙️ **전체 감사 로그 상태:** {status_str}\n\n"
+                    "### 📋 카테고리별 채널 · ON/OFF · 상세 설정 현황\n"
+                    + "\n".join(cat_lines)
+                    + "\n\n💡 **카테고리별 개별 채널 & 상세 설정 방법:**\n"
+                    "상단 첫 번째 드롭다운(**`🎯 개별 채널·ON/OFF·상세 항목을 설정할 카테고리를 선택하세요`**)에서 원하는 카테고리를 선택하면 "
+                    "**전용 수신 채널 분리**, **카테고리 ON/OFF**, **ON 시 세부 감지 이벤트**를 맞춤 설정할 수 있습니다."
+                ),
+                color=discord.Color.from_rgb(0, 204, 221) if active_route else discord.Color.dark_grey(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            embed.set_footer(text="서버 관리자(Administrator) 전용 감사 로그 스튜디오 · 카테고리별 개별 채널 라우팅 지원")
+            return embed
+
+        # === 개별 카테고리 상세 설정 임베드 ===
+        cat_key = self.selected_category
+        cat_label, cat_desc = LOG_CATEGORY_MAP.get(cat_key, (cat_key, ""))
+        cat_on = is_category_enabled(self.guild_cfg, cat_key)
+        cat_ch_id = core.as_dict(self.guild_cfg.get("channels")).get(cat_key)
+        eff_ch_id = resolve_category_channel_id(self.guild_cfg, cat_key)
+
+        if cat_ch_id:
+            route_str = f"📢 **전용 채널 사용 중:** {self._format_channel_label(cat_ch_id)}"
+        elif base_ch_id:
+            route_str = f"🔗 **기본 통합 채널 공유 중:** {self._format_channel_label(base_ch_id)}"
+        else:
+            route_str = "⚠️ **수신 채널 미지정** *(아래 채널 선택기에서 전용 채널을 지정하거나 기본 채널을 설정해 주세요)*"
+
+        sub_meta = LOG_SUB_EVENTS_META.get(cat_key, [])
+        cat_subs = core.as_dict(core.as_dict(self.guild_cfg.get("sub_events")).get(cat_key))
+        sub_lines = []
+        for sk, s_label, s_desc, df in sub_meta:
+            s_on = bool(cat_subs.get(sk, df))
+            s_badge = "🟢 ON" if (cat_on and s_on) else ("⏸️ 대기(ON)" if s_on else "🔴 OFF")
+            sub_lines.append(f"• **{s_label}:** `{s_badge}` — *{s_desc}*")
+
+        if cat_on:
+            guide_box = (
+                "✅ **현재 이 카테고리가 `🟢 ON` 상태이므로 모든 상세 설정이 활성화되어 있습니다.**\n"
+                "• **2번째 줄 채널 선택기:** 이 카테고리 로그만 따로 받을 전용 채널을 지정할 수 있습니다.\n"
+                "• **3번째 줄 세부 항목 선택기:** 원하는 세부 이벤트만 골라서 켜고 끌 수 있습니다."
+            )
+        else:
+            guide_box = (
+                "🔒 **현재 이 카테고리가 `🔴 OFF` 상태입니다.**\n"
+                "• 하단의 **`[🔴 이 카테고리 OFF (클릭 시 ON & 상세설정 활성화)]`** 버튼을 누르거나 **전용 수신 채널을 선택**하면 즉시 `🟢 ON`으로 전환되며 세부 항목 설정이 열립니다."
+            )
+
         embed = discord.Embed(
-            title=f"🛡️ {guild_name} 7대 카테고리 통합 감사 로그 설정",
+            title=f"🎛️ [{cat_label}] 카테고리 채널 & 상세 설정",
             description=(
-                f"📢 **로그 수신 채널:** {ch_mention}\n"
-                f"⚙️ **전체 로그 상태:** {status_str}\n"
-                f"📄 **로그 출력 버전:** {mode_str}\n\n"
-                "### 📋 카테고리별 감지 현황\n"
-                f"• 🛡️ **Mod/Admin (제재·모더레이션·닉네임):** `{mod_st}`\n"
-                f"• 📢 **Channels (채널 생성/삭제/수정):** `{chan_st}`\n"
-                f"• 💬 **Messages (메시지 삭제/수정/대량삭제):** `{msg_st}`\n"
-                f"• 👥 **Members (입퇴장·차단·역할지급/제거):** `{mem_st}`\n"
-                f"• 🔊 **Voice (음성 입장/퇴장/이동):** `{voice_st}`\n"
-                f"• 🛡️ **Roles (역할 생성/삭제/수정):** `{roles_st}`\n"
-                f"• 🌐 **Server (서버 설정 및 이모지 변동):** `{server_st}`\n\n"
-                "💡 상단 드롭다운으로 감지 항목을 선택하고, 하단 **`[📋 상세 버전]` / `[⚡ 요약 버전]`** 버튼으로 로그 형식을 전환할 수 있습니다."
+                f"📌 **카테고리 설명:** {cat_desc}\n"
+                f"⚙️ **카테고리 감지 상태:** {'🟢 **ON (감지 활성)**' if cat_on else '🔴 **OFF (감지 비활성)**'}\n"
+                f"📡 **로그 수신 채널:** {route_str}\n\n"
+                f"### 🔍 [{cat_label}] 세부 감지 항목 설정 (ON 시 상세 설정)\n"
+                + "\n".join(sub_lines)
+                + f"\n\n{guide_box}"
             ),
-            color=discord.Color.from_rgb(0, 204, 221) if (enabled and ch_id) else discord.Color.dark_grey(),
-            timestamp=datetime.datetime.now(core.KST)
+            color=discord.Color.from_rgb(46, 204, 113) if (cat_on and eff_ch_id and enabled) else discord.Color.orange(),
+            timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="서버 관리자(Administrator) 전용 컨트롤 보드")
+        embed.set_footer(text=f"{guild_name} · 카테고리별 채널 분리 및 세부 감사 항목 제어")
         return embed
 
-    async def _set_detail_mode(self, interaction: discord.Interaction, target_mode: str):
-        if not interaction.user.guild_permissions.administrator:
-            await core.safe_send_response(interaction, "❌ 서버 관리자만 변경할 수 있습니다.", ephemeral=True)
+    async def _mutate_cfg_and_refresh(self, interaction: discord.Interaction, mutator_fn):
+        if not _has_log_admin_perm(interaction):
+            await core.safe_send_response(interaction, "❌ 서버 관리자(Administrator)만 변경할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
 
-        def _save_mode() -> dict:
+        def _apply() -> dict:
             with core._DATA_LOCK:
                 data = core.load_data()
                 g_key = str(interaction.guild_id)
                 logs_root = core.ensure_dict_path(data, "server_logs")
-                if not isinstance(logs_root.get(g_key), dict):
-                    logs_root[g_key] = {"channel_id": None, "enabled": False}
-                guild_cfg = logs_root[g_key]
-                guild_cfg["detail_mode"] = "summary" if target_mode == "summary" else "detailed"
+                guild_cfg = normalize_guild_log_cfg(logs_root.get(g_key))
+                mutator_fn(guild_cfg)
+                logs_root[g_key] = guild_cfg
                 core.save_data(data)
                 return copy.deepcopy(guild_cfg)
 
-        self.guild_cfg = await asyncio.to_thread(_save_mode)
-        self.refresh_select_options()
+        self.guild_cfg = await asyncio.to_thread(_apply)
+        self.rebuild_components()
         await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        if self.parent_dashboard is not None:
+            try:
+                await self.parent_dashboard.refresh_dashboard_message()
+            except Exception:
+                pass
 
-    @discord.ui.button(label="📢 현재 채널을 로그 채널로 지정", style=discord.ButtonStyle.primary, row=1)
-    async def set_channel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.user.guild_permissions.administrator:
+    async def _on_set_global_here(self, interaction: discord.Interaction):
+        ch_id = interaction.channel_id
+        def _mut(cfg: dict):
+            cfg["channel_id"] = ch_id
+            cfg["enabled"] = True
+        await self._mutate_cfg_and_refresh(interaction, _mut)
+
+    async def _on_toggle_master(self, interaction: discord.Interaction):
+        def _mut(cfg: dict):
+            new_state = not bool(cfg.get("enabled", False))
+            cfg["enabled"] = new_state
+            if new_state and not cfg.get("channel_id") and not any(core.as_dict(cfg.get("channels")).values()):
+                if isinstance(interaction.channel, (discord.TextChannel, discord.VoiceChannel)):
+                    cfg["channel_id"] = interaction.channel_id
+        await self._mutate_cfg_and_refresh(interaction, _mut)
+
+    async def _on_open_modal(self, interaction: discord.Interaction):
+        if not _has_log_admin_perm(interaction):
             await core.safe_send_response(interaction, "❌ 서버 관리자만 변경할 수 있습니다.", ephemeral=True)
             return
-
-        await core.safe_defer(interaction, ephemeral=True)
-
-        def _set_channel() -> dict:
-            with core._DATA_LOCK:
-                data = core.load_data()
-                g_key = str(interaction.guild_id)
-                logs_root = core.ensure_dict_path(data, "server_logs")
-                if not isinstance(logs_root.get(g_key), dict):
-                    logs_root[g_key] = {"channel_id": None, "enabled": False}
-                guild_cfg = logs_root[g_key]
-                guild_cfg["channel_id"] = interaction.channel_id
-                guild_cfg["enabled"] = True
-                core.save_data(data)
-                return copy.deepcopy(guild_cfg)
-
-        guild_cfg = await asyncio.to_thread(_set_channel)
-        self.guild_cfg = guild_cfg
-        self.refresh_select_options()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
-
-    @discord.ui.button(label="⚙️ 직접 입력 설정 (모달)", style=discord.ButtonStyle.success, row=1)
-    async def config_events_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.user.guild_permissions.administrator:
-            await core.safe_send_response(interaction, "❌ 서버 관리자만 변경할 수 있습니다.", ephemeral=True)
-            return
-
         await interaction.response.send_modal(ServerLogConfigModal(self, self.guild_cfg))
 
-    @discord.ui.button(label="❌ 서버 로그 비활성화", style=discord.ButtonStyle.danger, row=1)
-    async def disable_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.user.guild_permissions.administrator:
-            await core.safe_send_response(interaction, "❌ 서버 관리자만 변경할 수 있습니다.", ephemeral=True)
+    async def _on_reset_all_defaults(self, interaction: discord.Interaction):
+        def _mut(cfg: dict):
+            cfg["events"] = {k: True for k in LOG_CATEGORY_KEYS}
+            cfg["channels"] = {k: None for k in LOG_CATEGORY_KEYS}
+            cfg["sub_events"] = copy.deepcopy(core.SERVER_LOG_SUB_EVENTS_DEFAULT)
+        await self._mutate_cfg_and_refresh(interaction, _mut)
+
+    async def _on_toggle_selected_category(self, interaction: discord.Interaction):
+        cat_key = self.selected_category
+        if not cat_key:
             return
+        def _mut(cfg: dict):
+            cur_val = bool(cfg["events"].get(cat_key, True))
+            cfg["events"][cat_key] = not cur_val
+            if not cur_val:
+                cfg["enabled"] = True
+        await self._mutate_cfg_and_refresh(interaction, _mut)
 
+    async def _on_set_category_here(self, interaction: discord.Interaction):
+        cat_key = self.selected_category
+        if not cat_key:
+            return
+        ch_id = interaction.channel_id
+        def _mut(cfg: dict):
+            cfg["channels"][cat_key] = ch_id
+            cfg["events"][cat_key] = True
+            cfg["enabled"] = True
+        await self._mutate_cfg_and_refresh(interaction, _mut)
+
+    async def _on_clear_category_channel(self, interaction: discord.Interaction):
+        cat_key = self.selected_category
+        if not cat_key:
+            return
+        def _mut(cfg: dict):
+            cfg["channels"][cat_key] = None
+        await self._mutate_cfg_and_refresh(interaction, _mut)
+
+    async def _on_back_overview(self, interaction: discord.Interaction):
+        if not _has_log_admin_perm(interaction):
+            await core.safe_send_response(interaction, "❌ 서버 관리자만 조작할 수 있습니다.", ephemeral=True)
+            return
         await core.safe_defer(interaction, ephemeral=True)
-
-        def _disable_logs() -> dict:
-            with core._DATA_LOCK:
-                data = core.load_data()
-                g_key = str(interaction.guild_id)
-                logs_root = core.ensure_dict_path(data, "server_logs")
-                if not isinstance(logs_root.get(g_key), dict):
-                    logs_root[g_key] = {"channel_id": None, "enabled": False}
-                guild_cfg = logs_root[g_key]
-                guild_cfg["enabled"] = False
-                core.save_data(data)
-                return copy.deepcopy(guild_cfg)
-
-        guild_cfg = await asyncio.to_thread(_disable_logs)
-        self.guild_cfg = guild_cfg
-        self.refresh_select_options()
+        self.selected_category = None
+        self.rebuild_components()
         await interaction.edit_original_response(embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="📋 상세 버전", style=discord.ButtonStyle.secondary, row=2)
-    async def mode_detailed_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._set_detail_mode(interaction, "detailed")
+    async def _on_enable_all_sub_events(self, interaction: discord.Interaction):
+        cat_key = self.selected_category
+        if not cat_key:
+            return
+        def _mut(cfg: dict):
+            for sk, _, _, _ in LOG_SUB_EVENTS_META.get(cat_key, []):
+                cfg["sub_events"][cat_key][sk] = True
+        await self._mutate_cfg_and_refresh(interaction, _mut)
 
-    @discord.ui.button(label="⚡ 요약 버전", style=discord.ButtonStyle.primary, row=2)
-    async def mode_summary_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._set_detail_mode(interaction, "summary")
+    async def _on_reset_category_sub_events(self, interaction: discord.Interaction):
+        cat_key = self.selected_category
+        if not cat_key:
+            return
+        def _mut(cfg: dict):
+            cfg["sub_events"][cat_key] = copy.deepcopy(core.SERVER_LOG_SUB_EVENTS_DEFAULT.get(cat_key, {}))
+        await self._mutate_cfg_and_refresh(interaction, _mut)
+
+    async def _on_send_test_log(self, interaction: discord.Interaction):
+        if not _has_log_admin_perm(interaction):
+            await core.safe_send_response(interaction, "❌ 서버 관리자만 테스트 로그를 발송할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        cat_key = self.selected_category or "mod_admin"
+        cat_label, cat_desc = LOG_CATEGORY_MAP.get(cat_key, ("🛡️ Mod/Admin", "감사 로그 테스트"))
+        target_ch_id = resolve_category_channel_id(self.guild_cfg, cat_key)
+        if not target_ch_id or not self.guild:
+            await core.safe_send_response(
+                interaction,
+                "⚠️ 테스트 로그를 보낼 수신 채널이 지정되지 않았습니다. 먼저 상단 채널 선택기 또는 `[📢 현재 채널로 지정]` 버튼으로 채널을 지정해 주세요.",
+                ephemeral=True,
+            )
+            return
+        target_ch = self.guild.get_channel(target_ch_id)
+        if not target_ch:
+            await core.safe_send_response(
+                interaction,
+                f"⚠️ 지정된 채널(<#{target_ch_id}>)을 찾을 수 없습니다. 채널을 다시 선택해 주세요.",
+                ephemeral=True,
+            )
+            return
+
+        dispatcher = _ServerLogChannelDispatcher(
+            target_ch,
+            guild=self.guild,
+            category_key=cat_key,
+        )
+        sample_embed = discord.Embed(
+            title=f"🧪 [{cat_label}] 서버 로그 수신 테스트",
+            description=(
+                f"👮 **실행 관리자:** {interaction.user.mention} (`{interaction.user.display_name}` / **ID: `{interaction.user.id}`**)\n"
+                f"📂 **테스트 카테고리:** **{cat_label}** ({cat_desc})\n"
+                f"📡 **수신 채널:** {target_ch.mention} (`#{target_ch.name}`)"
+            ),
+            color=discord.Color.from_rgb(0, 204, 221),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        try:
+            await dispatcher.send(embed=sample_embed)
+            await core.safe_send_response(
+                interaction,
+                f"✅ {target_ch.mention} 채널로 **[{cat_label}]** 테스트 감사 로그를 정상 발송했습니다!",
+                ephemeral=True,
+            )
+        except discord.Forbidden:
+            await core.safe_send_response(
+                interaction,
+                f"❌ {target_ch.mention} 채널에 메시지/임베드 전송 권한이 없습니다. 봇 권한을 확인해 주세요.",
+                ephemeral=True,
+            )
+        except Exception as e:
+            await core.safe_send_response(
+                interaction,
+                f"❌ 테스트 로그 발송 중 오류가 발생했습니다: {e}",
+                ephemeral=True,
+            )
 
 
 AUDIT_LOG_ACTION_KOREAN = {
@@ -487,7 +1064,22 @@ AUDIT_LOG_ACTION_KOREAN = {
     "soundboard_sound_update": "사운드보드 사운드 수정",
     "soundboard_sound_delete": "사운드보드 사운드 삭제",
     "voice_channel_status_create": "음성 채널 상태 생성",
+    "voice_channel_status_update": "음성 채널 상태 변경",
     "voice_channel_status_delete": "음성 채널 상태 삭제",
+    "hang_status_create": "음성 채널 활동 상태 설정",
+    "hang_status_delete": "음성 채널 활동 상태 해제",
+    "onboarding_prompt_create": "온보딩 질문 생성",
+    "onboarding_prompt_update": "온보딩 질문 수정",
+    "onboarding_prompt_delete": "온보딩 질문 삭제",
+    "onboarding_create": "서버 온보딩 생성",
+    "onboarding_update": "서버 온보딩 설정 변경",
+    "home_settings_create": "서버 가이드(홈) 생성",
+    "home_settings_update": "서버 가이드(홈) 설정 변경",
+    "guild_incident_action_update": "서버 보안 조치(레이드 방어/초대·DM 제한) 변경",
+    "creator_monetization_request_created": "크리에이터 수익화 신청 생성",
+    "creator_monetization_terms_accepted": "크리에이터 수익화 약관 동의",
+    "role_subscription_template_create": "역할 구독 템플릿 생성",
+    "role_subscription_template_update": "역할 구독 템플릿 수정",
 }
 
 PERM_KR_MAP = {
@@ -502,10 +1094,13 @@ PERM_KR_MAP = {
     "manage_nicknames": "별명 관리",
     "manage_emojis": "이모지 관리",
     "manage_emojis_and_stickers": "이모지/스티커 관리",
+    "manage_expressions": "표현(이모지/스티커/사운드보드) 관리",
+    "create_expressions": "표현(이모지/스티커/사운드보드) 만들기",
     "manage_webhooks": "웹훅 관리",
     "view_audit_log": "감사 로그 보기",
     "view_channel": "채널 보기",
     "view_guild_insights": "서버 인사이트 보기",
+    "view_creator_monetization_analytics": "크리에이터 수익화 분석 보기",
     "send_messages": "메시지 보내기",
     "send_messages_in_threads": "스레드에서 메시지 보내기",
     "create_public_threads": "공개 스레드 만들기",
@@ -515,12 +1110,16 @@ PERM_KR_MAP = {
     "add_reactions": "반응 추가",
     "use_external_emojis": "외부 이모지 사용",
     "use_external_stickers": "외부 스티커 사용",
+    "use_external_apps": "외부 앱 사용",
     "mention_everyone": "@everyone, @here 멘션",
     "manage_messages": "메시지 관리",
+    "pin_messages": "메시지 고정",
+    "bypass_slowmode": "슬로우 모드 무시",
     "manage_threads": "스레드 관리",
     "read_message_history": "메시지 기록 보기",
     "send_tts_messages": "TTS 메시지 전송",
     "use_application_commands": "명령어(슬래시) 사용",
+    "send_polls": "투표(Poll) 만들기",
     "connect": "음성 연결",
     "speak": "음성 발언",
     "mute_members": "멤버 음소거",
@@ -530,11 +1129,15 @@ PERM_KR_MAP = {
     "priority_speaker": "우선 발언권",
     "stream": "화면 공유",
     "request_to_speak": "발언 요청",
+    "use_embedded_activities": "음성 활동(Activity) 사용",
+    "set_voice_channel_status": "음성 채널 상태 설정",
     "manage_events": "이벤트 관리",
+    "create_events": "이벤트 만들기",
     "moderate_members": "멤버 타임아웃(활동 제한)",
     "send_voice_messages": "음성 메시지 전송",
     "use_soundboard": "사운드보드 사용",
     "use_external_sounds": "외부 사운드 사용",
+    "use_clyde_ai": "Clyde AI 사용",
 }
 
 VERIFICATION_LEVEL_KR = {
@@ -561,6 +1164,7 @@ ATTR_KR_MAP = {
     "topic": "채널 주제",
     "rate_limit_per_user": "슬로우 모드",
     "slowmode_delay": "슬로우 모드",
+    "default_thread_rate_limit_per_user": "게시글 기본 슬로우 모드",
     "nsfw": "연령 제한(NSFW)",
     "bitrate": "음성 비트레이트",
     "user_limit": "음성 인원 제한",
@@ -583,11 +1187,14 @@ ATTR_KR_MAP = {
     "system_channel": "시스템 채널",
     "rules_channel": "규칙 채널",
     "public_updates_channel": "업데이트 채널",
+    "safety_alerts_channel": "보안 알림 채널",
     "mfa_level": "2단계 인증(MFA) 요구",
     "nick": "별명(닉네임)",
     "mute": "서버 음소거",
     "deaf": "서버 헤드셋 음소거",
     "communication_disabled_until": "타임아웃(활동 제한)",
+    "invites_disabled_until": "초대 일시 중지(레이드 방어)",
+    "dms_disabled_until": "DM 일시 중지(레이드 방어)",
     "roles": "역할 목록",
     "type": "유형",
     "vanity_url_code": "커스텀 초대 코드(Vanity)",
@@ -595,8 +1202,19 @@ ATTR_KR_MAP = {
     "locked": "잠금 상태",
     "invitable": "초대 가능 여부",
     "auto_archive_duration": "자동 보관 시간",
+    "available_tags": "포럼/미디어 태그 목록",
+    "default_reaction_emoji": "기본 반응 이모지",
+    "default_sort_order": "기본 정렬 순서",
+    "default_forum_layout": "포럼 기본 레이아웃",
+    "status": "상태 메시지",
+    "volume": "사운드 볼륨",
+    "emoji_name": "이모지",
+    "prompts": "온보딩 질문 목록",
+    "default_channel_ids": "온보딩 기본 채널",
+    "welcome_message": "서버 가이드 환영 메시지",
+    "enabled": "활성화 상태",
     "allow": "허용된 권한",
-    "deny": "거부된 권한"
+    "deny": "거부된 권한",
 }
 
 
@@ -620,8 +1238,9 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
             b_top = (b_val or "(없음)")[:80]
             a_top = (val or "(없음)")[:80]
             diff_lines.append(f"• **채널 주제:** `{b_top}` ➡️ `{a_top}`")
-        elif attr in ("rate_limit_per_user", "slowmode_delay"):
-            diff_lines.append(f"• **슬로우 모드(느린 모드):** `{b_val or 0}초` ➡️ `{val}초`")
+        elif attr in ("rate_limit_per_user", "slowmode_delay", "default_thread_rate_limit_per_user"):
+            lbl = "게시글 기본 슬로우 모드" if attr == "default_thread_rate_limit_per_user" else "슬로우 모드(느린 모드)"
+            diff_lines.append(f"• **{lbl}:** `{b_val or 0}초` ➡️ `{val}초`")
         elif attr == "nsfw":
             b_n = "설정" if b_val else "해제"
             a_n = "설정" if val else "해제"
@@ -684,6 +1303,23 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
                 diff_lines.append(f"• **타임아웃(활동 제한):** `{ts_str}`까지")
             else:
                 diff_lines.append("• **타임아웃(활동 제한) 해제**")
+        elif attr in ("invites_disabled_until", "dms_disabled_until"):
+            act_lbl = "초대 일시 중지(레이드 방어)" if attr == "invites_disabled_until" else "DM 일시 중지(레이드 방어)"
+            if val:
+                ts_str = val.astimezone(core.KST).strftime('%Y-%m-%d %H:%M:%S KST') if hasattr(val, 'astimezone') else str(val)
+                diff_lines.append(f"• **🚨 {act_lbl}:** `{ts_str}`까지 활성화")
+            else:
+                diff_lines.append(f"• **✅ {act_lbl}:** 해제됨")
+        elif attr == "status":
+            diff_lines.append(f"• **상태 메시지:** `{b_val or '(없음)'}` ➡️ `{val or '(없음)'}`")
+        elif attr == "volume":
+            b_v = f"{int(float(b_val) * 100)}%" if isinstance(b_val, (int, float)) and b_val <= 1.0 else f"{b_val}"
+            a_v = f"{int(float(val) * 100)}%" if isinstance(val, (int, float)) and val <= 1.0 else f"{val}"
+            diff_lines.append(f"• **사운드 볼륨:** `{b_v}` ➡️ `{a_v}`")
+        elif attr == "available_tags":
+            if isinstance(val, (list, tuple)):
+                tag_names = [getattr(t, "name", str(t)) for t in val]
+                diff_lines.append(f"• **포럼/미디어 태그({len(tag_names)}개):** `{', '.join(tag_names[:15])}`")
         elif attr in ("allow", "deny"):
             mode_kr = "허용" if attr == "allow" else "거부"
             if isinstance(val, discord.Permissions):
@@ -774,123 +1410,39 @@ class GithubWebhookView(core.SafeView):
 GithubWebhookGuideView = GithubWebhookView
 
 
-def build_summary_server_log_embed(embed: discord.Embed) -> discord.Embed:
-    """감사 로그 임베드를 모든 발생 내역·변경 항목·첨부파일을 빠짐없이 담으면서도 한눈에 읽히도록 간결하게 정리합니다."""
-    raw_desc = embed.description or ""
-
-    def _collapse_codeblock(m: re.Match) -> str:
-        inner = (m.group(1) or "").strip()
-        one_line = " ⏎ ".join(s.strip() for s in inner.splitlines() if s.strip())
-        if not one_line:
-            return "`(내용 없음)`"
-        if len(one_line) > 350:
-            one_line = one_line[:350].rstrip() + "..."
-        return f"`{one_line.replace('`', 'ʼ')}`"
-
-    collapsed = re.sub(r"```[a-zA-Z0-9_-]*\n?(.*?)```", _collapse_codeblock, raw_desc, flags=re.DOTALL)
-    lines = [ln.strip() for ln in collapsed.splitlines() if ln.strip()]
-
-    merged_lines: list[str] = []
-    i = 0
-    while i < len(lines):
-        cur = lines[i]
-        if cur.endswith(":") and i + 1 < len(lines) and (
-            lines[i + 1].startswith("`") or lines[i + 1].startswith("•") or lines[i + 1].startswith("- ")
-        ):
-            if lines[i + 1].startswith("`"):
-                merged_lines.append(f"{cur} {lines[i + 1]}")
-                i += 2
-                continue
-        merged_lines.append(cur)
-        i += 1
-
-    for f in getattr(embed, "fields", []):
-        f_collapsed = re.sub(r"```[a-zA-Z0-9_-]*\n?(.*?)```", _collapse_codeblock, f.value or "", flags=re.DOTALL)
-        f_parts = [s.strip() for s in f_collapsed.splitlines() if s.strip()]
-        if f_parts:
-            joined_val = " · ".join(f_parts)
-            if len(joined_val) > 350:
-                joined_val = joined_val[:350].rstrip() + "..."
-            merged_lines.append(f"• **{f.name}:** {joined_val}")
-
-    summary_desc = "\n".join(merged_lines)
-    raw_title = (embed.title or "시스템 로그").strip()
-    out = discord.Embed(
-        title=raw_title[:256],
-        description=summary_desc[:4000] or "*(내용 없음)*",
-        color=embed.color,
-        timestamp=embed.timestamp,
-    )
-    return out
-
-
-def enrich_detailed_server_log_embed(
+def format_standard_server_log_embed(
     embed: discord.Embed,
     guild: discord.Guild | None = None,
     category_key: str | None = None,
 ) -> discord.Embed:
-    """상세 버전 감사 로그 임베드에 발생 시각(KST+상대시간)·카테고리·추출된 Snowflake ID 생성 시각 및 멘션·서버 현황 메타데이터를 보강합니다."""
+    """디스코드 기본 서버 로그 스타일의 깔끔하고 직관적인 임베드 포맷을 유지하며 표준 푸터와 타임스탬프를 부착합니다."""
     out = embed.copy()
+    if out.timestamp is None:
+        out.timestamp = datetime.datetime.now(core.KST)
 
-    ts = out.timestamp or datetime.datetime.now(datetime.timezone.utc)
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=datetime.timezone.utc)
-    kst_dt = ts.astimezone(datetime.timezone(datetime.timedelta(hours=9)))
-    unix_sec = int(ts.timestamp())
-    cat_map = {k: f"{lbl} ({dsc})" for k, lbl, dsc in LOG_CATEGORY_META}
-    cat_str = cat_map.get(category_key or "", f"🔎 {category_key or '통합 감사'}")
-
-    # 본문·필드에서 17~20자리 Discord Snowflake ID 추출 후 생성 시각 계산 (Discord Epoch: 1420070400000)
-    blob = (out.description or "") + "\n" + "\n".join(f"{fl.name} {fl.value}" for fl in getattr(out, "fields", []))
-    seen_ids: list[str] = []
-    for m in re.finditer(r"\b(\d{17,20})\b", blob):
-        sid = m.group(1)
-        if sid not in seen_ids:
-            seen_ids.append(sid)
-        if len(seen_ids) >= 3:
-            break
-
-    id_lines: list[str] = []
-    for sid in seen_ids:
-        try:
-            created_unix = int(((int(sid) >> 22) + 1420070400000) // 1000)
-            if 1420070400 <= created_unix <= unix_sec + 86400:
-                id_lines.append(f"• ID `{sid}` (생성: <t:{created_unix}:d> <t:{created_unix}:R>)")
-        except Exception:
-            pass
-
-    meta_lines = [
-        f"• **분류:** {cat_str}",
-        f"• **시각:** `{kst_dt.strftime('%Y-%m-%d %H:%M:%S')} KST` (<t:{unix_sec}:T> · <t:{unix_sec}:R>)",
-    ]
-    if guild is not None:
-        m_cnt = getattr(guild, "member_count", None)
-        ch_cnt = len(getattr(guild, "channels", []) or [])
-        role_cnt = len(getattr(guild, "roles", []) or [])
-        meta_lines.append(f"• **서버 현황:** `{guild.name}` (인원 `{m_cnt or '?'}명` · 채널 `{ch_cnt}개` · 역할 `{role_cnt}개`)")
-    meta_lines.extend(id_lines)
-
-    if len(getattr(out, "fields", [])) < 24:
-        out.add_field(
-            name="🔎 상세 감사 메타데이터",
-            value="\n".join(meta_lines)[:1024],
-            inline=False,
-        )
+    footer_obj = getattr(out, "footer", None)
+    footer_text = getattr(footer_obj, "text", None) if footer_obj else None
+    if not footer_text:
+        cat_label = LOG_CATEGORY_MAP.get(category_key or "", ("서버 로그", ""))[0] if category_key else "서버 로그"
+        g_name = getattr(guild, "name", None)
+        f_text = f"{g_name} 서버 로그 • {cat_label}" if g_name else f"서버 감사 로그 • {cat_label}"
+        g_icon = getattr(guild, "icon", None) if guild else None
+        icon_url = g_icon.url if g_icon and hasattr(g_icon, "url") else None
+        out.set_footer(text=f_text, icon_url=icon_url)
     return out
 
 
 class _ServerLogChannelDispatcher:
-    """서버별 detail_mode('detailed' | 'summary') 설정에 맞춰 상세 또는 요약 버전 임베드를 자동 전송합니다."""
+    """깔끔한 기본 디스코드 서버 로그 스타일의 임베드를 지정된 채널로 전송합니다."""
 
     def __init__(
         self,
         channel: discord.abc.Messageable,
-        detail_mode: str = "summary",
         guild: discord.Guild | None = None,
         category_key: str | None = None,
+        **_ignored_kwargs,
     ):
         self._ch = channel
-        self.detail_mode = "detailed" if detail_mode == "detailed" else "summary"
         self.guild = guild if guild is not None else getattr(channel, "guild", None)
         self.category_key = category_key
 
@@ -899,10 +1451,7 @@ class _ServerLogChannelDispatcher:
 
     async def send(self, content=None, *, embed: discord.Embed | None = None, **kwargs):
         if embed is not None:
-            if self.detail_mode == "summary":
-                embed = build_summary_server_log_embed(embed)
-            else:
-                embed = enrich_detailed_server_log_embed(embed, guild=self.guild, category_key=self.category_key)
+            embed = format_standard_server_log_embed(embed, guild=self.guild, category_key=self.category_key)
             return await self._ch.send(content=content, embed=embed, **kwargs)
         return await self._ch.send(content=content, **kwargs)
 
@@ -911,40 +1460,119 @@ class LoggerCog(commands.Cog):
     """디스코드 7대 카테고리 시스템 활동 실시간 감지 및 유저 ID 포함 로그 Cog"""
     def __init__(self, bot):
         self.bot = bot
+        self._voice_join_times: dict[tuple[int, int], datetime.datetime] = {}
+        self._handled_deleted_msg_ids: set[int] = set()
+        self._handled_bulk_msg_ids: set[int] = set()
 
-    def _get_log_channel(self, guild: discord.Guild, data: dict, category_key: str = None):
+    def _is_configured_log_channel(self, guild: discord.Guild, data: dict, channel_id: int | None) -> bool:
+        """로그 채널 자체에서 발생하는 봇 메시지 등으로 인한 재귀 로그를 방지합니다."""
+        if not guild or not channel_id:
+            return False
+        g_key = str(guild.id)
+        log_cfg = core.safe_get_dict(data, "server_logs", g_key)
+        if log_cfg.get("channel_id") == channel_id:
+            return True
+        ch_map = core.as_dict(log_cfg.get("channels"))
+        return channel_id in ch_map.values()
+
+    def _get_log_channel(
+        self,
+        guild: discord.Guild,
+        data: dict,
+        category_key: str | None = None,
+        sub_event_key: str | None = None,
+    ):
         if not guild:
             return None
         g_key = str(guild.id)
-        log_cfg = core.safe_get_dict(data, "server_logs", g_key)
-        if not log_cfg.get("enabled", False):
+        raw_cfg = core.safe_get_dict(data, "server_logs", g_key)
+        if not raw_cfg or not raw_cfg.get("enabled", False):
             return None
-        ch_id = log_cfg.get("channel_id")
+
+        if category_key:
+            events_map = core.as_dict(raw_cfg.get("events"))
+            if not events_map.get(category_key, True):
+                return None
+            if sub_event_key and not is_sub_event_enabled(raw_cfg, category_key, sub_event_key):
+                return None
+
+        ch_id = resolve_category_channel_id(raw_cfg, category_key)
         if not ch_id:
-            return None
-        events_map = core.as_dict(log_cfg.get("events"))
-        if category_key and not events_map.get(category_key, True):
             return None
         ch = guild.get_channel(ch_id)
         if not ch:
             return None
-        detail_mode = str(log_cfg.get("detail_mode") or "summary")
-        return _ServerLogChannelDispatcher(ch, detail_mode=detail_mode)
+        return _ServerLogChannelDispatcher(
+            ch,
+            guild=guild,
+            category_key=category_key,
+        )
 
-    @app_commands.command(name="로그채널설정", description="[서버 관리자 전용] 7대 카테고리 실시간 감사 로그 수신 채널·출력 버전(상세/요약) 및 항목을 설정합니다.")
+    async def _fetch_recent_audit_entry(
+        self,
+        guild: discord.Guild,
+        action: discord.AuditLogAction,
+        target_id: int | None = None,
+        max_age_sec: float = 12.0,
+    ) -> discord.AuditLogEntry | None:
+        """권한이 있을 때 최근 감사 로그에서 실행자(Mod/Admin)와 사유를 안전하게 조회합니다."""
+        if not guild or not guild.me or not guild.me.guild_permissions.view_audit_log:
+            return None
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        try:
+            async for entry in guild.audit_logs(limit=4, action=action):
+                age = (now_utc - entry.created_at).total_seconds()
+                if age > max_age_sec:
+                    continue
+                if target_id is not None:
+                    t_id = getattr(entry.target, "id", None)
+                    if t_id != target_id:
+                        continue
+                return entry
+        except Exception:
+            pass
+        return None
+
+    @staticmethod
+    def _format_duration_kr(seconds: float) -> str:
+        sec = max(0, int(seconds))
+        days, rem = divmod(sec, 86400)
+        hours, rem = divmod(rem, 3600)
+        mins, secs = divmod(rem, 60)
+        parts = []
+        if days > 0:
+            parts.append(f"{days}일")
+        if hours > 0:
+            parts.append(f"{hours}시간")
+        if mins > 0:
+            parts.append(f"{mins}분")
+        if secs > 0 or not parts:
+            parts.append(f"{secs}초")
+        return " ".join(parts)
+
+    @app_commands.command(
+        name="로그채널설정",
+        description="[서버 관리자 전용] 7대 카테고리별 감사 로그 수신 채널·ON/OFF 및 세부 감지 항목을 설정합니다.",
+    )
     @app_commands.describe(
-        채널="(선택) 실시간 감사 로그를 전송받을 텍스트 채널 (미지정 시 현재 설정 보드 표시)",
-        상태="(선택) 로그 기능 활성화 여부 (기본: 활성화)",
-        버전="(선택) 로그 출력 버전 선택 (상세 버전: 전문·원본 포함 / 요약 버전: 핵심 요약)"
+        채널="(선택) 감사 로그를 전송받을 텍스트 채널 (카테고리 지정 시 해당 카테고리 전용 채널로 설정)",
+        카테고리="(선택) 특정 카테고리만 전용 채널/상태로 설정하거나 상세 설정 창을 바로 엽니다",
+        상태="(선택) 로그 기능 또는 선택한 카테고리의 ON/OFF 상태",
     )
     @app_commands.choices(
-        상태=[
-            app_commands.Choice(name="✅ 서버 로그 활성화", value="enable"),
-            app_commands.Choice(name="❌ 서버 로그 비활성화", value="disable")
+        카테고리=[
+            app_commands.Choice(name="📊 전체 통합 (기본 로그 채널)", value="__all__"),
+            app_commands.Choice(name="🛡️ Mod/Admin (제재·타임아웃·닉네임·오토모드)", value="mod_admin"),
+            app_commands.Choice(name="📢 Channels (채널·권한·스레드·초대·웹훅)", value="channels"),
+            app_commands.Choice(name="💬 Messages (삭제·수정·대량삭제·고정·투표)", value="messages"),
+            app_commands.Choice(name="👥 Members (입퇴장·차단·역할부여·프로필)", value="members"),
+            app_commands.Choice(name="🔊 Voice (음성 입퇴장·이동·화면공유·카메라)", value="voice"),
+            app_commands.Choice(name="🛡️ Roles (역할 생성·삭제·설정·권한·순서)", value="roles"),
+            app_commands.Choice(name="🌐 Server (서버설정·이모지·스티커·이벤트·온보딩)", value="server"),
         ],
-        버전=[
-            app_commands.Choice(name="📋 상세 버전 (원본 전문·코드블록·썸네일 포함)", value="detailed"),
-            app_commands.Choice(name="⚡ 요약 버전 (핵심 내역 1~3줄 간결 요약)", value="summary"),
+        상태=[
+            app_commands.Choice(name="✅ 활성화 (ON)", value="enable"),
+            app_commands.Choice(name="❌ 비활성화 (OFF)", value="disable"),
         ],
     )
     @app_commands.default_permissions(administrator=True)
@@ -952,35 +1580,50 @@ class LoggerCog(commands.Cog):
         self,
         interaction: discord.Interaction,
         채널: discord.TextChannel = None,
+        카테고리: app_commands.Choice[str] = None,
         상태: app_commands.Choice[str] = None,
-        버전: app_commands.Choice[str] = None,
     ):
-        if not interaction.guild or not interaction.user.guild_permissions.administrator:
-            await core.safe_send_response(interaction, content="❌ 이 명령어는 **서버 관리자(Administrator)** 만 사용할 수 있습니다.", ephemeral=True)
+        if not _has_log_admin_perm(interaction):
+            await core.safe_send_response(
+                interaction,
+                content="❌ 이 명령어는 **서버 관리자(Administrator)** 만 사용할 수 있습니다.",
+                ephemeral=True,
+            )
             return
 
         await core.safe_defer(interaction, ephemeral=True)
         g_key = str(interaction.guild_id)
+        cat_val = 카테고리.value if 카테고리 and 카테고리.value in LOG_CATEGORY_MAP else None
 
         def _save_log_cfg() -> dict:
             with core._DATA_LOCK:
                 data = core.load_data()
                 logs_dict = core.ensure_dict_path(data, "server_logs")
-                if not isinstance(logs_dict.get(g_key), dict):
-                    logs_dict[g_key] = {"channel_id": None, "enabled": False, "detail_mode": "summary"}
-                guild_cfg = logs_dict[g_key]
-                if 채널:
-                    guild_cfg["channel_id"] = 채널.id
-                    guild_cfg["enabled"] = True
-                if 상태:
-                    guild_cfg["enabled"] = (상태.value != "disable")
-                if 버전:
-                    guild_cfg["detail_mode"] = 버전.value
+                guild_cfg = normalize_guild_log_cfg(logs_dict.get(g_key))
+
+                if cat_val:
+                    if 채널:
+                        guild_cfg["channels"][cat_val] = 채널.id
+                        guild_cfg["events"][cat_val] = True
+                        guild_cfg["enabled"] = True
+                    if 상태:
+                        is_on = (상태.value != "disable")
+                        guild_cfg["events"][cat_val] = is_on
+                        if is_on:
+                            guild_cfg["enabled"] = True
+                else:
+                    if 채널:
+                        guild_cfg["channel_id"] = 채널.id
+                        guild_cfg["enabled"] = True
+                    if 상태:
+                        guild_cfg["enabled"] = (상태.value != "disable")
+
+                logs_dict[g_key] = guild_cfg
                 core.save_data(data)
-                return dict(guild_cfg)
+                return copy.deepcopy(guild_cfg)
 
         guild_cfg = await asyncio.to_thread(_save_log_cfg)
-        hub_view = ServerLogHubView(interaction.guild, guild_cfg)
+        hub_view = ServerLogHubView(interaction.guild, guild_cfg, selected_category=cat_val)
         await interaction.followup.send(embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
 
     @app_commands.command(name="메시지삭제", description="[서버 관리자 전용] 채널 메시지를 조건별(유저, 봇, 미디어, 키워드)로 선택하여 일괄 삭제합니다.")
@@ -1345,58 +1988,177 @@ class LoggerCog(commands.Cog):
         await self._execute_github_webhook(interaction, 채널=채널, 역할멘션=역할멘션, 연동해제=연동해제, 동작=동작)
 
     # ==========================================
-    # 1. 🔊 Voice (음성 채널 입장/퇴장/이동)
+    # 1. 🔊 Voice (음성 채널 입장/퇴장/이동/화면공유/카메라/마이크/강제조치)
     # ==========================================
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
         if not member.guild or member.bot:
             return
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(member.guild, data, category_key="voice")
-        if not ch:
-            return
-
+        now_kst = datetime.datetime.now(core.KST)
+        v_key = (member.guild.id, member.id)
         user_info = f"👤 **유저:** {member.mention} (`{member.display_name}` / **ID: `{member.id}`**)"
 
-        # Voice Join
+        # 1-A. Voice Join
         if before.channel is None and after.channel is not None:
-            embed = discord.Embed(
-                title="🔊 음성 채널 입장",
-                description=f"{user_info}\n📢 **입장 채널:** {after.channel.mention} (`#{after.channel.name}`)",
-                color=discord.Color.green(),
-                timestamp=datetime.datetime.now(core.KST)
-            )
-            embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
-            try: await ch.send(embed=embed)
-            except Exception: pass
+            self._voice_join_times[v_key] = now_kst
+            ch = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_join")
+            if ch:
+                ch_cnt = len(getattr(after.channel, "members", []) or [])
+                embed = discord.Embed(
+                    title="🔊 음성 채널 입장",
+                    description=(
+                        f"{user_info}\n"
+                        f"📢 **입장 채널:** {after.channel.mention} (`#{after.channel.name}` · 현재 `{ch_cnt}명`)"
+                    ),
+                    color=discord.Color.green(),
+                    timestamp=now_kst,
+                )
+                embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
+                try:
+                    await ch.send(embed=embed)
+                except Exception:
+                    pass
 
-        # Voice Leave
+        # 1-B. Voice Leave (with stay duration)
         elif before.channel is not None and after.channel is None:
-            embed = discord.Embed(
-                title="🔇 음성 채널 퇴장",
-                description=f"{user_info}\n📢 **퇴장 채널:** {before.channel.mention} (`#{before.channel.name}`)",
-                color=discord.Color.red(),
-                timestamp=datetime.datetime.now(core.KST)
-            )
-            embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
-            try: await ch.send(embed=embed)
-            except Exception: pass
+            joined_dt = self._voice_join_times.pop(v_key, None)
+            dur_line = ""
+            if joined_dt:
+                dur_str = self._format_duration_kr((now_kst - joined_dt).total_seconds())
+                dur_line = f"\n⏱️ **통화 체류 시간:** `{dur_str}`"
+            ch = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_leave")
+            if ch:
+                embed = discord.Embed(
+                    title="🔇 음성 채널 퇴장",
+                    description=(
+                        f"{user_info}\n"
+                        f"📢 **퇴장 채널:** {before.channel.mention} (`#{before.channel.name}`)"
+                        f"{dur_line}"
+                    ),
+                    color=discord.Color.red(),
+                    timestamp=now_kst,
+                )
+                embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
+                try:
+                    await ch.send(embed=embed)
+                except Exception:
+                    pass
 
-        # Voice Move
+        # 1-C. Voice Move
         elif before.channel is not None and after.channel is not None and before.channel.id != after.channel.id:
-            embed = discord.Embed(
-                title="🔄 음성 채널 이동",
-                description=(
-                    f"{user_info}\n"
-                    f"🔴 **이전 채널:** {before.channel.mention}\n"
-                    f"🟢 **이동 채널:** {after.channel.mention}"
-                ),
-                color=discord.Color.blue(),
-                timestamp=datetime.datetime.now(core.KST)
-            )
-            embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
-            try: await ch.send(embed=embed)
-            except Exception: pass
+            ch = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_move")
+            if ch:
+                embed = discord.Embed(
+                    title="🔄 음성 채널 이동",
+                    description=(
+                        f"{user_info}\n"
+                        f"🔴 **이전 채널:** {before.channel.mention} (`#{before.channel.name}`)\n"
+                        f"🟢 **이동 채널:** {after.channel.mention} (`#{after.channel.name}`)"
+                    ),
+                    color=discord.Color.blue(),
+                    timestamp=now_kst,
+                )
+                embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
+                try:
+                    await ch.send(embed=embed)
+                except Exception:
+                    pass
+
+        # 1-D. 같은 채널 내 상태 변경 (화면공유/카메라/서버 강제 음소거/개인 마이크)
+        if before.channel is not None and after.channel is not None and before.channel.id == after.channel.id:
+            # 화면 공유(Go Live) & 카메라 비디오 -> voice.voice_stream
+            stream_changes = []
+            if bool(before.self_stream) != bool(after.self_stream):
+                stream_changes.append(
+                    "📺 **화면 공유(Go Live):** `🟢 방송 시작`" if after.self_stream else "📺 **화면 공유(Go Live):** `🔴 방송 종료`"
+                )
+            if bool(before.self_video) != bool(after.self_video):
+                stream_changes.append(
+                    "📷 **카메라 비디오:** `🟢 카메라 켬`" if after.self_video else "📷 **카메라 비디오:** `🔴 카메라 끔`"
+                )
+            if getattr(before, "suppress", False) != getattr(after, "suppress", False):
+                stream_changes.append(
+                    "🎤 **스테이지 발언권:** `🟢 발언자 승격`" if not after.suppress else "🎤 **스테이지 발언권:** `⚪ 청중 전환`"
+                )
+            if stream_changes:
+                ch_stream = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_stream")
+                if ch_stream:
+                    embed = discord.Embed(
+                        title="📺 음성 채널 미디어/발언 상태 변경",
+                        description=(
+                            f"{user_info}\n"
+                            f"📢 **음성 채널:** {after.channel.mention} (`#{after.channel.name}`)\n"
+                            + "\n".join(stream_changes)
+                        ),
+                        color=discord.Color.teal(),
+                        timestamp=now_kst,
+                    )
+                    embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
+                    try:
+                        await ch_stream.send(embed=embed)
+                    except Exception:
+                        pass
+
+            # 서버 관리자 강제 마이크/헤드셋 음소거 -> mod_admin.voice_mod
+            mod_voice_changes = []
+            if bool(before.mute) != bool(after.mute):
+                mod_voice_changes.append(
+                    "🔇 **서버 강제 마이크 음소거:** `적용됨`" if after.mute else "🔊 **서버 강제 마이크 음소거:** `해제됨`"
+                )
+            if bool(before.deaf) != bool(after.deaf):
+                mod_voice_changes.append(
+                    "🙉 **서버 강제 헤드셋 음소거:** `적용됨`" if after.deaf else "🎧 **서버 강제 헤드셋 음소거:** `해제됨`"
+                )
+            if mod_voice_changes:
+                ch_vmod = self._get_log_channel(member.guild, data, category_key="mod_admin", sub_event_key="voice_mod")
+                if ch_vmod:
+                    audit_entry = await self._fetch_recent_audit_entry(
+                        member.guild, discord.AuditLogAction.member_update, target_id=member.id
+                    )
+                    mod_line = ""
+                    if audit_entry and audit_entry.user:
+                        mod_line = f"\n👮 **조치 관리자:** {audit_entry.user.mention} (`{audit_entry.user}`)"
+                    embed = discord.Embed(
+                        title="🔇 음성 채널 서버 강제 음소거 조치",
+                        description=(
+                            f"{user_info}\n"
+                            f"📢 **음성 채널:** {after.channel.mention} (`#{after.channel.name}`)"
+                            f"{mod_line}\n"
+                            + "\n".join(mod_voice_changes)
+                        ),
+                        color=discord.Color.dark_gold(),
+                        timestamp=now_kst,
+                    )
+                    embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
+                    try:
+                        await ch_vmod.send(embed=embed)
+                    except Exception:
+                        pass
+
+            # 개인 마이크/헤드셋 상태 변경 (기본 OFF, 유저가 상세설정에서 켰을 때만 작동) -> voice.voice_state
+            self_state_changes = []
+            if bool(before.self_mute) != bool(after.self_mute):
+                self_state_changes.append("🎙️ **개인 마이크:** `음소거 켜짐`" if after.self_mute else "🎙️ **개인 마이크:** `음소거 해제`")
+            if bool(before.self_deaf) != bool(after.self_deaf):
+                self_state_changes.append("🎧 **개인 헤드셋:** `소리 끔(Deaf)`" if after.self_deaf else "🎧 **개인 헤드셋:** `소리 켬`")
+            if self_state_changes:
+                ch_vstate = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_state")
+                if ch_vstate:
+                    embed = discord.Embed(
+                        title="🎙️ 음성 개인 마이크/헤드셋 상태 변경",
+                        description=(
+                            f"{user_info}\n"
+                            f"📢 **음성 채널:** {after.channel.mention}\n"
+                            + "\n".join(self_state_changes)
+                        ),
+                        color=discord.Color.light_grey(),
+                        timestamp=now_kst,
+                    )
+                    try:
+                        await ch_vstate.send(embed=embed)
+                    except Exception:
+                        pass
 
     def _format_attachments(self, attachments: list[discord.Attachment]) -> tuple[str, str | None]:
         if not attachments:
@@ -1412,16 +2174,69 @@ class LoggerCog(commands.Cog):
         return "\n".join(lines), img_url
 
     # ==========================================
-    # 2. 💬 Messages (삭제, 수정, 대량삭제)
+    # 2. 💬 Messages (삭제, 비캐시 삭제, 수정, 고정/해제, 대량삭제, 투표 Poll)
     # ==========================================
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        if not message.guild or message.author.bot:
+            return
+        poll = getattr(message, "poll", None)
+        if poll is None:
+            return
+        data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(message.guild, data, getattr(message.channel, "id", None)):
+            return
+        ch = self._get_log_channel(message.guild, data, category_key="messages", sub_event_key="message_poll")
+        if not ch:
+            return
+
+        question_obj = getattr(poll, "question", None)
+        q_text = getattr(question_obj, "text", None) if hasattr(question_obj, "text") else str(question_obj or "*(질문 없음)*")
+        answers = getattr(poll, "answers", []) or []
+        ans_lines = []
+        for idx, ans in enumerate(answers[:10], start=1):
+            a_txt = getattr(ans, "text", None) or str(ans)
+            a_emj = getattr(ans, "emoji", None)
+            emj_prefix = f"{a_emj} " if a_emj else ""
+            ans_lines.append(f"`{idx}.` {emj_prefix}**{a_txt}**")
+
+        multi_str = "복수 선택 허용" if getattr(poll, "multiple", False) else "단일 선택"
+        exp_dt = getattr(poll, "expires_at", None)
+        exp_str = f"<t:{int(exp_dt.timestamp())}:F> (<t:{int(exp_dt.timestamp())}:R>)" if exp_dt else "마감 시각 미정"
+
+        embed = discord.Embed(
+            title="📊 투표(Poll) 생성",
+            description=(
+                f"👤 **작성자:** {message.author.mention} (`{message.author.display_name}` / **ID: `{message.author.id}`**)\n"
+                f"📢 **채널:** {message.channel.mention} · [🔗 투표 바로가기]({message.jump_url})\n"
+                f"⚙️ **방식:** `{multi_str}` · ⏰ **마감:** {exp_str}\n\n"
+                f"❓ **투표 질문:** **{q_text}**\n"
+                + ("\n".join(ans_lines) if ans_lines else "• *(선택지 없음)*")
+            ),
+            color=discord.Color.from_rgb(88, 101, 242),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        embed.set_thumbnail(url=message.author.display_avatar.url if hasattr(message.author, "display_avatar") else None)
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
     @commands.Cog.listener()
     async def on_message_delete(self, message: discord.Message):
         if not message.guild or message.author.bot:
             return
         if core.consume_suppressed_delete_log(message.id):
             return
+        self._handled_deleted_msg_ids.add(message.id)
+        if len(self._handled_deleted_msg_ids) > 2000:
+            self._handled_deleted_msg_ids.clear()
+            self._handled_deleted_msg_ids.add(message.id)
+
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(message.guild, data, category_key="messages")
+        if self._is_configured_log_channel(message.guild, data, getattr(message.channel, "id", None)):
+            return
+        ch = self._get_log_channel(message.guild, data, category_key="messages", sub_event_key="message_delete")
         if not ch:
             return
 
@@ -1436,35 +2251,142 @@ class LoggerCog(commands.Cog):
             title="🗑️ 메시지 삭제",
             description=(
                 f"👤 **작성자:** {message.author.mention} (`{message.author.display_name}` / **ID: `{message.author.id}`**)\n"
-                f"📢 **채널:** {message.channel.mention}\n\n"
+                f"📢 **채널:** {message.channel.mention} (**메시지 ID: `{message.id}`**)\n\n"
                 f"📝 **삭제된 내용 원본:**\n```text\n{content_str}\n```"
                 f"{att_section}"
             ),
             color=discord.Color.red(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
         if img_url:
             embed.set_image(url=img_url)
         embed.set_thumbnail(url=message.author.display_avatar.url if hasattr(message.author, "display_avatar") else None)
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
+        """봇 재시작 이전의 오래된(캐시되지 않은) 메시지가 삭제되었을 때도 누락 없이 감지합니다."""
+        if not payload.guild_id:
+            return
+        if payload.message_id in self._handled_deleted_msg_ids:
+            self._handled_deleted_msg_ids.discard(payload.message_id)
+            return
+        if payload.cached_message is not None:
+            return
+        if core.consume_suppressed_delete_log(payload.message_id):
+            return
+
+        guild = self.bot.get_guild(payload.guild_id)
+        if not guild:
+            return
+        data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(guild, data, payload.channel_id):
+            return
+        ch = self._get_log_channel(guild, data, category_key="messages", sub_event_key="message_delete")
+        if not ch:
+            return
+
+        target_ch = guild.get_channel_or_thread(payload.channel_id) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(payload.channel_id)
+        ch_mention = target_ch.mention if target_ch else f"<#{payload.channel_id}>"
+        created_unix = int(((int(payload.message_id) >> 22) + 1420070400000) // 1000)
+
+        embed = discord.Embed(
+            title="🗑️ 메시지 삭제 (이전 기록 메시지)",
+            description=(
+                f"📢 **채널:** {ch_mention}\n"
+                f"🆔 **삭제된 메시지 ID:** `{payload.message_id}` (작성 시각: <t:{created_unix}:F> · <t:{created_unix}:R>)\n"
+                f"ℹ️ *봇 시작 이전에 작성되어 메모리 캐시에 없는 메시지가 삭제되었습니다.*"
+            ),
+            color=discord.Color.dark_orange(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_message_edit(self, before: discord.Message, after: discord.Message):
-        if not before.guild or before.author.bot:
+        if not before.guild:
+            return
+        data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(before.guild, data, getattr(before.channel, "id", None)):
+            return
+
+        # 2-A. 메시지 고정 / 고정 해제 감지 (봇 메시지도 고정이 가능하므로 봇 필터보다 먼저 체크)
+        if getattr(before, "pinned", False) != getattr(after, "pinned", False):
+            ch_pin = self._get_log_channel(before.guild, data, category_key="messages", sub_event_key="message_pin")
+            if ch_pin:
+                is_pinned = bool(after.pinned)
+                pin_title = "📌 메시지 고정됨" if is_pinned else "📍 메시지 고정 해제됨"
+                preview = (after.content or "*(텍스트 내용 없음)*")[:300]
+                embed = discord.Embed(
+                    title=pin_title,
+                    description=(
+                        f"👤 **메시지 작성자:** {after.author.mention} (`{after.author.display_name}` / **ID: `{after.author.id}`**)\n"
+                        f"📢 **채널:** {after.channel.mention} · [🔗 메시지 바로가기]({after.jump_url})\n\n"
+                        f"📝 **메시지 요약:**\n```text\n{preview}\n```"
+                    ),
+                    color=discord.Color.teal() if is_pinned else discord.Color.greyple(),
+                    timestamp=datetime.datetime.now(core.KST),
+                )
+                try:
+                    await ch_pin.send(embed=embed)
+                except Exception:
+                    pass
+
+        # 2-B. 투표(Poll) 마감 및 최종 결과 집계 감지
+        b_poll = getattr(before, "poll", None)
+        a_poll = getattr(after, "poll", None)
+        if a_poll is not None:
+            b_fin = bool(getattr(b_poll, "is_finalized", getattr(b_poll, "is_finalised", False))) if b_poll else False
+            a_fin = bool(getattr(a_poll, "is_finalized", getattr(a_poll, "is_finalised", False)))
+            if not b_fin and a_fin:
+                ch_poll = self._get_log_channel(before.guild, data, category_key="messages", sub_event_key="message_poll")
+                if ch_poll:
+                    q_obj = getattr(a_poll, "question", None)
+                    q_text = getattr(q_obj, "text", None) if hasattr(q_obj, "text") else str(q_obj or "*(질문 없음)*")
+                    total_v = getattr(a_poll, "total_votes", 0) or 0
+                    res_lines = []
+                    for idx, ans in enumerate(getattr(a_poll, "answers", []) or [], start=1):
+                        a_txt = getattr(ans, "text", None) or str(ans)
+                        v_cnt = getattr(ans, "vote_count", 0) or 0
+                        res_lines.append(f"`{idx}.` **{a_txt}** — `{v_cnt}표`")
+                    embed = discord.Embed(
+                        title="📊 투표(Poll) 마감 및 최종 결과",
+                        description=(
+                            f"👤 **작성자:** {after.author.mention} (`{after.author.display_name}` / **ID: `{after.author.id}`**)\n"
+                            f"📢 **채널:** {after.channel.mention} · [🔗 투표 바로가기]({after.jump_url})\n"
+                            f"🗳️ **총 투표수:** **`{total_v}표`**\n\n"
+                            f"❓ **투표 질문:** **{q_text}**\n"
+                            + ("\n".join(res_lines) if res_lines else "• *(집계된 항목 없음)*")
+                        ),
+                        color=discord.Color.teal(),
+                        timestamp=datetime.datetime.now(core.KST),
+                    )
+                    try:
+                        await ch_poll.send(embed=embed)
+                    except Exception:
+                        pass
+
+        if before.author.bot:
             return
         if before.content == after.content and before.attachments == after.attachments:
             return
 
-        data = core.get_cached_data_ro()
-        ch = self._get_log_channel(before.guild, data, category_key="messages")
+        ch = self._get_log_channel(before.guild, data, category_key="messages", sub_event_key="message_edit")
         if not ch:
             return
 
         before_text = before.content if before.content else "*(내용 없음)*"
         after_text = after.content if after.content else "*(내용 없음)*"
-        if len(before_text) > 800: before_text = before_text[:800] + "..."
-        if len(after_text) > 800: after_text = after_text[:800] + "..."
+        if len(before_text) > 800:
+            before_text = before_text[:800] + "..."
+        if len(after_text) > 800:
+            after_text = after_text[:800] + "..."
 
         att_before, img_before = self._format_attachments(before.attachments)
         att_after, img_after = self._format_attachments(after.attachments)
@@ -1483,7 +2405,7 @@ class LoggerCog(commands.Cog):
                 f"{att_section}"
             ),
             color=discord.Color.gold(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
         if img_after:
             embed.set_image(url=img_after)
@@ -1491,119 +2413,248 @@ class LoggerCog(commands.Cog):
             embed.set_image(url=img_before)
 
         embed.set_thumbnail(url=before.author.display_avatar.url if hasattr(before.author, "display_avatar") else None)
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_bulk_message_delete(self, messages: list[discord.Message]):
         if not messages or not messages[0].guild:
             return
+        for m in messages:
+            self._handled_bulk_msg_ids.add(m.id)
+        if len(self._handled_bulk_msg_ids) > 5000:
+            self._handled_bulk_msg_ids.clear()
+
         guild = messages[0].guild
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(guild, data, category_key="messages")
+        ch = self._get_log_channel(guild, data, category_key="messages", sub_event_key="bulk_delete")
         if not ch:
             return
+
+        authors = {m.author.display_name for m in messages if getattr(m, "author", None) and not m.author.bot}
+        author_line = f"\n👥 **포함된 작성자:** `{', '.join(list(authors)[:8])}`" if authors else ""
 
         embed = discord.Embed(
             title="🧹 메시지 대량 삭제",
             description=(
                 f"📢 **채널:** {messages[0].channel.mention}\n"
                 f"🗑️ **삭제된 메시지 수:** **`{len(messages):,}개`**"
+                f"{author_line}"
             ),
             color=discord.Color.dark_red(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
+    @commands.Cog.listener()
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent):
+        if not payload.guild_id:
+            return
+        if payload.message_ids and all(mid in self._handled_bulk_msg_ids for mid in payload.message_ids):
+            for mid in payload.message_ids:
+                self._handled_bulk_msg_ids.discard(mid)
+            return
+        if payload.cached_messages:
+            return
+
+        guild = self.bot.get_guild(payload.guild_id)
+        if not guild:
+            return
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(guild, data, category_key="messages", sub_event_key="bulk_delete")
+        if not ch:
+            return
+        target_ch = guild.get_channel_or_thread(payload.channel_id) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(payload.channel_id)
+        ch_mention = target_ch.mention if target_ch else f"<#{payload.channel_id}>"
+
+        embed = discord.Embed(
+            title="🧹 메시지 대량 삭제",
+            description=(
+                f"📢 **채널:** {ch_mention}\n"
+                f"🗑️ **삭제된 메시지 수:** **`{len(payload.message_ids):,}개`**"
+            ),
+            color=discord.Color.dark_red(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     # ==========================================
-    # 3. 👥 Members (입장, 퇴장, 차단, 해제, 역할부여/제거)
+    # 3. 👥 Members (입장, 퇴장/추방 구분, 차단, 해제, 역할부여/제거, 서버 아바타)
     # ==========================================
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         if not member.guild:
             return
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(member.guild, data, category_key="members")
+        ch = self._get_log_channel(member.guild, data, category_key="members", sub_event_key="member_join")
         if not ch:
             return
 
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
         created_str = member.created_at.astimezone(core.KST).strftime("%Y-%m-%d %H:%M:%S")
+        created_unix = int(member.created_at.timestamp())
+        acc_age_days = max(0, (now_utc - member.created_at).days)
+        new_acc_badge = (
+            f"\n⚠️ **신규 생성 계정 주의:** 계정 생성 후 `{acc_age_days}일` 경과 (7일 미만)"
+            if acc_age_days < 7
+            else ""
+        )
+
         embed = discord.Embed(
             title="📥 유저 입장",
             description=(
                 f"👤 **유저:** {member.mention} (`{member.name}` / **ID: `{member.id}`**)\n"
-                f"📅 **계정 생성일:** `{created_str}` (KST)\n"
+                f"📅 **계정 생성일:** `{created_str}` (<t:{created_unix}:R>)\n"
                 f"📊 **현재 서버 인원:** **`{member.guild.member_count:,}명`**"
+                f"{new_acc_badge}"
             ),
             color=discord.Color.green(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
         embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
         if not member.guild:
             return
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(member.guild, data, category_key="members")
+        now_kst = datetime.datetime.now(core.KST)
+
+        # 감사 로그를 확인하여 강제 추방(Kick)인지 자발적 퇴장인지 구분
+        kick_entry = await self._fetch_recent_audit_entry(
+            member.guild, discord.AuditLogAction.kick, target_id=member.id, max_age_sec=10.0
+        )
+        if kick_entry and kick_entry.user:
+            ch_kick = self._get_log_channel(member.guild, data, category_key="mod_admin", sub_event_key="kick_prune")
+            if ch_kick:
+                kick_embed = discord.Embed(
+                    title="🥾 멤버 강제 추방 (Kick)",
+                    description=(
+                        f"👤 **추방된 유저:** {member.mention} (`{member.name}` / **ID: `{member.id}`**)\n"
+                        f"👮 **실행 관리자:** {kick_entry.user.mention} (`{kick_entry.user}` / **ID: `{kick_entry.user.id}`**)\n"
+                        f"💬 **추방 사유:** `{kick_entry.reason or '사유 미입력'}`\n"
+                        f"📊 **현재 서버 인원:** **`{member.guild.member_count:,}명`**"
+                    ),
+                    color=discord.Color.dark_orange(),
+                    timestamp=now_kst,
+                )
+                kick_embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
+                try:
+                    await ch_kick.send(embed=kick_embed)
+                except Exception:
+                    pass
+
+        ch = self._get_log_channel(member.guild, data, category_key="members", sub_event_key="member_leave")
         if not ch:
             return
 
+        stay_line = ""
+        if member.joined_at:
+            stay_dur = self._format_duration_kr((now_kst - member.joined_at.astimezone(core.KST)).total_seconds())
+            stay_line = f"\n⏱️ **서버 체류 기간:** `{stay_dur}`"
+
+        roles = [r.mention for r in getattr(member, "roles", []) if not r.is_default()]
+        role_line = f"\n🛡️ **보유했던 역할({len(roles)}개):** {', '.join(roles[:15])}" if roles else ""
+
         embed = discord.Embed(
-            title="📤 유저 퇴장",
+            title="📤 유저 퇴장" if not kick_entry else "📤 유저 퇴장 (강제 추방됨)",
             description=(
-                f"👤 **유저:** `{member.display_name}` (`{member.name}` / **ID: `{member.id}`**)\n"
+                f"👤 **유저:** `{member.display_name}` (`{member.name}` / **ID: `{member.id}`**)"
+                f"{stay_line}"
+                f"{role_line}\n"
                 f"📊 **현재 서버 인원:** **`{member.guild.member_count:,}명`**"
             ),
             color=discord.Color.orange(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=now_kst,
         )
         embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_member_ban(self, guild: discord.Guild, user: discord.User):
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(guild, data, category_key="members")
-        if not ch: return
+        ch = self._get_log_channel(guild, data, category_key="members", sub_event_key="member_ban")
+        if not ch:
+            return
+
+        ban_entry = await self._fetch_recent_audit_entry(guild, discord.AuditLogAction.ban, target_id=user.id)
+        mod_lines = ""
+        if ban_entry and ban_entry.user:
+            mod_lines = (
+                f"\n👮 **실행 관리자:** {ban_entry.user.mention} (`{ban_entry.user}` / **ID: `{ban_entry.user.id}`**)"
+                f"\n💬 **차단 사유:** `{ban_entry.reason or '사유 미입력'}`"
+            )
 
         embed = discord.Embed(
-            title="🔨 유저 차단",
-            description=f"👤 **차단 대상:** {user.mention} (`{user.name}` / **ID: `{user.id}`**)",
+            title="🔨 유저 차단 (Ban)",
+            description=(
+                f"👤 **차단 대상:** {user.mention} (`{user.name}` / **ID: `{user.id}`**)"
+                f"{mod_lines}"
+            ),
             color=discord.Color.dark_red(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        embed.set_thumbnail(url=user.display_avatar.url if hasattr(user, "display_avatar") else None)
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_member_unban(self, guild: discord.Guild, user: discord.User):
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(guild, data, category_key="members")
-        if not ch: return
+        ch = self._get_log_channel(guild, data, category_key="members", sub_event_key="member_ban")
+        if not ch:
+            return
+
+        unban_entry = await self._fetch_recent_audit_entry(guild, discord.AuditLogAction.unban, target_id=user.id)
+        mod_lines = ""
+        if unban_entry and unban_entry.user:
+            mod_lines = (
+                f"\n👮 **실행 관리자:** {unban_entry.user.mention} (`{unban_entry.user}` / **ID: `{unban_entry.user.id}`**)"
+                f"\n💬 **해제 사유:** `{unban_entry.reason or '사유 미입력'}`"
+            )
 
         embed = discord.Embed(
-            title="🔓 유저 차단 해제",
-            description=f"👤 **해제 대상:** {user.mention} (`{user.name}` / **ID: `{user.id}`**)",
+            title="🔓 유저 차단 해제 (Unban)",
+            description=(
+                f"👤 **해제 대상:** {user.mention} (`{user.name}` / **ID: `{user.id}`**)"
+                f"{mod_lines}"
+            ),
             color=discord.Color.green(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        embed.set_thumbnail(url=user.display_avatar.url if hasattr(user, "display_avatar") else None)
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_member_update(self, before: discord.Member, after: discord.Member):
         if not before.guild:
             return
         data = core.get_cached_data_ro()
+        now_kst = datetime.datetime.now(core.KST)
 
-        # 1. Nicknames -> Mod/Admin
+        # 1. Nicknames -> Mod/Admin (mod_admin.nickname)
         if before.nick != after.nick:
-            ch_mod = self._get_log_channel(before.guild, data, category_key="mod_admin")
+            ch_mod = self._get_log_channel(before.guild, data, category_key="mod_admin", sub_event_key="nickname")
             if ch_mod:
                 b_nick = before.nick or before.name
                 a_nick = after.nick or after.name
@@ -1615,17 +2666,19 @@ class LoggerCog(commands.Cog):
                         f"🟢 **변경 후:** `{a_nick}`"
                     ),
                     color=discord.Color.blue(),
-                    timestamp=datetime.datetime.now(core.KST)
+                    timestamp=now_kst,
                 )
                 embed.set_thumbnail(url=after.display_avatar.url if hasattr(after, "display_avatar") else None)
-                try: await ch_mod.send(embed=embed)
-                except Exception: pass
+                try:
+                    await ch_mod.send(embed=embed)
+                except Exception:
+                    pass
 
-        # 2. Role Given / Role Removed -> Members
+        # 2. Role Given / Role Removed -> Members (members.member_roles)
         b_roles, a_roles = set(before.roles), set(after.roles)
         added_roles, removed_roles = a_roles - b_roles, b_roles - a_roles
         if added_roles or removed_roles:
-            ch_mem = self._get_log_channel(before.guild, data, category_key="members")
+            ch_mem = self._get_log_channel(before.guild, data, category_key="members", sub_event_key="member_roles")
             if ch_mem:
                 user_hdr = f"👤 **멤버:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)"
                 lines = [user_hdr]
@@ -1636,27 +2689,45 @@ class LoggerCog(commands.Cog):
                     for r in removed_roles:
                         lines.append(f"➖ **역할 제거:** {r.mention} (`{r.name}`)")
 
+                role_entry = await self._fetch_recent_audit_entry(
+                    before.guild, discord.AuditLogAction.member_role_update, target_id=after.id
+                )
+                if role_entry and role_entry.user:
+                    lines.append(f"👮 **실행자:** {role_entry.user.mention} (`{role_entry.user}`)")
+
                 embed = discord.Embed(
                     title="🛡️ 멤버 역할 변경",
                     description="\n".join(lines),
                     color=discord.Color.purple(),
-                    timestamp=datetime.datetime.now(core.KST)
+                    timestamp=now_kst,
                 )
                 embed.set_thumbnail(url=after.display_avatar.url if hasattr(after, "display_avatar") else None)
-                try: await ch_mem.send(embed=embed)
-                except Exception: pass
+                try:
+                    await ch_mem.send(embed=embed)
+                except Exception:
+                    pass
 
-        # 3. Timeout (타임아웃 / 활동 제한) -> Mod/Admin
+        # 3. Timeout (타임아웃 / 활동 제한) -> Mod/Admin (mod_admin.timeout)
         b_timeout = getattr(before, "timed_out_until", None)
         a_timeout = getattr(after, "timed_out_until", None)
         if b_timeout != a_timeout:
-            ch_mod = self._get_log_channel(before.guild, data, category_key="mod_admin")
+            ch_mod = self._get_log_channel(before.guild, data, category_key="mod_admin", sub_event_key="timeout")
             if ch_mod:
+                to_entry = await self._fetch_recent_audit_entry(
+                    before.guild, discord.AuditLogAction.member_update, target_id=after.id
+                )
+                mod_line = ""
+                if to_entry and to_entry.user:
+                    mod_line = (
+                        f"\n👮 **실행 관리자:** {to_entry.user.mention} (`{to_entry.user}`)"
+                        f"\n💬 **사유:** `{to_entry.reason or '사유 미입력'}`"
+                    )
                 if a_timeout:
-                    ts_str = a_timeout.astimezone(core.KST).strftime('%Y-%m-%d %H:%M:%S KST')
+                    ts_str = a_timeout.astimezone(core.KST).strftime("%Y-%m-%d %H:%M:%S KST")
                     desc = (
                         f"👤 **대상 멤버:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)\n"
                         f"⏳ **타임아웃(활동 제한) 적용:** `{ts_str}`까지"
+                        f"{mod_line}"
                     )
                     col = discord.Color.red()
                     t_title = "⏳ 멤버 타임아웃(활동 제한) 적용"
@@ -1664,6 +2735,7 @@ class LoggerCog(commands.Cog):
                     desc = (
                         f"👤 **대상 멤버:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)\n"
                         f"🔓 **타임아웃(활동 제한) 해제됨**"
+                        f"{mod_line}"
                     )
                     col = discord.Color.green()
                     t_title = "🔓 멤버 타임아웃(활동 제한) 해제"
@@ -1672,92 +2744,309 @@ class LoggerCog(commands.Cog):
                     title=t_title,
                     description=desc,
                     color=col,
-                    timestamp=datetime.datetime.now(core.KST)
+                    timestamp=now_kst,
                 )
                 embed.set_thumbnail(url=after.display_avatar.url if hasattr(after, "display_avatar") else None)
-                try: await ch_mod.send(embed=embed)
-                except Exception: pass
+                try:
+                    await ch_mod.send(embed=embed)
+                except Exception:
+                    pass
+
+        # 4. Guild Avatar (서버 전용 프로필 아바타 변경) -> Members (members.member_avatar)
+        if getattr(before, "guild_avatar", None) != getattr(after, "guild_avatar", None):
+            ch_av = self._get_log_channel(before.guild, data, category_key="members", sub_event_key="member_avatar")
+            if ch_av:
+                b_av = f"[이전 아바타]({before.guild_avatar.url})" if getattr(before, "guild_avatar", None) else "기본 아바타"
+                a_av = f"[새 아바타]({after.guild_avatar.url})" if getattr(after, "guild_avatar", None) else "기본 아바타로 초기화"
+                embed = discord.Embed(
+                    title="🖼️ 멤버 서버 전용 아바타 변경",
+                    description=(
+                        f"👤 **멤버:** {after.mention} (`{after.display_name}` / **ID: `{after.id}`**)\n"
+                        f"🔄 **변경 내역:** {b_av} ➡️ {a_av}"
+                    ),
+                    color=discord.Color.blurple(),
+                    timestamp=now_kst,
+                )
+                embed.set_thumbnail(url=after.display_avatar.url if hasattr(after, "display_avatar") else None)
+                try:
+                    await ch_av.send(embed=embed)
+                except Exception:
+                    pass
 
     # ==========================================
-    # 4. 🛡️ Mod/Admin (Mod Actions - 감사 로그 기반 밴/킥/뮤트/경고)
+    # 4. 🛡️ Mod/Admin & 감사 로그 전용 이벤트 (중복 발송 방지 + 오토모드/웹훅/강제연결종료/사운드보드/온보딩/레이드 보안 라우팅)
     # ==========================================
+    # 전용 이벤트 리스너(on_guild_channel_*, on_guild_role_*, on_member_*, on_thread_*, on_invite_*, on_automod_action 등)에서
+    # 이미 더 풍부한 임베드로 처리하는 액션은 on_audit_log_entry_create에서 중복 전송하지 않습니다.
+    _DEDICATED_LISTENER_AUDIT_ACTIONS = frozenset({
+        "guild_update",
+        "channel_create",
+        "channel_update",
+        "channel_delete",
+        "overwrite_create",
+        "overwrite_update",
+        "overwrite_delete",
+        "kick",
+        "ban",
+        "unban",
+        "member_update",
+        "member_role_update",
+        "role_create",
+        "role_update",
+        "role_delete",
+        "invite_create",
+        "invite_delete",
+        "emoji_create",
+        "emoji_update",
+        "emoji_delete",
+        "sticker_create",
+        "sticker_update",
+        "sticker_delete",
+        "scheduled_event_create",
+        "scheduled_event_update",
+        "scheduled_event_delete",
+        "thread_create",
+        "thread_update",
+        "thread_delete",
+        "message_pin",
+        "message_unpin",
+        "automod_block_message",
+        "automod_flag_message",
+        "automod_timeout_member",
+        "automod_quarantine_user",
+    })
+
+    @commands.Cog.listener()
+    async def on_automod_action(self, execution):
+        """디스코드 공식 오토모드(AutoMod) 실시간 조치(메시지 차단·경고 알림·타임아웃·유저 격리)를 감지합니다."""
+        guild = getattr(execution, "guild", None)
+        if not guild:
+            return
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(guild, data, category_key="mod_admin", sub_event_key="automod_action")
+        if not ch:
+            return
+
+        action_obj = getattr(execution, "action", None)
+        act_type = str(getattr(action_obj, "type", "")).replace("AutoModRuleActionType.", "")
+        act_kr_map = {
+            "block_message": "🚫 메시지 전송 차단",
+            "send_alert_message": "⚠️ 관리 채널 경고 알림",
+            "timeout": "⏳ 멤버 자동 타임아웃",
+            "quarantine_user": "🔒 유저 프로필/활동 격리",
+        }
+        act_kr = act_kr_map.get(act_type, f"🤖 오토모드 조치 ({act_type or '실행'})")
+
+        member = getattr(execution, "member", None)
+        user_id = getattr(execution, "user_id", None) or getattr(member, "id", None)
+        if member:
+            user_str = f"{member.mention} (`{member.display_name}` / **ID: `{member.id}`**)"
+        elif user_id:
+            user_str = f"<@{user_id}> (**ID: `{user_id}`**)"
+        else:
+            user_str = "*(알 수 없음)*"
+
+        target_ch = getattr(execution, "channel", None)
+        ch_id = getattr(execution, "channel_id", None)
+        ch_str = target_ch.mention if target_ch and hasattr(target_ch, "mention") else (f"<#{ch_id}>" if ch_id else "*(채널 없음)*")
+
+        rule_id = getattr(execution, "rule_id", None)
+        matched_kw = getattr(execution, "matched_keyword", None)
+        matched_cnt = getattr(execution, "matched_content", None)
+        raw_cnt = getattr(execution, "content", None)
+
+        detail_lines = [
+            f"👤 **대상 유저:** {user_str}",
+            f"📢 **발생 채널:** {ch_str}",
+            f"🛡️ **적용 조치:** `{act_kr}`" + (f" (규칙 ID: `{rule_id}`)" if rule_id else ""),
+        ]
+        if matched_kw:
+            detail_lines.append(f"🔑 **감지된 키워드/패턴:** `{matched_kw}`")
+        if matched_cnt:
+            detail_lines.append(f"🎯 **매칭된 텍스트:** `{str(matched_cnt)[:200]}`")
+        if raw_cnt:
+            snippet = str(raw_cnt)[:600]
+            detail_lines.append(f"\n📝 **원본 메시지 내용:**\n```text\n{snippet}\n```")
+
+        embed = discord.Embed(
+            title=f"🤖 오토모드(AutoMod) 작동: {act_kr}",
+            description="\n".join(detail_lines),
+            color=discord.Color.red() if act_type in ("block_message", "timeout", "quarantine_user") else discord.Color.orange(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        if member and hasattr(member, "display_avatar"):
+            embed.set_thumbnail(url=member.display_avatar.url)
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
     @commands.Cog.listener()
     async def on_audit_log_entry_create(self, entry: discord.AuditLogEntry):
         if not entry.guild:
             return
         if entry.user and self.bot.user and entry.user.id == self.bot.user.id:
             return
+
+        raw_action = str(entry.action).replace("AuditLogAction.", "")
+        if raw_action in self._DEDICATED_LISTENER_AUDIT_ACTIONS:
+            return
+
+        # 액션 성격에 따라 정확한 카테고리와 세부 항목(sub_event_key)으로 라우팅
+        if raw_action == "member_prune":
+            cat_key, sub_key = "mod_admin", "kick_prune"
+        elif raw_action in ("member_move", "member_disconnect"):
+            cat_key, sub_key = "mod_admin", "voice_mod"
+        elif raw_action.startswith("webhook_") or raw_action == "invite_update":
+            cat_key, sub_key = "channels", "invites_webhooks"
+        elif raw_action.startswith("voice_channel_status_") or raw_action.startswith("hang_status_"):
+            cat_key, sub_key = "channels", "channel_update"
+        elif raw_action.startswith("soundboard_sound_"):
+            cat_key, sub_key = "server", "stickers_sounds"
+        elif raw_action.startswith("stage_instance_"):
+            cat_key, sub_key = "server", "scheduled_events"
+        elif (
+            raw_action == "bot_add"
+            or raw_action.startswith("integration_")
+            or raw_action.startswith("onboarding_")
+            or raw_action.startswith("home_settings_")
+        ):
+            cat_key, sub_key = "server", "integrations_bots"
+        elif raw_action.startswith("creator_monetization_") or raw_action.startswith("role_subscription_template_"):
+            cat_key, sub_key = "server", "guild_update"
+        else:
+            cat_key, sub_key = "mod_admin", "automod_action"
+
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(entry.guild, data, category_key="mod_admin")
+        ch = self._get_log_channel(entry.guild, data, category_key=cat_key, sub_event_key=sub_key)
         if not ch:
             return
 
-        raw_action = str(entry.action).replace("AuditLogAction.", "")
         kr_action = AUDIT_LOG_ACTION_KOREAN.get(raw_action, raw_action)
         target = entry.target
         user = entry.user
 
-        target_info = f"{target.mention} (`{target}` / **ID: `{target.id}`**)" if isinstance(target, (discord.abc.User, discord.Role, discord.abc.GuildChannel)) else f"`{target}`"
-        mod_info = f"{user.mention} (`{user}` / **ID: `{user.id}`**)" if user else "시스템"
+        if isinstance(target, (discord.abc.User, discord.Role, discord.abc.GuildChannel, discord.Thread)):
+            target_info = f"{target.mention} (`{target}` / **ID: `{target.id}`**)"
+        elif hasattr(target, "id") and getattr(target, "id", None):
+            t_name = getattr(target, "name", None)
+            target_info = f"`{t_name}` (**ID: `{target.id}`**)" if t_name else f"**ID: `{target.id}`**"
+        else:
+            target_info = f"`{target}`"
 
-        diff_lines = format_audit_log_diff(entry)
-        diff_str = ("\n\n📝 **상세 변경 내역:**\n" + "\n".join(diff_lines)) if diff_lines else ""
+        mod_info = f"{user.mention} (`{user}` / **ID: `{user.id}`**)" if user else "시스템 / 오토모드"
+
+        extra_lines = []
+        extra = getattr(entry, "extra", None)
+        if extra:
+            if hasattr(extra, "count"):
+                extra_lines.append(f"• **적용 수량/인원:** `{extra.count}건`")
+            if hasattr(extra, "channel") and getattr(extra, "channel", None):
+                ex_ch = extra.channel
+                extra_lines.append(f"• **관련 채널:** {getattr(ex_ch, 'mention', f'`{ex_ch}`')}")
+            if hasattr(extra, "status") and getattr(extra, "status", None):
+                extra_lines.append(f"• **음성 채널 상태:** `{extra.status}`")
+            if hasattr(extra, "auto_moderation_rule_name") and getattr(extra, "auto_moderation_rule_name", None):
+                extra_lines.append(f"• **오토모드 규칙명:** `{extra.auto_moderation_rule_name}`")
+            if hasattr(extra, "delete_member_days"):
+                extra_lines.append(f"• **정리 기준 비활성 일수:** `{extra.delete_member_days}일`")
+            if hasattr(extra, "members_removed"):
+                extra_lines.append(f"• **정리된 멤버 수:** `{extra.members_removed}명`")
+
+        diff_lines = extra_lines + format_audit_log_diff(entry)
+        diff_str = ("\n\n📝 **상세 내역:**\n" + "\n".join(diff_lines)) if diff_lines else ""
 
         embed = discord.Embed(
-            title=f"⚖️ 모더레이션 조치: {kr_action} ({raw_action})",
+            title=f"⚖️ 감사 로그 감지: {kr_action}",
             description=(
-                f"👮 **조치자 (Mod):** {mod_info}\n"
-                f"🎯 **조치 대상:** {target_info}\n"
+                f"👮 **실행자:** {mod_info}\n"
+                f"🎯 **대상:** {target_info}\n"
                 f"💬 **사유:** `{entry.reason or '사유 미입력'}`"
                 f"{diff_str}"
             ),
             color=discord.Color.dark_gold(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     # ==========================================
-    # 5. 📢 Channels (생성, 삭제, 수정)
+    # 5. 📢 Channels (생성, 삭제, 수정, 포럼/미디어 태그, 스레드, 초대 링크)
     # ==========================================
     @commands.Cog.listener()
     async def on_guild_channel_create(self, channel: discord.abc.GuildChannel):
-        if not channel.guild: return
+        if not channel.guild:
+            return
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(channel.guild, data, category_key="channels")
-        if not ch: return
+        ch = self._get_log_channel(channel.guild, data, category_key="channels", sub_event_key="channel_create")
+        if not ch:
+            return
+
+        ch_type_kr = CHANNEL_TYPE_KR.get(channel.type, str(channel.type))
+        cat_line = f"\n📁 **상위 카테고리:** `{channel.category.name}`" if getattr(channel, "category", None) else ""
+        audit_entry = await self._fetch_recent_audit_entry(
+            channel.guild, discord.AuditLogAction.channel_create, target_id=channel.id
+        )
+        mod_line = f"\n👮 **생성자:** {audit_entry.user.mention} (`{audit_entry.user}`)" if (audit_entry and audit_entry.user) else ""
 
         embed = discord.Embed(
             title="➕ 채널 생성",
-            description=f"📢 **생성된 채널:** {channel.mention} (`#{channel.name}` / **ID: `{channel.id}`** · 유형: `{channel.type}`)",
+            description=(
+                f"📢 **생성된 채널:** {channel.mention} (`#{channel.name}` / **ID: `{channel.id}`**)\n"
+                f"🏷️ **채널 유형:** `{ch_type_kr}`"
+                f"{cat_line}"
+                f"{mod_line}"
+            ),
             color=discord.Color.teal(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
-        if not channel.guild: return
+        if not channel.guild:
+            return
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(channel.guild, data, category_key="channels")
-        if not ch: return
+        ch = self._get_log_channel(channel.guild, data, category_key="channels", sub_event_key="channel_delete")
+        if not ch:
+            return
+
+        ch_type_kr = CHANNEL_TYPE_KR.get(channel.type, str(channel.type))
+        cat_line = f"\n📁 **상위 카테고리:** `{channel.category.name}`" if getattr(channel, "category", None) else ""
+        audit_entry = await self._fetch_recent_audit_entry(
+            channel.guild, discord.AuditLogAction.channel_delete, target_id=channel.id
+        )
+        mod_line = f"\n👮 **삭제 실행자:** {audit_entry.user.mention} (`{audit_entry.user}`)" if (audit_entry and audit_entry.user) else ""
 
         embed = discord.Embed(
             title="➖ 채널 삭제",
-            description=f"📢 **삭제된 채널:** `#{channel.name}` (**ID: `{channel.id}`** · 유형: `{channel.type}`)",
+            description=(
+                f"📢 **삭제된 채널:** `#{channel.name}` (**ID: `{channel.id}`**)\n"
+                f"🏷️ **채널 유형:** `{ch_type_kr}`"
+                f"{cat_line}"
+                f"{mod_line}"
+            ),
             color=discord.Color.dark_red(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_guild_channel_update(self, before: discord.abc.GuildChannel, after: discord.abc.GuildChannel):
-        if not before.guild: return
+        if not before.guild:
+            return
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(before.guild, data, category_key="channels")
-        if not ch: return
+        ch = self._get_log_channel(before.guild, data, category_key="channels", sub_event_key="channel_update")
+        if not ch:
+            return
 
         changes = []
         if before.name != after.name:
@@ -1772,6 +3061,10 @@ class LoggerCog(commands.Cog):
             changes.append(f"• **상위 카테고리:** {b_cat} ➡️ {a_cat}")
         if getattr(before, "slowmode_delay", 0) != getattr(after, "slowmode_delay", 0):
             changes.append(f"• **슬로우 모드(느린 모드):** `{getattr(before, 'slowmode_delay', 0)}초` ➡️ `{getattr(after, 'slowmode_delay', 0)}초`")
+        if getattr(before, "default_thread_slowmode_delay", 0) != getattr(after, "default_thread_slowmode_delay", 0):
+            changes.append(
+                f"• **게시글/스레드 기본 슬로우 모드:** `{getattr(before, 'default_thread_slowmode_delay', 0)}초` ➡️ `{getattr(after, 'default_thread_slowmode_delay', 0)}초`"
+            )
         if getattr(before, "nsfw", False) != getattr(after, "nsfw", False):
             b_nsfw = "연령 제한(NSFW)" if before.nsfw else "일반 채널"
             a_nsfw = "연령 제한(NSFW)" if after.nsfw else "일반 채널"
@@ -1786,6 +3079,29 @@ class LoggerCog(commands.Cog):
             changes.append(f"• **음성 채널 지역:** `{before.rtc_region or '자동'}` ➡️ `{after.rtc_region or '자동'}`")
         if getattr(before, "default_auto_archive_duration", None) != getattr(after, "default_auto_archive_duration", None):
             changes.append(f"• **스레드 자동 보관 시간:** `{before.default_auto_archive_duration}분` ➡️ `{after.default_auto_archive_duration}분`")
+
+        # 포럼 / 미디어 채널 전용 태그 및 레이아웃 변경 감지
+        if hasattr(before, "available_tags") and hasattr(after, "available_tags"):
+            b_tags = {getattr(t, "name", str(t)) for t in (getattr(before, "available_tags", None) or [])}
+            a_tags = {getattr(t, "name", str(t)) for t in (getattr(after, "available_tags", None) or [])}
+            added_tags = sorted(a_tags - b_tags)
+            removed_tags = sorted(b_tags - a_tags)
+            if added_tags:
+                changes.append(f"• **➕ 포럼/미디어 태그 추가:** `{', '.join(added_tags)}`")
+            if removed_tags:
+                changes.append(f"• **➖ 포럼/미디어 태그 삭제:** `{', '.join(removed_tags)}`")
+        if getattr(before, "default_reaction_emoji", None) != getattr(after, "default_reaction_emoji", None):
+            changes.append(
+                f"• **포럼 기본 반응 이모지:** `{getattr(before, 'default_reaction_emoji', None) or '없음'}` ➡️ `{getattr(after, 'default_reaction_emoji', None) or '없음'}`"
+            )
+        if getattr(before, "default_sort_order", None) != getattr(after, "default_sort_order", None):
+            changes.append(
+                f"• **포럼 기본 정렬 순서:** `{getattr(before, 'default_sort_order', None) or '기본'}` ➡️ `{getattr(after, 'default_sort_order', None) or '기본'}`"
+            )
+        if getattr(before, "default_layout", None) != getattr(after, "default_layout", None):
+            changes.append(
+                f"• **포럼 기본 레이아웃:** `{getattr(before, 'default_layout', None) or '기본'}` ➡️ `{getattr(after, 'default_layout', None) or '기본'}`"
+            )
 
         # 권한 덮어쓰기(Permissions Overwrites) 비교
         if hasattr(before, "overwrites") and hasattr(after, "overwrites") and before.overwrites != after.overwrites:
@@ -1809,13 +3125,19 @@ class LoggerCog(commands.Cog):
                         old_val = getattr(b_ow, perm)
                         if val != old_val:
                             kr_perm = PERM_KR_MAP.get(perm, perm)
-                            if val is True: p_allowed.append(kr_perm)
-                            elif val is False: p_denied.append(kr_perm)
-                            elif val is None: p_neutral.append(kr_perm)
+                            if val is True:
+                                p_allowed.append(kr_perm)
+                            elif val is False:
+                                p_denied.append(kr_perm)
+                            elif val is None:
+                                p_neutral.append(kr_perm)
                     ow_details = []
-                    if p_allowed: ow_details.append(f"✅ 허용: {', '.join(p_allowed)}")
-                    if p_denied: ow_details.append(f"❌ 거부: {', '.join(p_denied)}")
-                    if p_neutral: ow_details.append(f"⚪ 초기화: {', '.join(p_neutral)}")
+                    if p_allowed:
+                        ow_details.append(f"✅ 허용: {', '.join(p_allowed)}")
+                    if p_denied:
+                        ow_details.append(f"❌ 거부: {', '.join(p_denied)}")
+                    if p_neutral:
+                        ow_details.append(f"⚪ 초기화: {', '.join(p_neutral)}")
                     changes.append(f"• **🔐 권한 덮어쓰기 변경 ({target_str}):** {' / '.join(ow_details)}")
 
         if changes:
@@ -1823,79 +3145,246 @@ class LoggerCog(commands.Cog):
                 title="✏️ 채널 설정 변경",
                 description=f"📢 **대상 채널:** {after.mention} (`#{after.name}` / **ID: `{after.id}`**)\n\n" + "\n".join(changes),
                 color=discord.Color.gold(),
-                timestamp=datetime.datetime.now(core.KST)
+                timestamp=datetime.datetime.now(core.KST),
             )
-            try: await ch.send(embed=embed)
-            except Exception: pass
+            try:
+                await ch.send(embed=embed)
+            except Exception:
+                pass
 
-    # ==========================================
-    # 6. 🛡️ Roles (생성, 삭제, 수정)
-    # ==========================================
     @commands.Cog.listener()
-    async def on_guild_role_create(self, role: discord.Role):
-        if not role.guild: return
+    async def on_thread_create(self, thread: discord.Thread):
+        if not thread.guild:
+            return
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(role.guild, data, category_key="roles")
-        if not ch: return
+        ch = self._get_log_channel(thread.guild, data, category_key="channels", sub_event_key="threads")
+        if not ch:
+            return
 
+        parent_str = thread.parent.mention if thread.parent else "*(상위 채널 없음)*"
+        owner_str = f"<@{thread.owner_id}>" if thread.owner_id else "*(알 수 없음)*"
         embed = discord.Embed(
-            title="➕ 역할 생성",
-            description=f"🛡️ **생성된 역할:** {role.mention} (`{role.name}` / **ID: `{role.id}`**)",
-            color=discord.Color.dark_purple(),
-            timestamp=datetime.datetime.now(core.KST)
+            title="🧵 스레드 생성",
+            description=(
+                f"🧵 **생성된 스레드:** {thread.mention} (`{thread.name}` / **ID: `{thread.id}`**)\n"
+                f"📢 **상위 채널:** {parent_str}\n"
+                f"👤 **생성자:** {owner_str}"
+            ),
+            color=discord.Color.teal(),
+            timestamp=datetime.datetime.now(core.KST),
         )
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
-    async def on_guild_role_delete(self, role: discord.Role):
-        if not role.guild: return
+    async def on_thread_delete(self, thread: discord.Thread):
+        if not thread.guild:
+            return
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(role.guild, data, category_key="roles")
-        if not ch: return
+        ch = self._get_log_channel(thread.guild, data, category_key="channels", sub_event_key="threads")
+        if not ch:
+            return
 
+        parent_str = thread.parent.mention if thread.parent else "*(상위 채널 없음)*"
         embed = discord.Embed(
-            title="➖ 역할 삭제",
-            description=f"🛡️ **삭제된 역할:** `{role.name}` (**ID: `{role.id}`**)",
-            color=discord.Color.dark_magenta(),
-            timestamp=datetime.datetime.now(core.KST)
+            title="🗑️ 스레드 삭제",
+            description=(
+                f"🧵 **삭제된 스레드:** `{thread.name}` (**ID: `{thread.id}`**)\n"
+                f"📢 **상위 채널:** {parent_str}"
+            ),
+            color=discord.Color.dark_red(),
+            timestamp=datetime.datetime.now(core.KST),
         )
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
-    async def on_guild_role_update(self, before: discord.Role, after: discord.Role):
-        if not before.guild: return
+    async def on_thread_update(self, before: discord.Thread, after: discord.Thread):
+        if not before.guild:
+            return
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(before.guild, data, category_key="roles")
-        if not ch: return
+        ch = self._get_log_channel(before.guild, data, category_key="channels", sub_event_key="threads")
+        if not ch:
+            return
 
         changes = []
         if before.name != after.name:
-            changes.append(f"• **역할 이름:** `{before.name}` ➡️ `{after.name}`")
-        if before.color != after.color:
-            b_hex = f"#{before.color.value:06x}" if before.color.value else "기본값"
-            a_hex = f"#{after.color.value:06x}" if after.color.value else "기본값"
-            changes.append(f"• **역할 색상:** `{b_hex}` ➡️ `{a_hex}`")
-        if before.hoist != after.hoist:
-            b_h = "분리 표시" if before.hoist else "일반 표시"
-            a_h = "분리 표시" if after.hoist else "일반 표시"
-            changes.append(f"• **멤버 목록 분리 표시:** `{b_h}` ➡️ `{a_h}`")
-        if before.mentionable != after.mentionable:
-            b_m = "허용" if before.mentionable else "비허용"
-            a_m = "허용" if after.mentionable else "비허용"
-            changes.append(f"• **모든 멤버 멘션 가능 여부:** `{b_m}` ➡️ `{a_m}`")
-        if hasattr(before, "icon") and hasattr(after, "icon") and before.icon != after.icon:
-            b_icon = f"[이전 아이콘]({before.icon.url})" if before.icon else "없음"
-            a_icon = f"[새 아이콘]({after.icon.url})" if after.icon else "제거됨"
-            changes.append(f"• **역할 아이콘:** {b_icon} ➡️ {a_icon}")
-        if hasattr(before, "unicode_emoji") and hasattr(after, "unicode_emoji") and before.unicode_emoji != after.unicode_emoji:
-            changes.append(f"• **역할 이모지:** `{before.unicode_emoji or '없음'}` ➡️ `{after.unicode_emoji or '없음'}`")
-        if before.position != after.position:
+            changes.append(f"• **스레드 이름:** `{before.name}` ➡️ `{after.name}`")
+        if before.archived != after.archived:
+            changes.append(f"• **보관 상태:** `{'보관됨' if after.archived else '보관 해제'}`")
+        if before.locked != after.locked:
+            changes.append(f"• **잠금 상태:** `{'잠금됨' if after.locked else '잠금 해제'}`")
+        if getattr(before, "slowmode_delay", 0) != getattr(after, "slowmode_delay", 0):
+            changes.append(f"• **슬로우 모드:** `{before.slowmode_delay}초` ➡️ `{after.slowmode_delay}초`")
+
+        if changes:
+            embed = discord.Embed(
+                title="✏️ 스레드 상태/설정 변경",
+                description=f"🧵 **스레드:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)\n\n" + "\n".join(changes),
+                color=discord.Color.gold(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            try:
+                await ch.send(embed=embed)
+            except Exception:
+                pass
+
+    @commands.Cog.listener()
+    async def on_invite_create(self, invite: discord.Invite):
+        if not isinstance(invite.guild, discord.Guild):
+            return
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(invite.guild, data, category_key="channels", sub_event_key="invites_webhooks")
+        if not ch:
+            return
+
+        inviter_str = (
+            f"{invite.inviter.mention} (`{invite.inviter}` / **ID: `{invite.inviter.id}`**)"
+            if invite.inviter
+            else "시스템"
+        )
+        ch_str = invite.channel.mention if hasattr(invite.channel, "mention") else f"`{invite.channel}`"
+        max_uses_str = f"{invite.max_uses}회" if invite.max_uses else "무제한"
+        max_age_str = self._format_duration_kr(invite.max_age) if invite.max_age else "무제한(영구)"
+
+        embed = discord.Embed(
+            title="🔗 초대 링크 생성",
+            description=(
+                f"🔑 **초대 코드:** `{invite.code}` ({invite.url})\n"
+                f"👤 **생성자:** {inviter_str}\n"
+                f"📢 **대상 채널:** {ch_str}\n"
+                f"⏳ **유효 기간:** `{max_age_str}` · **최대 사용 횟수:** `{max_uses_str}`"
+            ),
+            color=discord.Color.teal(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
+    @commands.Cog.listener()
+    async def on_invite_delete(self, invite: discord.Invite):
+        if not isinstance(invite.guild, discord.Guild):
+            return
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(invite.guild, data, category_key="channels", sub_event_key="invites_webhooks")
+        if not ch:
+            return
+
+        ch_str = invite.channel.mention if hasattr(invite.channel, "mention") else f"`{invite.channel}`"
+        embed = discord.Embed(
+            title="🗑️ 초대 링크 삭제/만료",
+            description=(
+                f"🔑 **삭제된 초대 코드:** `{invite.code}`\n"
+                f"📢 **대상 채널:** {ch_str}"
+            ),
+            color=discord.Color.orange(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
+    # ==========================================
+    # 6. 🛡️ Roles (생성, 삭제, 설정, 권한, 순서 스팸 방지)
+    # ==========================================
+    @commands.Cog.listener()
+    async def on_guild_role_create(self, role: discord.Role):
+        if not role.guild:
+            return
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(role.guild, data, category_key="roles", sub_event_key="role_create")
+        if not ch:
+            return
+
+        audit_entry = await self._fetch_recent_audit_entry(role.guild, discord.AuditLogAction.role_create, target_id=role.id)
+        mod_line = f"\n👮 **생성자:** {audit_entry.user.mention} (`{audit_entry.user}`)" if (audit_entry and audit_entry.user) else ""
+
+        embed = discord.Embed(
+            title="➕ 역할 생성",
+            description=f"🛡️ **생성된 역할:** {role.mention} (`{role.name}` / **ID: `{role.id}`**){mod_line}",
+            color=discord.Color.dark_purple(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
+    @commands.Cog.listener()
+    async def on_guild_role_delete(self, role: discord.Role):
+        if not role.guild:
+            return
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(role.guild, data, category_key="roles", sub_event_key="role_delete")
+        if not ch:
+            return
+
+        audit_entry = await self._fetch_recent_audit_entry(role.guild, discord.AuditLogAction.role_delete, target_id=role.id)
+        mod_line = f"\n👮 **삭제 실행자:** {audit_entry.user.mention} (`{audit_entry.user}`)" if (audit_entry and audit_entry.user) else ""
+
+        embed = discord.Embed(
+            title="➖ 역할 삭제",
+            description=f"🛡️ **삭제된 역할:** `{role.name}` (**ID: `{role.id}`**){mod_line}",
+            color=discord.Color.dark_magenta(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
+    @commands.Cog.listener()
+    async def on_guild_role_update(self, before: discord.Role, after: discord.Role):
+        if not before.guild:
+            return
+        data = core.get_cached_data_ro()
+        g_key = str(before.guild.id)
+        raw_cfg = core.safe_get_dict(data, "server_logs", g_key)
+        if not raw_cfg or not raw_cfg.get("enabled", False):
+            return
+        if not is_category_enabled(raw_cfg, "roles"):
+            return
+
+        allow_basic = is_sub_event_enabled(raw_cfg, "roles", "role_update")
+        allow_perms = is_sub_event_enabled(raw_cfg, "roles", "role_permissions")
+        allow_pos = is_sub_event_enabled(raw_cfg, "roles", "role_position")
+
+        changes = []
+        if allow_basic:
+            if before.name != after.name:
+                changes.append(f"• **역할 이름:** `{before.name}` ➡️ `{after.name}`")
+            if before.color != after.color:
+                b_hex = f"#{before.color.value:06x}" if before.color.value else "기본값"
+                a_hex = f"#{after.color.value:06x}" if after.color.value else "기본값"
+                changes.append(f"• **역할 색상:** `{b_hex}` ➡️ `{a_hex}`")
+            if before.hoist != after.hoist:
+                b_h = "분리 표시" if before.hoist else "일반 표시"
+                a_h = "분리 표시" if after.hoist else "일반 표시"
+                changes.append(f"• **멤버 목록 분리 표시:** `{b_h}` ➡️ `{a_h}`")
+            if before.mentionable != after.mentionable:
+                b_m = "허용" if before.mentionable else "비허용"
+                a_m = "허용" if after.mentionable else "비허용"
+                changes.append(f"• **모든 멤버 멘션 가능 여부:** `{b_m}` ➡️ `{a_m}`")
+            if hasattr(before, "icon") and hasattr(after, "icon") and before.icon != after.icon:
+                b_icon = f"[이전 아이콘]({before.icon.url})" if before.icon else "없음"
+                a_icon = f"[새 아이콘]({after.icon.url})" if after.icon else "제거됨"
+                changes.append(f"• **역할 아이콘:** {b_icon} ➡️ {a_icon}")
+            if hasattr(before, "unicode_emoji") and hasattr(after, "unicode_emoji") and before.unicode_emoji != after.unicode_emoji:
+                changes.append(f"• **역할 이모지:** `{before.unicode_emoji or '없음'}` ➡️ `{after.unicode_emoji or '없음'}`")
+
+        # 역할 서열/순서 변경은 역할 1개 추가/삭제 시 수십 개 역할이 동시에 변동되므로 기본 OFF (세부설정에서 켰을 때만 기록)
+        if allow_pos and before.position != after.position:
             changes.append(f"• **역할 서열/순서:** `{before.position}` ➡️ `{after.position}`")
 
         # 역할 권한 변경 세부 내역
-        if before.permissions.value != after.permissions.value:
+        if allow_perms and before.permissions.value != after.permissions.value:
             granted = [PERM_KR_MAP.get(name, name) for name, p in after.permissions if p and not getattr(before.permissions, name, False)]
             revoked = [PERM_KR_MAP.get(name, name) for name, p in before.permissions if p and not getattr(after.permissions, name, False)]
             if granted:
@@ -1904,23 +3393,29 @@ class LoggerCog(commands.Cog):
                 changes.append(f"• **➖ 회수/제거된 권한:** `{', '.join(revoked)}`")
 
         if changes:
+            ch = self._get_log_channel(before.guild, data, category_key="roles")
+            if not ch:
+                return
             embed = discord.Embed(
                 title="✏️ 역할 설정 변경",
                 description=f"🛡️ **대상 역할:** {after.mention} (`{after.name}` / **ID: `{after.id}`**)\n\n" + "\n".join(changes),
                 color=after.color if after.color.value else discord.Color.gold(),
-                timestamp=datetime.datetime.now(core.KST)
+                timestamp=datetime.datetime.now(core.KST),
             )
-            try: await ch.send(embed=embed)
-            except Exception: pass
+            try:
+                await ch.send(embed=embed)
+            except Exception:
+                pass
 
     # ==========================================
-    # 7. 🌐 Server (서버설정 변경 및 이모지 추가/삭제/수정)
+    # 7. 🌐 Server (서버설정 변경, 보안 알림/레이드 조치, 이모지, 스티커, 일정 이벤트)
     # ==========================================
     @commands.Cog.listener()
     async def on_guild_update(self, before: discord.Guild, after: discord.Guild):
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(after, data, category_key="server")
-        if not ch: return
+        ch = self._get_log_channel(after, data, category_key="server", sub_event_key="guild_update")
+        if not ch:
+            return
 
         changes = []
         if before.name != after.name:
@@ -1961,6 +3456,24 @@ class LoggerCog(commands.Cog):
             b_upd = before.public_updates_channel.mention if before.public_updates_channel else "(없음)"
             a_upd = after.public_updates_channel.mention if after.public_updates_channel else "(없음)"
             changes.append(f"• **커뮤니티 업데이트 채널:** {b_upd} ➡️ {a_upd}")
+        if getattr(before, "safety_alerts_channel", None) != getattr(after, "safety_alerts_channel", None):
+            b_saf = before.safety_alerts_channel.mention if getattr(before, "safety_alerts_channel", None) else "(없음)"
+            a_saf = after.safety_alerts_channel.mention if getattr(after, "safety_alerts_channel", None) else "(없음)"
+            changes.append(f"• **보안 알림 채널:** {b_saf} ➡️ {a_saf}")
+        if getattr(before, "invites_disabled_until", None) != getattr(after, "invites_disabled_until", None):
+            a_inv = getattr(after, "invites_disabled_until", None)
+            if a_inv:
+                ts_str = a_inv.astimezone(core.KST).strftime("%Y-%m-%d %H:%M:%S KST") if hasattr(a_inv, "astimezone") else str(a_inv)
+                changes.append(f"• **🚨 초대 일시 중지(레이드 방어):** `{ts_str}`까지 활성화")
+            else:
+                changes.append("• **✅ 초대 일시 중지(레이드 방어):** 해제됨")
+        if getattr(before, "dms_disabled_until", None) != getattr(after, "dms_disabled_until", None):
+            a_dms = getattr(after, "dms_disabled_until", None)
+            if a_dms:
+                ts_str = a_dms.astimezone(core.KST).strftime("%Y-%m-%d %H:%M:%S KST") if hasattr(a_dms, "astimezone") else str(a_dms)
+                changes.append(f"• **🚨 서버 멤버 간 DM 일시 중지(레이드 방어):** `{ts_str}`까지 활성화")
+            else:
+                changes.append("• **✅ 서버 멤버 간 DM 일시 중지(레이드 방어):** 해제됨")
         if before.verification_level != after.verification_level:
             b_vl = VERIFICATION_LEVEL_KR.get(before.verification_level, str(before.verification_level))
             a_vl = VERIFICATION_LEVEL_KR.get(after.verification_level, str(after.verification_level))
@@ -2005,23 +3518,25 @@ class LoggerCog(commands.Cog):
             title="🌐 서버 설정 변경",
             description=f"🏠 **서버:** **{after.name}** (**ID: `{after.id}`**)\n\n" + "\n".join(changes),
             color=discord.Color.blue(),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
         if after.icon:
             embed.set_thumbnail(url=after.icon.url)
-        try: await ch.send(embed=embed)
-        except Exception: pass
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
 
     @commands.Cog.listener()
     async def on_guild_emojis_update(self, guild: discord.Guild, before: list[discord.Emoji], after: list[discord.Emoji]):
         data = core.get_cached_data_ro()
-        ch = self._get_log_channel(guild, data, category_key="server")
-        if not ch: return
+        ch = self._get_log_channel(guild, data, category_key="server", sub_event_key="emojis")
+        if not ch:
+            return
 
         b_set, a_set = set(before), set(after)
         added, removed = a_set - b_set, b_set - a_set
 
-        # 이모지 이름 변경(Rename) 감지
         renamed = []
         b_dict = {e.id: e for e in before}
         for a_e in after:
@@ -2032,18 +3547,142 @@ class LoggerCog(commands.Cog):
 
         if added or removed or renamed:
             lines = []
-            if added: lines.append(f"➕ **이모지 추가:** {', '.join([str(e) for e in added])}")
-            if removed: lines.append(f"➖ **이모지 삭제:** {', '.join([f'`:{e.name}:`' for e in removed])}")
-            if renamed: lines.extend(renamed)
+            if added:
+                lines.append(f"➕ **이모지 추가({len(added)}개):** {', '.join([f'{e} (`:{e.name}:`)' for e in added])}")
+            if removed:
+                lines.append(f"➖ **이모지 삭제({len(removed)}개):** {', '.join([f'`:{e.name}:`' for e in removed])}")
+            if renamed:
+                lines.extend(renamed)
 
             embed = discord.Embed(
-                title="🎨 이모지 변경",
+                title="🎨 커스텀 이모지 변경",
                 description="\n".join(lines),
                 color=discord.Color.gold(),
-                timestamp=datetime.datetime.now(core.KST)
+                timestamp=datetime.datetime.now(core.KST),
             )
-            try: await ch.send(embed=embed)
-            except Exception: pass
+            try:
+                await ch.send(embed=embed)
+            except Exception:
+                pass
+
+    @commands.Cog.listener()
+    async def on_guild_stickers_update(self, guild: discord.Guild, before: list[discord.GuildSticker], after: list[discord.GuildSticker]):
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(guild, data, category_key="server", sub_event_key="stickers_sounds")
+        if not ch:
+            return
+
+        b_dict = {s.id: s for s in before}
+        a_dict = {s.id: s for s in after}
+        added = [s for sid, s in a_dict.items() if sid not in b_dict]
+        removed = [s for sid, s in b_dict.items() if sid not in a_dict]
+        renamed = [
+            (b_dict[sid], a_s)
+            for sid, a_s in a_dict.items()
+            if sid in b_dict and b_dict[sid].name != a_s.name
+        ]
+
+        if added or removed or renamed:
+            lines = []
+            if added:
+                lines.append(f"➕ **스티커 추가({len(added)}개):** {', '.join([f'`{s.name}`' for s in added])}")
+            if removed:
+                lines.append(f"➖ **스티커 삭제({len(removed)}개):** {', '.join([f'`{s.name}`' for s in removed])}")
+            for b_s, a_s in renamed:
+                lines.append(f"✏️ **스티커 이름 변경:** `{b_s.name}` ➡️ `{a_s.name}`")
+
+            embed = discord.Embed(
+                title="🏷️ 커스텀 스티커 변경",
+                description="\n".join(lines),
+                color=discord.Color.gold(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            if added and getattr(added[0], "url", None):
+                embed.set_thumbnail(url=added[0].url)
+            try:
+                await ch.send(embed=embed)
+            except Exception:
+                pass
+
+    @commands.Cog.listener()
+    async def on_scheduled_event_create(self, event: discord.ScheduledEvent):
+        if not event.guild:
+            return
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(event.guild, data, category_key="server", sub_event_key="scheduled_events")
+        if not ch:
+            return
+
+        start_unix = int(event.start_time.timestamp()) if event.start_time else None
+        time_str = f"<t:{start_unix}:F> (<t:{start_unix}:R>)" if start_unix else "미정"
+        loc_str = event.channel.mention if getattr(event, "channel", None) else f"`{getattr(event, 'location', '외부 장소')}`"
+
+        embed = discord.Embed(
+            title="📅 서버 일정 이벤트 생성",
+            description=(
+                f"📌 **이벤트명:** **{event.name}** (**ID: `{event.id}`**)\n"
+                f"⏰ **시작 일시:** {time_str}\n"
+                f"📍 **장소/채널:** {loc_str}"
+                + (f"\n📝 **설명:** `{event.description[:200]}`" if event.description else "")
+            ),
+            color=discord.Color.teal(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
+    @commands.Cog.listener()
+    async def on_scheduled_event_delete(self, event: discord.ScheduledEvent):
+        if not event.guild:
+            return
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(event.guild, data, category_key="server", sub_event_key="scheduled_events")
+        if not ch:
+            return
+
+        embed = discord.Embed(
+            title="🗑️ 서버 일정 이벤트 취소/삭제",
+            description=f"📌 **삭제된 이벤트:** `{event.name}` (**ID: `{event.id}`**)",
+            color=discord.Color.dark_red(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        try:
+            await ch.send(embed=embed)
+        except Exception:
+            pass
+
+    @commands.Cog.listener()
+    async def on_scheduled_event_update(self, before: discord.ScheduledEvent, after: discord.ScheduledEvent):
+        if not after.guild:
+            return
+        data = core.get_cached_data_ro()
+        ch = self._get_log_channel(after.guild, data, category_key="server", sub_event_key="scheduled_events")
+        if not ch:
+            return
+
+        changes = []
+        if before.name != after.name:
+            changes.append(f"• **이벤트 이름:** `{before.name}` ➡️ `{after.name}`")
+        if before.status != after.status:
+            changes.append(f"• **진행 상태:** `{before.status}` ➡️ `{after.status}`")
+        if before.start_time != after.start_time and after.start_time:
+            changes.append(f"• **시작 시각 변경:** <t:{int(after.start_time.timestamp())}:F>")
+        if (before.description or "") != (after.description or ""):
+            changes.append("• **이벤트 설명 변경됨**")
+
+        if changes:
+            embed = discord.Embed(
+                title="✏️ 서버 일정 이벤트 변경",
+                description=f"📌 **이벤트:** **{after.name}** (**ID: `{after.id}`**)\n\n" + "\n".join(changes),
+                color=discord.Color.gold(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            try:
+                await ch.send(embed=embed)
+            except Exception:
+                pass
 
 
 # ==========================================

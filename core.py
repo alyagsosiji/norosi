@@ -4437,6 +4437,113 @@ def _normalize_guild_user_map(raw_root) -> dict:
     return cleaned
 
 
+SERVER_LOG_CATEGORY_KEYS = (
+    "mod_admin",
+    "channels",
+    "messages",
+    "members",
+    "voice",
+    "roles",
+    "server",
+)
+
+SERVER_LOG_SUB_EVENTS_DEFAULT: dict[str, dict[str, bool]] = {
+    "mod_admin": {
+        "timeout": True,
+        "nickname": True,
+        "kick_prune": True,
+        "voice_mod": True,
+        "automod_action": True,
+    },
+    "channels": {
+        "channel_create": True,
+        "channel_delete": True,
+        "channel_update": True,
+        "threads": True,
+        "invites_webhooks": True,
+    },
+    "messages": {
+        "message_delete": True,
+        "message_edit": True,
+        "bulk_delete": True,
+        "message_pin": True,
+        "message_poll": True,
+    },
+    "members": {
+        "member_join": True,
+        "member_leave": True,
+        "member_ban": True,
+        "member_roles": True,
+        "member_avatar": True,
+    },
+    "voice": {
+        "voice_join": True,
+        "voice_leave": True,
+        "voice_move": True,
+        "voice_stream": True,
+        "voice_state": False,
+    },
+    "roles": {
+        "role_create": True,
+        "role_delete": True,
+        "role_update": True,
+        "role_permissions": True,
+        "role_position": False,
+    },
+    "server": {
+        "guild_update": True,
+        "emojis": True,
+        "stickers_sounds": True,
+        "scheduled_events": True,
+        "integrations_bots": True,
+    },
+}
+
+
+def normalize_server_log_config(raw_cfg: Any) -> dict:
+    """길드별 실시간 감사 로그(server_logs[guild_id]) 설정을 하위 호환 및 카테고리별 채널·상세설정 스키마로 정규화합니다."""
+    cfg = coerce_dict_like(raw_cfg) if isinstance(raw_cfg, dict) else {}
+    raw_cid = cfg.get("channel_id")
+    if isinstance(raw_cid, int) and raw_cid > 0:
+        main_cid: Optional[int] = raw_cid
+    elif isinstance(raw_cid, str) and raw_cid.strip().isdigit():
+        main_cid = int(raw_cid.strip())
+    else:
+        main_cid = None
+
+    raw_events = coerce_dict_like(cfg.get("events"))
+    events: dict[str, bool] = {}
+    for cat_k in SERVER_LOG_CATEGORY_KEYS:
+        events[cat_k] = bool(raw_events.get(cat_k, True))
+
+    raw_channels = coerce_dict_like(cfg.get("channels"))
+    channels: dict[str, Optional[int]] = {}
+    for cat_k in SERVER_LOG_CATEGORY_KEYS:
+        c_val = raw_channels.get(cat_k)
+        if isinstance(c_val, int) and c_val > 0:
+            channels[cat_k] = c_val
+        elif isinstance(c_val, str) and c_val.strip().isdigit():
+            channels[cat_k] = int(c_val.strip())
+        else:
+            channels[cat_k] = None
+
+    raw_subs = coerce_dict_like(cfg.get("sub_events"))
+    sub_events: dict[str, dict[str, bool]] = {}
+    for cat_k, def_sub_map in SERVER_LOG_SUB_EVENTS_DEFAULT.items():
+        cat_raw_sub = coerce_dict_like(raw_subs.get(cat_k))
+        cat_clean_sub: dict[str, bool] = {}
+        for sub_k, def_bool in def_sub_map.items():
+            cat_clean_sub[sub_k] = bool(cat_raw_sub.get(sub_k, def_bool))
+        sub_events[cat_k] = cat_clean_sub
+
+    cfg["channel_id"] = main_cid
+    cfg["enabled"] = bool(cfg.get("enabled", False))
+    cfg["events"] = events
+    cfg["channels"] = channels
+    cfg["sub_events"] = sub_events
+    return cfg
+
+
 def normalize_data(data):
     today_str = get_today_str()
     if not isinstance(data, dict):
@@ -4622,23 +4729,7 @@ def normalize_data(data):
     raw_logs = coerce_dict_like(data.get("server_logs"))
     clean_logs = {}
     for g_key, g_cfg in raw_logs.items():
-        if not isinstance(g_cfg, dict):
-            clean_logs[str(g_key)] = {
-                "channel_id": None,
-                "enabled": False,
-                "detail_mode": "summary",
-                "events": {ev_k: True for ev_k in ("mod_admin", "channels", "messages", "members", "voice", "roles", "server")},
-            }
-        else:
-            g_cfg.setdefault("channel_id", None)
-            g_cfg.setdefault("enabled", False)
-            if g_cfg.get("detail_mode") not in ("detailed", "summary"):
-                g_cfg["detail_mode"] = "summary"
-            events = coerce_dict_like(g_cfg.get("events"))
-            g_cfg["events"] = events
-            for ev_key in ("mod_admin", "channels", "messages", "members", "voice", "roles", "server"):
-                events.setdefault(ev_key, True)
-            clean_logs[str(g_key)] = g_cfg
+        clean_logs[str(g_key)] = normalize_server_log_config(g_cfg)
     data["server_logs"] = clean_logs
 
     raw_stats = coerce_dict_like(data.get("server_stats"))
@@ -4884,17 +4975,37 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
             continue
         rem_g_log = merged["server_logs"].get(g_key)
         if not isinstance(rem_g_log, dict):
-            merged["server_logs"][g_key] = copy.deepcopy(local_g_log)
+            merged["server_logs"][g_key] = normalize_server_log_config(local_g_log)
         else:
             if local_g_log.get("enabled", False) and not rem_g_log.get("enabled", False):
-                merged["server_logs"][g_key] = copy.deepcopy(local_g_log)
-            elif local_g_log.get("channel_id") and not rem_g_log.get("channel_id"):
-                rem_g_log["channel_id"] = local_g_log["channel_id"]
-            local_events = as_dict(local_g_log.get("events"))
-            rem_events = ensure_dict_path(rem_g_log, "events")
-            for ev_k, ev_v in local_events.items():
-                if ev_k not in rem_events:
-                    rem_events[ev_k] = ev_v
+                merged["server_logs"][g_key] = normalize_server_log_config(local_g_log)
+            else:
+                if local_g_log.get("channel_id") and not rem_g_log.get("channel_id"):
+                    rem_g_log["channel_id"] = local_g_log["channel_id"]
+                local_events = as_dict(local_g_log.get("events"))
+                rem_events = ensure_dict_path(rem_g_log, "events")
+                for ev_k, ev_v in local_events.items():
+                    if ev_k not in rem_events:
+                        rem_events[ev_k] = ev_v
+                local_channels = as_dict(local_g_log.get("channels"))
+                rem_channels = ensure_dict_path(rem_g_log, "channels")
+                for ck, cv in local_channels.items():
+                    if cv and not rem_channels.get(ck):
+                        rem_channels[ck] = cv
+                local_modes = as_dict(local_g_log.get("category_modes"))
+                rem_modes = ensure_dict_path(rem_g_log, "category_modes")
+                for mk, mv in local_modes.items():
+                    if mv in ("summary", "detailed") and rem_modes.get(mk, "default") == "default":
+                        rem_modes[mk] = mv
+                local_subs = as_dict(local_g_log.get("sub_events"))
+                rem_subs = ensure_dict_path(rem_g_log, "sub_events")
+                for cat_k, sub_dict in local_subs.items():
+                    if isinstance(sub_dict, dict):
+                        r_sub_dict = ensure_dict_path(rem_subs, cat_k)
+                        for sk, sv in sub_dict.items():
+                            if sk not in r_sub_dict:
+                                r_sub_dict[sk] = bool(sv)
+                merged["server_logs"][g_key] = normalize_server_log_config(rem_g_log)
 
     for u_key, b_info in as_dict(local_norm.get("birthdays")).items():
         if u_key not in merged["birthdays"]:
@@ -11279,11 +11390,8 @@ def _set_native_default_off_feature_state(data: dict, guild_id: int, feat_key: s
         return
     if feat_key == "feat_audit_log":
         logs_map = ensure_dict_path(data, "server_logs")
-        cur_cfg = logs_map.get(g_key)
-        if not isinstance(cur_cfg, dict):
-            cur_cfg = {"channel_id": None, "enabled": flag, "events": {}}
-        else:
-            cur_cfg["enabled"] = flag
+        cur_cfg = normalize_server_log_config(logs_map.get(g_key))
+        cur_cfg["enabled"] = flag
         logs_map[g_key] = cur_cfg
         return
     if feat_key == "feat_welcome":

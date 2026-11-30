@@ -1482,9 +1482,14 @@ class StatsCog(commands.Cog):
                 m_cnt = getattr(g, "member_count", 0) or 0
                 ch_cnt = len(getattr(g, "channels", []) or [])
                 scfg = core.as_dict(s_logs.get(gk))
-                if scfg.get("enabled") and scfg.get("channel_id"):
-                    s_mode = "📋상세" if scfg.get("detail_mode") == "detailed" else "⚡요약"
-                    audit_tag = f"감사:{s_mode}(<#{scfg['channel_id']}>)"
+                cat_chs = [v for v in core.as_dict(scfg.get("channels")).values() if v]
+                if scfg.get("enabled") and (scfg.get("channel_id") or cat_chs):
+                    if scfg.get("channel_id") and cat_chs:
+                        audit_tag = f"감사:ON(<#{scfg['channel_id']}>+개별{len(cat_chs)}ch)"
+                    elif scfg.get("channel_id"):
+                        audit_tag = f"감사:ON(<#{scfg['channel_id']}>)"
+                    else:
+                        audit_tag = f"감사:ON(개별{len(cat_chs)}ch)"
                 else:
                     audit_tag = "감사:OFF"
                 t_cid = t_chs.get(gk)

@@ -2357,6 +2357,16 @@ class FeatureDisabledQuickAdminView(core.SafeView):
             btn_run.callback = self._on_enable_and_run
             self.add_item(btn_run)
 
+            btn_cfg = discord.ui.Button(
+                label="설정 스튜디오 먼저 열기",
+                emoji="⚙️",
+                style=discord.ButtonStyle.secondary,
+                row=0,
+                custom_id=f"norosi:FeatureDisabledQuickAdminView:cfg:{self.feat_key}",
+            )
+            btn_cfg.callback = self._on_open_studio_only
+            self.add_item(btn_cfg)
+
         btn_hub = discord.ui.Button(
             label="서버 기능 ON/OFF 제어판",
             emoji="🎛️",
@@ -2436,6 +2446,14 @@ class FeatureDisabledQuickAdminView(core.SafeView):
             await self.original_cb(interaction)
         else:
             await self._on_enable_only(interaction)
+
+    async def _on_open_studio_only(self, interaction: discord.Interaction):
+        if not await self._check_admin(interaction):
+            return
+        if callable(self.original_cb):
+            await self.original_cb(interaction)
+        else:
+            await self._on_open_toggle_hub(interaction)
 
     async def _on_open_toggle_hub(self, interaction: discord.Interaction):
         if not await self._check_admin(interaction):
@@ -3592,7 +3610,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📜",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 메시지 삭제/수정·입퇴장·음성 등 7대 감사 로그 채널 · 상세/요약 버전 설정",
+                            "desc": "[🛡️서버관리자] 메시지 삭제/수정·입퇴장·음성 등 7대 카테고리별 감사 로그 채널 · 상세 설정",
                             "cb": self._act_admin_audit_log,
                         },
                     ],
@@ -5823,10 +5841,9 @@ class MasterDashboardView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         g_key = str(interaction.guild.id)
         logs_dict = core.ensure_dict_path(data, "server_logs")
-        if not isinstance(logs_dict.get(g_key), dict):
-            logs_dict[g_key] = {"channel_id": None, "enabled": False, "events": {}}
+        logs_dict[g_key] = core.normalize_server_log_config(logs_dict.get(g_key))
         guild_cfg = logs_dict[g_key]
-        hub_view = logger.ServerLogHubView(interaction.guild, guild_cfg)
+        hub_view = logger.ServerLogHubView(interaction.guild, guild_cfg, parent_dashboard=self)
         await interaction.followup.send(embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
 
     async def _act_admin_purge(self, interaction: discord.Interaction):
