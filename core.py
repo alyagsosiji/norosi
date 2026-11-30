@@ -856,10 +856,19 @@ class SafeView(discord.ui.View):
         return super().add_item(item)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """버튼/드롭다운 조작 시 뷰가 붙어 있는 메시지와 최근 인터랙션을 기억 (타임아웃 시 자동 비활성화용)"""
+        """버튼/드롭다운 조작 시 뷰가 붙어 있는 메시지와 최근 인터랙션을 기억하고 블랙리스트를 검사합니다."""
         self._last_interaction = interaction
         if self.message is None and getattr(interaction, "message", None) is not None:
             self.message = interaction.message
+        uid = getattr(interaction.user, "id", 0)
+        gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)
+        if uid != BOT_OWNER_ID and (is_user_blacklisted(uid) or (gid and is_guild_blacklisted(gid))):
+            await safe_send_response(
+                interaction,
+                "🚫 운영 정책 위반으로 봇 이용이 제한된 계정 또는 서버입니다.",
+                ephemeral=True,
+            )
+            return False
         return True
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item):
@@ -11743,4 +11752,247 @@ def get_guild_feature_status_summary(guild_id: Optional[int], data: Optional[dic
         "default_off_enabled": default_off_enabled,
         "modules": module_summaries,
     }
+
+
+# ==========================================
+# 퍼블릭 봇 컴플라이언스 · 개인정보/서버 데이터 삭제 · 후원자/블랙리스트 관리
+# ==========================================
+FAN_SIMULATOR_DISCLAIMER = (
+    "※ 비공식 무료 팬 시뮬레이터(원저작사 SEGA·Colorful Palette·HoYoverse와 무관) · 유료 결제/환전 불가"
+)
+ANTI_RMT_WARNING = (
+    "※ 인게임 포인트(크리스탈·골드) 및 수집품의 현금 거래(RMT)·대가성 양도는 엄격히 금지되며 적발 시 데이터가 영구 초기화됩니다."
+)
+MUSIC_COPYRIGHT_DISCLAIMER = (
+    "※ 공식 스트리밍 플랫폼(YouTube/Spotify/SoundCloud) 외부 링크 연동 및 공개 라디오 중계 기능이며 음원을 불법 복제·재배포하지 않습니다."
+)
+SUPPORT_SERVER_URL = os.getenv("SUPPORT_SERVER_URL", "https://github.com/alyagsosiji/norosi/issues")
+TERMS_PRIVACY_DOC_URL = "https://app.notion.com/p/40f0518d0603809ea4bde601d93fbffb?source=copy_link"
+
+
+def get_bot_invite_url(bot_user_id: Optional[int] = None) -> str:
+    cid = bot_user_id or os.getenv("DISCORD_CLIENT_ID") or "0"
+    # 표준 관리/유틸/음성/웹훅 권한 비트마스크 (536870911991)
+    return (
+        f"https://discord.com/api/oauth2/authorize?client_id={cid}"
+        "&permissions=536870911991&scope=bot%20applications.commands"
+    )
+
+
+def is_user_blacklisted(user_id: int | str, data: Optional[dict] = None) -> bool:
+    if not user_id:
+        return False
+    uid_str = str(user_id)
+    if BOT_OWNER_ID and uid_str == str(BOT_OWNER_ID):
+        return False
+    d = data if isinstance(data, dict) else get_cached_data_ro()
+    bl = as_dict(as_dict(d.get("settings")).get("blacklisted_users"))
+    return uid_str in bl
+
+
+def is_guild_blacklisted(guild_id: int | str, data: Optional[dict] = None) -> bool:
+    if not guild_id:
+        return False
+    gid_str = str(guild_id)
+    d = data if isinstance(data, dict) else get_cached_data_ro()
+    bl = as_dict(as_dict(d.get("settings")).get("blacklisted_guilds"))
+    return gid_str in bl
+
+
+def set_user_blacklist(user_id: int | str, blocked: bool, reason: str = "운영 정책 위반") -> bool:
+    uid_str = str(user_id).strip()
+    if not uid_str.isdigit() or (BOT_OWNER_ID and uid_str == str(BOT_OWNER_ID)):
+        return False
+    with _DATA_LOCK:
+        data = load_data()
+        settings = ensure_dict_path(data, "settings")
+        bl = ensure_dict_path(settings, "blacklisted_users")
+        if blocked:
+            bl[uid_str] = {
+                "reason": str(reason or "운영 정책 위반")[:200],
+                "updated_at": get_now_datetime_str(),
+            }
+        else:
+            bl.pop(uid_str, None)
+        save_data(data)
+        return True
+
+
+def set_guild_blacklist(guild_id: int | str, blocked: bool, reason: str = "운영 정책 위반") -> bool:
+    gid_str = str(guild_id).strip()
+    if not gid_str.isdigit():
+        return False
+    with _DATA_LOCK:
+        data = load_data()
+        settings = ensure_dict_path(data, "settings")
+        bl = ensure_dict_path(settings, "blacklisted_guilds")
+        if blocked:
+            bl[gid_str] = {
+                "reason": str(reason or "운영 정책 위반")[:200],
+                "updated_at": get_now_datetime_str(),
+            }
+        else:
+            bl.pop(gid_str, None)
+        save_data(data)
+        return True
+
+
+def set_user_supporter_status(user_id: int | str, user_name: str, is_supporter: bool) -> dict:
+    """후원자 전용 치장 혜택(💖 [봉화 후원자] 칭호 및 배지, 프로필 카드 로즈골드 테마)을 부여하거나 해제합니다. (재화/확률 보너스 일절 없음)"""
+    uid_str = str(user_id).strip()
+    with _DATA_LOCK:
+        data = load_data()
+        prof = ensure_user_profile(data, uid_str, user_name or "후원자")
+        prof["is_supporter"] = bool(is_supporter)
+        owned = prof.get("owned_titles")
+        if not isinstance(owned, list):
+            owned = ["newbie"]
+        if is_supporter:
+            if "supporter" not in owned:
+                owned.append("supporter")
+            prof["equipped_title"] = "supporter"
+            prof["supporter_since"] = prof.get("supporter_since") or get_today_str()
+        else:
+            if "supporter" in owned:
+                owned.remove("supporter")
+            if prof.get("equipped_title") == "supporter":
+                prof["equipped_title"] = "newbie"
+        prof["owned_titles"] = owned
+        save_data(data)
+        return dict(prof)
+
+
+def delete_all_user_data(user_id: int | str) -> dict:
+    """개인정보 자기결정권(/데이터삭제)에 따라 해당 유저의 모든 저장 데이터를 영구 파기합니다."""
+    uid_str = str(user_id).strip()
+    removed_sections: list[str] = []
+    with _DATA_LOCK:
+        data = load_data()
+        # 1. 전역 user_id 키 테이블
+        for top_key, label in (
+            ("user_profiles", "통합 프로필·포인트·출석·루틴"),
+            ("fishing_users", "낚시 인벤토리·수족관·도감"),
+            ("life_users", "농장·동반 펫·요리"),
+            ("other_life_users", "타인의 삶 RPG·엔딩 도감"),
+            ("genshin_users", "원신 시뮬레이터 데이터"),
+            ("hsr_users", "스타레일 시뮬레이터 데이터"),
+            ("proseka_accounts", "프로세카 연동 계정 정보"),
+            ("birthdays", "생일 등록 정보"),
+        ):
+            bucket = data.get(top_key)
+            if isinstance(bucket, dict) and uid_str in bucket:
+                bucket.pop(uid_str, None)
+                removed_sections.append(label)
+
+        # 2. 길드별 중첩 user_id 테이블 (gacha_users, guild_attendance 등)
+        gacha_removed = False
+        gu_all = data.get("gacha_users")
+        if isinstance(gu_all, dict):
+            if uid_str in gu_all:
+                gu_all.pop(uid_str, None)
+                gacha_removed = True
+            for g_val in gu_all.values():
+                if isinstance(g_val, dict) and uid_str in g_val:
+                    g_val.pop(uid_str, None)
+                    gacha_removed = True
+        if gacha_removed:
+            removed_sections.append("프로세카 카드 보관함·덱")
+
+        ga_all = data.get("guild_attendance")
+        if isinstance(ga_all, dict):
+            for g_val in ga_all.values():
+                if isinstance(g_val, dict):
+                    g_val.pop(uid_str, None)
+
+        # 3. 파트너 연결 정리
+        partners = data.get("partners")
+        if isinstance(partners, dict):
+            partner_uid = partners.pop(uid_str, None)
+            if partner_uid and str(partner_uid) in partners:
+                partners.pop(str(partner_uid), None)
+            for k, v in list(partners.items()):
+                if str(v) == uid_str:
+                    partners.pop(k, None)
+        u_profs = data.get("user_profiles")
+        if isinstance(u_profs, dict):
+            for p_obj in u_profs.values():
+                if isinstance(p_obj, dict) and str(p_obj.get("partner_id", "")) == uid_str:
+                    p_obj["partner_id"] = None
+
+        # 4. 알림 및 건의사항, 주간 추첨 응모권 정리
+        reminders = data.get("reminders")
+        if isinstance(reminders, list):
+            before_cnt = len(reminders)
+            data["reminders"] = [
+                r for r in reminders
+                if not (isinstance(r, dict) and str(r.get("user_id", "")) == uid_str)
+            ]
+            if len(data["reminders"]) < before_cnt:
+                removed_sections.append("개인 알림 예약")
+
+        lot = data.get("lottery_state")
+        if isinstance(lot, dict) and isinstance(lot.get("tickets"), list):
+            lot["tickets"] = [
+                t for t in lot["tickets"]
+                if not (isinstance(t, dict) and str(t.get("user_id", "")) == uid_str)
+            ]
+
+        save_data(data)
+
+    return {
+        "user_id": uid_str,
+        "removed_sections": removed_sections,
+        "deleted_at": get_now_datetime_str(),
+    }
+
+
+def delete_all_guild_data(guild_id: int | str) -> dict:
+    """서버 관리자 요청(/서버데이터삭제) 또는 봇 탈퇴 시 해당 서버의 설정·로그·통계 데이터를 영구 파기합니다."""
+    gid_str = str(guild_id).strip()
+    removed_sections: list[str] = []
+    with _DATA_LOCK:
+        data = load_data()
+        for top_key, label in (
+            ("server_logs", "감사 로그 채널·필터 설정"),
+            ("server_stats", "서버 채팅·음성 통계"),
+            ("guild_attendance", "서버 출석부 기록"),
+            ("guild_farms", "서버 공동 농장"),
+            ("reaction_roles", "역할 지급 패널"),
+            ("sticky_messages", "자동 고정 메시지"),
+            ("link_preview_configs", "디스코드 링크 미리보기 설정"),
+            ("raid_defense_configs", "레이드 방어 설정"),
+            ("relay_novels", "릴레이 소설"),
+            ("ticket_configs", "1:1 문의 티켓 설정"),
+            ("tickets", "티켓 채널 내역"),
+            ("temp_voice_configs", "임시 음성방 설정"),
+            ("guild_events", "서버 예약 이벤트(RSVP)"),
+            ("welcome_configs", "환영·작별 배너 설정"),
+            ("countdown_timers", "실시간 카운트다운 설정"),
+            ("guild_feature_toggles", "서버 기능 ON/OFF 설정"),
+            ("github_webhooks", "GitHub 웹훅 연동 설정"),
+        ):
+            bucket = data.get(top_key)
+            if isinstance(bucket, dict) and gid_str in bucket:
+                bucket.pop(gid_str, None)
+                removed_sections.append(label)
+
+        settings = data.get("settings")
+        if isinstance(settings, dict):
+            for s_key in ("emoji_upscale_guilds", "voice_247_guilds"):
+                sb = settings.get(s_key)
+                if isinstance(sb, dict) and gid_str in sb:
+                    sb.pop(gid_str, None)
+
+        lot = data.get("lottery_state")
+        if isinstance(lot, dict) and isinstance(lot.get("announce_channels"), dict):
+            lot["announce_channels"].pop(gid_str, None)
+
+        save_data(data)
+
+    return {
+        "guild_id": gid_str,
+        "removed_sections": removed_sections,
+        "deleted_at": get_now_datetime_str(),
+    }
+
 

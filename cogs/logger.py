@@ -778,7 +778,7 @@ class ServerLogHubView(core.SafeView):
                 color=discord.Color.from_rgb(0, 204, 221) if active_route else discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST),
             )
-            embed.set_footer(text="서버 관리자(Administrator) 전용 · 카테고리별 개별 채널 라우팅 지원")
+            embed.set_footer(text="서버 관리자 전용 · 메시지 감사 로그 활성화 시 서버 공지 등을 통해 멤버에게 로그 운영 사실을 고지해 주세요.")
             return embed
 
         # === 개별 카테고리 상세 설정 임베드 ===
@@ -815,7 +815,7 @@ class ServerLogHubView(core.SafeView):
             color=discord.Color.from_rgb(46, 204, 113) if (cat_on and eff_ch_id and enabled) else discord.Color.orange(),
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text=f"{guild_name} · 카테고리별 채널 분리 및 세부 감사 항목 제어")
+        embed.set_footer(text=f"{guild_name} · 메시지 감사 로그 활성화 시 멤버에게 로그 운영 사실을 고지해 주세요.")
         return embed
 
     async def _mutate_cfg_and_refresh(self, interaction: discord.Interaction, mutator_fn):

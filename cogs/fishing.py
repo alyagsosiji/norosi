@@ -4077,7 +4077,7 @@ class FishingDuelView(core.SafeView):
     def build_embed(self) -> discord.Embed:
         p1_tot = sum(int(r.get("score", 0)) for r in self.p1_rolls)
         p2_tot = sum(int(r.get("score", 0)) for r in self.p2_rolls)
-        wager_txt = f"🪙 내기 골드: **`{self.wager:,}🪙`** (승자 독식)" if self.wager > 0 else "🤝 친선 대결 (내기 없음)"
+        wager_txt = "🤝 친선 대결 (건전 무료 대물 승부)"
 
         if self.phase == "pending":
             status_txt = f"⏳ {self.opponent.mention}님의 수락을 기다리고 있습니다! (`[⚔️ 대결 수락]` 클릭)"
@@ -4289,7 +4289,7 @@ class FishingGiftView(core.SafeView):
     def build_embed(self) -> discord.Embed:
         u = self.summary["user"]
         unlocked = [it for it in (u.get("bag") or []) if isinstance(it, dict) and not it.get("locked")]
-        return discord.Embed(
+        emb = discord.Embed(
             title=f"🎁 {self.receiver.display_name}님에게 물고기 선물하기",
             description=(
                 f"• **받는 분:** {self.receiver.mention}\n"
@@ -4299,6 +4299,8 @@ class FishingGiftView(core.SafeView):
             color=0xF472B6,
             timestamp=datetime.datetime.now(core.KST),
         )
+        emb.set_footer(text=core.ANTI_RMT_WARNING)
+        return emb
 
 
 # ==========================================
@@ -4578,16 +4580,14 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
-    @app_commands.command(name="대결", description="⚔️ 채널에서 다른 멤버와 즉석 1:1 3라운드 대물 낚시 대결을 신청합니다")
+    @app_commands.command(name="대결", description="⚔️ 채널에서 다른 멤버와 즉석 1:1 3라운드 대물 낚시 친선 대결을 신청합니다")
     @app_commands.describe(
         상대="대결을 신청할 서버 멤버",
-        내기골드="내기할 낚시 골드 (0 입력 시 친선전, 최대 50,000🪙)",
     )
     async def fishing_duel_cmd(
         self,
         interaction: discord.Interaction,
         상대: discord.Member,
-        내기골드: app_commands.Range[int, 0, 50000] = 0,
     ):
         if 상대.bot:
             await core.safe_send_response(interaction, "❌ 봇에게는 낚시 대결을 신청할 수 없습니다!", ephemeral=True)
@@ -4597,17 +4597,9 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             return
         await core.safe_defer(interaction)
         guild_id = interaction.guild_id or 0
-        if 내기골드 > 0:
-            s1 = await asyncio.to_thread(fishing_core.get_user_fishing_summary, guild_id, interaction.user.id, interaction.user.display_name)
-            if int(s1["user"].get("gold", 0)) < 내기골드:
-                await interaction.followup.send(
-                    f"❌ 보유 낚시 골드가 부족합니다! (보유 `{int(s1['user'].get('gold', 0)):,}🪙` / 신청 `{내기골드:,}🪙`)",
-                    ephemeral=True,
-                )
-                return
-        view = FishingDuelView(interaction.user, guild_id=guild_id, opponent=상대, wager=내기골드)
+        view = FishingDuelView(interaction.user, guild_id=guild_id, opponent=상대, wager=0)
         msg = await interaction.followup.send(
-            content=f"⚔️ {상대.mention}님, {interaction.user.mention}님이 **1:1 대물 낚시 대결**을 신청했습니다!",
+            content=f"⚔️ {상대.mention}님, {interaction.user.mention}님이 **1:1 대물 낚시 친선 대결**을 신청했습니다!",
             embed=view.build_embed(),
             view=view,
             wait=True,

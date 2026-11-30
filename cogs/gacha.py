@@ -425,7 +425,7 @@ def build_gacha_pull_embed(
         author_icon = user.display_avatar.url if hasattr(user, "display_avatar") else None
         embed.set_author(name=f"{user.display_name}님의 가챠 결과", icon_url=author_icon)
 
-    embed.set_footer(text=f"{b_cfg['short_name']} • {pull_lbl}")
+    embed.set_footer(text=f"{b_cfg['short_name']} • {pull_lbl} • {core.FAN_SIMULATOR_DISCLAIMER}")
     return embed, has_4star
 
 
@@ -1224,7 +1224,7 @@ class ProsekaRegisterView(core.SafeView):
 
 
 def build_proseka_register_embed() -> discord.Embed:
-    return discord.Embed(
+    emb = discord.Embed(
         title="📝 프로세카 가챠 등록",
         description=(
             "프로세카 가챠를 이용하려면 먼저 **등록**이 필요합니다.\n"
@@ -1232,6 +1232,8 @@ def build_proseka_register_embed() -> discord.Embed:
         ),
         color=discord.Color.teal(),
     )
+    emb.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
+    return emb
 
 
 async def ensure_proseka_registered(interaction: discord.Interaction, guild_id: int | None = None) -> bool:
@@ -3794,7 +3796,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
             embed.set_thumbnail(url=core.get_proseka_card_image_url(tgt_c, "auto"))
         elif my_c:
             embed.set_thumbnail(url=core.get_proseka_card_image_url(my_c, "auto"))
-        embed.set_footer(text="동일한 카드끼리는 교환할 수 없습니다")
+        embed.set_footer(text=f"동일한 카드끼리는 교환할 수 없습니다 • {core.ANTI_RMT_WARNING}")
         return embed
 
     @discord.ui.select(
@@ -3887,7 +3889,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
             inline=False,
         )
         offer_embed.set_thumbnail(url=core.get_proseka_card_image_url(my_c, "auto"))
-        offer_embed.set_footer(text="하단 [🖼️ 제공 카드] · [🖼️ 대상 카드] 버튼으로 양쪽 일러스트를 확인할 수 있습니다")
+        offer_embed.set_footer(text=f"하단 [🖼️ 제공 카드] · [🖼️ 대상 카드] 버튼으로 양쪽 일러스트를 확인할 수 있습니다 • {core.ANTI_RMT_WARNING}")
         accept_view = CardTradeAcceptView(self.guild_id, self.requester, self.target, my_c, tgt_c)
         await core.safe_edit_response(interaction, content="✅ 채널에 1:1 카드 교환 신청서를 발송했습니다!", embed=None, view=None)
         await interaction.channel.send(content=self.target.mention, embed=offer_embed, view=accept_view)
@@ -7451,7 +7453,7 @@ class GachaCog(commands.Cog):
             inline=False,
         )
         embed.set_thumbnail(url=core.get_proseka_card_image_url(my_c, "auto"))
-        embed.set_footer(text="하단 [🖼️ 제공 카드] · [🖼️ 대상 카드] 버튼으로 양쪽 일러스트를 확인할 수 있습니다")
+        embed.set_footer(text=f"하단 [🖼️ 제공 카드] · [🖼️ 대상 카드] 버튼으로 양쪽 일러스트를 확인할 수 있습니다 • {core.ANTI_RMT_WARNING}")
         view = CardTradeAcceptView(interaction.guild_id or 0, interaction.user, 상대유저, my_c, tgt_c)
         await interaction.followup.send(content=상대유저.mention, embed=embed, view=view, wait=True)
 
@@ -7508,7 +7510,7 @@ class GachaCog(commands.Cog):
         )
         if 메시지 and 메시지.strip():
             embed.add_field(name="💌 선물 메시지", value=f"> {메시지.strip()[:500]}", inline=False)
-        embed.set_footer(text=f"소모: 50 💎 • 잔여 크리스탈: {rem_crystals:,} 💎")
+        embed.set_footer(text=f"소모: 50 💎 • 잔여 크리스탈: {rem_crystals:,} 💎 • {core.ANTI_RMT_WARNING}")
 
         gift_view = SimpleCardIllustToggleView(gifted_c, initial_mode="normal") if core.can_card_awaken(gifted_c) else None
         img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, gifted_c, "normal")

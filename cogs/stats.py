@@ -806,28 +806,34 @@ SPONSOR_URL = "https://github.com/sponsors/alyagsosiji"
 
 
 def build_sponsor_embed(bot_user: Optional[discord.abc.User] = None) -> discord.Embed:
-    """팀 봉화 (소유주 : 아시) GitHub Sponsors 후원 안내 임베드를 생성합니다."""
+    """팀 봉화 (소유주 : 아시) GitHub Sponsors 후원 및 비기능 치장 혜택·법적 고지 임베드"""
     embed = discord.Embed(
-        title="💖 팀 봉화 (norosi) 후원 안내",
+        title="💖 팀 봉화 (norosi) 후원 및 운영 안내",
         description=(
-            "후원은 **팀 봉화 (소유주 : 아시)** 에게 전달되며 봇 운영에 활용됩니다.\n\n"
+            "후원은 **팀 봉화 (소유주 : 아시)** 에게 전달되며 24/7 서버 호스팅과 안정적 운영에 전액 사용됩니다.\n\n"
             "• **후원 대상:** `팀 봉화 (소유주 : 아시)`\n"
-            "• **후원 용도:** 24/7 서버 호스팅 · 유지비 · 신규 기능 개발 및 안정적 운영\n"
-            f"• **후원 페이지:** {SPONSOR_URL}"
+            "• **후원 용도:** 24/7 클라우드 서버 호스팅 · 데이터베이스 유지비 · 신규 기능 개발\n"
+            f"• **공식 후원 페이지:** {SPONSOR_URL}\n\n"
+            "**🎀 후원 감사 전용 치장(Cosmetic) 기념 혜택**\n"
+            "• **전용 칭호:** 💖 **`[봉화 후원자]`** 칭호 및 로즈골드 프로필 카드 테마\n"
+            "• **전용 배지:** 💖 **`봉화 후원자`** 프로필 카드·쇼케이스 기념 엠블럼\n\n"
+            "**⚖️ 건전 후원 및 법률 준수 고지 (필독)**\n"
+            "• 본 후원은 100% 자발적인 비영리 개발 후원이며, **인게임 재화(크리스탈·골드) 지급이나 뽑기 확률 상승 등 게임 밸런스에 영향을 주는 기능적 혜택을 일절 제공하지 않습니다.**\n"
+            "• 후원 결제 취소 및 환불은 GitHub Sponsors 공식 결제 정책에 따라 언제든 처리하실 수 있습니다."
         ),
-        color=discord.Color.from_rgb(234, 74, 170),
+        color=discord.Color.from_rgb(244, 114, 182),
         timestamp=datetime.datetime.now(core.KST),
     )
     if bot_user and getattr(bot_user, "display_avatar", None):
         embed.set_thumbnail(url=bot_user.display_avatar.url)
-    embed.set_footer(text="팀 봉화 (소유주 : 아시) • GitHub Sponsors")
+    embed.set_footer(text="팀 봉화 (소유주 : 아시) • 순수 자발적 후원 (재화/확률 혜택 없음)")
     return embed
 
 
 class SponsorView(core.SafeView):
-    """GitHub Sponsors 후원 페이지 바로가기 링크 버튼 뷰"""
+    """GitHub Sponsors 후원 페이지 바로가기 및 약관/초대 연동 뷰"""
 
-    def __init__(self):
+    def __init__(self, bot_user_id: Optional[int] = None):
         super().__init__(timeout=300)
         self.add_item(
             discord.ui.Button(
@@ -838,6 +844,285 @@ class SponsorView(core.SafeView):
                 row=0,
             )
         )
+        self.add_item(
+            discord.ui.Button(
+                label="📜 이용약관 & 개인정보처리방침",
+                style=discord.ButtonStyle.link,
+                url=core.TERMS_PRIVACY_DOC_URL,
+                row=0,
+            )
+        )
+
+
+def build_invite_embed(bot_user: Optional[discord.abc.User] = None) -> discord.Embed:
+    bot_id = getattr(bot_user, "id", None)
+    inv_url = core.get_bot_invite_url(bot_id)
+    embed = discord.Embed(
+        title="🤖 norosi (봉화) 봇 서버 초대 & 공식 서포트 안내",
+        description=(
+            "어떤 디스코드 서버에서든 **norosi**를 초대해 서버 관리·커뮤니티 자동화·4대 팬 시뮬레이터·낚시/농장 라이프를 무료로 이용하실 수 있습니다.\n\n"
+            "• **🚀 빠른 시작:** 서버 초대 후 채팅창에 **`/설정`** 또는 **`/도움말`** 입력\n"
+            "• **🛡️ 안전한 기본 설정:** 감사 로그·고정 메시지·환영 배너·레이드 방어 등 서버 자동화 기능은 초대 시 **기본 OFF** 상태이므로 기존 서버 채널을 어지럽히지 않습니다.\n"
+            "• **🎛️ 모듈별 ON/OFF:** 서버 관리자는 `/설정` ➔ `⚙️ 고급 1p` ➔ `🎛️ 서버 기능 ON/OFF`에서 원하는 기능만 켜거나 끌 수 있습니다.\n"
+            f"• **🔗 봇 초대 링크:** [여기를 클릭해 내 서버에 초대하기]({inv_url})\n"
+            f"• **🏠 공식 서포트 & 문의:** [공식 이슈·서포트 센터]({core.SUPPORT_SERVER_URL}) 또는 봇 내 `/건의`"
+        ),
+        color=discord.Color.from_rgb(56, 189, 248),
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    if bot_user and getattr(bot_user, "display_avatar", None):
+        embed.set_thumbnail(url=bot_user.display_avatar.url)
+    embed.set_footer(text="norosi Public Bot • /약관 및 /데이터삭제 완벽 지원")
+    return embed
+
+
+class InviteHubView(core.SafeView):
+    def __init__(self, bot_user: Optional[discord.abc.User] = None):
+        super().__init__(timeout=300)
+        bot_id = getattr(bot_user, "id", None)
+        self.add_item(
+            discord.ui.Button(
+                label="내 서버에 norosi 봇 초대하기",
+                emoji="🤖",
+                style=discord.ButtonStyle.link,
+                url=core.get_bot_invite_url(bot_id),
+                row=0,
+            )
+        )
+        self.add_item(
+            discord.ui.Button(
+                label="공식 서포트 & 문의",
+                emoji="🏠",
+                style=discord.ButtonStyle.link,
+                url=core.SUPPORT_SERVER_URL,
+                row=0,
+            )
+        )
+        self.add_item(
+            discord.ui.Button(
+                label="GitHub Sponsors 후원",
+                emoji="💖",
+                style=discord.ButtonStyle.link,
+                url=SPONSOR_URL,
+                row=0,
+            )
+        )
+
+
+class TermsPrivacyView(core.SafeView):
+    """/약관 4대 법률·컴플라이언스 탭 뷰 (이용약관 / 개인정보처리방침 / 저작권·면책 / 건전운영·사행성방지)"""
+
+    def __init__(self, tab: str = "tos"):
+        super().__init__(timeout=300)
+        self.tab = tab
+        self.add_item(
+            discord.ui.Button(
+                label="📄 노션 약관 전문 보기",
+                style=discord.ButtonStyle.link,
+                url=core.TERMS_PRIVACY_DOC_URL,
+                row=1,
+            )
+        )
+        self._sync_styles()
+
+    def _sync_styles(self):
+        self.btn_tos.style = discord.ButtonStyle.primary if self.tab == "tos" else discord.ButtonStyle.secondary
+        self.btn_privacy.style = discord.ButtonStyle.primary if self.tab == "privacy" else discord.ButtonStyle.secondary
+        self.btn_ip.style = discord.ButtonStyle.primary if self.tab == "ip" else discord.ButtonStyle.secondary
+        self.btn_fair.style = discord.ButtonStyle.primary if self.tab == "fair" else discord.ButtonStyle.secondary
+
+    def build_embed(self) -> discord.Embed:
+        self._sync_styles()
+        if self.tab == "privacy":
+            title = "🔒 개인정보 처리방침 및 데이터 자기결정권 안내"
+            desc = (
+                "**1. 수집하는 데이터 항목**\n"
+                "• **식별자:** 디스코드 유저 ID(숫자), 서버(Guild) ID, 채널 ID, 표시 닉네임\n"
+                "• **서비스 이용 기록:** 출석부, 인게임 활동 포인트(크리스탈·골드), 시뮬레이터 도감·인벤토리, 예약 알림, 서버 관리 설정값\n"
+                "• **민감 정보 미수집:** 실명, 이메일, 전화번호, 비밀번호, 결제정보 등 개인 민감정보는 일절 수집·저장하지 않습니다.\n\n"
+                "**2. 메시지 콘텐츠(Message Content Intent) 처리 원칙**\n"
+                "• 일반 채팅 내용은 별도 DB에 영구 저장하지 않으며, 서버 관리자가 명시적으로 활성화(Opt-in)한 기능(감사 로그, 이모지 업스케일, 링크 미리보기, 고정 메시지) 처리 시에만 실시간으로 참조됩니다.\n"
+                "• 서버 관리자가 메시지 감사 로그를 활성화한 경우, 해당 서버의 공지 등을 통해 멤버에게 로그 운영 사실을 고지할 책임은 서버 관리자에게 있습니다.\n\n"
+                "**3. 이용자 및 서버의 데이터 즉시 삭제권 (`Right to Erasure`)**\n"
+                "• **개인 데이터 파기:** 언제든 **`/데이터삭제`** 명령어를 실행하여 본인의 모든 프로필·도감·포인트 데이터를 즉시 영구 파기할 수 있습니다.\n"
+                "• **서버 데이터 파기:** 서버 관리자(Administrator)는 **`/서버데이터삭제`** 명령어로 해당 서버의 모든 설정·통계 데이터를 즉시 파기할 수 있습니다."
+            )
+            color = 0x10B981
+        elif self.tab == "ip":
+            title = "⚖️ 저작권 · 상표권 · 비공식 팬 콘텐츠 면책 고지"
+            desc = (
+                "**1. 비공식 팬 시뮬레이터 면책 조항**\n"
+                "• 봇 내 포함된 프로젝트 세카이, 원신, 붕괴: 스타레일 관련 시뮬레이터 및 데이터베이스는 **원저작사(SEGA, Colorful Palette, Crypton Future Media, HoYoverse/COGNOSPHERE 등)와 제휴하거나 승인받지 않은 비공식 무료 팬 콘텐츠**입니다.\n"
+                "• 모든 캐릭터, 카드 일러스트, 명칭 및 관련 지식재산권(IP)은 각 원저작사에 귀속됩니다.\n\n"
+                "**2. 비영리 무료 제공 및 유료 재화 완전 분리**\n"
+                "• 모든 시뮬레이터와 미니게임은 100% 무료 활동 포인트(크리스탈 `CR`)로만 운영됩니다.\n"
+                "• 자발적 후원(`/후원`)은 서버 호스팅 유지비 충당 목적이며, 후원 여부나 금액에 따라 시뮬레이터 재화·뽑기 확률·아이템을 지급하거나 판매하지 않습니다.\n\n"
+                "**3. 음악 큐레이션 및 라디오 스트리밍 안내**\n"
+                "• 음악 추천 및 라디오 기능은 공식 스트리밍 플랫폼(YouTube, Spotify, SoundCloud) 외부 링크 연결 및 공개 라디오 스트림 중계 기능이며, 저작권 음원 파일을 불법 복제하거나 재배포하지 않습니다."
+            )
+            color = 0xF59E0B
+        elif self.tab == "fair":
+            title = "🛡️ 건전 게임 운영 정책 (사행성 · 현금거래 RMT 금지)"
+            desc = (
+                "**1. 사행성 및 도박 요소 제로(Zero) 원칙**\n"
+                "• `norosi`는 대한민국 게임산업진흥에 관한 법률 및 Discord Developer Policy를 준수하여 **재화를 걸고 우연에 의해 판돈을 잃거나 따는 도박/베팅 기능을 일절 운영하지 않습니다.**\n"
+                "• 주사위 대결, 1:1 낚시 대결, 러시안룰렛은 모두 판돈 없는 **100% 무료 친선 모드**로만 제공되며, 주간 행운 추첨 또한 재화 차감 없는 **무료 출석 이벤트**로 운영됩니다.\n\n"
+                "**2. 환금성 및 현금 거래(RMT) 엄격 금지**\n"
+                "• 봇 내 포인트(크리스탈 `CR`, 골드 `G`)와 수집품은 현금이나 외부 금전적 가치로 구매·환전할 수 없습니다.\n"
+                "• 유저 간 송금(`/경제 송금`), 카드 교환/선물, 물고기 선물을 현금이나 외부 대가와 결부하여 거래(RMT)하는 행위는 엄격히 금지되며, 적발 시 관련 계정의 모든 데이터가 영구 초기화 및 차단됩니다."
+            )
+            color = 0xEF4444
+        else:
+            title = "📜 norosi (봉화) 서비스 이용약관"
+            desc = (
+                "**제1조 (목적 및 적용)**\n"
+                "본 약관은 팀 봉화(소유주: 아시)가 제공하는 디스코드 멀티 유틸리티 봇 `norosi`의 이용 조건, 권리·의무 및 책임 사항을 규정합니다.\n\n"
+                "**제2조 (이용 규칙 및 금지 행위)**\n"
+                "• 디스코드 서비스 이용약관(Discord ToS) 및 커뮤니티 가이드라인을 위반하는 용도로 봇을 사용할 수 없습니다.\n"
+                "• 매크로·자동화 스크립트를 이용한 악의적 API 스팸, 레이트 리밋 유발, 버그 악용, 타인 사칭 및 비방 행위 시 해당 계정 또는 서버의 봇 이용이 즉시 차단될 수 있습니다.\n\n"
+                "**제3조 (서비스 변경 및 면책)**\n"
+                "• 봇은 무료로 제공되며, 호스팅 환경·디스코드 API 정책 변경·권리자 요청 등에 따라 일부 기능이 수정되거나 중단될 수 있습니다.\n"
+                "• 하단 탭 버튼을 눌러 **[🔒 개인정보 처리방침]**, **[⚖️ 저작권·면책 고지]**, **[🛡️ 건전 운영 정책]** 을 확인하실 수 있습니다."
+            )
+            color = 0x38BDF8
+
+        embed = discord.Embed(
+            title=title,
+            description=desc,
+            color=color,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        embed.set_footer(text="norosi Legal & Privacy Center • 개인정보 삭제: /데이터삭제 · 서버설정 삭제: /서버데이터삭제")
+        return embed
+
+    @discord.ui.button(label="📜 이용약관", style=discord.ButtonStyle.primary, row=0)
+    async def btn_tos(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.tab = "tos"
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🔒 개인정보처리방침", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_privacy(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.tab = "privacy"
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="⚖️ 저작권·면책", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_ip(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.tab = "ip"
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🛡️ 건전운영·RMT금지", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_fair(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.tab = "fair"
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+
+class UserDataDeleteView(core.SafeView):
+    """/데이터삭제 2단계 본인 데이터 영구 파기 확인 뷰"""
+
+    def __init__(self, user: Optional[discord.abc.User] = None):
+        super().__init__(timeout=180)
+        self.user = user
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if self.user and interaction.user.id != self.user.id:
+            await core.safe_send_response(interaction, "❌ 본인만 자신의 데이터를 삭제할 수 있습니다.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="⚠️ 내 모든 데이터 영구 삭제 실행", style=discord.ButtonStyle.danger, row=0)
+    async def btn_confirm_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        res = await asyncio.to_thread(core.delete_all_user_data, interaction.user.id)
+        for child in self.children:
+            if hasattr(child, "disabled"):
+                child.disabled = True
+        removed_txt = ", ".join(f"`{s}`" for s in res["removed_sections"]) if res["removed_sections"] else "`저장된 개인 데이터 없음`"
+        embed = discord.Embed(
+            title="🗑️ 개인 데이터 영구 파기 완료",
+            description=(
+                f"**{interaction.user.display_name}** (`{interaction.user.id}`)님의 모든 개인 데이터가 데이터베이스에서 즉시 영구 삭제되었습니다.\n\n"
+                f"• **삭제된 항목:** {removed_txt}\n"
+                f"• **처리 시각:** `{res['deleted_at']} KST`\n\n"
+                "향후 봇의 명령어를 다시 사용하시면 초기화된 새 프로필로 다시 시작하실 수 있습니다."
+            ),
+            color=discord.Color.green(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+
+    @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        for child in self.children:
+            if hasattr(child, "disabled"):
+                child.disabled = True
+        embed = discord.Embed(
+            title="✅ 데이터 삭제가 취소되었습니다",
+            description="회원님의 프로필과 수집 데이터가 안전하게 유지됩니다.",
+            color=discord.Color.blue(),
+        )
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+
+
+class GuildDataDeleteView(core.SafeView):
+    """/서버데이터삭제 서버 관리자 전용 서버 데이터 영구 파기 확인 뷰"""
+
+    def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, guild_name: str = "서버"):
+        super().__init__(timeout=180)
+        self.user = user
+        self.guild_id = int(guild_id or 0)
+        self.guild_name = guild_name
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if not interaction.guild or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
+            await core.safe_send_response(interaction, "❌ 서버 데이터 파기는 **서버 관리자(Administrator)** 만 실행할 수 있습니다.", ephemeral=True)
+            return False
+        if self.user and interaction.user.id != self.user.id:
+            await core.safe_send_response(interaction, "❌ 명령어를 실행한 관리자 본인만 승인할 수 있습니다.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="⚠️ 이 서버의 모든 설정·통계 영구 삭제", style=discord.ButtonStyle.danger, row=0)
+    async def btn_confirm_guild_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        res = await asyncio.to_thread(core.delete_all_guild_data, gid)
+        for child in self.children:
+            if hasattr(child, "disabled"):
+                child.disabled = True
+        removed_txt = ", ".join(f"`{s}`" for s in res["removed_sections"]) if res["removed_sections"] else "`저장된 서버 설정 데이터 없음`"
+        embed = discord.Embed(
+            title="🗑️ 서버 설정·로그·통계 데이터 영구 파기 완료",
+            description=(
+                f"**{self.guild_name}** (`{gid}`) 서버의 모든 설정 및 통계 데이터가 즉시 영구 삭제되었습니다.\n\n"
+                f"• **삭제된 항목:** {removed_txt}\n"
+                f"• **처리 시각:** `{res['deleted_at']} KST`"
+            ),
+            color=discord.Color.green(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+
+    @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        for child in self.children:
+            if hasattr(child, "disabled"):
+                child.disabled = True
+        embed = discord.Embed(
+            title="✅ 서버 데이터 삭제가 취소되었습니다",
+            description="서버의 설정 및 통계 데이터가 그대로 유지됩니다.",
+            color=discord.Color.blue(),
+        )
+        await core.safe_edit_response(interaction, embed=embed, view=self)
 
 
 class BotStatusRefreshView(core.SafeView):
@@ -1656,11 +1941,59 @@ class StatsCog(commands.Cog):
         view = BotStatusRefreshView(self, ctx.author.id, mode=selected_mode)
         await ctx.send(embed=embed, view=view)
 
-    @app_commands.command(name="후원", description="💖 팀 봉화 (소유주 : 아시) 후원 안내 및 GitHub Sponsors 링크를 확인합니다.")
+    @app_commands.command(name="후원", description="💖 팀 봉화 (소유주 : 아시) 후원 안내 및 후원자 전용 치장 혜택·법적 고지를 확인합니다.")
     async def sponsor_cmd(self, interaction: discord.Interaction):
         embed = build_sponsor_embed(self.bot.user)
         view = SponsorView()
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=False)
+
+    @app_commands.command(name="초대", description="🤖 내 서버에 norosi 봇을 초대하는 링크와 공식 서포트 서버 안내를 확인합니다.")
+    async def invite_cmd(self, interaction: discord.Interaction):
+        embed = build_invite_embed(self.bot.user)
+        view = InviteHubView(self.bot.user)
+        await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=False)
+
+    @app_commands.command(name="약관", description="📜 서비스 이용약관 · 개인정보 처리방침 · 저작권 면책 고지 · 건전 게임 운영 정책을 확인합니다.")
+    async def terms_privacy_cmd(self, interaction: discord.Interaction):
+        view = TermsPrivacyView(tab="tos")
+        await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=False)
+
+    @app_commands.command(name="데이터삭제", description="🗑️ [개인정보 자기결정권] 봇에 저장된 내 모든 프로필·도감·포인트 데이터를 즉시 영구 삭제합니다.")
+    async def delete_my_data_cmd(self, interaction: discord.Interaction):
+        embed = discord.Embed(
+            title="⚠️ 내 모든 개인 데이터 영구 파기 확인",
+            description=(
+                f"**{interaction.user.display_name}** (`{interaction.user.id}`)님, 아래 **`[⚠️ 내 모든 데이터 영구 삭제 실행]`** 버튼을 누르시면 다음 데이터가 즉시 영구 파기되며 **복구할 수 없습니다.**\n\n"
+                "• 통합 프로필 · 출석 기록 · 크리스탈(CR) 및 골드(G)\n"
+                "• 프로세카 · 원신 · 스타레일 보관함 및 덱 데이터\n"
+                "• 낚시 가방 · 수족관 · 어류 도감 · 농장 · 동반 펫 · 타인의 삶 엔딩\n"
+                "• 생일 등록 정보 · 파트너 연결 · 개인 알림 예약"
+            ),
+            color=discord.Color.red(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        view = UserDataDeleteView(interaction.user)
+        await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
+
+    @app_commands.command(name="서버데이터삭제", description="🗑️ [서버 관리자 전용] 현재 서버의 모든 설정·로그·통계·패널 데이터를 즉시 영구 삭제합니다.")
+    @app_commands.default_permissions(administrator=True)
+    async def delete_guild_data_cmd(self, interaction: discord.Interaction):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
+            await core.safe_send_response(interaction, "❌ 이 명령어는 **서버 관리자(Administrator)** 만 실행할 수 있습니다.", ephemeral=True)
+            return
+        embed = discord.Embed(
+            title=f"⚠️ [{interaction.guild.name}] 서버 데이터 영구 파기 확인",
+            description=(
+                "아래 **`[⚠️ 이 서버의 모든 설정·통계 영구 삭제]`** 버튼을 누르시면 현재 서버의 모든 설정 데이터가 즉시 파기되며 **복구할 수 없습니다.**\n\n"
+                "• 감사 로그 설정 · 서버 채팅/음성 통계 · 서버 출석부\n"
+                "• 자동 고정 메시지 · 환영/작별 배너 · 1:1 문의 티켓 · 역할 지급 패널\n"
+                "• 서버 공동 농장 · 임시 음성방 · 예약 이벤트 · 카운트다운 · 기능 ON/OFF 설정"
+            ),
+            color=discord.Color.red(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        view = GuildDataDeleteView(interaction.user, interaction.guild.id, interaction.guild.name)
+        await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
 
     # ==========================================
     # 카테고리 5 - 4: /유저정보 (멤버 상세 프로필 조회기)
@@ -1854,36 +2187,20 @@ class StatsCog(commands.Cog):
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
     # ==========================================
-    # 카테고리 1 - 3: /러시안룰렛 (스릴 만점 6연발 리볼버 생존 게임)
+    # 카테고리 1 - 3: /러시안룰렛 (스릴 만점 6연발 리볼버 벌칙 서바이벌 게임 — 무료 친선전)
     # ==========================================
-    @app_commands.command(name="러시안룰렛", description="6연발 리볼버에 실탄을 장전하고 방아쇠를 당겨 생존 보너스 크리스탈(💎)을 획득하는 스릴 생존 게임!")
+    @app_commands.command(name="러시안룰렛", description="6연발 리볼버에 장난감 탄환을 장전하고 방아쇠를 당기는 무료 벌칙 서바이벌 파티 게임!")
     @app_commands.describe(
-        실탄수="(선택) 6연발 실린더에 넣을 실탄 개수 (1~5발, 기본: 1발)",
-        참가비="(선택) 기본 판돈 크리스탈 (0~500💎, 기본: 50💎)"
+        실탄수="(선택) 6연발 실린더에 넣을 탄환 개수 (1~5발, 기본: 1발)",
     )
     async def russian_roulette_cmd(
         self,
         interaction: discord.Interaction,
         실탄수: app_commands.Range[int, 1, 5] = 1,
-        참가비: app_commands.Range[int, 0, 500] = 50
+        참가비: int = 0,
     ):
         await core.safe_defer(interaction, ephemeral=False)
-        data = await asyncio.to_thread(core.load_data)
-        u_key = str(interaction.user.id)
-        prof = core.ensure_user_profile(data, u_key, interaction.user.display_name)
-
-        if 참가비 > 0:
-            if prof.get("crystals", 0) < 참가비:
-                await interaction.followup.send(
-                    f"❌ 보유 크리스탈이 부족합니다! (현재 보유: `{prof.get('crystals', 0):,}💎` / 필요 참가비: `{참가비:,}💎`)\n"
-                    "💡 `/설정` (`📅 일일 출석체크`)로 크리스탈을 모으거나 `참가비: 0`으로 무료 모드를 즐겨보세요!",
-                    ephemeral=True
-                )
-                return
-            prof["crystals"] -= 참가비
-            await asyncio.to_thread(core.save_data, data)
-
-        view = RussianRouletteView(interaction.user, bullets=실탄수, bet_crystals=참가비)
+        view = RussianRouletteView(interaction.user, bullets=실탄수, bet_crystals=0)
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
     # ==========================================
@@ -2537,37 +2854,21 @@ ROULETTE_PENALTIES = [
 
 
 class RussianRouletteView(core.SafeView):
-    def __init__(self, host_user: discord.User, bullets: int = 1, bet_crystals: int = 50):
+    def __init__(self, host_user: discord.User, bullets: int = 1, bet_crystals: int = 0):
         super().__init__(timeout=300)
         self.host_user = host_user
-        self.bullets = bullets
-        self.bet_crystals = bet_crystals
-        self.chambers = [True] * bullets + [False] * (6 - bullets)
+        self.bullets = max(1, min(5, int(bullets or 1)))
+        self.bet_crystals = 0
+        self.chambers = [True] * self.bullets + [False] * (6 - self.bullets)
         random.shuffle(self.chambers)
         self.current_idx = 0
         self.survivor_streak = 0
         self.last_survivor_user: Optional[discord.User] = None
-        self.pot_crystals = bet_crystals
+        self.pot_crystals = 0
         self.participants = []
         self.finished = False
         self._lock = asyncio.Lock()
-        self.last_log = "🔫 6연발 리볼버 실린더가 회전하며 장전되었습니다. 용기 있는 분이 방아쇠를 당겨주세요!"
-
-    async def on_timeout(self):
-        async with self._lock:
-            if not self.finished and self.bet_crystals > 0 and self.current_idx == 0 and self.host_user:
-                self.finished = True
-                refund_amt = self.bet_crystals
-
-                def _refund_unplayed():
-                    with core._DATA_LOCK:
-                        data = core.load_data()
-                        prof = core.ensure_user_profile(data, str(self.host_user.id), self.host_user.display_name)
-                        prof["crystals"] = prof.get("crystals", 0) + refund_amt
-                        core.save_data(data)
-
-                await asyncio.to_thread(_refund_unplayed)
-        await super().on_timeout()
+        self.last_log = "🔫 6연발 실린더가 회전하며 장전되었습니다. 누구나 돌아가며 방아쇠를 당겨보세요! (무료 벌칙 서바이벌)"
 
     def _cylinder_visual(self) -> str:
         icons = []
@@ -2585,30 +2886,23 @@ class RussianRouletteView(core.SafeView):
         danger_pct = round((self.bullets / max(1, rem_slots)) * 100, 1) if not self.finished else 0.0
 
         embed = discord.Embed(
-            title="🔫 스릴 만점 세카이 러시안룰렛 (6연발 리볼버)",
+            title="🔫 스릴 만점 노로시 러시안룰렛 (6연발 무료 서바이벌)",
             description=(
-                f"🎯 **장전 실탄:** `6발 중 {self.bullets}발` (현재 격발 확률: **`{danger_pct}%`**)\n"
-                f"💎 **누적 생존 상금:** **`{self.pot_crystals:,} 💎`** (생존 콤보: `{self.survivor_streak}연속`)\n\n"
+                f"🎯 **장전 탄환:** `6발 중 {self.bullets}발` (현재 격발 확률: **`{danger_pct}%`**)\n"
+                f"🔥 **연속 생존 기록:** **`{self.survivor_streak}연속 생존`** · **참가자:** `{len(self.participants)}명`\n\n"
                 f"### 🔄 실린더 상태: `{self._cylinder_visual()}`\n\n"
                 f"📢 **상황 중계:**\n> {self.last_log}"
             ),
             color=discord.Color.red() if self.finished else discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_footer(text=f"개설자: {self.host_user.display_name}")
+        embed.set_footer(text=f"개설자: {self.host_user.display_name} • 재화 차감 없는 건전 파티 미니게임")
         return embed
 
     @discord.ui.button(label="🔫 방아쇠 당기기", style=discord.ButtonStyle.danger, row=0)
     async def pull_trigger_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.finished:
             await core.safe_send_response(interaction, content="ℹ️ 이미 종료된 게임입니다.", ephemeral=True)
-            return
-        if self.bet_crystals > 0 and self.host_user and interaction.user.id != self.host_user.id:
-            await core.safe_send_response(
-                interaction,
-                content=f"❌ 참가비(`{self.bet_crystals:,} 💎`)가 걸린 유료 러시안룰렛은 개설자(**{self.host_user.display_name}**)만 진행할 수 있습니다! (다같이 즐기려면 `참가비: 0`으로 개설해 주세요)",
-                ephemeral=True,
-            )
             return
 
         await core.safe_defer(interaction)
@@ -2621,100 +2915,40 @@ class RussianRouletteView(core.SafeView):
                 self.finished = True
                 self.last_survivor_user = None
                 self.pull_trigger_btn.disabled = True
-                self.cashout_btn.disabled = True
                 self.spin_btn.disabled = True
                 penalty = random.choice(ROULETTE_PENALTIES)
                 self.last_log = (
-                    f"💥 **빵야!! ({self.current_idx + 1}번째 약실 실탄 격발!)**\n"
-                    f"> 😱 당첨자: {interaction.user.mention}님이 실탄에 맞았습니다!\n"
+                    f"💥 **빵야!! ({self.current_idx + 1}번째 약실 격발!)**\n"
+                    f"> 😱 당첨자: {interaction.user.mention}님이 당첨되었습니다!\n"
                     f"> 🎲 **오늘의 미니 벌칙:** `{penalty}`"
                 )
             else:
                 self.current_idx += 1
                 self.survivor_streak += 1
                 self.last_survivor_user = interaction.user
-                bonus = (30 * self.bullets + (self.survivor_streak * 20)) if self.bet_crystals > 0 else 0
-                self.pot_crystals += bonus
                 if interaction.user.display_name not in self.participants:
                     self.participants.append(interaction.user.display_name)
 
-                # 남은 약실이 모두 실탄인 경우 자동 생존 올클리어 승리!
                 rem_slots = 6 - self.current_idx
                 if rem_slots <= self.bullets:
                     self.finished = True
                     self.pull_trigger_btn.disabled = True
-                    self.cashout_btn.disabled = True
                     self.spin_btn.disabled = True
-                    payout = self.pot_crystals
-                    if payout > 0:
-                        def _payout_clear():
-                            with core._DATA_LOCK:
-                                data = core.load_data()
-                                prof = core.ensure_user_profile(data, str(interaction.user.id), interaction.user.display_name)
-                                prof["crystals"] = prof.get("crystals", 0) + payout
-                                core.save_data(data)
-
-                        await asyncio.to_thread(_payout_clear)
                     self.last_log = (
                         f"💨 **찰칵! ({self.current_idx}번째 약실 생존!)**\n"
-                        f"🎊 **퍼펙트 서바이벌!** 빈 약실을 모두 찾아내어 {interaction.user.mention}님이 최종 상금 `+{payout:,} 💎`를 획득했습니다!"
+                        f"🎊 **퍼펙트 서바이벌!** 빈 약실을 모두 찾아내어 {interaction.user.mention}님과 참가자 전원이 무사히 생존했습니다!"
                     )
                 else:
                     self.last_log = (
                         f"💨 **찰칵! ({self.current_idx}번째 약실은 빈 약실이었습니다!)**\n"
-                        f"> 😮‍💨 {interaction.user.mention}님 생존 성공! 상금이 **`{self.pot_crystals:,} 💎`**(`+{bonus}💎`)로 상승했습니다!"
+                        f"> 😮‍💨 {interaction.user.mention}님 생존 성공! (현재 `{self.survivor_streak}연속` 생존 중)"
                     )
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="💰 스톱 & 상금", style=discord.ButtonStyle.success, row=0)
-    async def cashout_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.finished:
-            await core.safe_send_response(interaction, content="ℹ️ 이미 종료된 게임입니다.", ephemeral=True)
-            return
-        if self.survivor_streak < 1 or not self.last_survivor_user:
-            await core.safe_send_response(interaction, content="⚠️ 최소 1번 이상 방아쇠를 당겨 생존한 후에만 상금을 수령할 수 있습니다!", ephemeral=True)
-            return
-        if interaction.user.id != self.last_survivor_user.id:
-            await core.safe_send_response(
-                interaction,
-                content=f"❌ 직전에 방아쇠를 당겨 생존한 **{self.last_survivor_user.display_name}**님만 상금을 수령(생존 스톱)할 수 있습니다!",
-                ephemeral=True
-            )
-            return
-
-        await core.safe_defer(interaction)
-        async with self._lock:
-            if self.finished:
-                return
-            self.finished = True
-            self.pull_trigger_btn.disabled = True
-            self.cashout_btn.disabled = True
-            self.spin_btn.disabled = True
-            payout = self.pot_crystals
-
-            def _payout_cashout() -> int:
-                with core._DATA_LOCK:
-                    data = core.load_data()
-                    prof = core.ensure_user_profile(data, str(interaction.user.id), interaction.user.display_name)
-                    if payout > 0:
-                        prof["crystals"] = prof.get("crystals", 0) + payout
-                        core.save_data(data)
-                    return prof.get("crystals", 0)
-
-            new_bal = await asyncio.to_thread(_payout_cashout)
-            self.last_log = (
-                f"💰 **생존 스톱 성공!** {interaction.user.mention}님이 `{self.survivor_streak}연속` 생존 후 멈추어 "
-                f"누적 상금 `+{payout:,} 💎`를 안전하게 수령했습니다! (보유: `{new_bal:,}💎`)"
-            )
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-
-    @discord.ui.button(label="🔄 실린더 돌리기", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔄 실린더 돌리기", style=discord.ButtonStyle.secondary, row=0)
     async def spin_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.finished:
             await core.safe_send_response(interaction, content="ℹ️ 이미 종료된 게임입니다.", ephemeral=True)
-            return
-        if self.bet_crystals > 0 and self.host_user and interaction.user.id != self.host_user.id:
-            await core.safe_send_response(interaction, content="❌ 유료 러시안룰렛에서는 개설자만 실린더를 다시 돌릴 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         async with self._lock:
@@ -2725,28 +2959,21 @@ class RussianRouletteView(core.SafeView):
             self.survivor_streak = 0
             self.last_survivor_user = None
             self.spin_btn.disabled = True
-            self.last_log = f"🔄 {interaction.user.mention}님이 리볼버 실린더를 힘껏 돌려 약실 위치를 다시 섞었습니다! (생존 콤보가 초기화되었습니다)"
+            self.last_log = f"🔄 {interaction.user.mention}님이 리볼버 실린더를 힘껏 돌려 약실 위치를 다시 섞었습니다!"
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="⚙️ 맞춤 개설", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="⚙️ 탄환 수 변경", style=discord.ButtonStyle.secondary, row=0)
     async def custom_roulette_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(RouletteCustomSetupModal(self))
 
 
-class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 실탄수 & 크리스탈 베팅 설정"):
+class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 탄환 개수 설정 (무료 친선모드)"):
     bullets_input = discord.ui.TextInput(
-        label="장전할 실탄 개수 (1 ~ 5발, 기본 1발)",
-        placeholder="예: 1, 2, 3 (실탄이 많을수록 생존 보너스 상승!)",
+        label="장전할 탄환 개수 (1 ~ 5발, 기본 1발)",
+        placeholder="예: 1, 2, 3",
         default="1",
         required=True,
         max_length=2,
-    )
-    bet_input = discord.ui.TextInput(
-        label="참가비 베팅 크리스탈 (0 ~ 1,000💎, 0이면 친선모드)",
-        placeholder="예: 50 (0 입력 시 누구나 방아쇠를 당길 수 있는 무료 친선 게임)",
-        default="50",
-        required=True,
-        max_length=5,
     )
 
     def __init__(self, parent_view: Optional[RussianRouletteView] = None):
@@ -2756,35 +2983,14 @@ class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 실�
     async def on_submit(self, interaction: discord.Interaction):
         try:
             b_cnt = max(1, min(5, int(self.bullets_input.value.strip())))
-            bet_val = max(0, min(1000, int(self.bet_input.value.strip().replace(",", ""))))
         except ValueError:
-            await core.safe_send_response(interaction, "❌ 실탄 수(1~5)와 참가비(0~1000)는 숫자로만 입력해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 탄환 수(1~5)는 숫자로만 입력해 주세요.", ephemeral=True)
             return
 
         await core.safe_defer(interaction)
-        if bet_val > 0:
-            def _deduct_bet() -> tuple[bool, int]:
-                with core._DATA_LOCK:
-                    data = core.load_data()
-                    prof = core.ensure_user_profile(data, str(interaction.user.id), interaction.user.display_name)
-                    cur_crystals = prof.get("crystals", 0)
-                    if cur_crystals < bet_val:
-                        return False, cur_crystals
-                    prof["crystals"] = cur_crystals - bet_val
-                    core.save_data(data)
-                    return True, prof["crystals"]
-
-            ok, cur_bal = await asyncio.to_thread(_deduct_bet)
-            if not ok:
-                await interaction.followup.send(
-                    f"❌ 보유 크리스탈이 부족합니다! (보유: `{cur_bal:,}💎` / 필요: `{bet_val:,}💎`)",
-                    ephemeral=True,
-                )
-                return
-
-        new_view = RussianRouletteView(interaction.user, bullets=b_cnt, bet_crystals=bet_val)
+        new_view = RussianRouletteView(interaction.user, bullets=b_cnt, bet_crystals=0)
         pv = self.parent_view
-        can_replace = pv is None or pv.finished or (pv.bet_crystals == 0 and pv.current_idx == 0)
+        can_replace = pv is None or pv.finished or pv.current_idx == 0
         if can_replace:
             await core.safe_edit_response(interaction, embed=new_view.build_embed(), view=new_view)
         else:

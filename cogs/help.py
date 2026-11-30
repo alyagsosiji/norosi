@@ -819,9 +819,9 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/낚시 대결",
         "perm": "user",
         "settings_path": "채팅 슬래시 명령어 (/낚시 대결)",
-        "desc": "채널에서 다른 멤버와 즉석 1:1 3라운드 대물 낚시 승부 (친선전 또는 최대 50,000🪙 골드 내기 지원)",
-        "params": "상대: [@멤버] 내기골드: [0~50000]",
-        "example": "/낚시 대결 상대:@친구 내기골드:1000",
+        "desc": "채널에서 다른 멤버와 즉석 1:1 3라운드 대물 낚시 무료 친선 승부 (재화 베팅 없음)",
+        "params": "상대: [@멤버]",
+        "example": "/낚시 대결 상대:@친구",
         "source": "cogs/fishing.py",
     },
     {
@@ -1282,9 +1282,9 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/러시안룰렛",
         "perm": "user",
         "settings_path": "🎮 미니게임 4p > 🔫 러시안룰렛 서바이벌",
-        "desc": "6연발 리볼버에 실탄을 장전하고 방아쇠를 당겨 누적 상금(💎)을 획득하는 스릴 생존 게임",
-        "params": "실탄수: [1~5발(선택)] 참가비: [0~500💎(선택)]",
-        "example": "/러시안룰렛 실탄수:1 참가비:50",
+        "desc": "6연발 리볼버에 실탄을 장전하고 방아쇠를 당기는 100% 무료 벌칙 서바이벌 파티 게임 (재화 베팅 없음)",
+        "params": "실탄수: [1~5발(선택)]",
+        "example": "/러시안룰렛 실탄수:1",
         "source": "cogs/stats.py",
     },
     {
@@ -1350,9 +1350,53 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/후원",
         "perm": "user",
         "settings_path": "🏠 홈 빠른 실행 > 💖 팀 봉화 후원하기 (또는 /후원)",
-        "desc": "팀 봉화 (소유주 : 아시) GitHub Sponsors 후원 안내 — 봇 운영에 도움이 됩니다",
+        "desc": "24시간 봇 서버 호스팅 유지를 위한 순수 자발적 후원 및 전용 치장 칭호/배지 안내 (재화·확률 혜택 없음)",
         "params": "없음",
         "example": "/후원",
+        "source": "cogs/stats.py",
+    },
+    {
+        "category": "stats",
+        "cat_label": "📊 서버/유저 통계 & 건의",
+        "name": "/초대",
+        "perm": "user",
+        "settings_path": "🏠 홈 빠른 실행 > 🤖 봇 초대 & 서포트 서버 (또는 /초대)",
+        "desc": "다른 디스코드 서버로 norosi 봇을 초대하는 공식 링크 및 최소 권한 안내, 서포트 서버 접속",
+        "params": "없음",
+        "example": "/초대",
+        "source": "cogs/stats.py",
+    },
+    {
+        "category": "stats",
+        "cat_label": "📊 서버/유저 통계 & 건의",
+        "name": "/약관",
+        "perm": "user",
+        "settings_path": "🏠 홈 빠른 실행 > 📜 이용약관 · 개인정보 처리방침 (또는 /약관)",
+        "desc": "이용약관, 개인정보 처리방침, 비공식 팬 시뮬레이터 저작권 면책, 사행성·현금거래(RMT) 금지 정책 열람",
+        "params": "없음",
+        "example": "/약관",
+        "source": "cogs/stats.py",
+    },
+    {
+        "category": "stats",
+        "cat_label": "📊 서버/유저 통계 & 건의",
+        "name": "/데이터삭제",
+        "perm": "user",
+        "settings_path": "🏠 홈 빠른 실행 > 🗑️ 내 데이터 영구 삭제 (또는 /데이터삭제)",
+        "desc": "개인정보 자기결정권(잊힐 권리)에 따라 봇에 저장된 내 모든 프로필·출석·가챠·낚시·농장 데이터를 즉시 영구 파기",
+        "params": "없음",
+        "example": "/데이터삭제",
+        "source": "cogs/stats.py",
+    },
+    {
+        "category": "stats",
+        "cat_label": "📊 서버/유저 통계 & 건의",
+        "name": "/서버데이터삭제",
+        "perm": "admin",
+        "settings_path": "⚙️ 고급 3p > ⚠️ 서버 데이터 초기화 > 🗑️ 서버 전체 데이터 영구 파기 (또는 /서버데이터삭제)",
+        "desc": "[서버 관리자] 현재 서버의 모든 설정·로그·티켓·디데이·게임 보관함 데이터를 즉시 영구 파기",
+        "params": "없음",
+        "example": "/서버데이터삭제",
         "source": "cogs/stats.py",
     },
     {
@@ -1484,7 +1528,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/즉석미니대전",
         "perm": "user",
         "settings_path": "👤 개인 4p > 🎲 즉석 미니 대전",
-        "desc": "채널 멤버들과 바로 즐기는 하이로우 주사위 대결(무료/50💎) 및 72종 실시간 초성 퀴즈(+30💎)",
+        "desc": "채널 멤버들과 바로 즐기는 무료 친선 주사위 대결 및 72종 실시간 초성 퀴즈(+30💎)",
         "params": "없음",
         "example": "/설정 ➔ 👤 개인 4p",
         "source": "cogs/routine.py",
@@ -1625,7 +1669,7 @@ def build_help_embed(
         desc_lines = [
             header_links,
             "",
-            "### ⚙️ 핵심 명령어 3종: `/설정` · `/도움말` · `/후원`",
+            "### ⚙️ 핵심 명령어: `/설정` · `/도움말` · `/초대` · `/후원` · `/약관` · `/데이터삭제`",
             f"• **`👤 일반` ({user_cnt}종)** — 출석 · 가챠 · 낚시 · 농장 · 음악 · 내 보관함",
             f"• **`🛡️ 관리자` ({admin_cnt}종)** — 역할 · 공지 · 티켓 · **D-Day 채널** · 보안 · 로그",
             f"• **`👑 봇주인` ({owner_cnt}종)** — 픽업 · GitHub 알림 · 봇 진단 · DB 백업",
@@ -1710,7 +1754,7 @@ def build_help_embed(
         perm_key = item.get("perm", "user")
         perm_tag = "" if perm_key == "user" else f" `{PERM_SHORT_BADGE.get(perm_key, '').strip('[]')}`"
         settings_loc = str(item.get("settings_path") or "⚙️ /설정 허브").replace("`", "")
-        cmd_label = item["name"] if item["name"] in ("/설정", "/도움말", "/후원") else item["name"].lstrip("/")
+        cmd_label = item["name"] if item["name"] in ("/설정", "/도움말", "/후원", "/초대", "/약관", "/데이터삭제", "/서버데이터삭제") else item["name"].lstrip("/")
         desc_clean = re.sub(r"^\[(?:서버\s*관리자|봇\s*주인(?:\s*전용)?)\]\s*", "", str(item.get("desc") or "")).strip()
         params_str = str(item.get("params") or "").strip().replace("`", "")
         param_line = f"\n　• 옵션: `{params_str}`" if params_str and params_str != "없음" else ""

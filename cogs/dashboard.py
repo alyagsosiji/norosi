@@ -1727,8 +1727,11 @@ HOME_SHORTCUT_CATALOG: List[Dict[str, Any]] = [
     {"key": "dday_past", "label": "지나간D-Day", "emoji": "🕰️", "style": discord.ButtonStyle.secondary, "desc": "지나간 D-Day 추억 보관소 전체 조회", "cb_name": "_sub_dday_past"},
     {"key": "showcase", "label": "쇼케이스", "emoji": "🌟", "style": discord.ButtonStyle.secondary, "desc": "내 수집품 통합 자랑 카드", "cb_name": "_act_showcase"},
     {"key": "exchange", "label": "화폐 환전", "emoji": "💱", "style": discord.ButtonStyle.secondary, "desc": "골드⇄크리스탈 안전 환전소", "cb_name": "_act_currency_exchange"},
-    {"key": "battle", "label": "즉석 대전", "emoji": "🎲", "style": discord.ButtonStyle.success, "desc": "하이로우 주사위 & 초성 퀴즈", "cb_name": "_act_mini_battle_hub"},
-    {"key": "sponsor", "label": "후원하기", "emoji": "💖", "style": discord.ButtonStyle.secondary, "desc": "팀 봉화 (소유주 : 아시) 후원 · 봇 운영 지원", "cb_name": "_act_sponsor"},
+    {"key": "battle", "label": "즉석 대전", "emoji": "🎲", "style": discord.ButtonStyle.success, "desc": "무료 친선 주사위 & 초성 퀴즈", "cb_name": "_act_mini_battle_hub"},
+    {"key": "sponsor", "label": "후원하기", "emoji": "💖", "style": discord.ButtonStyle.secondary, "desc": "순수 자발적 후원 · 전용 치장 칭호/배지", "cb_name": "_act_sponsor"},
+    {"key": "invite", "label": "봇 초대", "emoji": "🤖", "style": discord.ButtonStyle.primary, "desc": "외부 서버 봇 초대 링크 & 공식 서포트 서버", "cb_name": "_act_invite"},
+    {"key": "terms", "label": "약관·개인정보", "emoji": "📜", "style": discord.ButtonStyle.secondary, "desc": "이용약관 · 개인정보 처리방침 · 면책 고지", "cb_name": "_act_terms_privacy"},
+    {"key": "data_delete", "label": "데이터 삭제", "emoji": "🗑️", "style": discord.ButtonStyle.danger, "desc": "내 개인 데이터 즉시 영구 삭제 (/데이터삭제)", "cb_name": "_act_user_data_delete"},
     {"key": "search", "label": "기능 검색", "emoji": "🔍", "style": discord.ButtonStyle.primary, "desc": "키워드로 130+ 기능 즉시 검색 & 실행", "cb_name": "_act_feature_search"},
     {"key": "achievements", "label": "업적 뱃지", "emoji": "🏅", "style": discord.ButtonStyle.primary, "desc": "크로스 기능 12종 업적·뱃지 달성 현황", "cb_name": "_act_achievements"},
 ]
@@ -3918,7 +3921,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🔫",
                             "style": discord.ButtonStyle.danger,
                             "perm": PERM_USER,
-                            "desc": "6연발 실린더 생존 서바이벌 게임 (생존 시 보너스 크리스탈 획득)",
+                            "desc": "6연발 실린더 무료 벌칙 서바이벌 파티 게임 (재화 베팅 없음)",
                             "cb": self._act_roulette,
                         },
                         {
@@ -4156,7 +4159,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🎲",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "채널 멤버들과 바로 붙는 하이로우 주사위 대결(무료/50💎) & 72종 초성 퀴즈",
+                            "desc": "채널 멤버들과 바로 붙는 무료 친선 주사위 대결 & 72종 초성 퀴즈",
                             "cb": self._act_mini_battle_hub,
                         },
                     ],
@@ -4308,9 +4311,10 @@ class MasterDashboardView(core.SafeView):
                     discord.SelectOption(label="👗 캐릭터 3D 의상실", value="sekai_costume"),
                     discord.SelectOption(label="⚔️ 세카이 협동 라이브", value="sekai_live"),
                     discord.SelectOption(label="💿 플레이리스트 스튜디오", value="music_pl"),
-                    discord.SelectOption(label="🌤️ 실시간 기상청 날씨", value="weather"),
-                    discord.SelectOption(label="🔤 끝말잇기 대결", value="wordchain"),
-                    discord.SelectOption(label="💖 팀 봉화 후원하기", value="sponsor", description="소유주 : 아시 · 봇 운영 지원"),
+                    discord.SelectOption(label="🤖 봇 초대 & 서포트 서버 (/초대)", value="invite", description="외부 서버 초대 링크 및 공식 서포트 안내"),
+                    discord.SelectOption(label="📜 이용약관 · 개인정보 처리방침 (/약관)", value="terms", description="약관 · 개인정보 · 비공식 팬 시뮬레이터 면책"),
+                    discord.SelectOption(label="🗑️ 내 데이터 영구 삭제 (/데이터삭제)", value="data_delete", description="내 모든 프로필·보관함 데이터 즉시 파기"),
+                    discord.SelectOption(label="💖 팀 봉화 후원하기 (/후원)", value="sponsor", description="순수 자발적 후원 · 전용 치장 칭호/배지"),
                 ],
             )
             quick_sel.callback = self._on_home_quick_jump_selected
@@ -4604,6 +4608,9 @@ class MasterDashboardView(core.SafeView):
             "wordchain": self._act_word_chain,
             "roulette": self._act_roulette,
             "sponsor": self._act_sponsor,
+            "invite": self._act_invite,
+            "terms": self._act_terms_privacy,
+            "data_delete": self._act_user_data_delete,
         }
         handler = jump_map.get(val)
         if handler:
@@ -4712,13 +4719,14 @@ class MasterDashboardView(core.SafeView):
             },
             "admin_reset": {
                 "title": "⚠️ [서버 관리자] 서버 데이터 초기화 안전 제어판",
-                "desc": "선택한 게임/시스템의 현재 서버 데이터를 초기화합니다. (클릭 시 2차 확인창이 표시됩니다)",
+                "desc": "선택한 게임/시스템의 현재 서버 데이터를 초기화하거나 서버 전체 데이터를 영구 파기합니다. (클릭 시 2차 확인창이 표시됩니다)",
                 "perm": PERM_ADMIN,
                 "buttons": [
                     ("D-Day & 음악설정 초기화", "📅", discord.ButtonStyle.danger, self._sub_reset_dday),
                     ("프로세카 서버 보관함 초기화", "🎤", discord.ButtonStyle.danger, self._sub_reset_sekai),
                     ("원신 서버 보관함 초기화", "🌠", discord.ButtonStyle.danger, self._sub_reset_genshin),
                     ("스타레일 서버 보관함 초기화", "🚄", discord.ButtonStyle.danger, self._sub_reset_hsr),
+                    ("서버 전체 데이터 영구 파기", "🗑️", discord.ButtonStyle.danger, self._sub_reset_guild_all),
                 ],
             },
             "owner_sekai_pickup": {
@@ -5609,6 +5617,41 @@ class MasterDashboardView(core.SafeView):
             await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 후원 안내 열기 실패: {e}", ephemeral=True)
+
+    async def _act_invite(self, interaction: discord.Interaction):
+        try:
+            bot_ref = self.bot or interaction.client
+            bot_user = getattr(bot_ref, "user", None) if bot_ref else None
+            app_id = getattr(bot_ref, "application_id", None) or (getattr(bot_user, "id", None) if bot_user else None)
+            embed = stats.build_invite_embed(bot_user, app_id)
+            view = stats.InviteHubView(app_id)
+            await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 봇 초대 안내 열기 실패: {e}", ephemeral=True)
+
+    async def _act_terms_privacy(self, interaction: discord.Interaction):
+        try:
+            view = stats.TermsPrivacyView(initial_tab="terms")
+            await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 약관·개인정보 안내 열기 실패: {e}", ephemeral=True)
+
+    async def _act_user_data_delete(self, interaction: discord.Interaction):
+        try:
+            view = stats.UserDataDeleteView(interaction.user.id)
+            await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 데이터 삭제 확인창 열기 실패: {e}", ephemeral=True)
+
+    async def _sub_reset_guild_all(self, interaction: discord.Interaction):
+        try:
+            if not interaction.guild:
+                await core.safe_send_response(interaction, "❌ 서버 채널에서만 실행할 수 있습니다.", ephemeral=True)
+                return
+            view = stats.GuildDataDeleteView(interaction.guild.id, interaction.guild.name, interaction.user.id)
+            await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 서버 데이터 파기 확인창 열기 실패: {e}", ephemeral=True)
 
     async def _act_feature_search(self, interaction: discord.Interaction):
         try:

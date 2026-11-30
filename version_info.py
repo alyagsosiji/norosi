@@ -12,25 +12,29 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-11-30",
-        "title": "통합 PNG 프로필 카드 전면 리뉴얼 · 전 기능 가독성 개선 · 서버 기능 ON/OFF 제어판 · 7대 감사로그 & 고정메시지 임베드 토글 · 상호작용 복구 및 SHA-256 보안 강화",
+        "title": "퍼블릭 봇 & 후원 운영 법적 컴플라이언스 개편 · 통합 PNG 프로필 카드 전면 리뉴얼 · 전 기능 가독성 개선 · 서버 기능 ON/OFF 제어판 · 7대 감사로그 & 고정메시지 임베드 토글 · SHA-256 보안 강화",
         "added": [
-            "`economy_core.py` & `cogs/economy.py` (`render_unified_profile_card_png`, `collect_user_unified_stats`, `ProfileCardView`): **`/프로필카드` 통합 PNG 프로필 카드(1120×780) 전면 리뉴얼 및 하단 원클릭 액션 바(`🔄 카드 새로고침`, `🏷️ 칭호·배지 상점`, `💖 최애(오시) 설정`, `🎸 프세카 상세 프로필`, `🏆 수집품 쇼케이스`) 추가** — 종합 티어 랭크(`RANK S+`~`C`), 벡터 크리스탈(`CR`)·골드(`G`) 아이콘 및 순자산·칭호 요약 바, 파트너(`♥ 파트너`)·오시(`★ 최애`) 칩, 업적 달성 프로그레스 바 & 라운드 배지 칩, 프로세카(플레이어 Rank·도감 수집률·생일 카드·라이브 최고점/마이세카이 보너스), 원신·스타레일(실시간 캐릭터/무기/광추 천장 스택·상시 300스택·4인 파티 편성), 낚시&생활(할일 잔디·다른삶 엔딩·어류 도감 진행 바) 실시간 연동",
+            "`core.py`, `cogs/stats.py`, `economy_core.py`, `bot.py`: **퍼블릭 멀티서버 배포 및 합법 후원 운영을 위한 필수 명령어(`/초대`, `/후원`, `/약관`, `/데이터삭제`, `/서버데이터삭제`) 및 후원자 전용 치장 보상(`💖 [봉화 후원자]` 칭호 · `💖 봉화 후원자` 로즈골드 배지) 추가** — 4탭 인터랙티브 약관 뷰(`이용약관`, `개인정보 처리방침`, `저작권·팬 시뮬레이터 면책`, `건전 운영·RMT 금지`), 개인/서버 데이터 원클릭 영구 파기(잊힐 권리 보장), 신규 서버 초대 온보딩 가이드(`on_guild_join`) 및 봇주인 전용 후원자/블랙리스트 관리 명령어(`!후원자등록`, `!후원자해제`, `!차단유저`, `!차단서버`) 탑재",
+            "`economy_core.py` & `cogs/economy.py` (`render_unified_profile_card_png`, `collect_user_unified_stats`, `ProfileCardView`): **`/프로필카드` 통합 PNG 프로필 카드(1120×780) 전면 리뉴얼 및 하단 원클릭 액션 바(`🔄 카드 새로고침`, `🏷️ 칭호·배지 상점`, `💖 최애(오시) 설정`, `🎸 프세카 상세 프로필`, `🏆 수집품 쇼케이스`) 추가** — 종합 티어 랭크(`RANK S+`~`C`), 벡터 크리스탈(`CR`)·골드(`G`) 아이콘 및 순자산·칭호 요약 바, 파트너(`♥ 파트너`)·오시(`★ 최애`) 칩, 업적 달성 프로그레스 바 & 라운드 배지 칩, 프로세카·원신·스타레일·낚시·생활 통계 실시간 연동",
             "`core.py` & `cogs/dashboard.py` (`GuildFeatureToggleView`): `/설정` ➔ `⚙️ 고급 1p`에 서버 관리자 전용 **`[🎛️ 서버 기능 ON/OFF]`** 통합 제어판 추가 — 16개 모듈 단위 및 84개 세부 기능 단위로 개별 ON/OFF 토글 지원(기본 OFF 서버 자동화 7종 제외 전체 기본 ON, 비활성화된 버튼 `[OFF]` 표시 및 클릭 안내 전송, 👑 봇주인 전용 기능 변경 불가 보호)",
-            "`cogs/logger.py` & `core.py`: **7대 카테고리(`Mod/Admin`, `Channels`, `Messages`, `Members`, `Voice`, `Roles`, `Server`)별 전용 로그 채널 지정 · 카테고리별 ON/OFF · 36개 세부 감지 항목 개별 ON/OFF 상세 설정** 지원 및 최신 디스코드 감사 로그(음성 채널 상태 텍스트, 사운드보드, 온보딩, 서버 가이드, 포럼/미디어 태그, 오토모드 격리, 투표 Poll 생성·마감) 전면 반영",
+            "`cogs/logger.py` & `core.py`: **7대 카테고리(`Mod/Admin`, `Channels`, `Messages`, `Members`, `Voice`, `Roles`, `Server`)별 전용 로그 채널 지정 · 카테고리별 ON/OFF · 36개 세부 감지 항목 개별 ON/OFF 상세 설정** 지원 및 최신 디스코드 감사 로그 전면 반영",
             "`community_core.py` & `cogs/community.py` (`StickyDetailConfigView`, `StickyConfigModal`, `sticky_set_cmd`): 자동 고정 메시지(Sticky)를 **컬러 임베드 박스(`🪪 임베드: ON`)** 로 보낼지 **일반 채팅 텍스트(`📝 임베드: OFF (일반채팅)`)** 로 보낼지 선택·실시간 전환할 수 있는 기능 추가",
         ],
         "changed": [
-            "**전체 18개 기능 모듈(`cogs/*.py`) 및 `/설정` 대시보드 가독성 전면 개선**: 모든 기능의 확률·쿨타임·수치·규칙·옵션 데이터는 100% 보존하면서, `/설정` 홈 화면의 4대 카테고리 페이지별 불릿 구조화, 카테고리 페이지의 1줄 압축 레이아웃, 3단계 세부 제어판의 2열 요약 배치 및 중복 권한 태그(`[🛡️서버관리자]`, `[👑봇주인 전용]`)·불필요한 가로 구분선·반복 푸터를 일괄 정리",
-            "`cogs/logger.py`: 기존의 상세/요약 모드 구분을 없애고 표준 서버 로그 양식(`카테고리 · 서버명`, 실행 관리자·상세 사유, 메시지/채널/역할/이모지/스티커/일정 삭제 시 원본 내용 복원)으로 일원화하며, **봇/웹훅 메시지 삭제(단일·비캐시·대량삭제)는 서버 로그에서 자동 제외**되도록 개선",
-            "`cogs/help.py`, `package.json`, `README.md`: `/설정` 빠른 페이지 이동 버튼(`1p`~`4p`), 서버 기능 ON/OFF 제어판(`16개 모듈 · 84개 기능`), 감사 로그(`7대 분류 · 36종 세부항목`), 고정 메시지 임베드 ON/OFF 등 실제 UI와 안내 문서 최신화 및 Trust 보안 검증 배지 추가",
+            "**사행성(베팅·복권) 완전 제거 및 100% 무료 친선/응모 모드 전환 (`economy_core.py`, `cogs/economy.py`, `cogs/stats.py`, `routine_core.py`, `cogs/routine.py`, `fishing_core.py`, `cogs/fishing.py`)**: 게임산업법 사행성 우려 방지를 위해 주간 유료 복권(100💎)을 **100% 무료 주간 행운 추첨(회차당 최대 5장 무료 응모)** 으로 전환하고, `/러시안룰렛`·`/낚시 대결`·`주사위 대결`의 재화(크리스탈/골드) 판돈 베팅을 전면 폐지하여 100% 무료 친선/벌칙 서바이벌 모드로 개편",
+            "**비공식 무료 팬 시뮬레이터 면책 & 현금거래(RMT) 원천 차단 (`core.py`, `cogs/gacha.py`, `cogs/genshin.py`, `cogs/hsr.py`, `cogs/music.py`)**: 모든 가챠·음원 추천 임베드에 원저작사 비제휴·비영리 면책 고지(`FAN_SIMULATOR_DISCLAIMER`, `MUSIC_COPYRIGHT_DISCLAIMER`)를 명시하고, `/경제 송금`에 발신자·수신자 양방향 일일 한도(`5,000 CR`)와 수수료 전액 소각(Burn) 및 현금거래 금지 경고(`ANTI_RMT_WARNING`)를 적용",
+            "**전체 18개 기능 모듈(`cogs/*.py`) 및 `/설정` 대시보드 가독성 전면 개선**: 모든 기능의 확률·쿨타임·수치·규칙·옵션 데이터는 100% 보존하면서, `/설정` 홈 화면의 4대 카테고리 페이지별 불릿 구조화, 카테고리 페이지의 1줄 압축 레이아웃, 3단계 세부 제어판의 2열 요약 배치 및 중복 권한 태그·불필요한 구분선·반복 푸터를 일괄 정리",
+            "`cogs/logger.py`: 기존의 상세/요약 모드 구분을 없애고 표준 서버 로그 양식으로 일원화하며, **봇/웹훅 메시지 삭제는 서버 로그에서 자동 제외**하고 멤버 공지 권고 안내를 추가",
+            "`cogs/help.py`, `package.json`, `README.md`: `/설정` 빠른 페이지 이동 버튼(`1p`~`4p`), 퍼블릭 필수 명령어(`/초대`, `/후원`, `/약관`, `/데이터삭제`, `/서버데이터삭제`), 서버 기능 ON/OFF 제어판 등 실제 UI와 안내 문서 최신화 및 Trust 보안 검증 배지 추가",
         ],
         "fixed": [
             "`core.py` & `cogs/dashboard.py` (`MasterDashboardView`, `GuildFeatureToggleView`, `reconstruct_safe_view`, `_auto_restore_view_state`): `/설정` 대시보드의 빠른 페이지 이동 버튼(`1p`~`4p`), 16개 모듈 카운트 동기화, 재시작·핫리로드 후 모든 `SafeView`의 메시지 기반 상태 복원(`_restore_from_message` 및 범용 페이지/드롭다운 자동 복원 폴백)과 `super().interaction_check` 호출 무결성 보장",
-            "`cogs/*.py` & `core.py` (`safe_edit_response`, `SafeModal`): 전체 코그의 `interaction.edit_original_response` 직접 호출(170곳)을 **`core.safe_edit_response`** 로 일원화하여 15분 웹훅 토큰 만료 및 `10062 Unknown Interaction` 발생 시에도 채널 메시지 직접 수정으로 안전하게 폴백하고, 모든 모달(`TempVoiceCategoryChannelModal`, `WelcomeTemplateModal`, `WelcomeBannerCardModal`, `CountdownCreateModal` 포함)을 `core.SafeModal`로 통일",
+            "`cogs/*.py` & `core.py` (`safe_edit_response`, `SafeModal`): 전체 코그의 `interaction.edit_original_response` 직접 호출(170곳)을 **`core.safe_edit_response`** 로 일원화하여 15분 웹훅 토큰 만료 및 `10062 Unknown Interaction` 발생 시에도 채널 메시지 직접 수정으로 안전하게 폴백하고, 모든 모달을 `core.SafeModal`로 통일",
             "`bot.py` (`OwnerVersionChangelogView`) & `core.py` (`_prune_suppressed_delete_logs`): `!버전` 변경 기록 열람 시 `version_info.py`의 `fixed`(`🔧 버그 수정 및 안정화`) 항목 표시 지원 및 삭제 로그 억제 캐시 즉시 정리(GC) 적용",
         ],
         "security": [
-            "`cogs/emoji_upscale.py`, `fishing_core.py`, `scripts/build_fish_db.py`: 약한 해시 알고리즘(`SHA-1`, `MD5`) 호출을 모두 **`hashlib.sha256`** 으로 교체하여 SAST 암호화 보안 기준 준수 (이모지 CDN ETag 생성 및 일일 낚시 퀘스트 결정론적 시드 유지)",
+            "`core.py` & `bot.py`: 글로벌 슬래시 인터랙션 및 모든 `SafeView` 버튼/드롭다운에 유저·서버 블랙리스트 차단 가드(`is_user_blacklisted`, `is_guild_blacklisted`) 적용 및 외부 서버에서의 봇 주인 전용 민감 명령어·VM 터미널 로그 완전 격리",
+            "`cogs/emoji_upscale.py`, `fishing_core.py`, `scripts/build_fish_db.py`: 약한 해시 알고리즘(`SHA-1`, `MD5`) 호출을 모두 **`hashlib.sha256`** 으로 교체하여 SAST 암호화 보안 기준 준수",
         ],
     },
     {

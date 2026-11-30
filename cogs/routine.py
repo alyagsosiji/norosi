@@ -564,9 +564,9 @@ class ShowcaseView(core.SafeView):
 # ==========================================
 class DiceDuelView(core.SafeView):
     def __init__(self, host: Optional[discord.abc.User] = None, bet: int = 0):
-        super().__init__(timeout=120 if bet > 0 else 300)
+        super().__init__(timeout=300)
         self.host = host
-        self.bet = max(0, int(bet))
+        self.bet = 0
         self.rolls: Dict[int, Tuple[str, int, int]] = {}
         self.escrowed: Dict[int, Tuple[str, int]] = {}
         self.finished = False
@@ -574,27 +574,20 @@ class DiceDuelView(core.SafeView):
         self._lock = asyncio.Lock()
 
     def build_embed(self) -> discord.Embed:
-        mode_txt = f"💎 `{self.bet:,}💎` 친선 내기" if self.bet > 0 else "🎉 무료 친선전"
         host_name = self.host.display_name if self.host else "방장"
         if self.rolls:
-            if self.bet > 0 and not self.finished:
-                lines = [
-                    f"• **{name}** — 🎲 `[ 굴림 완료 · 정산 시 공개 ({self.bet:,}💎 예치됨) ]`"
-                    for _, (name, _, _) in self.rolls.items()
-                ]
-            else:
-                sorted_r = sorted(self.rolls.items(), key=lambda kv: -(kv[1][1] + kv[1][2]))
-                lines = [
-                    f"• **{name}** — 🎲 `{d1}` + `{d2}` = **`{d1 + d2}점`**"
-                    for _, (name, d1, d2) in sorted_r
-                ]
+            sorted_r = sorted(self.rolls.items(), key=lambda kv: -(kv[1][1] + kv[1][2]))
+            lines = [
+                f"• **{name}** — 🎲 `{d1}` + `{d2}` = **`{d1 + d2}점`**"
+                for _, (name, d1, d2) in sorted_r
+            ]
             body = "\n".join(lines)
         else:
             body = "*(아직 참가자가 없습니다)*"
 
         res_block = f"\n\n{self.result_summary}" if self.result_summary else ""
         embed = discord.Embed(
-            title=f"🎲 하이로우 주사위 대결 ({mode_txt})",
+            title="🎲 하이로우 주사위 대결 (🎉 무료 친선전)",
             description=(
                 f"• **개설자:** `{host_name}`  ·  **참가 인원:** `{len(self.rolls)}/6명`\n\n"
                 f"{body}{res_block}"
@@ -602,18 +595,8 @@ class DiceDuelView(core.SafeView):
             color=0x22C55E if self.finished else 0x6366F1,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="2d6 합계 최고점 승리 (최대 6명 · 유료 내기는 정산 시 공개)")
+        embed.set_footer(text="2d6 합계 최고점 승리 (최대 6명 · 건전 무료 친선전)")
         return embed
-
-    async def on_timeout(self):
-        async with self._lock:
-            if not self.finished and self.escrowed:
-                to_refund = dict(self.escrowed)
-                self.escrowed.clear()
-                self.finished = True
-                self.result_summary = "⌛ 시간 만료로 대결이 종료되어 참가비 크리스탈이 전액 환불되었습니다."
-                await asyncio.to_thread(routine_core.refund_dice_bets, to_refund)
-        await super().on_timeout()
 
     @discord.ui.button(label="🎲 참가 & 주사위 굴리기", style=discord.ButtonStyle.success, row=0)
     async def btn_roll(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -628,18 +611,6 @@ class DiceDuelView(core.SafeView):
             if len(self.rolls) >= 6:
                 await interaction.followup.send("⚠️ 최대 6명까지 참가할 수 있습니다.", ephemeral=True)
                 return
-
-            if self.bet > 0:
-                ok, err = await asyncio.to_thread(
-                    routine_core.escrow_dice_bet,
-                    interaction.user.id,
-                    interaction.user.display_name,
-                    self.bet,
-                )
-                if not ok:
-                    await interaction.followup.send(err, ephemeral=True)
-                    return
-                self.escrowed[interaction.user.id] = (interaction.user.display_name, self.bet)
 
             d1, d2 = random.randint(1, 6), random.randint(1, 6)
             self.rolls[interaction.user.id] = (interaction.user.display_name, d1, d2)
@@ -659,9 +630,7 @@ class DiceDuelView(core.SafeView):
                 await interaction.followup.send("⚠️ 최소 2명 이상 참가해야 정산할 수 있습니다!", ephemeral=True)
                 return
 
-            had_escrow = bool(self.escrowed)
-            self.escrowed.clear()
-            res = await asyncio.to_thread(routine_core.settle_dice_duel, self.rolls, self.bet, had_escrow)
+            res = await asyncio.to_thread(routine_core.settle_dice_duel, self.rolls, 0, False)
             self.finished = True
             for item in self.children:
                 if isinstance(item, discord.ui.Button):
@@ -669,10 +638,7 @@ class DiceDuelView(core.SafeView):
 
             winners = res.get("winners") or []
             win_names = ", ".join(f"**{w[1]}** (`{w[4]}점`)" for w in winners)
-            if self.bet > 0 and res.get("pot", 0) > 0:
-                self.result_summary = f"🏆 **승자:** {win_names}\n💰 총 상금 `{res['pot']:,}💎` 중 인당 **`+{res['payout_each']:,}💎`** 지급 완료!"
-            else:
-                self.result_summary = f"🏆 **승자:** {win_names} — 축하합니다!"
+            self.result_summary = f"🏆 **승자:** {win_names} — 축하합니다!"
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="❌ 대결 취소", style=discord.ButtonStyle.danger, row=0)
@@ -686,13 +652,7 @@ class DiceDuelView(core.SafeView):
                 await interaction.followup.send("🏁 이미 종료된 대결입니다.", ephemeral=True)
                 return
             self.finished = True
-            to_refund = dict(self.escrowed)
-            self.escrowed.clear()
-            if to_refund:
-                await asyncio.to_thread(routine_core.refund_dice_bets, to_refund)
-                self.result_summary = "🛑 방장이 대결을 취소하여 참가비 크리스탈이 전액 환불되었습니다."
-            else:
-                self.result_summary = "🛑 방장이 대결을 취소했습니다."
+            self.result_summary = "🛑 방장이 대결을 취소했습니다."
             for item in self.children:
                 if isinstance(item, discord.ui.Button):
                     item.disabled = True
@@ -847,7 +807,7 @@ class MiniBattleHubView(core.SafeView):
         embed = discord.Embed(
             title="🎲 채널 즉석 미니 대전 허브",
             description=(
-                "• **🎲 하이로우 주사위 대결 (무료 / 50💎 내기):** 2~6명 2d6 최고점 승자 결정\n"
+                "• **🎲 하이로우 주사위 대결 (무료 친선전):** 2~6명 2d6 최고점 승자 결정 (베팅 없는 건전 친선전)\n"
                 "• **🔤 실시간 초성 퀴즈:** 프로세카·원신·스타레일·음식·상식 72종 초성 맞히기 (`+30💎`/문제)"
             ),
             color=0x6366F1,
@@ -855,16 +815,10 @@ class MiniBattleHubView(core.SafeView):
         )
         return embed
 
-    @discord.ui.button(label="🎲 주사위 대결 (무료)", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🎲 주사위 친선 대결", style=discord.ButtonStyle.success, row=0)
     async def btn_dice_free(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = DiceDuelView(interaction.user, bet=0)
-        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
-
-    @discord.ui.button(label="💎 주사위 대결 (50💎)", style=discord.ButtonStyle.primary, row=0)
-    async def btn_dice_bet(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        v = DiceDuelView(interaction.user, bet=50)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="🔤 초성 퀴즈 시작", style=discord.ButtonStyle.primary, row=0)

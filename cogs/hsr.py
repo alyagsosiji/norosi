@@ -181,7 +181,7 @@ def _build_hsr_result_embed(result: dict, user: discord.abc.User | None) -> tupl
     )
     if user:
         emb.set_author(name=f"{user.display_name}님의 은하열차 워프", icon_url=user.display_avatar.url)
-    emb.set_footer(text=f"보유 별빛 {u_state.get('starlight', 0):,} · 잔재 {u_state.get('embers', 0):,} · 헤르타채권 {u_state.get('herta_bond', 0):,}")
+    emb.set_footer(text=f"보유 별빛 {u_state.get('starlight', 0):,} · 잔재 {u_state.get('embers', 0):,} · 헤르타채권 {u_state.get('herta_bond', 0):,} • {core.FAN_SIMULATOR_DISCLAIMER}")
 
     high_items = [it for it in drawn if it["rank"] >= 5]
     if not high_items and len(drawn) == 1:
@@ -1617,11 +1617,13 @@ class HSRRateView(core.SafeView):
                 "• **공식 DB 구성:** ★5/★4 상시 캐릭터 & 광추 · ★3 광추 25종 (300뽑 ★5 선택권 제공)\n"
                 "• **확률:** `0.6%` (`74스택` 소프트 · `90스택` 확정 · 캐릭터/광추 50:50)"
             )
-        return discord.Embed(
+        emb = discord.Embed(
             title=f"📊 {cfg['name']} — 상세 확률표",
             description=body,
             color=discord.Color.from_rgb(*cfg["color"]),
         )
+        emb.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
+        return emb
 
 
 class HSRGuildResetConfirmView(core.SafeView):

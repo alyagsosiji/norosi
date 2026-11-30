@@ -121,17 +121,17 @@ TITLES: Dict[str, Dict[str, Any]] = {
     },
     "jackpot_dreamer": {
         "id": "jackpot_dreamer",
-        "name": "행운의 복권왕",
-        "tag": "[행운의 복권왕]",
+        "name": "행운의 주인공",
+        "tag": "[행운의 주인공]",
         "emoji": "🎟️",
         "price": 800,
-        "unlock_hint": "주간 복권 상위 당첨 또는 800💎 구매",
+        "unlock_hint": "주간 무료 행운 추첨 상위 당첨 또는 800💎 구매",
         "rgb": (251, 146, 60),
     },
     "wealth_tycoon": {
         "id": "wealth_tycoon",
-        "name": "세카이의 거부",
-        "tag": "[세카이의 거부]",
+        "name": "노로시의 거부",
+        "tag": "[노로시의 거부]",
         "emoji": "💎",
         "price": 1500,
         "unlock_hint": "보유 크리스탈 10,000💎 이상 또는 1,500💎 구매",
@@ -145,6 +145,16 @@ TITLES: Dict[str, Dict[str, Any]] = {
         "price": 2500,
         "unlock_hint": "상점 전용 프리미엄 칭호 (2,500💎)",
         "rgb": (192, 132, 252),
+    },
+    "supporter": {
+        "id": "supporter",
+        "name": "봉화 후원자",
+        "tag": "[봉화 후원자]",
+        "emoji": "💖",
+        "price": 0,
+        "supporter_only": True,
+        "unlock_hint": "팀 봉화(norosi) 자발적 후원 감사 전용 치장 칭호 (재화·확률 혜택 없음)",
+        "rgb": (244, 114, 182),
     },
 }
 
@@ -161,6 +171,7 @@ BADGE_CATALOG: List[Dict[str, Any]] = [
     {"id": "fisher_master", "emoji": "🐋", "name": "대해의 도감왕(50종+)", "desc": "낚시 도감 50종 이상 수집", "target": 50},
     {"id": "other_life_5", "emoji": "📖", "name": "다중 인생 여행자(5+)", "desc": "타인의 삶 엔딩 5종 이상 수집", "target": 5},
     {"id": "todo_10", "emoji": "🌱", "name": "꾸준한 목표 달성(10+)", "desc": "오늘 목표(잔디) 누적 10회 이상 완료", "target": 10},
+    {"id": "supporter_emblem", "emoji": "💖", "name": "봉화 후원자", "desc": "봇 호스팅·유지보수 자발적 후원 감사 기념 치장 엠블럼", "target": 1},
 ]
 
 
@@ -365,7 +376,11 @@ def collect_user_unified_stats(
         merged_todo_dates[cur_todo_date] = max(merged_todo_dates.get(cur_todo_date, 0), cur_done)
     todo_total_done = sum(merged_todo_dates.values())
 
-    # 12종 크로스 기능 업적/배지 평가
+    is_supporter = bool(prof.get("is_supporter", False)) or ("supporter" in owned_titles)
+    if is_supporter and "supporter" not in owned_titles:
+        owned_titles.append("supporter")
+
+    # 13종 크로스 기능 업적/배지 평가
     att_best = max(att_total, att_max_streak)
     life_act = len(pets_map) + _safe_int(life_user.get("total_cooked"), 0)
     progress_map = {
@@ -381,6 +396,7 @@ def collect_user_unified_stats(
         "fisher_master": fish_dex_cnt,
         "other_life_5": ol_endings_cnt,
         "todo_10": todo_total_done,
+        "supporter_emblem": 1 if is_supporter else 0,
     }
     badges: List[Dict[str, Any]] = []
     locked_badges: List[Dict[str, Any]] = []
@@ -539,6 +555,12 @@ def buy_or_equip_title(
             core.save_data(data)
             return True, f"🏷️ {tmeta['emoji']} **`{tmeta['tag']}`** 칭호를 장착했습니다!"
 
+        if tmeta.get("supporter_only"):
+            return (
+                False,
+                "💖 **`[봉화 후원자]`** 칭호는 자발적 후원 감사 전용 치장 칭호입니다! (`/후원` 안내를 확인해 주세요 · 인게임 재화로 구매 불가)",
+            )
+
         price = int(tmeta["price"])
         have = max(0, _safe_int(prof.get("crystals"), 0))
         if have < price:
@@ -555,7 +577,7 @@ get_user_title_and_badge_status = get_title_shop_state
 
 
 # ==========================================
-# 2. 크리스탈 송금 & 세금 (5% 세율, 일일 한도 5,000💎)
+# 2. 크리스탈 송금 & 세금 (5% 시스템 소각, 발신·수신 일일 한도 5,000💎, RMT 방지)
 # ==========================================
 TRANSFER_TAX_RATE: float = 0.05
 TRANSFER_MIN_AMOUNT: int = 10
@@ -606,34 +628,39 @@ def transfer_crystals(
         sent_today = _safe_int(s_log.get("sent_today"), 0)
         if sent_today + amt > TRANSFER_DAILY_LIMIT:
             rem_limit = max(0, TRANSFER_DAILY_LIMIT - sent_today)
-            return False, f"❌ 일일 송금 한도(`{TRANSFER_DAILY_LIMIT:,}💎`)를 초과합니다! (오늘 남은 한도: `{rem_limit:,}💎`)", {}
+            return False, f"❌ 일일 발신 한도(`{TRANSFER_DAILY_LIMIT:,}💎`)를 초과합니다! (오늘 남은 발신 한도: `{rem_limit:,}💎`)", {}
+
+        tax = max(1, int(round(amt * TRANSFER_TAX_RATE)))
+        net_amount = amt - tax
+        if net_amount <= 0:
+            return False, "❌ 수수료 차감 후 수령액이 0 이하이므로 송금할 수 없습니다.", {}
+
+        recv_today = _safe_int(r_log.get("received_today"), 0)
+        if recv_today + net_amount > TRANSFER_DAILY_LIMIT:
+            rem_recv = max(0, TRANSFER_DAILY_LIMIT - recv_today)
+            return (
+                False,
+                f"❌ 상대방(**{receiver_name}**)의 일일 수신 한도(`{TRANSFER_DAILY_LIMIT:,}💎`)를 초과합니다! (상대방 남은 수신 한도: `{rem_recv:,}💎`)",
+                {},
+            )
 
         have = max(0, _safe_int(s_prof.get("crystals"), 0))
         if have < amt:
             return False, f"❌ 보유 크리스탈이 부족합니다! (보유: `{have:,}💎` / 요청: `{amt:,}💎`)", {}
 
-        tax = max(1, int(round(amt * TRANSFER_TAX_RATE)))
-        net_amount = amt - tax
-        if net_amount <= 0:
-            return False, "❌ 세금 차감 후 수령액이 0 이하이므로 송금할 수 없습니다.", {}
-
         s_prof["crystals"] = have - amt
         r_prof["crystals"] = max(0, _safe_int(r_prof.get("crystals"), 0)) + net_amount
         s_log["sent_today"] = sent_today + amt
-        r_log["received_today"] = _safe_int(r_log.get("received_today"), 0) + net_amount
-
-        # 세금의 30%는 주간 로또 상금 풀로 적립
-        lot_contrib = max(1, int(tax * 0.30))
-        lot_state = _ensure_lottery_state(data)
-        lot_state["pool"] = max(0, _safe_int(lot_state.get("pool"), 0)) + lot_contrib
+        r_log["received_today"] = recv_today + net_amount
 
         core.save_data(data)
         return (
             True,
             (
                 f"💸 **{sender_name}**님이 **{receiver_name}**님께 `{amt:,}💎`를 송금했습니다!\n"
-                f"• **실제 수령액:** **`+{net_amount:,}💎`** (세금 5%: `{tax:,}💎` · `{lot_contrib:,}💎` 로또 풀 적립)\n"
-                f"• **남은 보유량:** `{s_prof['crystals']:,}💎` (오늘 송금: `{s_log['sent_today']:,} / {TRANSFER_DAILY_LIMIT:,}💎`)"
+                f"• **실제 수령액:** **`+{net_amount:,}💎`** (송금 수수료 5%: `{tax:,}💎` 시스템 소각)\n"
+                f"• **남은 보유량:** `{s_prof['crystals']:,}💎` (오늘 발신: `{s_log['sent_today']:,}/{TRANSFER_DAILY_LIMIT:,}💎`)\n"
+                f"*{core.ANTI_RMT_WARNING}*"
             ),
             {
                 "amount": amt,
@@ -647,10 +674,10 @@ def transfer_crystals(
 
 
 # ==========================================
-# 3. 주간 복권(로또: 1~20 중 4개 추첨)
+# 3. 주간 무료 행운 추첨 (1~20 중 4개 추첨 · 재화 차감 0 · 사행성 없는 무료 이벤트)
 # ==========================================
-LOTTERY_TICKET_PRICE: int = 100
-LOTTERY_MAX_TICKETS_PER_ROUND: int = 10
+LOTTERY_TICKET_PRICE: int = 0
+LOTTERY_MAX_TICKETS_PER_ROUND: int = 5
 LOTTERY_POOL_MAX_NUM: int = 20
 LOTTERY_PICK_COUNT: int = 4
 
@@ -701,8 +728,8 @@ def get_lottery_overview(user_id: int | str) -> Dict[str, Any]:
     my_tickets = [t for t in all_tickets if str(t.get("user_id")) == u_key]
     return {
         "round": max(1, _safe_int(lot.get("round"), 1)),
-        "jackpot": max(0, _safe_int(lot.get("jackpot"), 1000)),
-        "pool": max(0, _safe_int(lot.get("pool"), 0)),
+        "jackpot": max(1000, _safe_int(lot.get("jackpot"), 1000)),
+        "pool": 0,
         "total_tickets": len(all_tickets),
         "my_tickets": copy.deepcopy(my_tickets),
         "last_draw": copy.deepcopy(lot.get("last_draw")),
@@ -717,6 +744,7 @@ def buy_lottery_tickets(
     count: int = 1,
     manual_picks: Optional[List[int]] = None,
 ) -> Tuple[bool, str, List[Dict[str, Any]]]:
+    """주간 무료 행운 추첨 응모권 발급 (재화 차감 없음 · 회차당 최대 5장 무료 응모)"""
     u_key = str(user_id)
     if manual_picks is not None:
         validated = _validate_lottery_picks(manual_picks)
@@ -736,15 +764,8 @@ def buy_lottery_tickets(
 
         if cur_user_cnt + qty > LOTTERY_MAX_TICKETS_PER_ROUND:
             rem = max(0, LOTTERY_MAX_TICKETS_PER_ROUND - cur_user_cnt)
-            return False, f"⚠️ 한 회차당 최대 `{LOTTERY_MAX_TICKETS_PER_ROUND}장`까지 구매할 수 있습니다! (이번 회차 남은 한도: `{rem}장`)", []
+            return False, f"⚠️ 한 회차당 최대 `{LOTTERY_MAX_TICKETS_PER_ROUND}장`까지 무료 응모할 수 있습니다! (이번 회차 남은 무료 응모권: `{rem}장`)", []
 
-        cost = qty * LOTTERY_TICKET_PRICE
-        have = max(0, _safe_int(prof.get("crystals"), 0))
-        if have < cost:
-            return False, f"❌ 크리스탈이 부족합니다! (필요: `{cost:,}💎` / 보유: `{have:,}💎`)", []
-
-        prof["crystals"] = have - cost
-        lot["pool"] = max(0, _safe_int(lot.get("pool"), 0)) + int(cost * 0.85)
         now_s = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M")
 
         issued: List[Dict[str, Any]] = []
@@ -762,14 +783,12 @@ def buy_lottery_tickets(
 
         core.save_data(data)
         num_lines = "\n".join(f"• `#{t['ticket_id']}` ➔ **`{', '.join(str(x) for x in t['numbers'])}`**" for t in issued[:5])
-        if len(issued) > 5:
-            num_lines += f"\n*(외 {len(issued) - 5}장 더 발급됨)*"
         return (
             True,
             (
-                f"🎟️ **제 {lot['round']}회차 주간 로또 복권 {len(issued)}장 구매 완료!** (`-{cost:,}💎`)\n"
+                f"🎟️ **제 {lot['round']}회차 주간 무료 행운 추첨 {len(issued)}장 응모 완료!** *(무료 · 포인트 차감 없음)*\n"
                 f"{num_lines}\n"
-                f"• **현재 총 상금(이월+풀):** **`{lot['jackpot'] + lot['pool']:,}💎`** · 남은 크리스탈: `{prof['crystals']:,}💎`"
+                f"• **1등 당첨 보너스:** **`{max(1000, _safe_int(lot.get('jackpot'), 1000)):,}💎`** · 내 응모 현황: `{cur_user_cnt + len(issued)}/{LOTTERY_MAX_TICKETS_PER_ROUND}장`"
             ),
             issued,
         )

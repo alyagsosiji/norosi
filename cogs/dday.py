@@ -595,7 +595,7 @@ class CommandRemoteSelect(discord.ui.Select):
         elif val == "roulette":
             stats_cog = self.bot_instance.get_cog("StatsCog")
             if stats_cog:
-                await stats_cog.russian_roulette_cmd.callback(stats_cog, interaction, 1, 50)
+                await stats_cog.russian_roulette_cmd.callback(stats_cog, interaction, 1, 0)
         elif val == "user_info":
             stats_cog = self.bot_instance.get_cog("StatsCog")
             if stats_cog:

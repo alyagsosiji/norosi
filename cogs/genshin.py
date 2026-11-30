@@ -195,7 +195,7 @@ def _build_genshin_result_embed(result: dict, user: discord.abc.User | None) -> 
     )
     if user:
         embed.set_author(name=f"{user.display_name}님의 티바트 기원", icon_url=user.display_avatar.url)
-    embed.set_footer(text=f"보유 스타라이트 {u_state.get('starglitter', 0):,} · 스타더스트 {u_state.get('stardust', 0):,}")
+    embed.set_footer(text=f"보유 스타라이트 {u_state.get('starglitter', 0):,} · 스타더스트 {u_state.get('stardust', 0):,} • {core.FAN_SIMULATOR_DISCLAIMER}")
 
     high_items = [it for it in drawn if it["rank"] >= 5]
     if not high_items and len(drawn) == 1:
@@ -1567,11 +1567,13 @@ class GenshinRateView(core.SafeView):
                 "• **공식 DB 구성:** ★5/★4 상시 캐릭터 & 무기 (엠버·케이아·리사 포함) · ★3 기원 무기 13종\n"
                 "• **확률:** `0.6%` (`74스택` 소프트 · `90스택` 확정 · 캐릭터/무기 50:50)"
             )
-        return discord.Embed(
+        emb = discord.Embed(
             title=f"📊 {cfg['name']} — 상세 확률표",
             description=body,
             color=discord.Color.from_rgb(*cfg["color"]),
         )
+        emb.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
+        return emb
 
 
 class GenshinGuildResetConfirmView(core.SafeView):

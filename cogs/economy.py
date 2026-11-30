@@ -223,6 +223,8 @@ class TitleShopSelect(discord.ui.Select):
                 status = "✅ 장착중"
             elif tid in owned:
                 status = "📦 보유(장착하기)"
+            elif tm.get("supporter_only"):
+                status = "💖 후원자 전용 치장"
             else:
                 status = f"🛒 {tm['price']:,}💎"
             opts.append(discord.SelectOption(
@@ -312,7 +314,7 @@ class TitleStudioView(core.SafeView):
         self.add_item(btn_card)
 
         btn_lotto = discord.ui.Button(
-            label="🎟️ 주간 복권",
+            label="🎟️ 주간 무료 추첨",
             style=discord.ButtonStyle.success,
             row=1,
             custom_id="norosi:TitleStudioView:open_lottery",
@@ -366,6 +368,8 @@ class TitleStudioView(core.SafeView):
                 badge = "✅ **[장착중]**"
             elif tid in owned:
                 badge = "🔓 **보유중**"
+            elif tm.get("supporter_only"):
+                badge = "💖 **후원 감사 치장**"
             else:
                 badge = f"🔒 `{tm['price']:,}💎`"
             lines.append(f"• {tm['emoji']} **`{tm['tag']}`** — {badge}\n  └ *{tm['unlock_hint']}*")
@@ -390,9 +394,9 @@ class TitleStudioView(core.SafeView):
 
 
 # ==========================================
-# 2-A. 주간 크리스탈 복권 스튜디오 뷰
+# 2-A. 주간 무료 행운 추첨 스튜디오 뷰 (사행성 제로 · 재화 차감 없음)
 # ==========================================
-class LotteryManualPickModal(core.SafeModal, title="🔢 주간 복권 수동 번호 선택 (1~20 중 4개)"):
+class LotteryManualPickModal(core.SafeModal, title="🔢 주간 무료 추첨 번호 선택 (1~20 중 4개)"):
     nums_input = discord.ui.TextInput(
         label="1~20 사이의 중복 없는 숫자 4개 입력",
         placeholder="예: 3 7 12 19 (공백 또는 쉼표로 구분)",
@@ -450,7 +454,7 @@ class LotteryStudioView(core.SafeView):
         if not await super().interaction_check(interaction):
             return False
         if self.user and interaction.user.id != self.user.id:
-            await core.safe_send_response(interaction, "❌ 본인의 복권 창구만 조작할 수 있습니다! (`/설정`에서 직접 열어주세요)", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 본인의 추첨 창구만 조작할 수 있습니다! (`/설정`에서 직접 열어주세요)", ephemeral=True)
             return False
         if self.user is None:
             self.user = interaction.user
@@ -459,13 +463,13 @@ class LotteryStudioView(core.SafeView):
     def build_embed(self) -> discord.Embed:
         ov = self.overview or economy_core.get_lottery_overview(self.user.id if self.user else 0)
         my_tickets = ov.get("my_tickets") or []
-        total_pot = int(ov.get("jackpot", 1000)) + int(ov.get("pool", 0))
+        total_pot = max(1000, int(ov.get("jackpot", 1000)))
         uname = self.user.display_name if self.user else "유저"
 
         my_lines = [
             f"• `#{t['ticket_id']}` — **`[ {', '.join(str(n) for n in (t.get('numbers') or []))} ]`**"
             for t in my_tickets[:10]
-        ] or ["*(이번 회차 구매한 복권이 없습니다)*"]
+        ] or ["*(이번 회차 응모한 무료 행운권이 없습니다)*"]
 
         last_draw = ov.get("last_draw")
         if isinstance(last_draw, dict) and last_draw.get("winning_numbers"):
@@ -479,27 +483,27 @@ class LotteryStudioView(core.SafeView):
 
         notice = f"\n\n{self.status_msg}" if self.status_msg else ""
         embed = discord.Embed(
-            title=f"🎟️ 제 {ov.get('round', 1)}회차 세카이 주간 크리스탈 복권",
+            title=f"🎟️ 제 {ov.get('round', 1)}회차 노로시 주간 무료 행운 추첨",
             description=(
-                f"• **💰 현재 총 상금 풀:** **`{total_pot:,}💎`** *(기본·이월 `{ov.get('jackpot', 1000):,}💎` + 누적 판매·세금 풀 `{ov.get('pool', 0):,}💎`)*\n"
-                f"• **🎟️ 전체 판매 티켓:** `{ov.get('total_tickets', 0):,}장`  ·  **내 보유 크리스탈:** **`{ov.get('crystals', 0):,}💎`**\n"
+                f"• **🎁 1등 행운 보너스:** **`{total_pot:,}💎`** *(100% 무료 응모 이벤트 · 포인트 차감 없음)*\n"
+                f"• **🎟️ 전체 응모 티켓:** `{ov.get('total_tickets', 0):,}장`  ·  **내 보유 크리스탈:** **`{ov.get('crystals', 0):,}💎`**\n"
                 f"• **🏆 당첨 기준 (1~{economy_core.LOTTERY_POOL_MAX_NUM} 중 {economy_core.LOTTERY_PICK_COUNT}개 일치):** "
-                "4개 일치 **1등(상금풀 70%+칭호)** · 3개 **2등(+500💎+칭호)** · 2개 **3등(+120💎)**"
+                "4개 일치 **1등(+1,000💎+칭호)** · 3개 **2등(+500💎+칭호)** · 2개 **3등(+120💎)**"
                 f"{notice}"
             )[:4096],
             color=discord.Color.gold(),
             timestamp=datetime.datetime.now(core.KST),
         )
         embed.add_field(
-            name=f"🎫 {uname}님의 이번 회차 복권 ({len(my_tickets)}/{economy_core.LOTTERY_MAX_TICKETS_PER_ROUND}장)",
+            name=f"🎫 {uname}님의 이번 회차 무료 응모권 ({len(my_tickets)}/{economy_core.LOTTERY_MAX_TICKETS_PER_ROUND}장)",
             value="\n".join(my_lines)[:1024],
             inline=False,
         )
         embed.add_field(name="📜 직전 회차 추첨 결과", value=last_txt[:1024], inline=False)
-        embed.set_footer(text=f"1장당 {economy_core.LOTTERY_TICKET_PRICE}💎 • 회차당 최대 {economy_core.LOTTERY_MAX_TICKETS_PER_ROUND}장 • 매주 월요일 00:00 KST 자동 추첨")
+        embed.set_footer(text=f"무료 응모 (0💎) • 회차당 최대 {economy_core.LOTTERY_MAX_TICKETS_PER_ROUND}장 • 매주 월요일 00:00 KST 자동 추첨")
         return embed
 
-    @discord.ui.button(label="🎲 자동 1장 (100💎)", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🎲 무료 1장 응모", style=discord.ButtonStyle.success, row=0)
     async def btn_auto_1(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ok, msg, _ = await asyncio.to_thread(
@@ -512,7 +516,7 @@ class LotteryStudioView(core.SafeView):
         self.overview = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🎲 자동 5장 (500💎)", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🎲 무료 5장 일괄 응모", style=discord.ButtonStyle.primary, row=0)
     async def btn_auto_5(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ok, msg, _ = await asyncio.to_thread(
@@ -525,7 +529,7 @@ class LotteryStudioView(core.SafeView):
         self.overview = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔢 수동 번호 선택", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🔢 수동 번호 응모", style=discord.ButtonStyle.secondary, row=0)
     async def btn_manual(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(LotteryManualPickModal(self))
 
@@ -726,7 +730,7 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 통합
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
-    @app_commands.command(name="복권", description="🎟️ 매주 월요일 추첨되는 주간 크리스탈 로또 복권을 구매·확인합니다.")
+    @app_commands.command(name="복권", description="🎟️ 매주 월요일 추첨되는 주간 무료 행운 추첨에 무료 응모하고 결과를 확인합니다.")
     async def eco_lottery(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         ov = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)

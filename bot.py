@@ -496,11 +496,11 @@ class NorosiBot(commands.Bot):
 
     def prune_slash_tree_to_core(self) -> list[str]:
         """
-        슬래시 명령어 트리(self.tree)에서 '/설정', '/도움말', '/후원'만 남기고
+        슬래시 명령어 트리(self.tree)에서 핵심 퍼블릭 명령어만 남기고
         나머지 모든 개별 슬래시 명령어를 트리에서 제거합니다.
         (각 Cog 인스턴스와 내부 커맨드 콜백은 그대로 보존되어 '/설정'에서 100% 정상 작동합니다.)
         """
-        allowed_names = {"설정", "도움말", "후원"}
+        allowed_names = {"설정", "도움말", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
         for cmd in list(self.tree.get_commands()):
             if cmd.name not in allowed_names:
                 self.tree.remove_command(cmd.name)
@@ -518,6 +518,29 @@ class NorosiBot(commands.Bot):
         await super().add_cog(cog, override=override, **kwargs)
         self.prune_slash_tree_to_core()
 
+    async def _global_tree_interaction_check(self, interaction: discord.Interaction) -> bool:
+        try:
+            uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
+            gid = getattr(interaction, "guild_id", 0) or 0
+            if uid and not (core.BOT_OWNER_ID and int(uid) == int(core.BOT_OWNER_ID)):
+                if core.is_user_blacklisted(uid):
+                    await core.safe_send_response(
+                        interaction,
+                        "🚫 운영 정책 위반으로 봇 이용이 제한된 계정입니다.",
+                        ephemeral=True,
+                    )
+                    return False
+                if gid and core.is_guild_blacklisted(gid):
+                    await core.safe_send_response(
+                        interaction,
+                        "🚫 운영 정책 위반으로 봇 이용이 제한된 서버입니다.",
+                        ephemeral=True,
+                    )
+                    return False
+        except Exception:
+            pass
+        return True
+
     async def setup_hook(self):
         # 0. VM 터미널 로그 실시간 캡처 활성화
         self.setup_terminal_log_capture()
@@ -525,10 +548,11 @@ class NorosiBot(commands.Bot):
         print("📦 [1/4] 데이터 캐시 로드 중...", flush=True)
         await asyncio.to_thread(core.load_data)
 
-        # 글로벌 슬래시 커맨드 에러 핸들러 등록 ("명령어 응답 안함" 3초 타임아웃 차단)
+        # 글로벌 슬래시 커맨드 에러 핸들러 및 블랙리스트 가드 등록
         self.tree.on_error = self.on_app_command_error
+        self.tree.interaction_check = self._global_tree_interaction_check
 
-        print("🔌 [2/4] Cogs 확장 모듈 등록 중 (전체 18종 Cogs · 슬래시 '/설정', '/도움말', '/후원' 통합)...", flush=True)
+        print("🔌 [2/4] Cogs 확장 모듈 등록 중 (전체 18종 Cogs · 핵심 슬래시 통합)...", flush=True)
         # 서버 배포 파일 뒤바뀜(예: fishing_core.py에 cogs/fishing.py 덮어쓰기, cogs/gacha.py에 cogs/hsr.py 덮어쓰기) 사전 진단
         try:
             base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -1619,10 +1643,10 @@ class NorosiBot(commands.Bot):
                         for w in winners[:5]
                     ] or ["• 이번 회차 당첨자가 없어 1등 잭팟이 다음 회차로 이월되었습니다!"]
                     lot_embed = discord.Embed(
-                        title=f"🎟️ 제 {draw_rec['round']}회차 주간 크리스탈 복권 추첨 결과!",
+                        title=f"🎟️ 제 {draw_rec['round']}회차 주간 무료 행운 추첨 결과!",
                         description=(
                             f"🎱 **당첨 번호:** **`[ {win_nums_str} ]`**\n"
-                            f"💰 **총 상금 풀:** `{draw_rec['total_pot']:,}💎` · **판매 티켓:** `{draw_rec['ticket_count']:,}장`\n"
+                            f"💰 **총 상금 풀:** `{draw_rec['total_pot']:,}💎` · **무료 응모권:** `{draw_rec['ticket_count']:,}장`\n"
                             f"🏆 **1등({draw_rec['rank1_count']}명)** · **2등({draw_rec['rank2_count']}명)** · **3등({draw_rec['rank3_count']}명)**\n"
                             "━━━━━━━━━━━━━━━━\n"
                             + "\n".join(win_lines)
@@ -1630,7 +1654,7 @@ class NorosiBot(commands.Bot):
                         color=discord.Color.gold(),
                         timestamp=datetime.datetime.now(core.KST),
                     )
-                    lot_embed.set_footer(text=f"다음 회차 시작 잭팟: {draw_rec.get('next_jackpot', 1000):,}💎 • /설정에서 참여해 보세요!")
+                    lot_embed.set_footer(text=f"다음 회차 시작 상금: {draw_rec.get('next_jackpot', 1000):,}💎 (100% 무료 응모) • /설정에서 참여해 보세요!")
 
                     ann_map = draw_rec.get("announce_channels") or {}
                     sent_lot_chs: set[int] = set()
@@ -3111,20 +3135,21 @@ async def sync_guild_command(ctx: commands.Context, *args):
             synced_global = await bot.tree.sync()
 
         view = SyncControlView(author=ctx.author, guild=ctx.guild)
+        core_list_str = "`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
         if is_guild_only:
             reg_status = (
-                f"• 🏠 현재 서버({g_name}) 즉시 등록: **`{guild_cnt}개`** (`/설정`, `/도움말`, `/후원`)\n"
+                f"• 🏠 현재 서버({g_name}) 즉시 등록: **`{guild_cnt}개`** ({core_list_str})\n"
                 f"• 💡 길드 전용 즉시 동기화 모드로 반영되었습니다."
             )
             title_text = f"⚡ [{g_name}] 길드 슬래시 명령어 동기화 완료!"
             desc_lead = f"🎉 **현재 서버에 길드 전용 슬래시 명령어 총 `{guild_cnt}개`가 등록되었습니다!**"
         else:
             reg_status = (
-                f"• 🌐 글로벌 전역 명령어: **`{len(synced_global)}개`** (`/설정`, `/도움말`, `/후원`)\n"
+                f"• 🌐 글로벌 전역 명령어: **`{len(synced_global)}개`** ({core_list_str})\n"
                 f"• 🧹 길드 캐시 정리: 중복 및 구 슬래시 커맨드 완전 제거 완료"
             )
             title_text = f"⚡ [{g_name}] 글로벌 슬래시 명령어 동기화 완료!"
-            desc_lead = f"🎉 **글로벌 슬래시 명령어 총 `{len(synced_global)}개`(`/설정`, `/도움말`, `/후원`)로 단일화 동기화되었습니다!**"
+            desc_lead = f"🎉 **글로벌 슬래시 명령어 총 `{len(synced_global)}개`로 단일화 동기화되었습니다!**"
 
         embed = discord.Embed(
             title=title_text,
@@ -3133,10 +3158,13 @@ async def sync_guild_command(ctx: commands.Context, *args):
                 "📊 **등록 상태:**\n"
                 f"{reg_status}\n\n"
                 "━━━━━━━━━━━━━━━━\n"
-                "💡 **핵심 슬래시 명령어 3종 안내**\n"
+                "💡 **핵심 슬래시 명령어 7종 안내**\n"
                 "• `/설정` : 일반 · 고급 · 미니게임 · 개인 4대 분류 통합 설정 대시보드\n"
                 "• `/도움말` : 전체 기능의 `/설정` 경로 및 권한별 가독성 가이드\n"
-                "• `/후원` : norosi 24시간 서버 운영비 후원 안내"
+                "• `/초대` : 외부 서버 봇 초대 링크 및 공식 서포트 서버 안내\n"
+                "• `/후원` : norosi 24시간 서버 운영비 순수 후원 및 치장 보상 안내\n"
+                "• `/약관` : 이용약관 · 개인정보 처리방침 · 저작권/사행성 면책 고지\n"
+                "• `/데이터삭제` / `/서버데이터삭제` : 개인 및 서버 데이터 즉시 파기"
             ),
             color=discord.Color.green(),
             timestamp=datetime.datetime.now(core.KST)
@@ -3146,6 +3174,120 @@ async def sync_guild_command(ctx: commands.Context, *args):
         view.message = status_msg
     except Exception as e:
         await status_msg.edit(content=f"⚠️ 동기화 처리 중 오류가 발생했습니다: `{e}`")
+
+
+# ==========================================
+# 퍼블릭 서버 온보딩(on_guild_join) & 퇴장 정리(on_guild_remove)
+# ==========================================
+@bot.event
+async def on_guild_join(guild: discord.Guild):
+    try:
+        if core.is_guild_blacklisted(guild.id):
+            print(f"🚫 [블랙리스트 서버 자동 퇴장] {guild.name} ({guild.id})", flush=True)
+            await guild.leave()
+            return
+        target_ch = guild.system_channel
+        me = guild.me
+        if not (target_ch and me and target_ch.permissions_for(me).send_messages):
+            target_ch = next(
+                (
+                    ch for ch in guild.text_channels
+                    if me and ch.permissions_for(me).send_messages and ch.permissions_for(me).embed_links
+                ),
+                None,
+            )
+        if not target_ch:
+            return
+        emb = discord.Embed(
+            title="🔥 norosi (봉화) 봇을 서버에 초대해 주셔서 감사합니다!",
+            description=(
+                "모든 기능은 채팅창에 **`/설정`** 또는 **`/도움말`** 명령어를 입력하면 버튼으로 편리하게 이용할 수 있습니다.\n\n"
+                "### 🚀 빠른 시작 안내\n"
+                "• **`/설정`** — 일반 · 고급 · 미니게임 · 개인 4대 분류 통합 대시보드\n"
+                "• **`/도움말`** — 전체 기능 목록 및 키워드 검색\n"
+                "• **`/약관`** — 이용약관 · 개인정보 처리방침 · 비공식 팬 시뮬레이터 면책 고지\n"
+                "• **`/데이터삭제` / `/서버데이터삭제`** — 언제든 원클릭으로 개인/서버 데이터를 즉시 파기할 수 있습니다.\n"
+                "• **`/후원`** — 24시간 서버 호스팅 유지를 위한 순수 자발적 후원 안내 *(인게임 재화/확률 혜택 없음)*"
+            ),
+            color=discord.Color.from_rgb(244, 114, 182),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        if bot.user and bot.user.display_avatar:
+            emb.set_thumbnail(url=bot.user.display_avatar.url)
+        emb.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
+        await target_ch.send(embed=emb)
+    except Exception as e:
+        print(f"⚠️ [on_guild_join 안내 발송 예외] {e}", flush=True)
+
+
+@bot.event
+async def on_guild_remove(guild: discord.Guild):
+    try:
+        # 서버 퇴장 시 보이스 연결 정리
+        vc = guild.voice_client
+        if vc:
+            await vc.disconnect(force=True)
+    except Exception:
+        pass
+
+
+# ==========================================
+# 봇주인 전용 후원자 칭호/배지 부여 및 악성 유저/서버 블랙리스트 관리
+# ==========================================
+@bot.command(name="후원자등록")
+async def grant_supporter_cmd(ctx: commands.Context, user_id: int):
+    if not await bot.is_bot_owner_user(ctx.author):
+        return
+    prof = await asyncio.to_thread(core.set_user_supporter_status, user_id, True)
+    await ctx.send(
+        f"💖 **`{user_id}`** 유저에게 **`💖 [봉화 후원자]`** 전용 칭호 및 **`💖 봉화 후원자`** 프로필 배지(로즈골드 테마)를 부여하고 자동 장착했습니다!"
+    )
+
+
+@bot.command(name="후원자해제")
+async def revoke_supporter_cmd(ctx: commands.Context, user_id: int):
+    if not await bot.is_bot_owner_user(ctx.author):
+        return
+    await asyncio.to_thread(core.set_user_supporter_status, user_id, False)
+    await ctx.send(f"ℹ️ **`{user_id}`** 유저의 후원자 치장 칭호 및 배지를 해제했습니다.")
+
+
+@bot.command(name="차단유저")
+async def blacklist_user_cmd(ctx: commands.Context, user_id: int, *, reason: str = "운영 정책 위반"):
+    if not await bot.is_bot_owner_user(ctx.author):
+        return
+    await asyncio.to_thread(core.set_user_blacklist, user_id, True, reason)
+    await ctx.send(f"🚫 유저 **`{user_id}`** 계정을 블랙리스트에 등록했습니다. (사유: `{reason}`)")
+
+
+@bot.command(name="차단해제유저")
+async def unblacklist_user_cmd(ctx: commands.Context, user_id: int):
+    if not await bot.is_bot_owner_user(ctx.author):
+        return
+    await asyncio.to_thread(core.set_user_blacklist, user_id, False)
+    await ctx.send(f"✅ 유저 **`{user_id}`** 계정의 블랙리스트 차단을 해제했습니다.")
+
+
+@bot.command(name="차단서버")
+async def blacklist_guild_cmd(ctx: commands.Context, guild_id: int, *, reason: str = "운영 정책 위반"):
+    if not await bot.is_bot_owner_user(ctx.author):
+        return
+    await asyncio.to_thread(core.set_guild_blacklist, guild_id, True, reason)
+    target_g = bot.get_guild(int(guild_id))
+    if target_g:
+        try:
+            await target_g.leave()
+        except Exception:
+            pass
+    await ctx.send(f"🚫 서버 **`{guild_id}`** 를 블랙리스트에 등록하고 퇴장 처리했습니다. (사유: `{reason}`)")
+
+
+@bot.command(name="차단해제서버")
+async def unblacklist_guild_cmd(ctx: commands.Context, guild_id: int):
+    if not await bot.is_bot_owner_user(ctx.author):
+        return
+    await asyncio.to_thread(core.set_guild_blacklist, guild_id, False)
+    await ctx.send(f"✅ 서버 **`{guild_id}`** 의 블랙리스트 차단을 해제했습니다.")
 
 
 # ==========================================

@@ -668,36 +668,13 @@ def grant_chosung_reward(user_id: int, user_name: str = "유저") -> Tuple[bool,
 
 
 def escrow_dice_bet(user_id: int, user_name: str, bet: int) -> Tuple[bool, str]:
-    """주사위 내기 참가 시 베팅 크리스탈을 즉시 에스크로 예치합니다."""
-    safe_bet = max(0, int(bet or 0))
-    if safe_bet <= 0:
-        return True, ""
-    with core._DATA_LOCK:
-        data = core.load_data()
-        prof = core.ensure_user_profile(data, user_id, user_name)
-        cur = int(prof.get("crystals", 0) or 0)
-        if cur < safe_bet:
-            return False, f"❌ 참가비 크리스탈이 부족합니다! (필요: `{safe_bet:,}💎` / 보유: `{cur:,}💎`)"
-        prof["crystals"] = cur - safe_bet
-        core.save_data(data)
-        return True, ""
+    """주사위 대결은 건전 게임 운영 정책에 따라 100% 무료 친선전으로만 진행됩니다."""
+    return True, ""
 
 
 def refund_dice_bets(escrowed: Dict[int, Tuple[str, int]]) -> None:
-    """주사위 내기 취소·만료 시 에스크로된 베팅 크리스탈을 참가자 전원에게 전액 환불합니다."""
-    if not escrowed:
-        return
-    with core._DATA_LOCK:
-        data = core.load_data()
-        changed = False
-        for uid, (name, amt) in escrowed.items():
-            safe_amt = max(0, int(amt or 0))
-            if safe_amt > 0:
-                prof = core.ensure_user_profile(data, uid, name)
-                prof["crystals"] = int(prof.get("crystals", 0) or 0) + safe_amt
-                changed = True
-        if changed:
-            core.save_data(data)
+    """무료 친선전 전환으로 재화 차감이 없으므로 환불 처리가 불필요합니다."""
+    return None
 
 
 def settle_dice_duel(
@@ -706,9 +683,8 @@ def settle_dice_duel(
     already_escrowed: bool = False,
 ) -> Dict[str, Any]:
     """
-    주사위 대결 결과 정산.
+    주사위 대결 결과 정산 (100% 무료 친선전 — 재화 베팅 없음).
     rolls: {user_id: (display_name, d1, d2)}
-    bet: 0 (무료 친선전) 또는 >0 (크리스탈 내기 — 승자에게 상금 지급, 무승부 시 환불)
     """
     if not rolls:
         return {"ok": False, "msg": "참가자가 없습니다."}
@@ -720,43 +696,11 @@ def settle_dice_duel(
     top_sum = scored[0][4]
     winners = [row for row in scored if row[4] == top_sum]
 
-    if bet <= 0 or len(scored) < 2:
-        if already_escrowed and bet > 0:
-            refund_dice_bets({uid: (name, bet) for uid, (name, _, _) in rolls.items()})
-        return {
-            "ok": True,
-            "scored": scored,
-            "winners": winners,
-            "pot": 0,
-            "payout_each": 0,
-            "is_tie": len(winners) > 1,
-        }
-
-    with core._DATA_LOCK:
-        data = core.load_data()
-        pot = 0
-        if already_escrowed:
-            pot = int(bet) * len(scored)
-        else:
-            for uid, name, _, _, _ in scored:
-                prof = core.ensure_user_profile(data, uid, name)
-                cur = int(prof.get("crystals", 0) or 0)
-                deduct = min(cur, bet)
-                prof["crystals"] = cur - deduct
-                pot += deduct
-
-        payout_each = pot // len(winners) if winners else 0
-        rem = pot - payout_each * len(winners)
-        for idx, (uid, name, _, _, _) in enumerate(winners):
-            prof = core.ensure_user_profile(data, uid, name)
-            prof["crystals"] = int(prof.get("crystals", 0) or 0) + payout_each + (rem if idx == 0 else 0)
-
-        core.save_data(data)
     return {
         "ok": True,
         "scored": scored,
         "winners": winners,
-        "pot": pot,
-        "payout_each": payout_each,
+        "pot": 0,
+        "payout_each": 0,
         "is_tie": len(winners) > 1,
     }

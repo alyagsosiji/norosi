@@ -3255,27 +3255,10 @@ def escrow_fishing_duel_wager(
     p2_name: str,
     wager: int = 0,
 ) -> Tuple[bool, str]:
-    """1:1 낚시 대결 수락 시 양측 내기 골드를 즉시 에스크로 예치합니다."""
-    safe_wager = max(0, int(wager or 0))
-    if safe_wager <= 0:
-        return True, ""
+    """1:1 낚시 대결은 건전 게임 운영 정책에 따라 100% 무료 친선전으로 진행됩니다."""
     if str(p1_id) == str(p2_id):
-        return False, "❌ 자기 자신과는 내기 대결을 진행할 수 없습니다!"
-    with _FISHING_LOCK:
-        data = core.load_data()
-        u1 = ensure_fishing_user(data, guild_id, p1_id, p1_name)
-        u2 = ensure_fishing_user(data, guild_id, p2_id, p2_name)
-        g1 = max(0, _safe_int(u1.get("gold"), 0))
-        g2 = max(0, _safe_int(u2.get("gold"), 0))
-        if g1 < safe_wager or g2 < safe_wager:
-            return (
-                False,
-                f"❌ 내기 골드(`{safe_wager:,}🪙`)가 부족한 참가자가 있습니다! ({p1_name}: `{g1:,}🪙` / {p2_name}: `{g2:,}🪙`)",
-            )
-        u1["gold"] = g1 - safe_wager
-        u2["gold"] = g2 - safe_wager
-        core.save_data(data)
-        return True, ""
+        return False, "❌ 자기 자신과는 대결을 진행할 수 없습니다!"
+    return True, ""
 
 
 def refund_fishing_duel_wager(
@@ -3286,17 +3269,8 @@ def refund_fishing_duel_wager(
     p2_name: str,
     wager: int = 0,
 ) -> None:
-    """1:1 낚시 대결 취소·시간만료 시 예치된 내기 골드를 양측에 환불합니다."""
-    safe_wager = max(0, int(wager or 0))
-    if safe_wager <= 0:
-        return
-    with _FISHING_LOCK:
-        data = core.load_data()
-        u1 = ensure_fishing_user(data, guild_id, p1_id, p1_name)
-        u2 = ensure_fishing_user(data, guild_id, p2_id, p2_name)
-        u1["gold"] = max(0, _safe_int(u1.get("gold"), 0)) + safe_wager
-        u2["gold"] = max(0, _safe_int(u2.get("gold"), 0)) + safe_wager
-        core.save_data(data)
+    """친선 대결 전환으로 골드 예치가 없으므로 환불 처리가 불필요합니다."""
+    return None
 
 
 def settle_fishing_duel(
@@ -3309,40 +3283,24 @@ def settle_fishing_duel(
     wager: int = 0,
     already_escrowed: bool = False,
 ) -> Tuple[bool, str, int]:
-    """1:1 낚시 대결 승패 기록 및 내기 골드 안전 정산"""
-    safe_wager = max(0, int(wager or 0))
+    """1:1 낚시 대결 승패 기록 안전 정산 (재화 베팅 없음 · 순수 친선전)"""
     with _FISHING_LOCK:
         data = core.load_data()
         u1 = ensure_fishing_user(data, guild_id, p1_id, p1_name)
         u2 = ensure_fishing_user(data, guild_id, p2_id, p2_name)
         if winner_id is None:
-            if already_escrowed and safe_wager > 0:
-                u1["gold"] = max(0, _safe_int(u1.get("gold"), 0)) + safe_wager
-                u2["gold"] = max(0, _safe_int(u2.get("gold"), 0)) + safe_wager
             core.save_data(data)
-            return True, "🤝 극적인 **무승부!** 내기 골드는 변동 없이 양측 모두 반환되었습니다.", 0
+            return True, "🤝 극적인 **무승부!**", 0
 
         if str(winner_id) == str(p1_id):
             win_u, lose_u = u1, u2
         else:
             win_u, lose_u = u2, u1
 
-        if already_escrowed:
-            transferred = safe_wager
-            if safe_wager > 0:
-                win_u["gold"] = max(0, _safe_int(win_u.get("gold"), 0)) + (safe_wager * 2)
-                win_u["total_gold_earned"] = _safe_int(win_u.get("total_gold_earned"), 0) + safe_wager
-        else:
-            transferred = min(safe_wager, max(0, _safe_int(lose_u.get("gold"), 0)))
-            if transferred > 0:
-                lose_u["gold"] -= transferred
-                win_u["gold"] += transferred
-                win_u["total_gold_earned"] = _safe_int(win_u.get("total_gold_earned"), 0) + transferred
         win_u["duel_wins"] = _safe_int(win_u.get("duel_wins"), 0) + 1
         lose_u["duel_losses"] = _safe_int(lose_u.get("duel_losses"), 0) + 1
         core.save_data(data)
-        wager_txt = f" · 내기 상금 **`+{transferred:,}🪙`** 획득!" if transferred > 0 else ""
-        return True, f"🏆 **{win_u['name']}**님 대결 승리!{wager_txt}", transferred
+        return True, f"🏆 **{win_u['name']}**님 친선 대결 승리!", 0
 
 
 # ==========================================

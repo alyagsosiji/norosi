@@ -289,7 +289,7 @@ class MusicLibraryPaginationView(core.SafeView):
         )
         if chosen.get("image"):
             embed.set_thumbnail(url=chosen["image"])
-        embed.set_footer(text=f"보관일: {chosen.get('added_at', '-')[:10]} • 보관함({len(self.music_list)}곡) 내 랜덤 추천")
+        embed.set_footer(text=f"보관일: {chosen.get('added_at', '-')[:10]} • 보관함({len(self.music_list)}곡) 내 랜덤 추천 • {core.MUSIC_COPYRIGHT_DISCLAIMER}")
 
         link_view = discord.ui.View(timeout=600)
         link_view.add_item(discord.ui.Button(
@@ -2114,7 +2114,7 @@ class VoicePlayerControlView(core.SafeView):
         if thumb:
             embed.set_thumbnail(url=thumb)
 
-        embed.set_footer(text=f"플리: {self.player.playlist_owner_name} • 💡 소리가 안 들릴 땐 봇 우클릭 > [사용자 음량 100%] 확인")
+        embed.set_footer(text=f"플리: {self.player.playlist_owner_name} • 💡 소리가 안 들릴 땐 봇 우클릭 > [사용자 음량 100%] 확인 • {core.MUSIC_COPYRIGHT_DISCLAIMER}")
         return embed
 
     # Row 0: 핵심 재생 컨트롤 (이전 / 일시정지 / 다음 / 반복 / 퇴장)
