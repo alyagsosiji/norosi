@@ -1544,15 +1544,36 @@ class LoggerCog(commands.Cog):
         self._voice_join_times: dict[tuple[int, int], datetime.datetime] = {}
         self._handled_deleted_msg_ids: set[int] = set()
         self._handled_bulk_msg_ids: set[int] = set()
+        self._bot_message_ids: set[int] = set()
         self._recent_messages: dict[int, dict] = {}
+
+    def _record_bot_message_id(self, message_id: int | None) -> None:
+        if not message_id:
+            return
+        if len(self._bot_message_ids) >= 10000:
+            self._bot_message_ids.clear()
+        self._bot_message_ids.add(message_id)
+
+    def _is_bot_or_webhook_message(self, message: discord.Message | None) -> bool:
+        if message is None:
+            return False
+        author = getattr(message, "author", None)
+        if getattr(author, "bot", False):
+            return True
+        if getattr(message, "webhook_id", None) is not None:
+            return True
+        if self.bot and getattr(self.bot, "user", None) and getattr(author, "id", None) == self.bot.user.id:
+            return True
+        return False
 
     def _cache_message_snapshot(self, message: discord.Message) -> None:
         """메시지 삭제/대량삭제 시 캐시에서 만료되었더라도 삭제된 원본 내용·첨부파일·스티커·답장 대상을 복원하기 위해 스냅샷을 보관합니다."""
         if not message or not getattr(message, "id", None) or not getattr(message, "guild", None):
             return
-        author = getattr(message, "author", None)
-        if getattr(author, "bot", False):
+        if self._is_bot_or_webhook_message(message):
+            self._record_bot_message_id(message.id)
             return
+        author = getattr(message, "author", None)
         if len(self._recent_messages) >= 5000 and message.id not in self._recent_messages:
             oldest_key = next(iter(self._recent_messages), None)
             if oldest_key is not None:
@@ -2324,7 +2345,10 @@ class LoggerCog(commands.Cog):
     # ==========================================
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if not message.guild or message.author.bot:
+        if not message.guild:
+            return
+        if self._is_bot_or_webhook_message(message):
+            self._record_bot_message_id(getattr(message, "id", None))
             return
         self._cache_message_snapshot(message)
         poll = getattr(message, "poll", None)
@@ -2371,15 +2395,18 @@ class LoggerCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message_delete(self, message: discord.Message):
-        if not message.guild or message.author.bot:
-            return
-        snap = self._recent_messages.pop(message.id, None)
-        if core.consume_suppressed_delete_log(message.id):
+        if not message.guild:
             return
         self._handled_deleted_msg_ids.add(message.id)
         if len(self._handled_deleted_msg_ids) > 2000:
             self._handled_deleted_msg_ids.clear()
             self._handled_deleted_msg_ids.add(message.id)
+        snap = self._recent_messages.pop(message.id, None)
+        if self._is_bot_or_webhook_message(message) or message.id in self._bot_message_ids:
+            self._bot_message_ids.discard(message.id)
+            return
+        if core.consume_suppressed_delete_log(message.id):
+            return
 
         data = core.get_cached_data_ro()
         ch_id = getattr(message.channel, "id", None)
@@ -2479,21 +2506,37 @@ class LoggerCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
-        """봇 재시작 이전 또는 캐시에서 밀려난 메시지가 삭제되었을 때도 스냅샷/감사로그로 삭제된 내용과 사유를 복원합니다."""
+        """캐시에서 밀려난 일반 유저 메시지가 삭제되었을 때 스냅샷/감사로그로 삭제된 내용과 사유를 복원합니다. (봇 메시지 삭제는 제외)"""
         if not payload.guild_id:
             return
         if payload.message_id in self._handled_deleted_msg_ids:
             self._handled_deleted_msg_ids.discard(payload.message_id)
             return
+        if payload.message_id in self._bot_message_ids:
+            self._bot_message_ids.discard(payload.message_id)
+            self._recent_messages.pop(payload.message_id, None)
+            return
         if payload.cached_message is not None:
+            if self._is_bot_or_webhook_message(payload.cached_message):
+                self._recent_messages.pop(payload.message_id, None)
             return
         snap = self._recent_messages.pop(payload.message_id, None)
         if core.consume_suppressed_delete_log(payload.message_id):
+            return
+        # 일반 유저 메시지 스냅샷이 없는 경우(봇 메시지, 인터랙션 응답, 웹훅, 봇 시작 이전 메시지 등) 봇 메시지 삭제 오탐을 방지하기 위해 표시하지 않음
+        if not snap or snap.get("is_bot"):
             return
 
         guild = self.bot.get_guild(payload.guild_id)
         if not guild:
             return
+        author_id = snap.get("author_id")
+        if self.bot and getattr(self.bot, "user", None) and author_id == self.bot.user.id:
+            return
+        member_obj = guild.get_member(author_id) if author_id else None
+        if member_obj and getattr(member_obj, "bot", False):
+            return
+
         data = core.get_cached_data_ro()
         if self._is_configured_log_channel(guild, data, payload.channel_id):
             return
@@ -2503,15 +2546,17 @@ class LoggerCog(commands.Cog):
 
         target_ch = guild.get_channel_or_thread(payload.channel_id) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(payload.channel_id)
         ch_mention = target_ch.mention if target_ch else f"<#{payload.channel_id}>"
-        created_unix = (snap.get("created_unix") if snap else None) or int(((int(payload.message_id) >> 22) + 1420070400000) // 1000)
+        created_unix = snap.get("created_unix") or int(((int(payload.message_id) >> 22) + 1420070400000) // 1000)
 
         del_entry = await self._fetch_recent_audit_entry(
             guild,
             discord.AuditLogAction.message_delete,
-            target_id=snap.get("author_id") if snap else None,
+            target_id=author_id,
             max_age_sec=12.0,
             extra_channel_id=payload.channel_id,
         )
+        if del_entry and getattr(getattr(del_entry, "target", None), "bot", False):
+            return
         mod_lines = []
         if del_entry and del_entry.user:
             mod_lines.append(f"👮 **삭제 실행자:** {del_entry.user.mention} (`{del_entry.user}` / **ID: `{del_entry.user.id}`**)")
@@ -2520,62 +2565,42 @@ class LoggerCog(commands.Cog):
             mod_lines.append("👮 **삭제 실행자:** 작성자 본인 (또는 시스템)")
         mod_block = "\n" + "\n".join(mod_lines)
 
-        if snap:
-            raw_content = snap.get("content", "")
-            content_str = raw_content if raw_content else "*(텍스트 내용 없음)*"
-            if len(content_str) > 1000:
-                content_str = content_str[:1000] + "..."
-            att_str = snap.get("att_str", "")
-            att_section = f"\n\n📎 **삭제된 첨부파일 및 미디어:**\n{att_str}" if att_str else ""
+        raw_content = snap.get("content", "")
+        content_str = raw_content if raw_content else "*(텍스트 내용 없음)*"
+        if len(content_str) > 1000:
+            content_str = content_str[:1000] + "..."
+        att_str = snap.get("att_str", "")
+        att_section = f"\n\n📎 **삭제된 첨부파일 및 미디어:**\n{att_str}" if att_str else ""
 
-            extra_lines = []
-            if snap.get("ref_message_id"):
-                extra_lines.append(f"↩️ **답장 대상 메시지 ID:** `{snap['ref_message_id']}`")
-            if snap.get("stickers"):
-                extra_lines.append(f"🏷️ **삭제된 스티커:** {', '.join(snap['stickers'])}")
-            if snap.get("poll_question"):
-                extra_lines.append(f"📊 **삭제된 투표 질문:** `{snap['poll_question']}`")
-            if snap.get("embeds_summary"):
-                extra_lines.append(f"🗂️ **포함됐던 임베드:** `{' / '.join(snap['embeds_summary'])}`")
-            extra_block = ("\n" + "\n".join(extra_lines)) if extra_lines else ""
+        extra_lines = []
+        if snap.get("ref_message_id"):
+            extra_lines.append(f"↩️ **답장 대상 메시지 ID:** `{snap['ref_message_id']}`")
+        if snap.get("stickers"):
+            extra_lines.append(f"🏷️ **삭제된 스티커:** {', '.join(snap['stickers'])}")
+        if snap.get("poll_question"):
+            extra_lines.append(f"📊 **삭제된 투표 질문:** `{snap['poll_question']}`")
+        if snap.get("embeds_summary"):
+            extra_lines.append(f"🗂️ **포함됐던 임베드:** `{' / '.join(snap['embeds_summary'])}`")
+        extra_block = ("\n" + "\n".join(extra_lines)) if extra_lines else ""
 
-            embed = discord.Embed(
-                title="🗑️ 메시지 삭제",
-                description=(
-                    f"👤 **작성자:** {snap['author_mention']} (`{snap['author_display_name']}` / **ID: `{snap['author_id']}`**)\n"
-                    f"📢 **채널:** {ch_mention} (**메시지 ID: `{payload.message_id}`**)\n"
-                    f"🕒 **원본 작성 시각:** <t:{created_unix}:F> (<t:{created_unix}:R>)"
-                    f"{mod_block}\n\n"
-                    f"📝 **삭제된 내용 원본:**\n```text\n{content_str}\n```"
-                    f"{extra_block}"
-                    f"{att_section}"
-                ),
-                color=discord.Color.red(),
-                timestamp=datetime.datetime.now(core.KST),
-            )
-            if snap.get("img_url"):
-                embed.set_image(url=snap["img_url"])
-            if snap.get("author_avatar"):
-                embed.set_thumbnail(url=snap["author_avatar"])
-        else:
-            target_author_line = ""
-            if del_entry and getattr(del_entry, "target", None):
-                t_usr = del_entry.target
-                t_mention = getattr(t_usr, "mention", f"<@{getattr(t_usr, 'id', '')}>")
-                target_author_line = f"👤 **작성자(감사로그 확인):** {t_mention} (`{t_usr}` / **ID: `{getattr(t_usr, 'id', '?')}`**)\n"
-            embed = discord.Embed(
-                title="🗑️ 메시지 삭제 (이전 기록 메시지)",
-                description=(
-                    f"{target_author_line}"
-                    f"📢 **채널:** {ch_mention}\n"
-                    f"🆔 **삭제된 메시지 ID:** `{payload.message_id}`\n"
-                    f"🕒 **원본 작성 시각:** <t:{created_unix}:F> (<t:{created_unix}:R>)"
-                    f"{mod_block}\n\n"
-                    f"📝 **삭제된 내용 원본:**\n```text\n(봇 시작 이전에 작성되어 디스코드가 본문을 제공하지 않은 메시지입니다)\n```"
-                ),
-                color=discord.Color.dark_orange(),
-                timestamp=datetime.datetime.now(core.KST),
-            )
+        embed = discord.Embed(
+            title="🗑️ 메시지 삭제",
+            description=(
+                f"👤 **작성자:** {snap['author_mention']} (`{snap['author_display_name']}` / **ID: `{snap['author_id']}`**)\n"
+                f"📢 **채널:** {ch_mention} (**메시지 ID: `{payload.message_id}`**)\n"
+                f"🕒 **원본 작성 시각:** <t:{created_unix}:F> (<t:{created_unix}:R>)"
+                f"{mod_block}\n\n"
+                f"📝 **삭제된 내용 원본:**\n```text\n{content_str}\n```"
+                f"{extra_block}"
+                f"{att_section}"
+            ),
+            color=discord.Color.red(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        if snap.get("img_url"):
+            embed.set_image(url=snap["img_url"])
+        if snap.get("author_avatar"):
+            embed.set_thumbnail(url=snap["author_avatar"])
         try:
             await ch.send(embed=embed)
         except Exception:
@@ -2585,7 +2610,9 @@ class LoggerCog(commands.Cog):
     async def on_message_edit(self, before: discord.Message, after: discord.Message):
         if not before.guild:
             return
-        if not getattr(after.author, "bot", False):
+        if self._is_bot_or_webhook_message(after):
+            self._record_bot_message_id(getattr(after, "id", None))
+        else:
             self._cache_message_snapshot(after)
         data = core.get_cached_data_ro()
         if self._is_configured_log_channel(before.guild, data, getattr(before.channel, "id", None)):
@@ -2713,13 +2740,26 @@ class LoggerCog(commands.Cog):
         if len(self._handled_bulk_msg_ids) > 5000:
             self._handled_bulk_msg_ids.clear()
 
-        guild = messages[0].guild
+        user_messages = []
+        for m in messages:
+            mid = getattr(m, "id", 0)
+            if self._is_bot_or_webhook_message(m) or mid in self._bot_message_ids:
+                self._bot_message_ids.discard(mid)
+                self._recent_messages.pop(mid, None)
+                continue
+            user_messages.append(m)
+
+        # 삭제된 메시지가 모두 봇 메시지인 경우 로그를 출력하지 않음
+        if not user_messages:
+            return
+
+        guild = user_messages[0].guild
         data = core.get_cached_data_ro()
         ch = self._get_log_channel(guild, data, category_key="messages", sub_event_key="bulk_delete")
         if not ch:
             return
 
-        target_ch = messages[0].channel
+        target_ch = user_messages[0].channel
         ch_id = getattr(target_ch, "id", None)
         bulk_entry = await self._fetch_recent_audit_entry(
             guild, discord.AuditLogAction.message_bulk_delete, target_id=ch_id, max_age_sec=12.0
@@ -2736,17 +2776,16 @@ class LoggerCog(commands.Cog):
         transcript_lines = []
         preview_lines = []
 
-        sorted_msgs = sorted(messages, key=lambda x: getattr(x, "id", 0))
+        sorted_msgs = sorted(user_messages, key=lambda x: getattr(x, "id", 0))
         for m in sorted_msgs:
             snap = self._recent_messages.pop(getattr(m, "id", 0), None)
             m_author = getattr(m, "author", None)
-            if m_author and not getattr(m_author, "bot", False):
-                a_disp = getattr(m_author, "display_name", getattr(m_author, "name", "알 수 없음"))
-                if a_disp not in seen_authors:
-                    seen_authors.add(a_disp)
-                    authors.append(a_disp)
-            else:
-                a_disp = (snap.get("author_display_name") if snap else None) or getattr(m_author, "display_name", "봇/시스템")
+            a_disp = getattr(m_author, "display_name", getattr(m_author, "name", None)) or (
+                snap.get("author_display_name") if snap else "알 수 없음"
+            )
+            if a_disp not in seen_authors:
+                seen_authors.add(a_disp)
+                authors.append(a_disp)
 
             c_at = getattr(m, "created_at", None)
             ts_hms = (
@@ -2786,7 +2825,7 @@ class LoggerCog(commands.Cog):
             title="🧹 메시지 대량 삭제",
             description=(
                 f"📢 **채널:** {target_ch.mention}\n"
-                f"🗑️ **삭제된 메시지 수:** **`{len(messages):,}개`**"
+                f"🗑️ **삭제된 메시지 수:** **`{len(user_messages):,}개`**"
                 f"{author_line}"
                 f"{mod_lines}"
                 f"{preview_block}"
@@ -2797,7 +2836,7 @@ class LoggerCog(commands.Cog):
         try:
             if len(transcript_lines) > 1:
                 header = (
-                    f"=== 대량 삭제된 메시지 원본 로그 ({len(messages)}건) ===\n"
+                    f"=== 대량 삭제된 메시지 원본 로그 ({len(user_messages)}건) ===\n"
                     f"채널: #{getattr(target_ch, 'name', ch_id)} (ID: {ch_id})\n"
                     + "=" * 52
                     + "\n"
@@ -2824,6 +2863,29 @@ class LoggerCog(commands.Cog):
         if payload.cached_messages:
             return
 
+        recovered_lines = []
+        authors = []
+        seen_authors = set()
+        non_bot_count = 0
+        for mid in sorted(payload.message_ids or []):
+            if mid in self._bot_message_ids:
+                self._bot_message_ids.discard(mid)
+                self._recent_messages.pop(mid, None)
+                continue
+            snap = self._recent_messages.pop(mid, None)
+            if snap and not snap.get("is_bot"):
+                non_bot_count += 1
+                a_disp = snap.get("author_display_name", "알 수 없음")
+                if a_disp not in seen_authors:
+                    seen_authors.add(a_disp)
+                    authors.append(a_disp)
+                ts_prefix = f"[{snap['created_hms']}] " if snap.get("created_hms") else ""
+                raw_txt = (snap.get("content") or "(첨부파일/임베드)").replace("\n", " ")
+                recovered_lines.append(f"{ts_prefix}{a_disp}: {raw_txt}")
+
+        if non_bot_count == 0:
+            return
+
         guild = self.bot.get_guild(payload.guild_id)
         if not guild:
             return
@@ -2844,20 +2906,6 @@ class LoggerCog(commands.Cog):
                 f"\n💬 **상세 사유:** `{bulk_entry.reason or '대량 메시지 정리 (사유 미입력)'}`"
             )
 
-        recovered_lines = []
-        authors = []
-        seen_authors = set()
-        for mid in sorted(payload.message_ids or []):
-            snap = self._recent_messages.pop(mid, None)
-            if snap:
-                a_disp = snap.get("author_display_name", "알 수 없음")
-                if a_disp not in seen_authors:
-                    seen_authors.add(a_disp)
-                    authors.append(a_disp)
-                ts_prefix = f"[{snap['created_hms']}] " if snap.get("created_hms") else ""
-                raw_txt = (snap.get("content") or "(첨부파일/임베드)").replace("\n", " ")
-                recovered_lines.append(f"{ts_prefix}{a_disp}: {raw_txt}")
-
         author_line = f"\n👥 **포함된 작성자:** `{', '.join(authors[:8])}`" if authors else ""
         preview_block = ""
         if recovered_lines:
@@ -2870,7 +2918,7 @@ class LoggerCog(commands.Cog):
             title="🧹 메시지 대량 삭제",
             description=(
                 f"📢 **채널:** {ch_mention}\n"
-                f"🗑️ **삭제된 메시지 수:** **`{len(payload.message_ids):,}개`**"
+                f"🗑️ **삭제된 메시지 수:** **`{non_bot_count:,}개`**"
                 f"{author_line}"
                 f"{mod_lines}"
                 f"{preview_block}"

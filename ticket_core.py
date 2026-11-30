@@ -275,6 +275,9 @@ def delete_ticket_record(guild_id: int | str, channel_id: int | str) -> Optional
         return copy.deepcopy(removed) if isinstance(removed, dict) else None
 
 
+mark_ticket_deleted = delete_ticket_record
+
+
 def list_guild_tickets(guild_id: int | str, status_filter: str = "all") -> List[Dict[str, Any]]:
     data = core.get_cached_data_ro()
     g_tickets = core.safe_get_dict(data, "tickets", str(guild_id or 0))

@@ -463,6 +463,9 @@ def buy_or_equip_title(
         return True, f"🎉 {tmeta['emoji']} **`{tmeta['tag']}`** 칭호 구매 및 장착 완료! (`-{price:,}💎` · 남은 크리스탈: `{prof['crystals']:,}💎`)"
 
 
+get_user_title_and_badge_status = get_title_shop_state
+
+
 # ==========================================
 # 2. 크리스탈 송금 & 세금 (5% 세율, 일일 한도 5,000💎)
 # ==========================================

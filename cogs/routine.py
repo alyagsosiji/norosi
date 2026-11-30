@@ -146,7 +146,7 @@ class DailyRoutineHubView(core.SafeView):
         await core.safe_defer(interaction)
         g_name = interaction.guild.name if interaction.guild else "개인 메시지"
         res = await asyncio.to_thread(
-            core.execute_daily_attendance,
+            core.process_user_attendance,
             self.guild_id,
             g_name,
             interaction.user.id,
@@ -155,7 +155,7 @@ class DailyRoutineHubView(core.SafeView):
         if isinstance(res, dict) and res.get("already_checked"):
             self.status_msg = "✅ 오늘 출석체크는 이미 완료되어 있습니다!"
         else:
-            added = res.get("added_crystals", 0) if isinstance(res, dict) else 0
+            added = res.get("gained_crystals", res.get("added_crystals", 0)) if isinstance(res, dict) else 0
             self.status_msg = f"📅 오늘 출석체크 완료! (`+{added:,}💎` 획득)" if added else "📅 오늘 출석체크 완료!"
         await self.reload()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)

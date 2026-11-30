@@ -1147,7 +1147,7 @@ class TicketStandaloneCog(commands.Cog):
         ch_id = channel.id
 
         def _clean_ticket_channel():
-            ticket_core.mark_ticket_deleted(guild_id, ch_id)
+            ticket_core.delete_ticket_record(guild_id, ch_id)
             cfg = ticket_core.get_ticket_config(guild_id)
             updates: Dict[str, Any] = {}
             if int(cfg.get("panel_channel_id") or 0) == ch_id:
@@ -1167,7 +1167,7 @@ class TicketStandaloneCog(commands.Cog):
         thread_id = getattr(payload, "thread_id", None)
         if not guild_id or not thread_id:
             return
-        await asyncio.to_thread(ticket_core.mark_ticket_deleted, int(guild_id), int(thread_id))
+        await asyncio.to_thread(ticket_core.delete_ticket_record, int(guild_id), int(thread_id))
 
     @commands.Cog.listener()
     async def on_guild_role_delete(self, role: discord.Role):

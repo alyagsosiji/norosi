@@ -129,20 +129,39 @@ try:
 except ImportError:
     class _StubView:
         __view_children_items__: dict = {}
+        def __init_subclass__(cls, **kwargs):
+            super().__init_subclass__()
     class _StubModal:
-        pass
+        def __init_subclass__(cls, **kwargs):
+            super().__init_subclass__()
     class _StubUI:
         View = _StubView
         Modal = _StubModal
         Item = object
+        Button = object
+        Select = object
+        UserSelect = object
+        RoleSelect = object
+        ChannelSelect = object
+        MentionableSelect = object
+        TextInput = object
     class _StubUtils:
         MISSING = object()
+    class _StubButtonStyle:
+        primary = 1
+        secondary = 2
+        success = 3
+        danger = 4
+        link = 5
     class _StubDiscord:
         ui = _StubUI()
         utils = _StubUtils()
+        ButtonStyle = _StubButtonStyle()
         InteractionResponded = Exception
         HTTPException = Exception
         NotFound = Exception
+        Forbidden = Exception
+        DiscordException = Exception
     discord = _StubDiscord()  # type: ignore
     app_commands = None  # type: ignore
 try:
@@ -511,7 +530,16 @@ async def safe_defer(interaction: discord.Interaction, ephemeral: bool = False, 
     return True
 
 
-async def safe_send_response(interaction: discord.Interaction, embed=None, content=None, file=None, files=None, view=None, ephemeral=False):
+async def safe_send_response(
+    interaction: discord.Interaction,
+    embed=None,
+    content=None,
+    file=None,
+    files=None,
+    view=None,
+    ephemeral=False,
+    allowed_mentions=None,
+):
     """
     interaction 수신/지연(defer) 상태에 맞춰 followup.send 또는 response.send_message를 안전하게 선택하여 전송합니다.
     embed 파라미터에 문자열(str)이 위치인자로 전달된 경우 자동으로 content로 정규화하여
@@ -538,6 +566,8 @@ async def safe_send_response(interaction: discord.Interaction, embed=None, conte
         kwargs["files"] = files
     if view is not None:
         kwargs["view"] = view
+    if allowed_mentions is not None:
+        kwargs["allowed_mentions"] = allowed_mentions
     kwargs["ephemeral"] = ephemeral
 
     followup_kwargs = dict(kwargs)
@@ -758,7 +788,12 @@ class SafeView(discord.ui.View):
 
         # 데코레이터(@discord.ui.button, @discord.ui.select 등)로 등록된 자식 요소들에
         # 봇 재시작 후에도 유실되지 않는 고유한 결정론적(Deterministic) custom_id 자동 부여
-        for name, raw in cls.__view_children_items__.items():
+        children_raw = getattr(cls, "__view_children_items__", ())
+        if isinstance(children_raw, dict):
+            children_iter = children_raw.items()
+        else:
+            children_iter = ((getattr(raw, "__name__", f"item_{idx}"), raw) for idx, raw in enumerate(children_raw))
+        for name, raw in children_iter:
             if hasattr(raw, "__discord_ui_model_kwargs__"):
                 kwargs_dict = raw.__discord_ui_model_kwargs__
                 if kwargs_dict.get("custom_id") in (None, discord.utils.MISSING) and kwargs_dict.get("url") is None and kwargs_dict.get("sku_id") is None:
@@ -5543,6 +5578,7 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
                 "checked_guild_name": guild_name,
                 "crystals": profile.get("crystals", 0),
                 "gained_crystals": bonus_gained,
+                "added_crystals": bonus_gained,
                 "milestone_bonus": bonus_gained,
                 "my_sekai_bonus": my_sekai_bonus,
                 "newly_claimed_milestones": newly_claimed,
@@ -5612,11 +5648,15 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
             "checked_guild_name": guild_name,
             "crystals": profile["crystals"],
             "gained_crystals": total_gained,
+            "added_crystals": total_gained,
             "milestone_bonus": milestone_bonus,
             "my_sekai_bonus": my_sekai_bonus,
             "newly_claimed_milestones": newly_claimed,
             "month_days_count": month_days_cnt
         }
+
+
+execute_daily_attendance = process_user_attendance
 
 
 def build_monthly_attendance_calendar(guild_id: int, guild_name: str, user_id: int, user_name: str = "") -> dict:
@@ -10131,25 +10171,6 @@ DUEUM_MAP = {
     "랴": "야", "려": "여", "례": "예", "료": "요", "류": "유", "리": "이",
     "라": "나", "래": "내", "로": "노", "뢰": "뇌", "루": "누", "르": "느",
 }
-
-
-def josa(word: str, pair: str = "을/를") -> str:
-    """받침 유무(및 'ㄹ' 받침 예외)에 따라 자연스러운 한국어 조사를 반환합니다."""
-    parts = pair.split("/") if "/" in pair else [pair, pair]
-    with_batchim = parts[0]
-    without_batchim = parts[1] if len(parts) > 1 else parts[0]
-    s = str(word or "").strip()
-    if not s:
-        return without_batchim
-    last_ch = s[-1]
-    code = ord(last_ch)
-    if 0xAC00 <= code <= 0xD7A3:
-        jong = (code - 0xAC00) % 28
-        if with_batchim in ("으로", "로") or without_batchim == "로":
-            # 받침이 없거나 'ㄹ'(jong == 8) 받침이면 '로', 그 외 받침이면 '으로'
-            return "로" if jong in (0, 8) else "으로"
-        return with_batchim if jong > 0 else without_batchim
-    return without_batchim
 
 
 def get_dueum_chars(last_char: str) -> list[str]:
