@@ -4283,9 +4283,9 @@ class MasterDashboardView(core.SafeView):
                 qb.callback = self._wrap_feature_guard(q_cb, s_meta["label"])
                 self.add_item(qb)
 
-            # Row 2: 올인원 빠른 실행 · 즐겨찾기 편집 · 라디오 · 이벤트 · 랭킹 · 도감 셀렉터
+            # Row 2: 올인원 빠른 실행 · 즐겨찾기 편집 · 라디오 · 이벤트 · 랭킹 · 도감 셀렉터 (최대 25개 제한 준수: 24개)
             quick_sel = discord.ui.Select(
-                placeholder="🔍 빠른 실행 · 즐겨찾기 편집 · 랭킹 · 도감...",
+                placeholder="🔍 빠른 실행 · 즐겨찾기 편집 · 랭킹 · 도감 · 약관/초대...",
                 custom_id="norosi:Settings:quick_jump_select",
                 row=2,
                 options=[
@@ -4293,8 +4293,7 @@ class MasterDashboardView(core.SafeView):
                     discord.SelectOption(label="🎛️ [관리자] 서버 기능 ON/OFF 제어판", value="admin_feature_toggle", description="모듈·세부 기능 ON/OFF (기본OFF 제외 전체ON)"),
                     discord.SelectOption(label="⭐ 홈 즐겨찾기 단축바 편집", value="home_shortcuts", description="홈 버튼 5개 커스텀"),
                     discord.SelectOption(label="🏅 내 업적 & 뱃지 (12종)", value="achievements", description="크로스 기능 업적 달성 현황"),
-                    discord.SelectOption(label="📅 D-Day 채널·알림 설정", value="admin_dday", description="전광판 채널·카테고리·9시 알림"),
-                    discord.SelectOption(label="🕰️ 지나간 D-Day 보관소", value="dday_past"),
+                    discord.SelectOption(label="📅 D-Day 채널·알림·보관소 설정", value="admin_dday", description="전광판 채널·카테고리·9시 알림·보관소"),
                     discord.SelectOption(label="📻 무드 음성 라디오", value="mood_radio", description="6대 분위기 BGM"),
                     discord.SelectOption(label="🗓️ 예약 이벤트 신청표", value="guild_events", description="RSVP·대기열·알림"),
                     discord.SelectOption(label="🏆 전 분야 통합 랭킹", value="ranking_hub", description="8대 순위표"),
@@ -4307,7 +4306,6 @@ class MasterDashboardView(core.SafeView):
                     discord.SelectOption(label="🏦 통합 순자산 랭킹", value="eco_rank"),
                     discord.SelectOption(label="📖 5대 통합 도감·확률표", value="pokedex_hub"),
                     discord.SelectOption(label="🎒 프로세카 카드 보관함", value="sekai_inv"),
-                    discord.SelectOption(label="✨ 프로세카 마스터 랭크", value="sekai_mr"),
                     discord.SelectOption(label="👗 캐릭터 3D 의상실", value="sekai_costume"),
                     discord.SelectOption(label="⚔️ 세카이 협동 라이브", value="sekai_live"),
                     discord.SelectOption(label="💿 플레이리스트 스튜디오", value="music_pl"),
@@ -4315,7 +4313,7 @@ class MasterDashboardView(core.SafeView):
                     discord.SelectOption(label="📜 이용약관 · 개인정보 처리방침 (/약관)", value="terms", description="약관 · 개인정보 · 비공식 팬 시뮬레이터 면책"),
                     discord.SelectOption(label="🗑️ 내 데이터 영구 삭제 (/데이터삭제)", value="data_delete", description="내 모든 프로필·보관함 데이터 즉시 파기"),
                     discord.SelectOption(label="💖 팀 봉화 후원하기 (/후원)", value="sponsor", description="순수 자발적 후원 · 전용 치장 칭호/배지"),
-                ],
+                ][:25],
             )
             quick_sel.callback = self._on_home_quick_jump_selected
             self.add_item(quick_sel)

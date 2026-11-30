@@ -818,8 +818,34 @@ class SafeView(discord.ui.View):
         super().__init__(*args, **kwargs)
         self.message: Optional[discord.Message] = None
         self._last_interaction: Optional[discord.Interaction] = None
+        for child in list(getattr(self, "children", [])):
+            self._sanitize_ui_item(child)
+
+    def _sanitize_ui_item(self, item: discord.ui.Item) -> None:
+        """디스코드 API 50035 Invalid Form Body 방지를 위해 Select 옵션 개수(1~25) 및 라벨 길이를 자동 보정합니다."""
+        try:
+            if isinstance(item, discord.ui.Select):
+                opts = getattr(item, "options", None)
+                if isinstance(opts, list):
+                    if len(opts) > 25:
+                        item.options = opts[:25]
+                    elif len(opts) == 0:
+                        item.options = [discord.SelectOption(label="선택 가능한 항목이 없습니다", value="NONE")]
+                        item.disabled = True
+                    cur_len = len(item.options)
+                    if getattr(item, "max_values", 1) > cur_len:
+                        item.max_values = max(1, cur_len)
+                    if getattr(item, "min_values", 1) > getattr(item, "max_values", 1):
+                        item.min_values = item.max_values
+            elif isinstance(item, discord.ui.Button):
+                lbl = getattr(item, "label", None)
+                if isinstance(lbl, str) and len(lbl) > 80:
+                    item.label = lbl[:80]
+        except Exception:
+            pass
 
     def add_item(self, item: discord.ui.Item):
+        self._sanitize_ui_item(item)
         # 동적으로 add_item 된 요소에도 재시작 시 식별 가능한 deterministic custom_id 자동 부여
         # 디스코드 API 규격상 Link 버튼(url 설정 또는 ButtonStyle.link) 및 SKU 버튼은 custom_id를 가질 수 없음
         is_link = (
@@ -852,7 +878,11 @@ class SafeView(discord.ui.View):
             item.custom_id = final_cid[:100]
             item._provided_custom_id = True
         elif not is_link and getattr(item, "custom_id", None):
-            item.custom_id = str(item.custom_id)[:100]
+            existing_cids = {getattr(c, "custom_id", None) for c in self.children}
+            raw_cid = str(item.custom_id)[:100]
+            if raw_cid in existing_cids:
+                raw_cid = f"{raw_cid[:90]}_{len(self.children)}"
+            item.custom_id = raw_cid[:100]
         return super().add_item(item)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
