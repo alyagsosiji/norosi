@@ -141,8 +141,8 @@ class ProfileCardView(core.SafeView):
     async def oshi_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         from cogs.dashboard import OshiQuickSelectView
         uid_str = str(interaction.user.id)
-        u_data = core.get_user_data(uid_str, interaction.user.display_name)
-        cur_oshi = u_data.get("favorite_char") or "미설정"
+        u_data = core.safe_get_dict(core.get_cached_data_ro(), "user_profiles", uid_str)
+        cur_oshi = u_data.get("oshi") or "미설정"
         embed = discord.Embed(
             title="💖 내 최애(오시) 캐릭터 빠른 설정",
             description=(

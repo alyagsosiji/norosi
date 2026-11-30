@@ -1965,7 +1965,7 @@ class LoggerCog(commands.Cog):
         now_dt = datetime.datetime.now(core.KST)
         g_key = str(interaction.guild_id)
 
-        data = await core.asyncio.to_thread(core.load_data)
+        data = await asyncio.to_thread(core.load_data)
         g_attendance = core.safe_get_dict(data, "guild_attendance", g_key)
         u_profiles = core.as_dict(data.get("user_profiles"))
         g_stats = core.safe_get_dict(data, "server_stats", g_key)

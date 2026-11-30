@@ -16,7 +16,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import core
 import other_life_narratives as ol_narratives
 from other_life_endings import (
+    ARCHETYPE_META,
     ENDINGS,
+    LEGACY_ENDING_MAP,
     migrate_legacy_ending_id,
     resolve_ending,
 )

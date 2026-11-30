@@ -1035,8 +1035,8 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
                 kwargs[name] = interaction.channel
             elif name in ("channel_id", "target_channel_id"):
                 kwargs[name] = getattr(interaction, "channel_id", None) or 0
-            elif name == "title" and view_cls.__name__ == "AnnouncementPreviewView":
-                kwargs[name] = "공지사항 안내"
+            elif name == "title":
+                kwargs[name] = "공지사항 안내" if view_cls.__name__ == "AnnouncementPreviewView" else "반응역할 안내"
             elif name == "content" and view_cls.__name__ == "AnnouncementPreviewView":
                 kwargs[name] = "내용을 입력해 주세요."
             elif name in ("data",):
@@ -1099,8 +1099,14 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
             elif name == "goal":
                 kwargs[name] = "자유 멀티"
             elif name == "studio_view":
-                import cogs.music
-                kwargs[name] = cogs.music.PlaylistStudioView(orig_user, interaction.user, _data())
+                if view_cls.__name__ == "ReactionRoleBuilderView":
+                    import cogs.roles
+                    kwargs[name] = cogs.roles.ReactionRoleStudioView(
+                        orig_user, interaction.guild.id if interaction.guild else 0
+                    )
+                else:
+                    import cogs.music
+                    kwargs[name] = cogs.music.PlaylistStudioView(orig_user, interaction.user, _data())
             elif name == "title_str":
                 kwargs[name] = "🎵 음악 보관함"
             elif name == "days_threshold":
