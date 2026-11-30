@@ -3161,8 +3161,67 @@ class SuggestionSubmitModal(core.SafeModal):
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
-        final_media_url = self.attachment_url or (self.sugg_media_url.value.strip() if self.sugg_media_url.value else None)
+        now_kst = datetime.datetime.now(core.KST)
+        today_prefix = now_kst.strftime("%Y-%m-%d")
+        uid_int = int(interaction.user.id)
+
+        # 건의사항 도배/테러 방지 (유저당 3분 쿨타임 및 일일 최대 5건)
+        data_ro = core.get_cached_data_ro()
+        u_prof = core.safe_get_dict(data_ro, "user_profiles", str(uid_int))
+        last_sugg_ts = float(u_prof.get("last_suggestion_ts", 0) or 0)
+        now_ts = time.time()
+        if not (core.BOT_OWNER_ID and uid_int == int(core.BOT_OWNER_ID)):
+            if now_ts - last_sugg_ts < 180:
+                rem_sec = int(180 - (now_ts - last_sugg_ts))
+                await interaction.followup.send(
+                    f"⏳ 건의사항 도배 방지를 위해 **`{rem_sec}초`** 후에 다시 제출할 수 있습니다.",
+                    ephemeral=True,
+                )
+                return
+            if u_prof.get("last_suggestion_date") == today_prefix and int(u_prof.get("daily_suggestion_count", 0) or 0) >= 5:
+                await interaction.followup.send(
+                    "⚠️ 건의사항은 하루 최대 **5건**까지만 접수할 수 있습니다. 추가 문의는 공식 서포트 서버(`/초대`)를 이용해 주세요.",
+                    ephemeral=True,
+                )
+                return
+
+        raw_media = (self.sugg_media_url.value or "").strip()
+        final_media_url = self.attachment_url
+        if not final_media_url and raw_media:
+            from urllib.parse import urlparse
+            parsed = urlparse(raw_media)
+            host = (parsed.hostname or "").lower()
+            trusted_hosts = (
+                "cdn.discordapp.com",
+                "media.discordapp.net",
+                "i.imgur.com",
+                "imgur.com",
+                "github.com",
+                "raw.githubusercontent.com",
+            )
+            if parsed.scheme != "https" or not any(host == th or host.endswith("." + th) for th in trusted_hosts):
+                await interaction.followup.send(
+                    "🔒 보안상 외부 이미지 링크는 **Discord(`cdn.discordapp.com`), Imgur(`i.imgur.com`), GitHub** 의 `https://` 링크만 첨부할 수 있습니다.",
+                    ephemeral=True,
+                )
+                return
+            final_media_url = raw_media
+
         final_media_name = self.attachment_name or ("첨부 이미지" if final_media_url else None)
+
+        def _record_sugg_rate():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                p = core.ensure_user_profile(d, str(uid_int), interaction.user.display_name)
+                p["last_suggestion_ts"] = now_ts
+                if p.get("last_suggestion_date") == today_prefix:
+                    p["daily_suggestion_count"] = int(p.get("daily_suggestion_count", 0) or 0) + 1
+                else:
+                    p["last_suggestion_date"] = today_prefix
+                    p["daily_suggestion_count"] = 1
+                core.save_data(d)
+
+        await asyncio.to_thread(_record_sugg_rate)
 
         entry = await save_and_notify_suggestion(
             self.bot,

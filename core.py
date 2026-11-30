@@ -8485,12 +8485,21 @@ def resolve_dday_storage_key(ddays: dict, name: str, guild_id: int | None) -> st
     return scoped_key
 
 
+_GUILD_ISOLATED_SETTING_KEYS = {
+    "dday_alert_channel_id",
+    "default_category_id",
+    "dday_board_channel_id",
+}
+
+
 def get_guild_setting(data: dict, guild_id: int | None, key: str, fallback_global: bool = True):
-    """서버별 설정(guild_settings[guild_id][key])을 우선 조회하고, 미설정 시 전역 settings[key]로 안전 폴백합니다."""
+    """서버별 설정(guild_settings[guild_id][key])을 우선 조회합니다. 채널/카테고리 ID는 타 서버 오염 방지를 위해 전역 폴백을 차단합니다."""
     if guild_id:
         gs = safe_get_dict(data, "guild_settings", str(guild_id))
         if key in gs and gs[key] is not None:
             return gs[key]
+        if key in _GUILD_ISOLATED_SETTING_KEYS:
+            return None
     if fallback_global:
         return as_dict(data.get("settings")).get(key)
     return None
@@ -8507,11 +8516,14 @@ def set_guild_setting(data: dict, guild_id: int | None, key: str, value: Any) ->
 
 
 def get_guild_music_prefs(data: dict, guild_id: int | None) -> dict:
-    """서버별 음악 추천 취향(guild_music_prefs[guild_id])을 우선 반환하고 없으면 전역 music_prefs로 폴백합니다."""
+    """서버별 음악 추천 취향(guild_music_prefs[guild_id])을 반환하며, 미설정 서버에는 타 서버 channel_id가 섞이지 않은 기본값을 반환합니다."""
     if guild_id:
         gp = safe_get_dict(data, "guild_music_prefs", str(guild_id))
         if gp:
             return gp
+        base = copy.deepcopy(as_dict(data.get("music_prefs")) or DEFAULT_CONFIG["music_prefs"])
+        base["channel_id"] = None
+        return base
     return as_dict(data.get("music_prefs")) or copy.deepcopy(DEFAULT_CONFIG["music_prefs"])
 
 
@@ -11884,19 +11896,24 @@ def delete_all_user_data(user_id: int | str) -> dict:
                 bucket.pop(uid_str, None)
                 removed_sections.append(label)
 
-        # 2. 길드별 중첩 user_id 테이블 (gacha_users, guild_attendance 등)
-        gacha_removed = False
-        gu_all = data.get("gacha_users")
-        if isinstance(gu_all, dict):
-            if uid_str in gu_all:
-                gu_all.pop(uid_str, None)
-                gacha_removed = True
-            for g_val in gu_all.values():
-                if isinstance(g_val, dict) and uid_str in g_val:
-                    g_val.pop(uid_str, None)
-                    gacha_removed = True
-        if gacha_removed:
-            removed_sections.append("프로세카 카드 보관함·덱")
+        # 2. 길드별 중첩 user_id 테이블 (gacha_users, genshin_users, hsr_users, guild_attendance 등)
+        for nested_key, nested_label in (
+            ("gacha_users", "프로세카 카드 보관함·덱"),
+            ("genshin_users", "원신 시뮬레이터 보관함"),
+            ("hsr_users", "스타레일 시뮬레이터 보관함"),
+        ):
+            removed_flag = False
+            nested_all = data.get(nested_key)
+            if isinstance(nested_all, dict):
+                if uid_str in nested_all:
+                    nested_all.pop(uid_str, None)
+                    removed_flag = True
+                for g_val in nested_all.values():
+                    if isinstance(g_val, dict) and uid_str in g_val:
+                        g_val.pop(uid_str, None)
+                        removed_flag = True
+            if removed_flag and nested_label not in removed_sections:
+                removed_sections.append(nested_label)
 
         ga_all = data.get("guild_attendance")
         if isinstance(ga_all, dict):
@@ -11904,14 +11921,15 @@ def delete_all_user_data(user_id: int | str) -> dict:
                 if isinstance(g_val, dict):
                     g_val.pop(uid_str, None)
 
-        # 3. 파트너 연결 정리
+        # 3. 파트너 연결 정리 (단일 키 및 pair_key="uid1_uid2" 구조 모두 제거)
         partners = data.get("partners")
         if isinstance(partners, dict):
             partner_uid = partners.pop(uid_str, None)
             if partner_uid and str(partner_uid) in partners:
                 partners.pop(str(partner_uid), None)
             for k, v in list(partners.items()):
-                if str(v) == uid_str:
+                parts = str(k).split("_")
+                if str(v) == uid_str or uid_str in parts:
                     partners.pop(k, None)
         u_profs = data.get("user_profiles")
         if isinstance(u_profs, dict):
@@ -11929,6 +11947,13 @@ def delete_all_user_data(user_id: int | str) -> dict:
             ]
             if len(data["reminders"]) < before_cnt:
                 removed_sections.append("개인 알림 예약")
+
+        suggestions = data.get("suggestions")
+        if isinstance(suggestions, list):
+            data["suggestions"] = [
+                s for s in suggestions
+                if not (isinstance(s, dict) and str(s.get("user_id", "")) == uid_str)
+            ]
 
         lot = data.get("lottery_state")
         if isinstance(lot, dict) and isinstance(lot.get("tickets"), list):
@@ -11949,14 +11974,21 @@ def delete_all_user_data(user_id: int | str) -> dict:
 def delete_all_guild_data(guild_id: int | str) -> dict:
     """서버 관리자 요청(/서버데이터삭제) 또는 봇 탈퇴 시 해당 서버의 설정·로그·통계 데이터를 영구 파기합니다."""
     gid_str = str(guild_id).strip()
+    gid_int = int(gid_str) if gid_str.isdigit() else -1
     removed_sections: list[str] = []
     with _DATA_LOCK:
         data = load_data()
         for top_key, label in (
+            ("guild_settings", "서버 기본·디데이 채널 설정"),
+            ("guild_music_prefs", "서버 음악 추천 설정"),
             ("server_logs", "감사 로그 채널·필터 설정"),
             ("server_stats", "서버 채팅·음성 통계"),
             ("guild_attendance", "서버 출석부 기록"),
             ("guild_farms", "서버 공동 농장"),
+            ("gacha_users", "서버 프로세카 보관함"),
+            ("genshin_users", "서버 원신 보관함"),
+            ("hsr_users", "서버 스타레일 보관함"),
+            ("fishing_tournaments", "서버 낚시 대회 기록"),
             ("reaction_roles", "역할 지급 패널"),
             ("sticky_messages", "자동 고정 메시지"),
             ("link_preview_configs", "디스코드 링크 미리보기 설정"),
@@ -11972,9 +12004,41 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
             ("github_webhooks", "GitHub 웹훅 연동 설정"),
         ):
             bucket = data.get(top_key)
-            if isinstance(bucket, dict) and gid_str in bucket:
-                bucket.pop(gid_str, None)
-                removed_sections.append(label)
+            if isinstance(bucket, dict):
+                if gid_str in bucket:
+                    bucket.pop(gid_str, None)
+                    removed_sections.append(label)
+                # message_id / channel_id 로 인덱싱된 딕셔너리 내부 guild_id 매칭 제거
+                if top_key in ("reaction_roles", "sticky_messages", "countdown_timers") and gid_int > 0:
+                    removed_sub = False
+                    for sub_k, sub_v in list(bucket.items()):
+                        if isinstance(sub_v, dict) and int(sub_v.get("guild_id", 0) or 0) == gid_int:
+                            bucket.pop(sub_k, None)
+                            removed_sub = True
+                    if removed_sub and label not in removed_sections:
+                        removed_sections.append(label)
+
+        # 서버 D-Day 일정 정리
+        ddays = data.get("ddays")
+        if isinstance(ddays, dict) and gid_int > 0:
+            dday_removed = False
+            for d_k, d_v in list(ddays.items()):
+                if str(d_k).startswith(f"{gid_str}::") or (isinstance(d_v, dict) and int(d_v.get("guild_id", 0) or 0) == gid_int):
+                    ddays.pop(d_k, None)
+                    dday_removed = True
+            if dday_removed:
+                removed_sections.append("서버 D-Day 일정")
+
+        # 서버 맞춤 음악 알람 스케줄 정리
+        m_scheds = data.get("music_schedules")
+        if isinstance(m_scheds, list) and gid_int > 0:
+            before_s = len(m_scheds)
+            data["music_schedules"] = [
+                s for s in m_scheds
+                if not (isinstance(s, dict) and int(s.get("guild_id", 0) or 0) == gid_int)
+            ]
+            if len(data["music_schedules"]) < before_s:
+                removed_sections.append("맞춤 음악 알람 스케줄")
 
         settings = data.get("settings")
         if isinstance(settings, dict):

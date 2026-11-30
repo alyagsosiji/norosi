@@ -4018,6 +4018,7 @@ class DDayCog(commands.Cog):
                 with core._DATA_LOCK:
                     data = core.load_data()
                     b_map = core.ensure_dict_path(data, "birthdays")
+                    prev_year = int(core.as_dict(b_map.get(u_key)).get("last_celebrated_year", 0) or 0)
                     b_map[u_key] = {
                         "user_id": interaction.user.id,
                         "user_name": interaction.user.display_name,
@@ -4025,7 +4026,7 @@ class DDayCog(commands.Cog):
                         "month": 월,
                         "day": 일,
                         "memo": (메모 or "").strip()[:60],
-                        "last_celebrated_year": 0
+                        "last_celebrated_year": prev_year,
                     }
                     core.save_data(data)
                     return data
@@ -4140,14 +4141,16 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 내 생일 등록 및 �
         def _save_modal_bday() -> dict:
             with core._DATA_LOCK:
                 data = core.load_data()
-                core.ensure_dict_path(data, "birthdays")[u_key] = {
+                b_map = core.ensure_dict_path(data, "birthdays")
+                prev_year = int(core.as_dict(b_map.get(u_key)).get("last_celebrated_year", 0) or 0)
+                b_map[u_key] = {
                     "user_id": interaction.user.id,
                     "user_name": interaction.user.display_name,
                     "guild_id": interaction.guild_id or 0,
                     "month": month,
                     "day": day,
                     "memo": (self.memo_input.value or "").strip(),
-                    "last_celebrated_year": 0
+                    "last_celebrated_year": prev_year,
                 }
                 core.save_data(data)
                 return data

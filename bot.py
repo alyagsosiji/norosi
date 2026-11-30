@@ -1613,7 +1613,9 @@ class NorosiBot(commands.Bot):
             if item.get("guild_ch_id"):
                 target_ch = await self.resolve_channel(item["guild_ch_id"])
             if not target_ch and alert_ch:
-                target_ch = alert_ch
+                ch_guild = getattr(alert_ch, "guild", None)
+                if ch_guild and ch_guild.get_member(int(uid)):
+                    target_ch = alert_ch
 
             if target_ch:
                 try:
@@ -3223,10 +3225,37 @@ async def on_guild_join(guild: discord.Guild):
 @bot.event
 async def on_guild_remove(guild: discord.Guild):
     try:
-        # 서버 퇴장 시 보이스 연결 정리
+        # 1. 서버 퇴장 시 보이스 연결 정리
         vc = guild.voice_client
         if vc:
             await vc.disconnect(force=True)
+        # 2. 퇴장한 서버의 백그라운드 알림/로그/24시간 상주 채널 자동 비활성화
+        gid_str = str(guild.id)
+
+        def _deactivate_removed_guild():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                changed = False
+                s_logs = core.as_dict(d.get("server_logs")).get(gid_str)
+                if isinstance(s_logs, dict) and s_logs.get("enabled"):
+                    s_logs["enabled"] = False
+                    changed = True
+                g_mp = core.as_dict(d.get("guild_music_prefs")).get(gid_str)
+                if isinstance(g_mp, dict) and g_mp.get("channel_id"):
+                    g_mp["channel_id"] = None
+                    changed = True
+                v247 = core.as_dict(core.as_dict(d.get("settings")).get("voice_247_guilds"))
+                if gid_str in v247:
+                    v247.pop(gid_str, None)
+                    changed = True
+                lot = d.get("lottery_state")
+                if isinstance(lot, dict) and isinstance(lot.get("announce_channels"), dict) and gid_str in lot["announce_channels"]:
+                    lot["announce_channels"].pop(gid_str, None)
+                    changed = True
+                if changed:
+                    core.save_data(d)
+
+        await asyncio.to_thread(_deactivate_removed_guild)
     except Exception:
         pass
 
