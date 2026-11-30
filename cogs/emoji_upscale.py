@@ -139,8 +139,8 @@ def validate_id(clean_id: str) -> bool:
 
 
 def make_etag(data: bytes) -> str:
-    """SHA-1 기반 약한 ETag 생성 (emote-cdn-rust utils::make_etag)."""
-    digest = hashlib.sha1(data).hexdigest()
+    """SHA-256 기반 약한 ETag 생성 (emote-cdn-rust utils::make_etag)."""
+    digest = hashlib.sha256(data).hexdigest()
     return f'W/"{digest}"'
 
 
@@ -1140,7 +1140,7 @@ def _build_wsrv_avatar_url(cdn_png_url: str) -> str:
     fetch_src = cdn_png_url
     if "/embed/avatars/" not in cdn_png_url and "?" not in cdn_png_url:
         fetch_src = f"{cdn_png_url}?size=256"
-    tag = hashlib.sha1(cdn_png_url.encode("utf-8")).hexdigest()[:12]
+    tag = hashlib.sha256(cdn_png_url.encode("utf-8")).hexdigest()[:12]
     encoded = urllib.parse.quote(fetch_src, safe="")
     return f"https://wsrv.nl/av_{tag}.png?url={encoded}&w=256&h=256&fit=cover&output=png"
 

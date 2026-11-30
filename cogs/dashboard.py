@@ -83,7 +83,7 @@ CATEGORY_INFO = {
         "emoji": "⚙️",
         "perm_summary": "🛡️ 서버 관리자 (1~3p)  ·  👑 봇 주인 전용 (4p)",
         "color": (237, 66, 69),
-        "short_desc": "역할버튼 · 반응역할 · 공지 · 1:1티켓 · 임시음성방 · 고정글 · 레이드방어 · 업스케일 · 감사로그 · 백업 · 픽업",
+        "short_desc": "기능ON/OFF · 역할버튼 · 반응역할 · 공지 · 1:1티켓 · 카운트다운 · 임시음성방 · 고정글 · 링크보정 · 레이드방어 · 업스케일 · 감사로그 · 환영배너 · 청소 · 잠수감사 · D-Day/음악스케줄 · 초기화 · 백업 · 픽업",
     },
     "minigame": {
         "label": "🎮 미니게임",
@@ -2475,7 +2475,7 @@ class FeatureDisabledQuickAdminView(core.SafeView):
 class GuildFeatureToggleView(core.SafeView):
     """
     서버 관리자 전용 봇 기능 ON/OFF 통합 제어판 (대시보드 인플레이스 토글):
-    - 모듈 단위(13개 모듈) 일괄 ON/OFF 및 개별 세부 기능(78종) 원클릭 ON/OFF 모두 지원
+    - 모듈 단위(13개 모듈) 일괄 ON/OFF 및 개별 세부 기능(77종) 원클릭 ON/OFF 모두 지원
     - 기본 OFF인 서버 자동화 6종을 제외한 모든 기능은 기본 ON으로 동작하며, [🔄 기본값 복원] 원클릭 지원
     - 봇 주인 전용(PERM_OWNER) 기능은 목록에서 완전히 제외되어 절대 비활성화되지 않음
     """
@@ -4507,10 +4507,10 @@ class MasterDashboardView(core.SafeView):
     @staticmethod
     def _get_category_page_short_labels(cat_key: str, total_pages: int) -> List[str]:
         preset = {
-            "general": ["1p 출석·일정", "2p 음악·플리", "3p 통계·소통"],
-            "advanced": ["1p 역할·공지", "2p 티켓·음성", "3p 보안·청소", "4p 👑봇주인"],
-            "minigame": ["1p 프세카", "2p 원신·스타", "3p 낚시·생활", "4p 게임·도감"],
-            "personal": ["1p 프로필", "2p 보관함", "3p 목표·파트너", "4p 루틴·대전"],
+            "general": ["1p 출석·일정", "2p 음악·라디오", "3p 통계·파티·날씨"],
+            "advanced": ["1p 기능·역할·티켓", "2p 음성·보안·로그", "3p 환영·청소·일정", "4p 👑봇주인"],
+            "minigame": ["1p 프세카", "2p 원신·스타", "3p 낚시·생활", "4p 게임·도감·랭킹"],
+            "personal": ["1p 프로필·송금", "2p 4대보관함·덱", "3p 목표·스터디·파트너", "4p 루틴·환전·대전"],
         }.get(cat_key, [])
         return [preset[i] if i < len(preset) else f"{i + 1}p" for i in range(total_pages)]
 
@@ -5092,22 +5092,22 @@ class MasterDashboardView(core.SafeView):
         )
         embed.add_field(
             name="🌐 일반 (3p)",
-            value="출석 · D-Day · 생일 · 플레이리스트 · 무드라디오 · 서버통계 · 파티 · 예약이벤트 · 날씨",
+            value="`1p` 출석·달력·D-Day·생일·미래시  ·  `2p` 플리·무드라디오·추천·애청곡·배속  ·  `3p` 서버통계·파티·예약·날씨·릴레이소설·건의",
             inline=False,
         )
         embed.add_field(
             name="⚙️ 고급 (4p · 관리자/봇주)",
-            value="역할 · 공지 · 티켓 · 임시음성방 · **D-Day 채널·알림 설정** · 음악알람 · 보안 · 로그 · 픽업/진단/백업",
+            value="`1p` 기능ON/OFF·역할·공지·1:1티켓·카운트다운  ·  `2p` 임시음성방·고정글·링크보정·레이드방어·업스케일·감사로그  ·  `3p` 환영배너·청소·잠수감사·D-Day/음악스케줄·초기화  ·  `4p` 👑픽업·터미널·백업·상태",
             inline=False,
         )
         embed.add_field(
             name="🎮 미니게임 (4p)",
-            value="프로세카 · 원신 · 스타레일 · 낚시(3.6만종) · 농장 · 펫 · 요리 · 타인의삶 · 끝말잇기 · 룰렛",
+            value="`1p` 프로세카 뽑기·천장·셀렉트·라이브·마랭·의상·마이세카이  ·  `2p` 원신 기원/상점 & 스타레일 워프/상점  ·  `3p` 낚시(3.6만종)·대회·수족관 & 농장·펫·요리  ·  `4p` 타인의삶·끝말잇기·룰렛·도감·랭킹",
             inline=False,
         )
         embed.add_field(
             name="👤 개인 (4p)",
-            value="PNG 프로필카드 · 칭호 · 송금 · 4대 보관함/덱 · 오늘목표 · 파트너 · 일일루틴 · 주간미션 · 업적 · 환전",
+            value="`1p` PNG 프로필카드·프세카프로필·오시·칭호·송금·내정보  ·  `2p` 4대 보관함·5인덱·중복환전·파티·낚시가방  ·  `3p` 오늘목표 잔디·뽀모도로·하드코어·알림·비밀D-Day·파트너  ·  `4p` 일일루틴·주간미션·환전·쇼케이스·미니대전",
             inline=False,
         )
         if self.user and hasattr(self.user, "display_avatar"):
@@ -5139,11 +5139,17 @@ class MasterDashboardView(core.SafeView):
         if category == "advanced":
             tier = detect_user_perm_tier_sync(self.user, self.guild)
             tier_label = PERM_BADGES.get(tier, "👤 일반")
-            if page < 3:
+            if page == 0:
                 access_ok = "✅ 조작 가능" if tier in (PERM_ADMIN, PERM_OWNER) else "🔒 관리자 전용"
-                return f"🛡️ 서버 관리자 영역 · 내 권한: {tier_label} ({access_ok})"
+                return f"🛡️ 서버 관리자 영역 (기능ON/OFF·역할·공지·티켓·카운트다운) · 내 권한: {tier_label} ({access_ok})"
+            if page == 1:
+                access_ok = "✅ 조작 가능" if tier in (PERM_ADMIN, PERM_OWNER) else "🔒 관리자 전용"
+                return f"🛡️ 서버 관리자 영역 (임시음성방·고정글·링크보정·레이드방어·업스케일·감사로그) · 내 권한: {tier_label} ({access_ok})"
+            if page == 2:
+                access_ok = "✅ 조작 가능" if tier in (PERM_ADMIN, PERM_OWNER) else "🔒 관리자 전용"
+                return f"🛡️ 서버 관리자 영역 (환영배너·메시지청소·잠수감사·D-Day/음악스케줄·초기화) · 내 권한: {tier_label} ({access_ok})"
             access_ok = "✅ 조작 가능" if tier == PERM_OWNER else "🔒 봇 주인 전용"
-            return f"👑 봇 주인 영역 · 내 권한: {tier_label} ({access_ok})"
+            return f"👑 봇 주인 영역 (픽업·터미널·GitHub·백업·동기화·상태) · 내 권한: {tier_label} ({access_ok})"
 
         if category == "minigame":
             if page == 0:

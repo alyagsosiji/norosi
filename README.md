@@ -6,6 +6,7 @@
 
 > ⚠️ **비공식 팬 프로젝트 고지:** 본 프로젝트는 SEGA, Colorful Palette, Crypton Future Media, HoYoverse(COGNOSPHERE), Discord Inc.와 공식적인 제휴·후원·승인 관계가 없는 비영리·비공식 오픈소스 팬 툴이며, 게임 내 캐릭터·일러스트·명칭의 모든 지식재산권은 각 원저작권자에게 귀속됩니다. (봇 내 모든 재화·가챠는 금전적 가치가 없는 100% 무료 시뮬레이션입니다.)
 
+[![Checked by Trust](https://trust-scan.me/ascii-assets/checked-by-trust.svg)](https://trust-scan.me/?utm_source=badge&utm_content=alyagsosiji%2Fnorosi)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Python](https://img.shields.io/badge/Python-3.12.3-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![discord.py](https://img.shields.io/badge/discord.py-2.7%2B-5865F2?logo=discord&logoColor=white)](https://github.com/Rapptz/discord.py)
@@ -35,7 +36,7 @@
 
 ### 1. ⚙️ 컴포넌트 V2 통합 설정 허브 (`/설정`) · 맞춤형 가이드 (`/도움말`) · 후원 안내 (`/후원`)
 - **핵심 슬래시 명령어 3종 통합 (`/설정`, `/도움말`, `/후원`):** 복잡한 명령어 암기 없이 `/설정` 하나로 90+ 전체 기능을 버튼·드롭다운·모달만으로 조작합니다.
-- **서버 관리자 전용 봇 기능 ON/OFF 제어판 (`🎛️ 서버 기능 ON/OFF`):** `/설정` ➔ `⚙️ 고급 1p`에서 16개 모듈 단위와 84개 세부 기능 단위로 서버에서 사용할 기능을 자유롭게 켜고 끌 수 있습니다. (비활성화된 기능은 버튼에 `[OFF]`가 표시되며, 클릭 시 안내 메시지를 전송합니다. 👑 봇 주인 전용 기능은 변경 불가로 안전하게 보호됩니다.)
+- **서버 관리자 전용 봇 기능 ON/OFF 제어판 (`🎛️ 서버 기능 ON/OFF`):** `/설정` ➔ `⚙️ 고급 1p`에서 13개 모듈 단위와 77개 세부 기능 단위로 서버에서 사용할 기능을 자유롭게 켜고 끌 수 있습니다. (기본 OFF 자동화 기능 6종을 제외한 모든 기능은 기본 ON으로 동작하며, 비활성화된 기능은 버튼에 `[OFF]`가 표시됩니다. 👑 봇 주인 전용 기능은 변경 불가로 안전하게 보호됩니다.)
 - **컴포넌트 V2 계층형 UI & 15페이지 통합 페이지네이션:**
   - **1단계 (홈):** `[🌐 일반]` · `[⚙️ 고급]` · `[🎮 미니게임]` · `[👤 개인]` 4대 카테고리 버튼 + **⭐ 나만의 홈 즐겨찾기 단축바(최대 5개 커스터마이징)** + 빠른 실행 드롭다운 + 통합 페이지네이션(`1~15p`)
   - **2단계 (카테고리 내부):** 카테고리별 세부 기능 버튼(페이지당 6개) + `[⬅️ 뒤로]` + `[◀ / 📄 현재·통합 / ▶]` + **직접 페이지 번호 점프 버튼**
@@ -317,7 +318,7 @@ bash deploy/update_bot.sh
    - `GET /emoji/{id}` · `GET /e/{id}` · `GET /{name}` — 커스텀 이모지 `160×160` WebP 리사이징 제공
    - `GET /sticker/{id}` · `GET /s/{id}` — 스티커 `160×160` WebP 리사이징 제공
    - `POST /api/github/webhook` · `/github/webhook` · `/webhook/github` · `/github` — GitHub 푸시/배포 알림 웹훅 수신 (`GITHUB_WEBHOOK_SECRET` 서명 검증)
-   - 24시간 TTL 인메모리 캐시(`50,000` 엔트리), `ETag: W/"<sha1>"`(`304 Not Modified`), `Cache-Control: public, max-age=86400`, 선택적 `SIGNING_KEY`(`?ex={exp}&hm={hm}` HMAC-SHA256) 검증 지원
+   - 24시간 TTL 인메모리 캐시(`50,000` 엔트리), `ETag: W/"<sha256>"`(`304 Not Modified`), `Cache-Control: public, max-age=86400`, 선택적 `SIGNING_KEY`(`?ex={exp}&hm={hm}` HMAC-SHA256) 검증 지원
 
 ---
 

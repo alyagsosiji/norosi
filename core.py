@@ -1122,6 +1122,23 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
             elif name in ("player",):
                 import cogs.music
                 kwargs[name] = cogs.music.get_voice_player(interaction.client, interaction.guild) if interaction.guild else None
+            elif name == "schedules":
+                raw_scheds = _data().get("music_schedules")
+                kwargs[name] = list(raw_scheds) if isinstance(raw_scheds, list) else []
+            elif name == "track":
+                kwargs[name] = {}
+            elif name == "playlist_id":
+                kwargs[name] = "pl_1"
+            elif name == "description":
+                kwargs[name] = "원하는 역할의 버튼을 눌러 역할을 받거나 해제하세요!"
+            elif name == "mode":
+                kwargs[name] = "multiple"
+            elif name == "query":
+                kwargs[name] = "서울"
+            elif name == "weather_info":
+                kwargs[name] = {}
+            elif name == "opponent":
+                kwargs[name] = None
             elif p.default is not inspect.Parameter.empty:
                 kwargs[name] = p.default
             else:

@@ -409,7 +409,7 @@ def make_species_id(sci_name: str, existing_ids: set) -> str:
     if base not in existing_ids:
         existing_ids.add(base)
         return base
-    h = hashlib.md5(sci_name.encode("utf-8")).hexdigest()[:6]
+    h = hashlib.sha256(sci_name.encode("utf-8")).hexdigest()[:6]
     cand = f"{base[:40]}_{h}"
     existing_ids.add(cand)
     return cand
@@ -1003,7 +1003,7 @@ def classify_fish_entry(
     if zone not in canonical_zones.get(hab, ()):
         zone = canonical_zones[hab][0]
 
-    seed_int = int(hashlib.md5(sci.encode("utf-8")).hexdigest()[:8], 16)
+    seed_int = int(hashlib.sha256(sci.encode("utf-8")).hexdigest()[:8], 16)
 
     if raw.get("len") and float(raw["len"]) <= max_def * 3.5:
         max_cm = round(float(raw["len"]), 1)

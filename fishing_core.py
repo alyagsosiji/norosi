@@ -1461,7 +1461,7 @@ def compute_market_sell_price(
 # 유저 & 기록 데이터 구조 초기화/보장
 # ==========================================
 def _pick_daily_quests_for_date(date_str: str) -> List[Dict[str, Any]]:
-    seed = int(hashlib.md5(f"norosi-fish-quest-{date_str}".encode("utf-8")).hexdigest()[:8], 16)
+    seed = int(hashlib.sha256(f"norosi-fish-quest-{date_str}".encode("utf-8")).hexdigest()[:8], 16)
     rng = random.Random(seed)
     chosen = rng.sample(DAILY_QUEST_POOL, 3)
     return [
@@ -4439,7 +4439,7 @@ def build_aquarium_card_bytes(
             cell_h = (zone_bot - zone_top) / max(1, rows)
 
             for i, it in enumerate(tank[:20]):
-                h_val = int(hashlib.md5(str(it.get("uid") or i).encode("utf-8")).hexdigest()[:8], 16)
+                h_val = int(hashlib.sha256(str(it.get("uid") or i).encode("utf-8")).hexdigest()[:8], 16)
                 col_i = i % cols
                 row_i = i // cols
                 jx = ((h_val % 25) - 12)
