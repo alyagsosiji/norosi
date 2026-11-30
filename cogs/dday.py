@@ -186,6 +186,8 @@ class AttendanceCalendarView(core.SafeView):
             self.check_now_btn.label = "✅ 오늘 출석 완료됨"
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
         if interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
@@ -671,7 +673,7 @@ class TodoAddModal(core.SafeModal, title="🌱 오늘의 새 목표 추가"):
 
         self.tracker_view.profile = profile
         self.tracker_view.update_select_options()
-        await interaction.edit_original_response(embed=self.tracker_view.build_embed(), view=self.tracker_view)
+        await core.safe_edit_response(interaction, embed=self.tracker_view.build_embed(), view=self.tracker_view)
 
 
 class TodoTrackerView(core.SafeView):
@@ -789,7 +791,7 @@ class TodoTrackerView(core.SafeView):
 
         self.profile = await asyncio.to_thread(_toggle_todo)
         self.update_select_options()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="➕ 목표추가", style=discord.ButtonStyle.primary, row=1)
     async def add_task_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -820,7 +822,7 @@ class TodoTrackerView(core.SafeView):
 
         self.profile = await asyncio.to_thread(_clear_done_todo)
         self.update_select_options()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="✅ 전체완료", style=discord.ButtonStyle.success, row=1)
     async def complete_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -853,7 +855,7 @@ class TodoTrackerView(core.SafeView):
 
         self.profile = profile
         self.update_select_options()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_todo_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -865,7 +867,7 @@ class TodoTrackerView(core.SafeView):
         u_key = str(self.user.id)
         self.profile = core.ensure_user_profile(data, u_key, self.user.display_name)
         self.update_select_options()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 # ==========================================
@@ -1225,7 +1227,7 @@ class DDayQuickAddModal(core.SafeModal, title="📅 새 D-Day & 전광판 채널
         self.board_view.data = data
         if hasattr(self.board_view, "refresh_components"):
             self.board_view.refresh_components()
-        await interaction.edit_original_response(embed=self.board_view.build_embed(), view=self.board_view)
+        await core.safe_edit_response(interaction, embed=self.board_view.build_embed(), view=self.board_view)
 
 
 class DDayCategoryPickView(core.SafeView):
@@ -1734,7 +1736,7 @@ class DDayChannelSetupView(core.SafeView):
 
         self.data = await asyncio.to_thread(_save)
         self.refresh_components()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(
             f"✅ D-Day 전광판 기본 카테고리 지정 완료: 📁 **`{cat.name}`**",
             ephemeral=True,
@@ -1761,7 +1763,7 @@ class DDayChannelSetupView(core.SafeView):
 
         self.data = await asyncio.to_thread(_save)
         self.refresh_components()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(
             f"✅ 매일 오전 9시 D-Day 브리핑 채널 지정 완료: {ch.mention}",
             ephemeral=True,
@@ -1819,7 +1821,7 @@ class DDayChannelSetupView(core.SafeView):
             await dday_cog.update_all_dday_channels()
         self.data = await asyncio.to_thread(core.load_data)
         self.refresh_components()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send("🔄 모든 D-Day 전광판 채널 이름을 최신 D-Day로 갱신했습니다!", ephemeral=True)
 
     async def _on_delete_clicked(self, interaction: discord.Interaction):
@@ -1990,7 +1992,7 @@ class DDayListBoardView(core.SafeView):
         if self.filter_mode == "past":
             self.filter_mode = "all"
         self._sync_sort_styles()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="📊 진행률순", style=discord.ButtonStyle.secondary, row=0)
     async def sort_pct_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2000,7 +2002,7 @@ class DDayListBoardView(core.SafeView):
         if self.filter_mode == "past":
             self.filter_mode = "all"
         self._sync_sort_styles()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🔥 7일이내", style=discord.ButtonStyle.danger, row=0)
     async def toggle_urgent_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2008,7 +2010,7 @@ class DDayListBoardView(core.SafeView):
         self.data = await asyncio.to_thread(core.load_data)
         self.filter_mode = "all" if self.filter_mode == "urgent" else "urgent"
         self._sync_sort_styles()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="📦 지나간 D-Day", style=discord.ButtonStyle.secondary, row=0)
     async def past_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2016,14 +2018,14 @@ class DDayListBoardView(core.SafeView):
         self.data = await asyncio.to_thread(core.load_data)
         self.filter_mode = "all" if self.filter_mode == "past" else "past"
         self._sync_sort_styles()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
     async def refresh_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.data = await asyncio.to_thread(core.load_data)
         self._sync_sort_styles()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="➕ 디데이+채널 등록", style=discord.ButtonStyle.success, row=1)
     async def quick_add_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2152,7 +2154,7 @@ class SecretDDayAddModal(core.SafeModal, title="🔒 비밀 디데이 & 타임�
 
         self.hub_view.s_ddays = await asyncio.to_thread(_do_add_secret)
         self.hub_view.update_delete_select()
-        await interaction.edit_original_response(embed=self.hub_view.build_embed(), view=self.hub_view)
+        await core.safe_edit_response(interaction, embed=self.hub_view.build_embed(), view=self.hub_view)
 
 
 class SecretDDayHubView(core.SafeView):
@@ -2276,7 +2278,7 @@ class SecretDDayHubView(core.SafeView):
 
         self.s_ddays = await asyncio.to_thread(_do_del_secret)
         self.update_delete_select()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 class PartnerDDayAddModal(core.SafeModal, title="💖 파트너 공동 D-Day 추가"):
@@ -2327,7 +2329,7 @@ class PartnerDDayAddModal(core.SafeModal, title="💖 파트너 공동 D-Day 추
 
         self.hub_view.data = await asyncio.to_thread(_do_add_partner_dday)
         self.hub_view.update_components()
-        await interaction.edit_original_response(embed=self.hub_view.build_embed(), view=self.hub_view)
+        await core.safe_edit_response(interaction, embed=self.hub_view.build_embed(), view=self.hub_view)
 
 
 class PartnerHubView(core.SafeView):
@@ -2477,7 +2479,7 @@ class PartnerHubView(core.SafeView):
 
         self.data = await asyncio.to_thread(_do_del_partner_dday)
         self.update_components()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 # ==========================================
@@ -2559,7 +2561,7 @@ class PartnerAcceptView(core.SafeView):
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST)
         )
-        await interaction.edit_original_response(content=None, embed=embed, view=None)
+        await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
 
     @discord.ui.button(label="거절", style=discord.ButtonStyle.secondary, row=0)
     async def decline_partner(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2647,8 +2649,7 @@ class DDayDeleteSelect(discord.ui.Select):
             display_name = core.get_dday_display_name(selected_name, dday_info)
             target_guild = interaction.guild or self.guild
             if target_guild is not None and not _dday_belongs_to_guild(dday_info, target_guild):
-                await interaction.edit_original_response(
-                    content="❌ 다른 서버에 등록된 D-Day 일정은 이 서버에서 삭제할 수 없습니다.",
+                await core.safe_edit_response(interaction, content="❌ 다른 서버에 등록된 D-Day 일정은 이 서버에서 삭제할 수 없습니다.",
                     embed=None,
                     view=None,
                 )
@@ -2698,9 +2699,9 @@ class DDayDeleteSelect(discord.ui.Select):
                 description=f"**{display_name}** 일정이 데이터베이스에서 제거되었습니다.{channel_deleted_msg}",
                 color=discord.Color.blue()
             )
-            await interaction.edit_original_response(content=None, embed=embed, view=None)
+            await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
         else:
-            await interaction.edit_original_response(content="❌ 이미 삭제되었거나 찾을 수 없는 일정입니다.", embed=None, view=None)
+            await core.safe_edit_response(interaction, content="❌ 이미 삭제되었거나 찾을 수 없는 일정입니다.", embed=None, view=None)
 
 
 class DDayDeleteView(core.SafeView):
@@ -2782,7 +2783,7 @@ class ResetConfirmView(core.SafeView):
             ),
             color=discord.Color.red()
         )
-        await interaction.edit_original_response(content=None, embed=embed, view=None)
+        await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
     async def cancel_reset(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4155,7 +4156,7 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 내 생일 등록 및 �
         self.board_view.data = data
         self.board_view.user = interaction.user
         try:
-            await interaction.edit_original_response(embed=self.board_view.build_embed(), view=self.board_view)
+            await core.safe_edit_response(interaction, embed=self.board_view.build_embed(), view=self.board_view)
         except Exception:
             if interaction.message:
                 try:
@@ -4343,7 +4344,7 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
         data = await asyncio.to_thread(_add_modal_rem)
         self.hub_view.data = data
         self.hub_view.update_select()
-        await interaction.edit_original_response(embed=self.hub_view.build_embed(), view=self.hub_view)
+        await core.safe_edit_response(interaction, embed=self.hub_view.build_embed(), view=self.hub_view)
 
 
 class ReminderHubView(core.SafeView):

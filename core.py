@@ -739,15 +739,20 @@ async def safe_edit_response(
 _SUPPRESSED_DELETE_LOG_MSG_IDS: dict[int, float] = {}
 
 
+def _prune_suppressed_delete_logs(now: float) -> None:
+    if not _SUPPRESSED_DELETE_LOG_MSG_IDS:
+        return
+    expired = [mid for mid, exp in list(_SUPPRESSED_DELETE_LOG_MSG_IDS.items()) if exp <= now]
+    for mid in expired:
+        _SUPPRESSED_DELETE_LOG_MSG_IDS.pop(mid, None)
+
+
 def mark_suppressed_delete_log(message_id: int, ttl_sec: float = 30.0) -> None:
     """이모지 업스케일 등 봇 내부 치환으로 삭제되는 메시지의 서버 삭제 로그를 1회 억제합니다."""
     if not message_id:
         return
     now = time.monotonic()
-    if len(_SUPPRESSED_DELETE_LOG_MSG_IDS) > 512:
-        expired = [mid for mid, exp in _SUPPRESSED_DELETE_LOG_MSG_IDS.items() if exp <= now]
-        for mid in expired:
-            _SUPPRESSED_DELETE_LOG_MSG_IDS.pop(mid, None)
+    _prune_suppressed_delete_logs(now)
     _SUPPRESSED_DELETE_LOG_MSG_IDS[int(message_id)] = now + ttl_sec
 
 
@@ -755,8 +760,10 @@ def consume_suppressed_delete_log(message_id: int) -> bool:
     """삭제 로그 억제 대상 메시지 ID인지 확인하고 1회 소비합니다."""
     if not message_id:
         return False
+    now = time.monotonic()
     exp = _SUPPRESSED_DELETE_LOG_MSG_IDS.pop(int(message_id), None)
-    return exp is not None and exp >= time.monotonic()
+    _prune_suppressed_delete_logs(now)
+    return exp is not None and exp >= now
 
 
 SAFE_VIEW_REGISTRY: dict[str, type["SafeView"]] = {}
@@ -1152,10 +1159,97 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
                     inst._restore_from_message(interaction)
                 except Exception:
                     pass
+            else:
+                try:
+                    _auto_restore_view_state(inst, interaction)
+                except Exception:
+                    pass
         return inst
     except Exception as e:
         print(f"⚠️ [SafeView 복원 예외] {getattr(view_cls, '__name__', str(view_cls))}: {e}", flush=True)
         return None
+
+
+def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -> None:
+    """커스텀 _restore_from_message가 없는 View에 대해 메시지 임베드/컴포넌트로부터 페이지·필터 상태를 자동 복원합니다."""
+    msg = getattr(interaction, "message", None)
+    if not msg:
+        return
+
+    # 1. 활성 페이지 번호 버튼(:pnum: 또는 ● Np) 또는 임베드 페이지 표기로부터 page / current_page 복원
+    restored_page_0: Optional[int] = None
+    for row in getattr(msg, "components", []) or []:
+        for comp in getattr(row, "children", []) or []:
+            cid = getattr(comp, "custom_id", "") or ""
+            lbl = getattr(comp, "label", "") or ""
+            is_dis = bool(getattr(comp, "disabled", False))
+            if is_dis and (":pnum:" in cid or lbl.startswith("● ")):
+                m_num = re.search(r"(\d+)p", lbl)
+                if m_num:
+                    restored_page_0 = max(0, int(m_num.group(1)) - 1)
+                    break
+        if restored_page_0 is not None:
+            break
+
+    if restored_page_0 is None and getattr(msg, "embeds", None):
+        emb = msg.embeds[0]
+        blob_parts = [
+            getattr(emb, "title", "") or "",
+            getattr(getattr(emb, "footer", None), "text", "") or "",
+        ]
+        for fld in getattr(emb, "fields", []) or []:
+            blob_parts.append(getattr(fld, "name", "") or "")
+            blob_parts.append(getattr(fld, "value", "") or "")
+        blob = " ".join(blob_parts)
+        m_pg = (
+            re.search(r"페이지\s*(\d+)\s*/\s*(\d+)", blob)
+            or re.search(r"\((\d+)\s*/\s*(\d+)p?\)", blob)
+            or re.search(r"`(\d+)\s*/\s*(\d+)p?`", blob)
+        )
+        if m_pg:
+            restored_page_0 = max(0, int(m_pg.group(1)) - 1)
+
+    if restored_page_0 is not None:
+        for attr in ("page", "current_page", "cur_page"):
+            if hasattr(inst, attr) and isinstance(getattr(inst, attr), int):
+                # 1-indexed 뷰인지 판별 (초기값이 1이고 total_pages/max_page가 존재하는 경우)
+                init_val = getattr(inst, attr)
+                if init_val == 1 and any(hasattr(inst, k) for k in ("max_page", "one_indexed")):
+                    setattr(inst, attr, restored_page_0 + 1)
+                else:
+                    setattr(inst, attr, restored_page_0)
+                break
+
+    # 2. Select 컴포넌트의 default=True 옵션 복원
+    for row in getattr(msg, "components", []) or []:
+        for comp in getattr(row, "children", []) or []:
+            opts = getattr(comp, "options", None)
+            if not opts:
+                continue
+            def_opt = next((o for o in opts if getattr(o, "default", False)), None)
+            if not def_opt:
+                continue
+            val = getattr(def_opt, "value", None)
+            if val is None:
+                continue
+            cid = (getattr(comp, "custom_id", "") or "").lower()
+            if "unit" in cid and hasattr(inst, "selected_unit"):
+                inst.selected_unit = val
+            elif "char" in cid and hasattr(inst, "selected_char_id"):
+                inst.selected_char_id = int(val) if str(val).isdigit() else val
+            elif "cat" in cid and hasattr(inst, "category"):
+                inst.category = val
+            elif "filter" in cid and hasattr(inst, "filter_val"):
+                inst.filter_val = val
+
+    for rebuild_fn in ("_rebuild_items", "_update_buttons", "update_buttons", "refresh_components"):
+        fn = getattr(inst, rebuild_fn, None)
+        if callable(fn):
+            try:
+                fn()
+            except TypeError:
+                pass
+            break
 
 
 class SafeModal(discord.ui.Modal):

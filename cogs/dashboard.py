@@ -1265,7 +1265,7 @@ class OshiQuickSelectView(core.SafeView):
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST),
         )
-        await interaction.edit_original_response(embed=embed, view=self)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
 
 
 class CrystalTransferAmountModal(core.SafeModal, title="💸 크리스탈 송금 금액 입력"):
@@ -1628,6 +1628,8 @@ class SekaiDeckManageView(core.SafeView):
         self.bot = bot
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
         if interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인의 덱 편성 창만 조작할 수 있습니다.", ephemeral=True)
             return False
@@ -1678,7 +1680,7 @@ class SekaiDeckManageView(core.SafeView):
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST),
         )
-        await interaction.edit_original_response(embed=embed, view=self)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
 
     @discord.ui.button(label="5인 직접 편성", style=discord.ButtonStyle.primary, emoji="✏️", row=0)
     async def manual_deck_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2591,7 +2593,7 @@ class GuildFeatureToggleView(core.SafeView):
                 )
             )
         sel = discord.ui.Select(
-            placeholder="🎛️ ON/OFF를 제어할 기능 모듈을 선택하세요 (13개 모듈)...",
+            placeholder=f"🎛️ ON/OFF를 제어할 기능 모듈을 선택하세요 ({len(core.GUILD_FEATURE_MODULES)}개 모듈)...",
             min_values=1,
             max_values=1,
             options=opts,
@@ -2709,11 +2711,12 @@ class GuildFeatureToggleView(core.SafeView):
         def_off_en = summary["default_off_enabled"]
         def_off_tot = summary["default_off_total"]
 
+        mod_total = len(core.GUILD_FEATURE_MODULES)
         header_block = (
-            f"📊 **현재 서버 기능 활성 현황:** 전체 **`{en_f}/{tot_f}개 ON`**\n"
-            f"• 🟢 **기본 ON 기능 (`{def_on_tot}종`):** 현재 **`{def_on_en}/{def_on_tot}개 켜짐`**\n"
-            f"• 🔒 **기본 OFF 자동화 기능 (`{def_off_tot}종`):** 현재 **`{def_off_en}/{def_off_tot}개 켜짐`**\n"
-            f"• 👑 **봇 주인 전용 기능 (`⚙️ 고급 4p`):** 서버 설정과 무관하게 **항상 보호 (절대 비활성화 불가)**"
+            f"📊 **전체 활성:** `{en_f}/{tot_f}개 ON`  ·  "
+            f"🟢 **기본 ON:** `{def_on_en}/{def_on_tot}`  ·  "
+            f"🔒 **기본 OFF:** `{def_off_en}/{def_off_tot}`\n"
+            "👑 **봇 주인 전용 기능 (`⚙️ 고급 4p`):** 서버 설정과 무관하게 항상 보호"
         )
 
         if self.overview_mode:
@@ -2732,10 +2735,10 @@ class GuildFeatureToggleView(core.SafeView):
                     f"`{idx:02d}.` {m_sum['emoji']} **{m_sum['label']}**{def_note} — {badge} (`{on_c}/{tot_c}`)"
                 )
             embed = discord.Embed(
-                title=f"🎛️ [{g_name}] 서버 기능 ON/OFF 전체 모듈 현황판",
+                title=f"🎛️ [{g_name}] 서버 기능 ON/OFF 현황판 ({mod_total}개 모듈)",
                 description=(
                     f"{header_block}\n\n"
-                    "### 🗂️ 13대 기능 모듈 활성 요약\n"
+                    f"### 🗂️ {mod_total}대 기능 모듈 활성 요약\n"
                     + "\n".join(mod_lines)
                 ),
                 color=discord.Color.from_rgb(0, 204, 221),
@@ -2751,39 +2754,34 @@ class GuildFeatureToggleView(core.SafeView):
         tot_c = cur_mod_sum["total_count"]
 
         if on_c == tot_c:
-            mod_status_txt = "🟢 **모듈 전체 켜짐 (ON)**"
+            mod_status_txt = "🟢 **전체 켜짐 (ON)**"
             embed_color = discord.Color.from_rgb(46, 204, 113)
         elif on_c == 0:
-            mod_status_txt = "🔴 **모듈 전체 꺼짐 (OFF)**"
+            mod_status_txt = "🔴 **전체 꺼짐 (OFF)**"
             embed_color = discord.Color.from_rgb(231, 76, 60)
         else:
-            mod_status_txt = f"🟡 **일부 기능 켜짐 (`{on_c}/{tot_c}` ON)**"
+            mod_status_txt = f"🟡 **일부 켜짐 (`{on_c}/{tot_c}` ON)**"
             embed_color = discord.Color.from_rgb(241, 196, 15)
 
         feat_lines: List[str] = []
         for f_idx, f_info in enumerate(cur_mod_sum["features"], start=1):
             is_on = bool(f_info["enabled"])
-            st_chip = "`🟢 ON (활성)`" if is_on else "`🔴 OFF (비활성)`"
-            def_chip = " `🔒기본OFF`" if not f_info["default_on"] else " `기본ON`"
+            st_chip = "`🟢 ON`" if is_on else "`🔴 OFF`"
+            def_chip = " `🔒기본OFF`" if not f_info["default_on"] else ""
             feat_lines.append(
-                f"`{f_idx}.` {f_info['emoji']} **{f_info['label']}**{def_chip}  ➔  {st_chip}"
+                f"`{f_idx}.` {f_info['emoji']} **{f_info['label']}**{def_chip} — {st_chip}"
             )
 
         embed = discord.Embed(
-            title=f"🎛️ [{g_name}] 서버 기능 ON/OFF 제어판 ({self.current_module_idx + 1}/{len(core.GUILD_FEATURE_MODULES)})",
+            title=f"🎛️ [{g_name}] 서버 기능 ON/OFF 제어판 ({self.current_module_idx + 1}/{mod_total})",
             description=(
                 f"{header_block}\n\n"
-                f"### {cur_mod['emoji']} 현재 선택 모듈: {cur_mod['label']}\n"
-                f"> • **모듈 상태:** {mod_status_txt} (`{on_c}/{tot_c}`)\n"
-                f"> • **포함 범위:** {cur_mod['desc']}\n\n"
-                "### 🧩 개별 세부 기능 상태\n"
+                f"### {cur_mod['emoji']} {cur_mod['label']} — {mod_status_txt} (`{on_c}/{tot_c}`)\n"
+                f"> {cur_mod['desc']}\n\n"
                 + "\n".join(feat_lines)
             ),
             color=embed_color,
             timestamp=datetime.datetime.now(core.KST),
-        )
-        embed.set_footer(
-            text="초록(🟢)/회색(🔴): 개별 기능 토글  ·  [이 모듈 전체 ON/OFF]: 일괄 제어"
         )
         return embed
 
@@ -3154,6 +3152,8 @@ class MasterDashboardView(core.SafeView):
             self.refresh_components()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
         self._hydrate_context(interaction)
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
@@ -3510,7 +3510,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🎛️",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 모듈별·세부 기능별 봇 기능 ON/OFF 토글 제어판 (기본OFF 제외 전체 ON · 봇주 기능 제외)",
+                            "desc": "모듈별·세부 기능별 봇 기능 ON/OFF 토글 제어판 (기본OFF 제외 전체 ON · 봇주 기능 제외)",
                             "cb": self._act_admin_feature_toggle,
                         },
                         {
@@ -3518,7 +3518,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🚀",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 팝업 모달로 사진 스타일 역할 부여 버튼 즉시 발행",
+                            "desc": "팝업 모달로 사진 스타일 역할 부여 버튼 즉시 발행",
                             "cb": self._act_admin_quick_role,
                         },
                         {
@@ -3526,7 +3526,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🎭",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 이모지/버튼 반응역할 생성, 기존 메시지 바인딩 및 전체목록 조회·해제",
+                            "desc": "이모지/버튼 반응역할 생성, 기존 메시지 바인딩 및 전체목록 조회·해제",
                             "cb": self._act_admin_role_studio,
                         },
                         {
@@ -3534,7 +3534,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📢",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 6대 테마 컬러·추천 템플릿·사전 미리보기 공지 스튜디오",
+                            "desc": "6대 테마 컬러·추천 템플릿·사전 미리보기 공지 스튜디오",
                             "cb": self._act_admin_announce,
                         },
                         {
@@ -3542,7 +3542,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🎫",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 1:1 비공개 문의 티켓 패널 설치·담당자 역할 설정·내역 조회",
+                            "desc": "1:1 비공개 문의 티켓 패널 설치·담당자 역할 설정·내역 조회",
                             "cb": self._act_admin_ticket_hub,
                         },
                         {
@@ -3550,7 +3550,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "⏳",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 시험·방송·내전 실시간 카운트다운 타이머 임베드 발행 및 종료 알림",
+                            "desc": "시험·방송·내전 실시간 카운트다운 타이머 임베드 발행 및 종료 알림",
                             "cb": self._act_admin_countdown,
                         },
                     ],
@@ -3564,7 +3564,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🔊",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 카테고리 지정 자동채널 생성 및 자동생성 트리거 채널 추가·관리",
+                            "desc": "카테고리 지정 자동채널 생성 및 자동생성 트리거 채널 추가·관리",
                             "cb": self._act_admin_temp_voice,
                         },
                         {
@@ -3572,7 +3572,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📌",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 채널 하단에 항상 유지되는 안내 고정 메시지(임베드 ON/OFF·개수·대기초·색상) 관리",
+                            "desc": "채널 하단에 항상 유지되는 안내 고정 메시지(임베드 ON/OFF·개수·대기초·색상) 관리",
                             "cb": self._act_admin_sticky_hub,
                         },
                         {
@@ -3580,7 +3580,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🔗",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] X/인스타/픽시브 임베드 보정 및 추적 파라미터 제거 설정",
+                            "desc": "X/인스타/픽시브 임베드 보정 및 추적 파라미터 제거 설정",
                             "cb": self._act_admin_link_fix,
                         },
                         {
@@ -3588,7 +3588,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🚨",
                             "style": discord.ButtonStyle.danger,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 동시 입장(Raid) 자동 감지 및 서버 긴급 잠금(Lockdown)",
+                            "desc": "동시 입장(Raid) 자동 감지 및 서버 긴급 잠금(Lockdown)",
                             "cb": self._act_admin_raid_def,
                         },
                         {
@@ -3596,7 +3596,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🔍",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 커스텀 이모지 160px Lanczos3 WebP 자동 업스케일 ON/OFF",
+                            "desc": "커스텀 이모지 160px Lanczos3 WebP 자동 업스케일 ON/OFF",
                             "cb": self._act_admin_emoji_upscale,
                         },
                         {
@@ -3604,7 +3604,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📜",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 7대 카테고리별 감사 로그 채널·ON/OFF·36개 세부 항목 설정 (삭제 원본·상세 사유 복원)",
+                            "desc": "7대 카테고리별 감사 로그 채널·ON/OFF·36개 세부 항목 설정 (삭제 원본·상세 사유 복원)",
                             "cb": self._act_admin_audit_log,
                         },
                     ],
@@ -3618,7 +3618,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "👋",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 신규 멤버 입장/퇴장 PNG 배너 카드 · 임베드 제목 커스텀/숨김 · 카드 문구 · 자동 역할 설정",
+                            "desc": "신규 멤버 입장/퇴장 PNG 배너 카드 · 임베드 제목 커스텀/숨김 · 카드 문구 · 자동 역할 설정",
                             "cb": self._act_admin_welcome,
                         },
                         {
@@ -3626,7 +3626,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🧹",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 채널 메시지를 개수·키워드·봇·미디어·특정유저 조건으로 일괄 삭제",
+                            "desc": "채널 메시지를 개수·키워드·봇·미디어·특정유저 조건으로 일괄 삭제",
                             "cb": self._act_admin_purge,
                         },
                         {
@@ -3634,7 +3634,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "👻",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 최근 7~90일간 출석·채팅 기록이 없는 잠수 멤버 스캔",
+                            "desc": "최근 7~90일간 출석·채팅 기록이 없는 잠수 멤버 스캔",
                             "cb": self._act_admin_inactive,
                         },
                         {
@@ -3642,7 +3642,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📅",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 새 D-Day·전광판 채널 추가, 카테고리/9시 알림채널 설정, 삭제",
+                            "desc": "새 D-Day·전광판 채널 추가, 카테고리/9시 알림채널 설정, 삭제",
                             "cb": self._act_admin_dday_hub,
                         },
                         {
@@ -3650,7 +3650,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🌅",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 오전 7시 모닝 음악추천 채널·장르 및 맞춤 시간 음악알람 설정",
+                            "desc": "오전 7시 모닝 음악추천 채널·장르 및 맞춤 시간 음악알람 설정",
                             "cb": self._act_admin_music_sched_hub,
                         },
                         {
@@ -3658,7 +3658,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "⚠️",
                             "style": discord.ButtonStyle.danger,
                             "perm": PERM_ADMIN,
-                            "desc": "[🛡️서버관리자] 서버 D-Day/음악 · 프로세카 · 원신 · 스타레일 데이터 초기화",
+                            "desc": "서버 D-Day/음악 · 프로세카 · 원신 · 스타레일 데이터 초기화",
                             "cb": self._act_admin_reset_hub,
                         },
                     ],
@@ -3672,7 +3672,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🎯",
                             "style": discord.ButtonStyle.danger,
                             "perm": PERM_OWNER,
-                            "desc": "[👑봇주인 전용] 한섭 실시간 이벤트 픽업 자동 연동 및 페스/생일/수동 픽업 제어",
+                            "desc": "한섭 실시간 이벤트 픽업 자동 연동 및 페스/생일/수동 픽업 제어",
                             "cb": self._act_owner_sekai_pickup_hub,
                         },
                         {
@@ -3680,7 +3680,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🌠",
                             "style": discord.ButtonStyle.danger,
                             "perm": PERM_OWNER,
-                            "desc": "[👑봇주인 전용] 원신 기원 KST 2시간 자동 로테이션 및 수동 배너 픽업 제어",
+                            "desc": "원신 기원 KST 2시간 자동 로테이션 및 수동 배너 픽업 제어",
                             "cb": self._act_owner_gi_pickup_hub,
                         },
                         {
@@ -3688,7 +3688,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🚄",
                             "style": discord.ButtonStyle.danger,
                             "perm": PERM_OWNER,
-                            "desc": "[👑봇주인 전용] 스타레일 워프 KST 2시간 자동 로테이션 및 수동 픽업 제어",
+                            "desc": "스타레일 워프 KST 2시간 자동 로테이션 및 수동 픽업 제어",
                             "cb": self._act_owner_hsr_pickup_hub,
                         },
                         {
@@ -3696,7 +3696,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🖥️",
                             "style": discord.ButtonStyle.danger,
                             "perm": PERM_OWNER,
-                            "desc": "[👑봇주인 전용] VM 서버 터미널 로그(상세/요약 버전) 및 GitHub 배포알림 채널 연동",
+                            "desc": "VM 서버 터미널 로그(상세/요약 버전) 및 GitHub 배포알림 채널 연동",
                             "cb": self._act_owner_terminal_hub,
                         },
                         {
@@ -3704,7 +3704,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "💾",
                             "style": discord.ButtonStyle.danger,
                             "perm": PERM_OWNER,
-                            "desc": "[👑봇주인 전용] 전체 DB / 서버 구조 JSON 백업 및 슬래시 명령어 즉시 동기화",
+                            "desc": "전체 DB / 서버 구조 JSON 백업 및 슬래시 명령어 즉시 동기화",
                             "cb": self._act_owner_backup_sync_hub,
                         },
                         {
@@ -3712,7 +3712,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🤖",
                             "style": discord.ButtonStyle.danger,
                             "perm": PERM_OWNER,
-                            "desc": "[👑봇주인 전용] 봇 호스트 RAM, CPU, 디스크, 핑, 업타임 상태 진단 (상세/요약 버전)",
+                            "desc": "봇 호스트 RAM, CPU, 디스크, 핑, 업타임 상태 진단 (상세/요약 버전)",
                             "cb": self._act_bot_host_status,
                         },
                     ],
@@ -4617,7 +4617,7 @@ class MasterDashboardView(core.SafeView):
             await core.safe_defer(interaction)
             self.data = await asyncio.to_thread(core.load_data)
             self.refresh_components()
-            await interaction.edit_original_response(embed=self.build_current_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_current_embed(), view=self)
         except Exception as e:
             await core.safe_send_response(interaction, f"⚠️ 새로고침 중 오류 발생: {e}", ephemeral=True)
 
@@ -5072,10 +5072,8 @@ class MasterDashboardView(core.SafeView):
 
         desc_lines = [
             f"👋 **{u_name}**님  ·  {tier_short}",
-            f"💎 `{crystals:,}`  ·  💖 `{oshi}`  ·  📅 D-Day `{dday_cnt}개`  ·  {att_short}",
-            f"🎮 수집: 프세카 `{sekai_cards}` · 원신 `{gi_items}` · 스타레일 `{hsr_items}`  ·  ⭐ 단축바 `{sc_badge}`",
-            "",
-            "💡 **빠른 찾기:** 아래 드롭다운 맨 위 **`🔍 통합 기능 검색`** 으로 키워드 점프!",
+            f"> 💎 **`{crystals:,}`**  ·  💖 오시 **`{oshi}`**  ·  {att_short}  ·  📅 D-Day **`{dday_cnt}개`**",
+            f"> 🎮 프세카 **`{sekai_cards}`** · 원신 **`{gi_items}`** · 스타레일 **`{hsr_items}`**  ·  ⭐ 단축바 **`{sc_badge}`**",
         ]
 
         embed = discord.Embed(
@@ -5086,28 +5084,47 @@ class MasterDashboardView(core.SafeView):
         )
         embed.add_field(
             name="🌐 일반 (3p)",
-            value="`1p` 출석·달력·D-Day·생일·미래시  ·  `2p` 플리·무드라디오·추천·애청곡·배속  ·  `3p` 서버통계·파티·예약·날씨·릴레이소설·건의",
+            value=(
+                "• **`1p`** 출석체크 · 월간달력 · 출석랭킹 · D-Day · 생일 · 프세카 일정\n"
+                "• **`2p`** 플리 스튜디오 · 무드라디오 · 음악추천 · 애청곡 · 배속/음성방 · 오디오진단\n"
+                "• **`3p`** 서버통계 · 파티모집 · 예약 이벤트(RSVP) · 날씨 · 릴레이소설 · 건의함"
+            ),
             inline=False,
         )
         embed.add_field(
             name="⚙️ 고급 (4p · 관리자/봇주)",
-            value="`1p` 기능ON/OFF·역할·공지·1:1티켓·카운트다운  ·  `2p` 임시음성방·고정글·링크보정·레이드방어·업스케일·감사로그  ·  `3p` 환영배너·청소·잠수감사·D-Day/음악스케줄·초기화  ·  `4p` 👑픽업·터미널·백업·상태",
+            value=(
+                "• **`1p`** 기능 ON/OFF · 역할버튼 · 반응역할 · 스마트 공지 · 1:1 티켓 · 카운트다운\n"
+                "• **`2p`** 임시음성방 · 고정메시지 · 링크보정 · 레이드방어 · 업스케일 · 감사로그\n"
+                "• **`3p`** 환영배너 · 메시지청소 · 잠수감사 · D-Day 설정 · 음악스케줄 · 데이터초기화\n"
+                "• **`4p`** 👑 프세카/원신/스타레일 픽업 · 터미널/GitHub · DB백업/동기화 · 봇 상태"
+            ),
             inline=False,
         )
         embed.add_field(
             name="🎮 미니게임 (4p)",
-            value="`1p` 프로세카 뽑기·천장·셀렉트·라이브·마랭·의상·마이세카이  ·  `2p` 원신 기원/상점 & 스타레일 워프/상점  ·  `3p` 낚시(3.6만종)·대회·수족관 & 농장·펫·요리  ·  `4p` 타인의삶·끝말잇기·룰렛·도감·랭킹",
+            value=(
+                "• **`1p`** 프로세카 10연차 · 천장/셀렉트 · 세카이라이브 · 마스터랭크 · 3D의상 · 마이세카이\n"
+                "• **`2p`** 원신 10연차 · 원신 배너/무기 · 페이몬상점 · 스타레일 10연차 · 광추/유물 · 상점\n"
+                "• **`3p`** 낚시 출조(3.6만종) · 주말대회 · 수족관 · 낚시상점 · 생활 대시보드 · 농장/펫/요리\n"
+                "• **`4p`** 타인의 삶(1,000엔딩) · 엔딩도감 · 끝말잇기 · 러시안룰렛 · 통합 도감 · 통합 랭킹"
+            ),
             inline=False,
         )
         embed.add_field(
             name="👤 개인 (4p)",
-            value="`1p` PNG 프로필카드·프세카프로필·오시·칭호·송금·내정보  ·  `2p` 4대 보관함·5인덱·중복환전·파티·낚시가방  ·  `3p` 오늘목표 잔디·뽀모도로·하드코어·알림·비밀D-Day·파트너  ·  `4p` 일일루틴·주간미션·환전·쇼케이스·미니대전",
+            value=(
+                "• **`1p`** PNG 프로필카드 · 프세카 프로필 · 최애(오시) · 칭호/배지 · 크리스탈 송금 · 내 정보\n"
+                "• **`2p`** 프세카 보관함 · 중복환전 · 5인 덱/강화 · 원신 보관함/파티 · 스타레일 편대 · 낚시가방\n"
+                "• **`3p`** 오늘목표 잔디 · 뽀모도로 · 하드코어 스터디 · 스마트 알림 · 비밀 D-Day · 생일/파트너\n"
+                "• **`4p`** 일일 루틴 · 주간 미션 · 골드⇄크리스탈 환전 · 수집품 쇼케이스 · 파트너 물주기 · 미니대전"
+            ),
             inline=False,
         )
         if self.user and hasattr(self.user, "display_avatar"):
             embed.set_thumbnail(url=self.user.display_avatar.url)
         embed.set_footer(
-            text=f"상단 4개 버튼으로 카테고리 이동  ·  ◀/▶ 전체 {flat_total}p 탐색"
+            text=f"전체 {flat_total}페이지 (90종 기능) · 드롭다운 [🔍 통합 기능 검색] 지원"
         )
         return embed
 
@@ -5209,8 +5226,7 @@ class MasterDashboardView(core.SafeView):
             lbl_clean = re.sub(r"^\[(?:봇주인|서버관리자)\]\s*", "", str(it.get("label") or "")).strip()
             desc_clean = re.sub(r"^\[[^\]]+\]\s*", "", str(it.get("desc") or "")).strip()
             item_lines.append(
-                f"{nb} {it['emoji']} **{lbl_clean}**{perm_suffix}{state_suffix}\n"
-                f"　└ {desc_clean}"
+                f"{nb} {it['emoji']} **{lbl_clean}**{perm_suffix}{state_suffix} — {desc_clean}"
             )
 
         ctx_line = self._build_context_summary_for_page(category, page)
@@ -5250,19 +5266,22 @@ class MasterDashboardView(core.SafeView):
         req_perm = sub_def.get("perm", PERM_USER)
         perm_txt = PERM_BADGES.get(req_perm, "👤 일반 이용자")
 
-        btn_lines = []
+        btn_chips = []
         for b_label, b_emoji, _, b_cb in sub_def.get("buttons", []):
             is_b_on, _ = self._is_callback_enabled_in_guild(b_cb)
             off_tag = "" if is_b_on else " `🔴OFF`"
-            btn_lines.append(f"• {b_emoji} **{b_label}**{off_tag}")
+            btn_chips.append(f"{b_emoji} **{b_label}**{off_tag}")
+
+        grouped_lines = []
+        for i in range(0, len(btn_chips), 2):
+            pair = btn_chips[i : i + 2]
+            grouped_lines.append("• " + "  ·  ".join(pair))
 
         desc_lines = [
-            breadcrumb,
-            f"🔐 권한: `{perm_txt}`",
+            f"{breadcrumb}  ·  🔐 `{perm_txt}`",
             f"> {sub_def.get('desc', '')}",
             "",
-            "### 🎛️ 실행 가능한 세부 기능",
-            "\n".join(btn_lines),
+            "\n".join(grouped_lines),
         ]
 
         embed = discord.Embed(
@@ -5271,7 +5290,6 @@ class MasterDashboardView(core.SafeView):
             color=discord.Color.from_rgb(r, g, b),
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="⬅️ 이전 화면  ·  🏠 설정 홈  ·  🔄 새로고침")
         return embed
 
     async def _enter_sub_mode(self, interaction: discord.Interaction, mode_key: str):
@@ -5673,11 +5691,7 @@ class MasterDashboardView(core.SafeView):
             guild=interaction.guild,
             target_channel=interaction.channel,
             title="서버 공식 소식 및 안내사항",
-            content=(
-                "안녕하세요, 서버 멤버 여러분!\n\n"
-                "하단의 **`[✏️ 내용/제목 수정]`** 버튼을 눌러 본문을 작성하거나,\n"
-                "**`[📋 추천 공지 템플릿 불러오기]`** 드롭다운에서 템플릿을 선택해 보세요!"
-            ),
+            content="공지 본문을 작성하거나 추천 템플릿을 불러와 주세요.",
         )
         await interaction.followup.send(
             content=preview_view.build_preview_content(),

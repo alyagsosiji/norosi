@@ -316,7 +316,7 @@ class ServerStatsDashboardView(core.SafeView):
         await core.safe_defer(interaction)
         self.data = await asyncio.to_thread(core.load_data)
         embed = build_server_stats_embed(self.guild, self.data, self.timeframe, self.mode)
-        await interaction.edit_original_response(embed=embed, view=self)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
 
 
 # ==========================================
@@ -2229,7 +2229,7 @@ class WeatherRefreshView(core.SafeView):
         new_w, err = await asyncio.to_thread(core.fetch_accurate_weather_sync, self.query or "서울")
         if not err and new_w:
             self.w = new_w
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🌏 다른 지역 검색", style=discord.ButtonStyle.secondary, row=0)
     async def search_region_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2258,7 +2258,7 @@ class WeatherRegionSearchModal(core.SafeModal, title="🌏 실시간 기상 & �
             return
         self.weather_view.query = q
         self.weather_view.w = new_w
-        await interaction.edit_original_response(embed=self.weather_view.build_embed(), view=self.weather_view)
+        await core.safe_edit_response(interaction, embed=self.weather_view.build_embed(), view=self.weather_view)
 
 
 # ==========================================
@@ -2382,7 +2382,7 @@ class WordChainGameView(core.SafeView):
                 self.surrender_btn.disabled = True
                 new_bal = await asyncio.to_thread(_grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 150)
                 self.status_notice = f"🎊 **축하합니다!** 7랠리를 모두 돌파하여 **{self.host_user.display_name}**님이 승리했습니다! (**`+150 💎`** 지급 완료, 보유: `{new_bal:,}💎`)"
-                await interaction.edit_original_response(embed=self.build_embed(), view=self)
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
                 return
 
             bot_word = core.pick_bot_word(clean_w[-1], self.used_words)
@@ -2392,19 +2392,19 @@ class WordChainGameView(core.SafeView):
                 self.surrender_btn.disabled = True
                 await asyncio.to_thread(_grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 150)
                 self.status_notice = f"🏆 봇이 `{clean_w[-1]}` 시작 단어를 찾지 못해 기권했습니다! **{self.host_user.display_name}**님 완벽 승리! (**`+150 💎`** 지급 완료)"
-                await interaction.edit_original_response(embed=self.build_embed(), view=self)
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
                 return
 
             self.used_words.add(bot_word)
             self.current_word = bot_word
             self.chain_history.append(f"🤖 `{bot_word}`")
             self.status_notice = f"🤖 노로시 봇의 응수: **`{bot_word}`**! ({7 - self.rally_count}번 더 성공하면 승리 보너스 `+150💎`!)"
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         else:
             # 2) 유저 간 1:1 턴제 대결 모드
             self.turn_user = self.opponent if self.turn_user.id == self.host_user.id else self.host_user
             self.status_notice = f"✅ `{clean_w}` 통과! 이제 {self.turn_user.mention}님이 이어갈 차례입니다!"
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="✏️ 단어 입력", style=discord.ButtonStyle.primary, row=0)
     async def input_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2449,7 +2449,7 @@ class WordChainGameView(core.SafeView):
         else:
             self.status_notice = f"🏳️ **{interaction.user.display_name}**님이 아쉽게 기권하셨습니다. (총 `{self.rally_count}`랠리 달성)"
 
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="⚙️ 맞춤 설정", style=discord.ButtonStyle.secondary, row=0)
     async def custom_setup_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2519,7 +2519,7 @@ class WordChainCustomSetupModal(core.SafeModal, title="⚙️ 끝말잇기 맞�
         new_view = WordChainGameView(interaction.user, target_member, start_w)
         if can_replace:
             await core.safe_defer(interaction)
-            await interaction.edit_original_response(embed=new_view.build_embed(), view=new_view)
+            await core.safe_edit_response(interaction, embed=new_view.build_embed(), view=new_view)
         else:
             await core.safe_send_response(interaction, embed=new_view.build_embed(), view=new_view)
 
@@ -2664,7 +2664,7 @@ class RussianRouletteView(core.SafeView):
                         f"💨 **찰칵! ({self.current_idx}번째 약실은 빈 약실이었습니다!)**\n"
                         f"> 😮‍💨 {interaction.user.mention}님 생존 성공! 상금이 **`{self.pot_crystals:,} 💎`**(`+{bonus}💎`)로 상승했습니다!"
                     )
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="💰 스톱 & 상금", style=discord.ButtonStyle.success, row=0)
     async def cashout_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2706,7 +2706,7 @@ class RussianRouletteView(core.SafeView):
                 f"💰 **생존 스톱 성공!** {interaction.user.mention}님이 `{self.survivor_streak}연속` 생존 후 멈추어 "
                 f"누적 상금 `+{payout:,} 💎`를 안전하게 수령했습니다! (보유: `{new_bal:,}💎`)"
             )
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🔄 실린더 돌리기", style=discord.ButtonStyle.secondary, row=1)
     async def spin_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2726,7 +2726,7 @@ class RussianRouletteView(core.SafeView):
             self.last_survivor_user = None
             self.spin_btn.disabled = True
             self.last_log = f"🔄 {interaction.user.mention}님이 리볼버 실린더를 힘껏 돌려 약실 위치를 다시 섞었습니다! (생존 콤보가 초기화되었습니다)"
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="⚙️ 맞춤 개설", style=discord.ButtonStyle.secondary, row=1)
     async def custom_roulette_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2786,7 +2786,7 @@ class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 실�
         pv = self.parent_view
         can_replace = pv is None or pv.finished or (pv.bet_crystals == 0 and pv.current_idx == 0)
         if can_replace:
-            await interaction.edit_original_response(embed=new_view.build_embed(), view=new_view)
+            await core.safe_edit_response(interaction, embed=new_view.build_embed(), view=new_view)
         else:
             await interaction.followup.send(embed=new_view.build_embed(), view=new_view)
 

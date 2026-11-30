@@ -77,7 +77,7 @@ class MusicRecommendView(core.SafeView):
             await interaction.followup.send(f"❌ **다른 곡 추천 실패:** {error}", ephemeral=True)
             return
         embed, view = self.bot_instance.build_music_embed_and_view(track_info, latest_prefs, is_morning=self.is_morning)
-        await interaction.edit_original_response(embed=embed, view=view)
+        await core.safe_edit_response(interaction, embed=embed, view=view)
 
     @discord.ui.button(label="❤️ 보관함 담기", style=discord.ButtonStyle.danger, row=0)
     async def like_music(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -490,7 +490,7 @@ class MusicScheduleAddModal(core.SafeModal, title="⏰ 새 맞춤 음악 추천 
         await asyncio.to_thread(core.save_data, data)
 
         self.hub_view.set_schedules(schedules)
-        await interaction.edit_original_response(embed=self.hub_view.build_embed(), view=self.hub_view)
+        await core.safe_edit_response(interaction, embed=self.hub_view.build_embed(), view=self.hub_view)
 
 
 class MusicScheduleHubView(core.SafeView):
@@ -581,7 +581,7 @@ class MusicScheduleHubView(core.SafeView):
         await asyncio.to_thread(core.save_data, data)
 
         self.set_schedules(data["music_schedules"])
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 # ==========================================
@@ -681,7 +681,7 @@ class PlaylistCreateEditModal(core.SafeModal):
                 pass
         else:
             try:
-                await interaction.edit_original_response(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.safe_edit_response(interaction, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
 
@@ -764,7 +764,7 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
                     pass
             else:
                 try:
-                    await interaction.edit_original_response(embed=self.studio_view.build_embed(), view=self.studio_view)
+                    await core.safe_edit_response(interaction, embed=self.studio_view.build_embed(), view=self.studio_view)
                 except Exception:
                     pass
 
@@ -809,7 +809,7 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
                 pass
         else:
             try:
-                await interaction.edit_original_response(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.safe_edit_response(interaction, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
 
@@ -903,7 +903,7 @@ class PlaylistImportUrlModal(core.SafeModal, title="🔗 플리 링크로 통째
                 pass
         else:
             try:
-                await interaction.edit_original_response(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.safe_edit_response(interaction, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
 
@@ -2124,7 +2124,7 @@ class VoicePlayerControlView(core.SafeView):
         new_idx = (self.player.current_index - 1) % max(1, len(self.player.tracks))
         await self.player.skip_to(new_idx)
         try:
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 
@@ -2133,7 +2133,7 @@ class VoicePlayerControlView(core.SafeView):
         await core.safe_defer(interaction)
         await self.player.toggle_pause()
         try:
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 
@@ -2143,7 +2143,7 @@ class VoicePlayerControlView(core.SafeView):
         new_idx = (self.player.current_index + 1) % max(1, len(self.player.tracks))
         await self.player.skip_to(new_idx)
         try:
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 
@@ -2170,7 +2170,7 @@ class VoicePlayerControlView(core.SafeView):
         await core.safe_defer(interaction)
         await self.player.stop_and_disconnect(clear_247=True)
         try:
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 
@@ -2255,7 +2255,7 @@ class VoicePlayerControlView(core.SafeView):
         await core.safe_defer(interaction)
         await self.player.skip_to(int(val))
         try:
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 
@@ -2274,7 +2274,7 @@ class VoicePlayerControlView(core.SafeView):
         await core.safe_defer(interaction)
         await self.player.skip_to(self.player.current_index)
         try:
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 
@@ -2290,7 +2290,7 @@ class VoicePlayerControlView(core.SafeView):
         nxt_speed = speeds[nxt_idx]
         await self.player.set_playback_speed(nxt_speed)
         try:
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 
@@ -2309,7 +2309,7 @@ class VoicePlayerControlView(core.SafeView):
             self.player._last_control_message_id = int(interaction.message.id)
         ok, msg = await self.player.set_stay_247(not self.player.stay_247)
         try:
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
         try:
@@ -2815,7 +2815,7 @@ class PlaylistReorderModal(core.SafeModal, title="🔢 곡 순번 변경 (자동
                 pass
         else:
             try:
-                await interaction.edit_original_response(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.safe_edit_response(interaction, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
 
@@ -2884,7 +2884,7 @@ class PlaylistBulkAddModal(core.SafeModal, title="📋 여러 곡 한꺼번에 �
                 pass
         else:
             try:
-                await interaction.edit_original_response(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.safe_edit_response(interaction, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
 
@@ -3168,13 +3168,12 @@ class PlaylistTrackDeleteView(core.SafeView):
         data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
         removed = _remove_tracks_by_selection(target_pl["tracks"], list(self.selected.items()))
         if not removed:
-            await interaction.edit_original_response(content="ℹ️ 선택한 곡이 이미 삭제되었거나 찾을 수 없습니다.", view=None)
+            await core.safe_edit_response(interaction, content="ℹ️ 선택한 곡이 이미 삭제되었거나 찾을 수 없습니다.", view=None)
             return
         target_pl["updated_at"] = core.get_today_str()
         await _commit_and_refresh_studio(self.studio_view, data, self.parent_message)
         self.selected.clear()
-        await interaction.edit_original_response(
-            content=(
+        await core.safe_edit_response(interaction, content=(
                 f"✅ `{target_pl['emoji']} {target_pl['name']}`에서 **{len(removed)}곡**을 삭제했습니다! "
                 f"(남은 곡: {len(target_pl['tracks'])}곡)\n{_format_removed_preview(removed)}"
             ),
@@ -3309,8 +3308,7 @@ class PlaylistSearchResultView(core.SafeView):
         removed = _remove_tracks_by_selection(target_pl["tracks"], [(i, _track_key(t)) for i, t in self.matches])
         target_pl["updated_at"] = core.get_today_str()
         await _commit_and_refresh_studio(self.studio_view, data, self.parent_message)
-        await interaction.edit_original_response(
-            content=f"✅ 검색된 곡 중 **{len(removed)}곡**을 삭제했습니다!\n{_format_removed_preview(removed)}",
+        await core.safe_edit_response(interaction, content=f"✅ 검색된 곡 중 **{len(removed)}곡**을 삭제했습니다!\n{_format_removed_preview(removed)}",
             view=None
         )
 
@@ -3331,7 +3329,7 @@ class PlaylistClearConfirmView(core.SafeView):
         target_pl["updated_at"] = core.get_today_str()
         self.studio_view.current_page = 0
         await _commit_and_refresh_studio(self.studio_view, data, self.parent_message)
-        await interaction.edit_original_response(content=f"🧹 `{target_pl['name']}`의 수록곡 **{cnt}곡**을 모두 비웠습니다.", view=None)
+        await core.safe_edit_response(interaction, content=f"🧹 `{target_pl['name']}`의 수록곡 **{cnt}곡**을 모두 비웠습니다.", view=None)
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
     async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3388,8 +3386,7 @@ class PlaylistConvenienceView(core.SafeView):
         data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
         target_pl["tracks"].sort(key=lambda x: str(x.get("title", "")).lower())
         await self._save_and_refresh_parent(data)
-        await interaction.edit_original_response(
-            content="✅ 플레이리스트 수록곡 순번을 **제목 가나다/알파벳순**으로 정렬했습니다!\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
+        await core.safe_edit_response(interaction, content="✅ 플레이리스트 수록곡 순번을 **제목 가나다/알파벳순**으로 정렬했습니다!\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
 
@@ -3399,8 +3396,7 @@ class PlaylistConvenienceView(core.SafeView):
         data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
         target_pl["tracks"].sort(key=lambda x: (str(x.get("artist", "")).lower(), str(x.get("title", "")).lower()))
         await self._save_and_refresh_parent(data)
-        await interaction.edit_original_response(
-            content="✅ 플레이리스트 수록곡 순번을 **아티스트 이름순**으로 정렬했습니다!\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
+        await core.safe_edit_response(interaction, content="✅ 플레이리스트 수록곡 순번을 **아티스트 이름순**으로 정렬했습니다!\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
 
@@ -3410,8 +3406,7 @@ class PlaylistConvenienceView(core.SafeView):
         data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
         target_pl["tracks"].reverse()
         await self._save_and_refresh_parent(data)
-        await interaction.edit_original_response(
-            content="✅ 플레이리스트 수록곡 순번을 **역순**으로 뒤집었습니다!\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
+        await core.safe_edit_response(interaction, content="✅ 플레이리스트 수록곡 순번을 **역순**으로 뒤집었습니다!\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
 
@@ -3421,8 +3416,7 @@ class PlaylistConvenienceView(core.SafeView):
         data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
         random.shuffle(target_pl["tracks"])
         await self._save_and_refresh_parent(data)
-        await interaction.edit_original_response(
-            content="✅ 플레이리스트 수록곡 순번을 **랜덤으로 골고루 섞었습니다!**\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
+        await core.safe_edit_response(interaction, content="✅ 플레이리스트 수록곡 순번을 **랜덤으로 골고루 섞었습니다!**\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
 
@@ -3451,16 +3445,14 @@ class PlaylistConvenienceView(core.SafeView):
             else:
                 kept.append(t)
         if not removed:
-            await interaction.edit_original_response(
-                content="✨ 중복된 곡이 없습니다! 플레이리스트가 이미 깔끔해요.",
+            await core.safe_edit_response(interaction, content="✨ 중복된 곡이 없습니다! 플레이리스트가 이미 깔끔해요.",
                 view=self
             )
             return
         target_pl["tracks"] = kept
         target_pl["updated_at"] = core.get_today_str()
         await self._save_and_refresh_parent(data)
-        await interaction.edit_original_response(
-            content=f"🧹 중복 곡 **{len(removed)}곡**을 정리했습니다! (첫 번째 곡만 남김)\n{_format_removed_preview(removed)}\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
+        await core.safe_edit_response(interaction, content=f"🧹 중복 곡 **{len(removed)}곡**을 정리했습니다! (첫 번째 곡만 남김)\n{_format_removed_preview(removed)}\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
 
@@ -3469,8 +3461,7 @@ class PlaylistConvenienceView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         data, _prof, pls, target_pl = await _load_owner_target_playlist(self.studio_view)
         if len(pls) >= 20:
-            await interaction.edit_original_response(
-                content="❌ 플레이리스트는 1인당 최대 **20개**까지만 만들 수 있습니다.",
+            await core.safe_edit_response(interaction, content="❌ 플레이리스트는 1인당 최대 **20개**까지만 만들 수 있습니다.",
                 view=self
             )
             return
@@ -3488,8 +3479,7 @@ class PlaylistConvenienceView(core.SafeView):
         self.studio_view.current_pl_id = new_pl["id"]
         self.studio_view.current_page = 0
         await self._save_and_refresh_parent(data)
-        await interaction.edit_original_response(
-            content=f"📄 `{new_pl['emoji']} {new_pl['name']}` 복제 완료! ({len(new_pl.get('tracks', []))}곡 복제)\n*(스튜디오가 복제된 플레이리스트로 자동 전환되었습니다)*",
+        await core.safe_edit_response(interaction, content=f"📄 `{new_pl['emoji']} {new_pl['name']}` 복제 완료! ({len(new_pl.get('tracks', []))}곡 복제)\n*(스튜디오가 복제된 플레이리스트로 자동 전환되었습니다)*",
             view=self
         )
 
@@ -3654,7 +3644,7 @@ class PlaylistTrackDetailView(core.SafeView):
                 except Exception:
                     pass
 
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="⏫ 맨 위로", style=discord.ButtonStyle.secondary, row=1)
     async def move_top_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3691,7 +3681,7 @@ class PlaylistTrackDetailView(core.SafeView):
 
         self.delete_track_btn.disabled = True
         self.delete_track_btn.label = "🗑️ 삭제됨"
-        await interaction.edit_original_response(view=self)
+        await core.safe_edit_response(interaction, view=self)
 
         if self.parent_studio:
             self.parent_studio.data = data
@@ -3782,8 +3772,7 @@ class ImportLikedMusicView(core.SafeView):
             except Exception:
                 pass
 
-        await interaction.edit_original_response(
-            content=f"✅ 선택한 곡 중 `{added_cnt}곡`을 **`{target_pl['emoji']} {target_pl['name']}`** 플레이리스트에 담았습니다!",
+        await core.safe_edit_response(interaction, content=f"✅ 선택한 곡 중 `{added_cnt}곡`을 **`{target_pl['emoji']} {target_pl['name']}`** 플레이리스트에 담았습니다!",
             view=None
         )
 
@@ -3976,7 +3965,7 @@ class SharedPlaylistView(core.SafeView):
             target_pl["likes"] = list(likes)
             await asyncio.to_thread(core.save_data, data)
 
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(action_msg, ephemeral=True)
 
     @discord.ui.button(label="📥 스크랩", style=discord.ButtonStyle.secondary, row=2)
@@ -4382,7 +4371,7 @@ class PlaylistStudioView(core.SafeView):
         self.current_page = 0
         await asyncio.to_thread(core.save_data, data)
         self.data = data
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(f"🗑️ **`{deleted_name}`** 플레이리스트를 정리했습니다.", ephemeral=True)
 
     # Row 4: 음성채널 순차 자동재생 & 채널 공유 & 순번/편의기능 & 음성리모컨
@@ -4414,7 +4403,7 @@ class PlaylistStudioView(core.SafeView):
         shared_embed = shared_view.build_embed()
 
         try:
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 

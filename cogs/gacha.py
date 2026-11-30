@@ -1649,11 +1649,11 @@ class GachaPullAgainView(core.SafeView):
             self._cached_grid_pair = grid_pair
             files = [discord.File(io.BytesIO(b), filename=fn) for b, fn in file_specs]
             try:
-                await interaction.edit_original_response(embeds=embeds, attachments=files, view=self)
+                await core.safe_edit_response(interaction, embeds=embeds, attachments=files, view=self)
             except discord.HTTPException:
                 for c_emb, c, f_mode in card_embed_pairs:
                     c_emb.set_image(url=core.get_proseka_card_image_url(c, f_mode))
-                await interaction.edit_original_response(embeds=embeds, view=self)
+                await core.safe_edit_response(interaction, embeds=embeds, view=self)
             return
 
         # 봇 재시작 후 복원된 메시지에서도 임베드 이미지를 즉시 전환
@@ -1676,7 +1676,7 @@ class GachaPullAgainView(core.SafeView):
                         )
                     cloned.set_image(url=core.get_proseka_card_image_url(matched, self.illust_mode))
             new_embeds.append(cloned)
-        await interaction.edit_original_response(embeds=new_embeds, view=self)
+        await core.safe_edit_response(interaction, embeds=new_embeds, view=self)
 
     @discord.ui.button(label="💫 3성일러: OFF", style=discord.ButtonStyle.secondary, row=4)
     async def toggle_3star_illust(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1799,14 +1799,13 @@ class SimpleCardIllustToggleView(core.SafeView):
         if img_bytes and fn:
             safe_fn = f"card_toggle_{self.current_mode}_{fn}"
             cloned.set_image(url=f"attachment://{safe_fn}")
-            await interaction.edit_original_response(
-                embed=cloned,
+            await core.safe_edit_response(interaction, embed=cloned,
                 attachments=[discord.File(io.BytesIO(img_bytes), filename=safe_fn)],
                 view=self,
             )
         else:
             cloned.set_image(url=core.get_proseka_card_image_url(self.card, self.current_mode))
-            await interaction.edit_original_response(embed=cloned, attachments=[], view=self)
+            await core.safe_edit_response(interaction, embed=cloned, attachments=[], view=self)
 
     @discord.ui.button(label="🌸 특훈 전", style=discord.ButtonStyle.secondary, row=0)
     async def normal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3119,11 +3118,10 @@ class RerollSimulatorView(core.SafeView):
             )
             embed = self.build_sim_embed(grid_fn if grid_bytes else None)
             if grid_bytes and grid_fn:
-                await interaction.edit_original_response(
-                    embed=embed, attachments=[discord.File(io.BytesIO(grid_bytes), filename=grid_fn)], view=self
+                await core.safe_edit_response(interaction, embed=embed, attachments=[discord.File(io.BytesIO(grid_bytes), filename=grid_fn)], view=self
                 )
             else:
-                await interaction.edit_original_response(embed=embed, attachments=[], view=self)
+                await core.safe_edit_response(interaction, embed=embed, attachments=[], view=self)
 
     @discord.ui.button(label="🎯 ★4/픽업까지 돌리기 (50회)", style=discord.ButtonStyle.success, row=0)
     async def auto_reroll_until_hit(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3196,11 +3194,10 @@ class RerollSimulatorView(core.SafeView):
             )
             embed = self.build_sim_embed(grid_fn if grid_bytes else None)
             if grid_bytes and grid_fn:
-                await interaction.edit_original_response(
-                    embed=embed, attachments=[discord.File(io.BytesIO(grid_bytes), filename=grid_fn)], view=self
+                await core.safe_edit_response(interaction, embed=embed, attachments=[discord.File(io.BytesIO(grid_bytes), filename=grid_fn)], view=self
                 )
             else:
-                await interaction.edit_original_response(embed=embed, attachments=[], view=self)
+                await core.safe_edit_response(interaction, embed=embed, attachments=[], view=self)
 
     @discord.ui.select(
         placeholder="🔒 [봇주인 전용] 전역 연습·뽑기 배너 변경...",
@@ -3338,11 +3335,10 @@ class DestinyRerollView(core.SafeView):
         )
         embed = self.build_destiny_embed(grid_fn if grid_bytes else None)
         if grid_bytes and grid_fn:
-            await interaction.edit_original_response(
-                embed=embed, attachments=[discord.File(io.BytesIO(grid_bytes), filename=grid_fn)], view=self
+            await core.safe_edit_response(interaction, embed=embed, attachments=[discord.File(io.BytesIO(grid_bytes), filename=grid_fn)], view=self
             )
         else:
-            await interaction.edit_original_response(embed=embed, attachments=[], view=self)
+            await core.safe_edit_response(interaction, embed=embed, attachments=[], view=self)
 
     @discord.ui.button(label="🔁 다시 뽑기 (2/2)", style=discord.ButtonStyle.primary, row=0)
     async def reroll_set(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3609,7 +3605,7 @@ class CardTradeAcceptView(core.SafeView):
                 description=msg,
                 color=discord.Color.red()
             )
-            await interaction.edit_original_response(content=None, embed=err_embed, view=None)
+            await core.safe_edit_response(interaction, content=None, embed=err_embed, view=None)
             return
 
         given_pwr = core.get_card_power(given_c)
@@ -3642,7 +3638,7 @@ class CardTradeAcceptView(core.SafeView):
             inline=False,
         )
         embed.set_thumbnail(url=core.get_proseka_card_image_url(received_c, "auto"))
-        await interaction.edit_original_response(content=None, embed=embed, view=None)
+        await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
 
     @discord.ui.button(label="🖼️ 제공 카드", style=discord.ButtonStyle.secondary, row=1)
     async def preview_req_card(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3893,7 +3889,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
         offer_embed.set_thumbnail(url=core.get_proseka_card_image_url(my_c, "auto"))
         offer_embed.set_footer(text="하단 [🖼️ 제공 카드] · [🖼️ 대상 카드] 버튼으로 양쪽 일러스트를 확인할 수 있습니다")
         accept_view = CardTradeAcceptView(self.guild_id, self.requester, self.target, my_c, tgt_c)
-        await interaction.edit_original_response(content="✅ 채널에 1:1 카드 교환 신청서를 발송했습니다!", embed=None, view=None)
+        await core.safe_edit_response(interaction, content="✅ 채널에 1:1 카드 교환 신청서를 발송했습니다!", embed=None, view=None)
         await interaction.channel.send(content=self.target.mention, embed=offer_embed, view=accept_view)
 
 
@@ -4057,7 +4053,7 @@ class CardIllustToggleView(core.SafeView):
         self.current_mode = "after_training" if (self.has_awakening and target_mode == "after_training") else "normal"
         self.update_buttons()
         embeds, files = await self.build_embeds_and_files()
-        await interaction.edit_original_response(embeds=embeds, attachments=files, view=self)
+        await core.safe_edit_response(interaction, embeds=embeds, attachments=files, view=self)
 
     @discord.ui.button(label="🌸 특훈 전", style=discord.ButtonStyle.secondary, row=0)
     async def normal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4108,7 +4104,7 @@ class CardIllustToggleView(core.SafeView):
 
         self.update_buttons()
         embeds, files = await self.build_embeds_and_files()
-        await interaction.edit_original_response(embeds=embeds, attachments=files, view=self)
+        await core.safe_edit_response(interaction, embeds=embeds, attachments=files, view=self)
 
     @discord.ui.button(label="⚡ MAX 레벨 강화", style=discord.ButtonStyle.primary, row=1)
     async def quick_max_enhance_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5618,7 +5614,7 @@ class CardPokedexView(core.SafeView):
             self.filter_val = "ALL"
             self.filter_label = "전체 (26명)"
         self.current_page = 0
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🔒 미획득", style=discord.ButtonStyle.secondary, row=0)
     async def tab_unowned_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5629,7 +5625,7 @@ class CardPokedexView(core.SafeView):
             self.filter_val = "ALL"
             self.filter_label = "전체 카드"
         self.current_page = 0
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="✨ 보유", style=discord.ButtonStyle.secondary, row=0)
     async def tab_owned_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5640,7 +5636,7 @@ class CardPokedexView(core.SafeView):
             self.filter_val = "ALL"
             self.filter_label = "전체 카드"
         self.current_page = 0
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=0)
     async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5796,7 +5792,7 @@ class GuildGachaResetConfirmView(core.SafeView):
             description=f"**{target_guild.name}** 서버의 모든 유저 프로세카 캐릭터 보관함이 초기화되었습니다.",
             color=discord.Color.red()
         )
-        await interaction.edit_original_response(content=None, embed=embed, view=None)
+        await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
     async def cancel_guild_reset(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5828,7 +5824,7 @@ class AllGachaResetConfirmView(core.SafeView):
             description="봇이 소속된 **모든 서버의 프로세카 캐릭터 보관함 데이터 및 픽업 설정**이 완전히 초기화되었습니다.",
             color=discord.Color.red()
         )
-        await interaction.edit_original_response(content=None, embed=embed, view=None)
+        await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
     async def cancel_all_reset(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -6976,7 +6972,7 @@ class SekaiLiveView(core.SafeView):
                 timestamp=datetime.datetime.now(core.KST)
             )
             try:
-                await interaction.edit_original_response(embed=fever_embed, view=None)
+                await core.safe_edit_response(interaction, embed=fever_embed, view=None)
             except Exception:
                 pass
 
@@ -6985,13 +6981,13 @@ class SekaiLiveView(core.SafeView):
                 core.execute_sekai_live, self.guild_id, interaction.user.id, song_id, interaction.user.display_name
             )
             if not ok:
-                await interaction.edit_original_response(embed=self.build_embed(), view=self)
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
                 await core.safe_send_response(interaction, f"❌ {msg}", ephemeral=True)
                 return
 
             self.last_result = res
             self.selected_song_id = res["song"]["id"]
-            await interaction.edit_original_response(embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.select(
         placeholder="🎵 플레이할 세카이 라이브 곡을 선택하세요...",
@@ -8501,7 +8497,7 @@ class MySekaiGreetingModal(core.SafeModal, title="🪧 마이세카이 방 한�
                 return data
 
         self.hub_view.data = await asyncio.to_thread(_save_greeting)
-        await interaction.edit_original_response(embed=self.hub_view.build_embed(), view=self.hub_view)
+        await core.safe_edit_response(interaction, embed=self.hub_view.build_embed(), view=self.hub_view)
 
 
 class MySekaiHubView(core.SafeView):
@@ -8712,7 +8708,7 @@ class MySekaiHubView(core.SafeView):
             return
         self.status_notice = notice_or_err
         self._refresh_components()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.select(
         placeholder="🛋️ 세카이 가구·소품 구매 및 배치하기...",
@@ -8780,19 +8776,19 @@ class MySekaiHubView(core.SafeView):
             return
         self.status_notice = notice_or_err
         self._refresh_components()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🌸 특훈 전", style=discord.ButtonStyle.secondary, row=2)
     async def btn_stage_normal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.illust_stage = "normal"
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="✨ 특훈 후", style=discord.ButtonStyle.primary, row=2)
     async def btn_stage_trained(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.illust_stage = "after_training"
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🪧 방 한줄 소개글 변경", style=discord.ButtonStyle.primary, row=2)
     async def edit_greeting_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -8812,7 +8808,7 @@ class MySekaiHubView(core.SafeView):
         await core.safe_defer(interaction)
         self.data = await asyncio.to_thread(core.load_data)
         self.status_notice = ""
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 async def setup(bot):

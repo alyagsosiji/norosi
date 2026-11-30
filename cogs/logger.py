@@ -299,7 +299,7 @@ class ServerLogCategoryFocusSelect(discord.ui.Select):
         chosen = self.values[0]
         self.parent_view.selected_category = None if chosen == "__overview__" else chosen
         self.parent_view.rebuild_components()
-        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
 
 
 class ServerLogChannelPicker(discord.ui.ChannelSelect):
@@ -347,7 +347,7 @@ class ServerLogChannelPicker(discord.ui.ChannelSelect):
 
         self.parent_view.guild_cfg = await asyncio.to_thread(_save_picked_channel)
         self.parent_view.rebuild_components()
-        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
         if self.parent_view.parent_dashboard is not None:
             try:
                 await self.parent_view.parent_dashboard.refresh_dashboard_message()
@@ -406,7 +406,7 @@ class ServerLogCategorySelect(discord.ui.Select):
         guild_cfg = await asyncio.to_thread(_update_categories)
         self.parent_view.guild_cfg = guild_cfg
         self.parent_view.rebuild_components()
-        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
 
 
 class ServerLogSubEventSelect(discord.ui.Select):
@@ -471,7 +471,7 @@ class ServerLogSubEventSelect(discord.ui.Select):
 
         self.parent_view.guild_cfg = await asyncio.to_thread(_save_sub_events)
         self.parent_view.rebuild_components()
-        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
 
 
 class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고리 감사 로그 설정"):
@@ -570,7 +570,7 @@ class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고�
         guild_cfg = await asyncio.to_thread(_save_modal_cfg)
         self.parent_view.guild_cfg = guild_cfg
         self.parent_view.rebuild_components()
-        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
 
 
 class ServerLogHubView(core.SafeView):
@@ -837,7 +837,7 @@ class ServerLogHubView(core.SafeView):
 
         self.guild_cfg = await asyncio.to_thread(_apply)
         self.rebuild_components()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         if self.parent_dashboard is not None:
             try:
                 await self.parent_dashboard.refresh_dashboard_message()
@@ -910,7 +910,7 @@ class ServerLogHubView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         self.selected_category = None
         self.rebuild_components()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_enable_all_sub_events(self, interaction: discord.Interaction):
         cat_key = self.selected_category
@@ -4703,8 +4703,7 @@ class AnnouncementPreviewView(core.SafeView):
             sent_msg = await target_ch.send(content=mention_content, embed=embed)
             for item in self.children:
                 item.disabled = True
-            await interaction.edit_original_response(
-                content=(
+            await core.safe_edit_response(interaction, content=(
                     f"🎉 **공지사항 발송 완료!**\n"
                     f"• **게시 채널:** {target_ch.mention}\n"
                     f"• **적용 멘션:** `{self.mention_mode}`\n"

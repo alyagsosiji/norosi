@@ -19,14 +19,14 @@ VERSION_HISTORY: list[dict[str, Any]] = [
             "`community_core.py` & `cogs/community.py` (`StickyDetailConfigView`, `StickyConfigModal`, `sticky_set_cmd`): 자동 고정 메시지(Sticky)를 **컬러 임베드 박스(`🪪 임베드: ON`)** 로 보낼지 **일반 채팅 텍스트(`📝 임베드: OFF (일반채팅)`)** 로 보낼지 선택·실시간 전환할 수 있는 기능 추가",
         ],
         "changed": [
-            "**전체 18개 기능 모듈(`cogs/*.py`) 가독성 전면 개선 및 사족 정리**: 모든 기능의 확률·쿨타임·수치·규칙·옵션 데이터는 100% 보존하면서, 임베드 내 불필요한 가로 구분선(`━━━━━━━━`, `────────`)과 하단 버튼·드롭다운 이름을 그대로 반복 설명하던 안내 문구·푸터를 일괄 제거하여 한눈에 들어오도록 정리",
+            "**전체 18개 기능 모듈(`cogs/*.py`) 및 `/설정` 대시보드 가독성 전면 개선**: 모든 기능의 확률·쿨타임·수치·규칙·옵션 데이터는 100% 보존하면서, `/설정` 홈 화면의 4대 카테고리 페이지별 불릿 구조화, 카테고리 페이지의 1줄 압축 레이아웃, 3단계 세부 제어판의 2열 요약 배치 및 중복 권한 태그(`[🛡️서버관리자]`, `[👑봇주인 전용]`)·불필요한 가로 구분선·반복 푸터를 일괄 정리",
             "`cogs/logger.py`: 기존의 상세/요약 모드 구분을 없애고 표준 서버 로그 양식(`카테고리 · 서버명`, 실행 관리자·상세 사유, 메시지/채널/역할/이모지/스티커/일정 삭제 시 원본 내용 복원)으로 일원화하며, **봇/웹훅 메시지 삭제(단일·비캐시·대량삭제)는 서버 로그에서 자동 제외**되도록 개선",
-            "`cogs/help.py` & `README.md`: `/설정` 빠른 페이지 이동 버튼(`1p`~`4p`), 고정 메시지 임베드 ON/OFF, 감사 로그 봇 메시지 제외 등 실제 UI와 안내 문서 최신화 및 Trust 보안 검증 배지 추가",
+            "`cogs/help.py`, `package.json`, `README.md`: `/설정` 빠른 페이지 이동 버튼(`1p`~`4p`), 서버 기능 ON/OFF 제어판(`16개 모듈 · 84개 기능`), 감사 로그(`7대 분류 · 36종 세부항목`), 고정 메시지 임베드 ON/OFF 등 실제 UI와 안내 문서 최신화 및 Trust 보안 검증 배지 추가",
         ],
         "fixed": [
-            "`core.py` & `cogs/dashboard.py` (`MasterDashboardView`, `reconstruct_safe_view`): `/설정` 대시보드의 빠른 페이지 이동 버튼(`1p`~`4p`) 및 재시작·핫리로드 후 모든 `SafeView`의 메시지 기반 상태 복원(`_restore_from_message`) 무결성 보장",
-            "`bot.py` (`OwnerVersionChangelogView`): `!버전` 변경 기록 열람 시 `version_info.py`의 `fixed`(`🔧 버그 수정 및 안정화`) 항목도 누락 없이 함께 표시되도록 개선",
-            "`core.py`, `economy_core.py`, `ticket_core.py`, `cogs/economy.py`, `cogs/routine.py`, `cogs/tickets.py`: 전체 37개 파일 구문·AST·디스코드 마크다운 무결성 전수 검사를 통해 `safe_send_response`의 `allowed_mentions` 인자 지원, `SafeView.__init_subclass__` 호환성 및 코어 함수 연동 정규화 완료",
+            "`core.py` & `cogs/dashboard.py` (`MasterDashboardView`, `GuildFeatureToggleView`, `reconstruct_safe_view`, `_auto_restore_view_state`): `/설정` 대시보드의 빠른 페이지 이동 버튼(`1p`~`4p`), 16개 모듈 카운트 동기화, 재시작·핫리로드 후 모든 `SafeView`의 메시지 기반 상태 복원(`_restore_from_message` 및 범용 페이지/드롭다운 자동 복원 폴백)과 `super().interaction_check` 호출 무결성 보장",
+            "`cogs/*.py` & `core.py` (`safe_edit_response`, `SafeModal`): 전체 코그의 `interaction.edit_original_response` 직접 호출(170곳)을 **`core.safe_edit_response`** 로 일원화하여 15분 웹훅 토큰 만료 및 `10062 Unknown Interaction` 발생 시에도 채널 메시지 직접 수정으로 안전하게 폴백하고, 모든 모달(`TempVoiceCategoryChannelModal`, `WelcomeTemplateModal`, `WelcomeBannerCardModal`, `CountdownCreateModal` 포함)을 `core.SafeModal`로 통일",
+            "`bot.py` (`OwnerVersionChangelogView`) & `core.py` (`_prune_suppressed_delete_logs`): `!버전` 변경 기록 열람 시 `version_info.py`의 `fixed`(`🔧 버그 수정 및 안정화`) 항목 표시 지원 및 삭제 로그 억제 캐시 즉시 정리(GC) 적용",
         ],
         "security": [
             "`cogs/emoji_upscale.py`, `fishing_core.py`, `scripts/build_fish_db.py`: 약한 해시 알고리즘(`SHA-1`, `MD5`) 호출을 모두 **`hashlib.sha256`** 으로 교체하여 SAST 암호화 보안 기준 준수 (이모지 CDN ETag 생성 및 일일 낚시 퀘스트 결정론적 시드 유지)",

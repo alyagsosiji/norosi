@@ -685,8 +685,7 @@ class ReactionRoleBuilderView(core.SafeView):
         bot_member = guild.me or await guild.fetch_member(interaction.client.user.id)
         ch_perms = self.target_channel.permissions_for(bot_member)
         if not ch_perms.send_messages or not ch_perms.add_reactions or not ch_perms.embed_links:
-            await interaction.edit_original_response(
-                content=f"🚨 봇에게 {self.target_channel.mention} 채널에서 **'메시지 보내기'**, **'반응 추가하기'**, **'링크 첨부(임베드)'** 권한이 부족합니다."
+            await core.safe_edit_response(interaction, content=f"🚨 봇에게 {self.target_channel.mention} 채널에서 **'메시지 보내기'**, **'반응 추가하기'**, **'링크 첨부(임베드)'** 권한이 부족합니다."
             )
             return
 
@@ -703,7 +702,7 @@ class ReactionRoleBuilderView(core.SafeView):
         try:
             panel_msg = await self.target_channel.send(embed=panel_embed, view=persistent_view)
         except Exception as e:
-            await interaction.edit_original_response(content=f"❌ 메시지 발행 실패: `{e}`")
+            await core.safe_edit_response(interaction, content=f"❌ 메시지 발행 실패: `{e}`")
             return
 
         # 2. 봇이 이모지 자동 리액션 추가
@@ -736,8 +735,7 @@ class ReactionRoleBuilderView(core.SafeView):
         jump_url = panel_msg.jump_url
         warn_msg = f"\n⚠️ 일부 이모지 반응 실패: `{', '.join(failed_emojis)}`" if failed_emojis else ""
 
-        await interaction.edit_original_response(
-            content=(
+        await core.safe_edit_response(interaction, content=(
                 f"🎉 **반응역할 패널이 성공적으로 발행되었습니다!**\n\n"
                 f"• **게시 채널:** {self.target_channel.mention}\n"
                 f"• **등록된 역할:** 총 `{len(self.roles_list)}개`\n"
@@ -867,7 +865,7 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
         cfg = rr_map[mid_str]
         # 중복 체크
         if any(r["role_id"] == target_role.id for r in cfg["roles"]):
-            await interaction.edit_original_response(content=f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`")
+            await core.safe_edit_response(interaction, content=f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`")
             return
 
         cfg["roles"].append({
@@ -885,11 +883,10 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
         try:
             await target_msg.add_reaction(emoji_obj)
         except Exception as e:
-            await interaction.edit_original_response(content=f"⚠️ DB에는 등록되었으나 메시지에 이모지 추가 실패: `{e}`")
+            await core.safe_edit_response(interaction, content=f"⚠️ DB에는 등록되었으나 메시지에 이모지 추가 실패: `{e}`")
             return
 
-        await interaction.edit_original_response(
-            content=(
+        await core.safe_edit_response(interaction, content=(
                 f"✅ **기존 메시지에 반응역할이 성공적으로 추가되었습니다!**\n\n"
                 f"• **메시지:** [👉 바로가기]({target_msg.jump_url})\n"
                 f"• **추가된 이모지:** {emoji_disp}\n"
@@ -1020,13 +1017,12 @@ class ReactionRoleListView(core.SafeView):
             self.entries = [e for e in self.entries if e[0] != val]
             self.page = min(self.page, self.max_page)
             self._update_components()
-            await interaction.edit_original_response(
-                content=f"✅ 메시지 ID `{val}`의 반응역할 등록을 정상적으로 해제했습니다!",
+            await core.safe_edit_response(interaction, content=f"✅ 메시지 ID `{val}`의 반응역할 등록을 정상적으로 해제했습니다!",
                 embed=self.build_embed(),
                 view=self
             )
         else:
-            await interaction.edit_original_response(content="ℹ️ 이미 삭제되었거나 찾을 수 없는 반응역할입니다.")
+            await core.safe_edit_response(interaction, content="ℹ️ 이미 삭제되었거나 찾을 수 없는 반응역할입니다.")
 
     @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=1)
     async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1084,7 +1080,7 @@ class ReactionRoleListView(core.SafeView):
         self.entries = [e for e in self.entries if str(e[0]) not in dead_set]
         self.page = min(self.page, self.max_page)
         self._update_components()
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(f"🧹 삭제된 채널·메시지 반응역할 `{cnt}건`을 깔끔하게 정리했습니다!", ephemeral=True)
 
 
@@ -1312,7 +1308,7 @@ class Roles(commands.Cog, name="역할"):
 
         target_ch = 채널 or interaction.channel
         if not isinstance(target_ch, discord.TextChannel):
-            await interaction.edit_original_response(content="❌ 텍스트 채널에서만 패널을 발행할 수 있습니다.")
+            await core.safe_edit_response(interaction, content="❌ 텍스트 채널에서만 패널을 발행할 수 있습니다.")
             return
 
         bot_member = guild.me or await guild.fetch_member(interaction.client.user.id)
@@ -1331,11 +1327,11 @@ class Roles(commands.Cog, name="역할"):
                 continue
             ok_hier, hier_reason = _check_caller_role_hierarchy(interaction.user, r_obj, is_bot_owner=is_owner)
             if not ok_hier:
-                await interaction.edit_original_response(content=hier_reason)
+                await core.safe_edit_response(interaction, content=hier_reason)
                 return
             can_assign, reason = core.check_role_assignable(bot_member, r_obj)
             if not can_assign:
-                await interaction.edit_original_response(content=f"⚠️ `{r_obj.name}` 검증 실패: {reason}")
+                await core.safe_edit_response(interaction, content=f"⚠️ `{r_obj.name}` 검증 실패: {reason}")
                 return
             seen_rids.add(r_obj.id)
 
@@ -1358,7 +1354,7 @@ class Roles(commands.Cog, name="역할"):
             })
 
         if not roles_list:
-            await interaction.edit_original_response(content="❌ 유효한 역할이 지정되지 않았습니다.")
+            await core.safe_edit_response(interaction, content="❌ 유효한 역할이 지정되지 않았습니다.")
             return
 
         mode_val = "unique" if 단일선택 else "multiple"
@@ -1375,7 +1371,7 @@ class Roles(commands.Cog, name="역할"):
         try:
             panel_msg = await target_ch.send(embed=panel_embed, view=persistent_view)
         except Exception as e:
-            await interaction.edit_original_response(content=f"❌ 메시지 발행 실패: `{e}`")
+            await core.safe_edit_response(interaction, content=f"❌ 메시지 발행 실패: `{e}`")
             return
 
         # 이모지가 지정된 경우 리액션 추가
@@ -1404,8 +1400,7 @@ class Roles(commands.Cog, name="역할"):
         )
         await asyncio.to_thread(core.save_data, data)
 
-        await interaction.edit_original_response(
-            content=(
+        await core.safe_edit_response(interaction, content=(
                 f"🎉 **역할 버튼 패널이 성공적으로 발행되었습니다!**\n"
                 f"• 채널: {target_ch.mention}\n"
                 f"• 배정 역할 수: `{len(roles_list)}개`\n"
@@ -1487,15 +1482,15 @@ class Roles(commands.Cog, name="역할"):
                 continue
             ok_hier, hier_reason = _check_caller_role_hierarchy(interaction.user, r_obj, is_bot_owner=is_owner)
             if not ok_hier:
-                await interaction.edit_original_response(content=hier_reason)
+                await core.safe_edit_response(interaction, content=hier_reason)
                 return
             can_assign, reason = core.check_role_assignable(bot_member, r_obj)
             if not can_assign:
-                await interaction.edit_original_response(content=f"⚠️ `{r_obj.name}` 검증 실패: {reason}")
+                await core.safe_edit_response(interaction, content=f"⚠️ `{r_obj.name}` 검증 실패: {reason}")
                 return
             e_obj, e_disp, e_id = core.parse_emoji_for_reaction(e_str, guild)
             if not e_obj:
-                await interaction.edit_original_response(content=f"⚠️ `{e_str}` 이모지를 인식하지 못했습니다.")
+                await core.safe_edit_response(interaction, content=f"⚠️ `{e_str}` 이모지를 인식하지 못했습니다.")
                 return
             seen_rids.add(r_obj.id)
             roles_list.append({
@@ -1511,7 +1506,7 @@ class Roles(commands.Cog, name="역할"):
             })
 
         if not roles_list:
-            await interaction.edit_original_response(content="❌ 유효한 역할과 이모지 쌍이 없습니다.")
+            await core.safe_edit_response(interaction, content="❌ 유효한 역할과 이모지 쌍이 없습니다.")
             return
 
         mode_val = "unique" if 단일선택 else "multiple"
@@ -1527,7 +1522,7 @@ class Roles(commands.Cog, name="역할"):
         try:
             panel_msg = await 채널.send(embed=panel_embed, view=persistent_view)
         except Exception as e:
-            await interaction.edit_original_response(content=f"❌ 메시지 발행 실패: `{e}`")
+            await core.safe_edit_response(interaction, content=f"❌ 메시지 발행 실패: `{e}`")
             return
 
         for r_entry in roles_list:
@@ -1553,8 +1548,7 @@ class Roles(commands.Cog, name="역할"):
         )
         await asyncio.to_thread(core.save_data, data)
 
-        await interaction.edit_original_response(
-            content=(
+        await core.safe_edit_response(interaction, content=(
                 f"🎉 **반응역할 패널이 정상적으로 발행되었습니다!**\n"
                 f"• 채널: {채널.mention}\n"
                 f"• 배정 역할 수: `{len(roles_list)}개`\n"
@@ -1617,9 +1611,9 @@ class Roles(commands.Cog, name="역할"):
         ok = core.remove_reaction_role_entry(data, m_id)
         if ok:
             await asyncio.to_thread(core.save_data, data)
-            await interaction.edit_original_response(content=f"✅ 메시지 ID `{m_id}`의 반응역할 등록이 정상적으로 해제되었습니다.")
+            await core.safe_edit_response(interaction, content=f"✅ 메시지 ID `{m_id}`의 반응역할 등록이 정상적으로 해제되었습니다.")
         else:
-            await interaction.edit_original_response(content="ℹ️ 등록되어 있지 않거나 이미 삭제된 반응역할 메시지입니다.")
+            await core.safe_edit_response(interaction, content="ℹ️ 등록되어 있지 않거나 이미 삭제된 반응역할 메시지입니다.")
 
     # ====================================================
     # 🎧 핵심 이벤트 리스너: on_raw_reaction_add

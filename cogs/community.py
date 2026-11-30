@@ -812,7 +812,7 @@ class LinkPreviewChannelIgnoreSelect(discord.ui.ChannelSelect):
 
         saved, msg = await asyncio.to_thread(_toggle_ignore)
         view.cfg = saved
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
         await interaction.followup.send(msg, ephemeral=True)
 
 
@@ -874,7 +874,7 @@ class LinkPreviewConfigView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_do_toggle)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="전체 ON/OFF", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
     async def toggle_enabled(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1045,7 +1045,7 @@ class RaidThresholdModal(core.SafeModal, title="⚙️ 레이드 감지 기준 �
                 return saved
 
         self.parent_view.cfg = await asyncio.to_thread(_save_thresholds)
-        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
 
 
 class RaidAlertChannelSelect(discord.ui.ChannelSelect):
@@ -1077,7 +1077,7 @@ class RaidAlertChannelSelect(discord.ui.ChannelSelect):
                 return saved
 
         view.cfg = await asyncio.to_thread(_save_alert_ch)
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
 
 
 class RaidQuarantineRoleSelect(discord.ui.RoleSelect):
@@ -1114,7 +1114,7 @@ class RaidQuarantineRoleSelect(discord.ui.RoleSelect):
                 return saved
 
         view.cfg = await asyncio.to_thread(_save_qrole)
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
 
 
 class RaidActionSelect(discord.ui.Select):
@@ -1145,7 +1145,7 @@ class RaidActionSelect(discord.ui.Select):
                 return saved
 
         view.cfg = await asyncio.to_thread(_save_action)
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
 
 
 class RaidDefenseConfigView(core.SafeView):
@@ -1222,7 +1222,7 @@ class RaidDefenseConfigView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_do_toggle)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="초대 중지 ON/OFF", style=discord.ButtonStyle.secondary, emoji="⛔", row=0)
     async def toggle_pause_invites(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1242,7 +1242,7 @@ class RaidDefenseConfigView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_do_toggle)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="인원/시간/계정연령 설정", style=discord.ButtonStyle.secondary, emoji="⚙️", row=0)
     async def edit_threshold(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1273,7 +1273,7 @@ class RaidDefenseConfigView(core.SafeView):
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
         self.cfg = community_core.get_raid_defense_config(data, guild_id)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 # ==========================================
@@ -1327,7 +1327,7 @@ class RelayWriteModal(core.SafeModal, title="✍️ 릴레이 소설 다음 줄 
         if is_completed:
             completed_embed = _build_relay_completed_embed(story_obj)
             try:
-                await interaction.edit_original_response(embed=completed_embed, view=None)
+                await core.safe_edit_response(interaction, embed=completed_embed, view=None)
             except Exception:
                 if interaction.message:
                     try:
@@ -1341,7 +1341,7 @@ class RelayWriteModal(core.SafeModal, title="✍️ 릴레이 소설 다음 줄 
             active_embed = _build_relay_active_embed(story_obj)
             live_view = RelayNovelView()
             try:
-                await interaction.edit_original_response(embed=active_embed, view=live_view)
+                await core.safe_edit_response(interaction, embed=active_embed, view=live_view)
             except Exception:
                 if interaction.message:
                     try:
@@ -1492,7 +1492,7 @@ class RelayArchiveSelect(discord.ui.Select):
         idx = int(self.values[0])
         if 0 <= idx < len(view.novels):
             view.current_idx = idx
-            await interaction.edit_original_response(embed=_build_relay_completed_embed(view.novels[idx]), view=view)
+            await core.safe_edit_response(interaction, embed=_build_relay_completed_embed(view.novels[idx]), view=view)
 
 
 class RelayArchiveView(core.SafeView):
@@ -1753,7 +1753,7 @@ class TempVoiceTemplateModal(core.SafeModal, title="⚙️ 임시 음성방 기�
                 return saved
 
         self.parent_view.cfg = await asyncio.to_thread(_save_tpl)
-        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
 
 
 class TempVoiceControlView(core.SafeView):
@@ -2057,7 +2057,7 @@ class TempVoiceCategorySelect(discord.ui.ChannelSelect):
                 return saved
 
         view.cfg = await asyncio.to_thread(_save_cat)
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
         await interaction.followup.send(
             f"✅ <#{selected.id}> 카테고리가 **임시 음성방 지정 카테고리**로 설정되었습니다!\n"
             "이제 위쪽 **[➕ 지정 카테고리에 자동채널 생성]** 버튼을 누르거나 아래 **2️⃣번 드롭다운**에서 자동생성 트리거 채널을 추가하세요.",
@@ -2099,7 +2099,7 @@ class TempVoiceGeneratorSelect(discord.ui.ChannelSelect):
                 return saved
 
         view.cfg = await asyncio.to_thread(_save_gen)
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
         await interaction.followup.send(
             f"✅ <#{selected.id}> 채널이 **임시 음성방 자동생성(Join-to-Create) 채널**로 추가되어 활성화되었습니다!",
             ephemeral=True,
@@ -2149,14 +2149,14 @@ class TempVoiceGeneratorRemoveSelect(discord.ui.Select):
                 return saved
 
         view.cfg = await asyncio.to_thread(_remove_one)
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
         await interaction.followup.send(
             f"➖ <#{target_cid}> 채널을 임시 음성방 자동생성 목록에서 제외했습니다.",
             ephemeral=True,
         )
 
 
-class TempVoiceCategoryChannelModal(discord.ui.Modal, title="📁 새 카테고리 & 자동생성 채널 만들기"):
+class TempVoiceCategoryChannelModal(core.SafeModal, title="📁 새 카테고리 & 자동생성 채널 만들기"):
     cat_name_input = discord.ui.TextInput(
         label="생성할 카테고리 이름",
         default="🔊 임시 음성방",
@@ -2215,7 +2215,7 @@ class TempVoiceCategoryChannelModal(discord.ui.Modal, title="📁 새 카테고�
                 return saved
 
         self.parent_view.cfg = await asyncio.to_thread(_save_both)
-        await interaction.edit_original_response(embed=self.parent_view.build_embed(), view=self.parent_view)
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
         await interaction.followup.send(
             f"🎉 **{new_cat.name}** 카테고리와 {new_gen.mention} 자동생성 채널이 개설되어 즉시 활성화되었습니다!",
             ephemeral=True,
@@ -2343,7 +2343,7 @@ class TempVoiceSetupView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_save_auto)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(
             f"🎉 지정된 **{target_cat.name}** 카테고리에 {new_gen.mention} 자동생성 채널이 추가되었으며 즉시 활성화되었습니다!\n"
             "이제 멤버들이 저 채널에 접속하면 해당 카테고리에 자동으로 개인 음성방이 만들어집니다.",
@@ -2382,7 +2382,7 @@ class TempVoiceSetupView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_toggle)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="이름 템플릿 / 기본 정원", style=discord.ButtonStyle.secondary, emoji="⚙️", row=3)
     async def edit_template_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2424,7 +2424,7 @@ class TempVoiceSetupView(core.SafeView):
                 return fresh
 
         self.cfg = await asyncio.to_thread(_commit_cleanup)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(f"🧹 빈 임시 음성방 `{len(cleaned_ids)}개`를 정리했습니다.", ephemeral=True)
 
     @discord.ui.button(label="자동생성 채널 목록 초기화", style=discord.ButtonStyle.danger, emoji="🗑️", row=3)
@@ -2445,7 +2445,7 @@ class TempVoiceSetupView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_clear_gens)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send("🗑️ 등록된 자동생성(트리거) 채널 목록을 초기화했습니다.", ephemeral=True)
 
 
@@ -3122,7 +3122,7 @@ class WelcomeChannelSelect(discord.ui.ChannelSelect):
                 return saved
 
         view.cfg = await asyncio.to_thread(_save)
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
         await interaction.followup.send(f"✅ 환영 알림 채널이 <#{selected.id}> 채널로 설정되어 활성화되었습니다!", ephemeral=True)
 
 
@@ -3156,7 +3156,7 @@ class GoodbyeChannelSelect(discord.ui.ChannelSelect):
                 return saved
 
         view.cfg = await asyncio.to_thread(_save)
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
         await interaction.followup.send(f"✅ 작별 알림 채널이 <#{selected.id}> 채널로 설정되어 활성화되었습니다!", ephemeral=True)
 
 
@@ -3209,7 +3209,7 @@ class WelcomeAutoRoleSelect(discord.ui.RoleSelect):
                 return saved, all_ids, added_ids, removed_ids
 
         view.cfg, all_ids, added_ids, removed_ids = await asyncio.to_thread(_save)
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
 
         notes: list[str] = []
         if added_ids:
@@ -3229,7 +3229,7 @@ class WelcomeAutoRoleSelect(discord.ui.RoleSelect):
         await interaction.followup.send("\n".join(notes), ephemeral=True)
 
 
-class WelcomeTemplateModal(discord.ui.Modal, title="✏️ 임베드 제목(비움=숨김) 및 본문 멘트 설정"):
+class WelcomeTemplateModal(core.SafeModal, title="✏️ 임베드 제목(비움=숨김) 및 본문 멘트 설정"):
     welcome_title_input = discord.ui.TextInput(
         label="환영 임베드 제목 (비우거나 '없음' 입력 시 숨김)",
         placeholder="예: 🎉 {server} · 신규 멤버 환영합니다! (비우면 제목 삭제)",
@@ -3300,7 +3300,7 @@ class WelcomeTemplateModal(discord.ui.Modal, title="✏️ 임베드 제목(비�
         )
 
 
-class WelcomeBannerCardModal(discord.ui.Modal, title="🎨 카드 안 환영·작별 멘트 및 배너 색상 설정"):
+class WelcomeBannerCardModal(core.SafeModal, title="🎨 카드 안 환영·작별 멘트 및 배너 색상 설정"):
     welcome_sub_input = discord.ui.TextInput(
         label="카드 안 환영 멘트 ({username} {server} {count})",
         placeholder="예: {count}번째 멤버로 함께하게 되었어요!",
@@ -3471,7 +3471,7 @@ class WelcomeConfigView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_toggle)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="작별 알림 ON/OFF", style=discord.ButtonStyle.primary, emoji="🚪", row=0)
     async def toggle_goodbye_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3493,7 +3493,7 @@ class WelcomeConfigView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_toggle)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="이미지 배너 ON/OFF", style=discord.ButtonStyle.secondary, emoji="🖼️", row=0)
     async def toggle_banner_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3512,7 +3512,7 @@ class WelcomeConfigView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_toggle)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="제목·본문 편집", style=discord.ButtonStyle.secondary, emoji="✏️", row=0)
     async def edit_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3618,7 +3618,7 @@ class WelcomeConfigView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_sync)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(f"🔗 작별 알림 채널도 <#{w_ch}> 채널로 통일했습니다.", ephemeral=True)
 
     @discord.ui.button(label="자동 역할 해제", style=discord.ButtonStyle.danger, emoji="🗑️", row=4)
@@ -3638,7 +3638,7 @@ class WelcomeConfigView(core.SafeView):
                 return saved
 
         self.cfg = await asyncio.to_thread(_clear)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send("🗑️ 신규 멤버 자동 부여 역할 목록을 모두 해제했습니다.", ephemeral=True)
 
 
@@ -3997,7 +3997,7 @@ class CountdownTimerManageSelect(discord.ui.Select):
                     )
                 except Exception:
                     pass
-        await interaction.edit_original_response(embed=view.build_embed(), view=view)
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
         if not target_timer:
             await interaction.followup.send("ℹ️ 해당 타이머는 이미 종료되었거나 취소되었습니다.", ephemeral=True)
         elif action == "extend":
@@ -4012,7 +4012,7 @@ class CountdownTimerManageSelect(discord.ui.Select):
             )
 
 
-class CountdownCreateModal(discord.ui.Modal, title="⏳ 실시간 카운트다운 타이머 발행"):
+class CountdownCreateModal(core.SafeModal, title="⏳ 실시간 카운트다운 타이머 발행"):
     title_input = discord.ui.TextInput(
         label="카운트다운 제목 (시험·방송·내전·점검 등)",
         placeholder="예: 🎮 저녁 발로란트 5:5 내전 시작 / 📺 특별 라이브 방송",
@@ -4100,7 +4100,7 @@ class CountdownCreateModal(discord.ui.Modal, title="⏳ 실시간 카운트다�
 
         self.studio_view.active_timers = await asyncio.to_thread(_bind_msg_id)
         try:
-            await interaction.edit_original_response(embed=self.studio_view.build_embed(), view=self.studio_view)
+            await core.safe_edit_response(interaction, embed=self.studio_view.build_embed(), view=self.studio_view)
         except Exception:
             pass
         await interaction.followup.send(
@@ -4274,7 +4274,7 @@ class CountdownStudioView(core.SafeView):
                 except Exception:
                     pass
         self.active_timers = []
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(f"🛑 진행 중이던 카운트다운 `{len(cancelled_timers)}건`을 모두 취소했습니다.", ephemeral=True)
 
     @discord.ui.button(label="새로고침", style=discord.ButtonStyle.secondary, emoji="🔄", row=3)
@@ -4284,7 +4284,7 @@ class CountdownStudioView(core.SafeView):
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
         self.active_timers = community_core.get_guild_countdown_timers(data, interaction.guild.id, active_only=True)
-        await interaction.edit_original_response(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 # ==========================================

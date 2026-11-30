@@ -1890,6 +1890,8 @@ class HelpCategoryView(core.SafeView):
         self.update_buttons()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
         if self.author and interaction.user.id != self.author.id:
             await core.safe_send_response(
                 interaction,
