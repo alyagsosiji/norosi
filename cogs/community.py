@@ -166,6 +166,28 @@ def _build_sticky_embed(cfg: dict) -> discord.Embed:
     return embed
 
 
+def _build_sticky_text(cfg: dict) -> str:
+    title_str = (cfg.get("title") or "").strip()
+    content_str = (cfg.get("content") or "").strip()
+    if title_str and content_str:
+        body = f"**{title_str}**\n{content_str}"
+    else:
+        body = title_str or content_str or "\u200b"
+    return body[:2000]
+
+
+def _build_sticky_payload(cfg: dict, *, for_edit: bool = False) -> dict:
+    use_embed = bool(cfg.get("use_embed", True))
+    if use_embed:
+        if for_edit:
+            return {"content": None, "embed": _build_sticky_embed(cfg)}
+        return {"embed": _build_sticky_embed(cfg)}
+    text_body = _build_sticky_text(cfg)
+    if for_edit:
+        return {"content": text_body, "embed": None}
+    return {"content": text_body}
+
+
 def _build_relay_active_embed(story: dict) -> discord.Embed:
     turns = story.get("turns") or []
     cur_cnt = len(turns)
@@ -278,6 +300,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
         trigger_mode: str = "count",
         cooldown_sec: int = 3,
         color: str = "gold",
+        use_embed: Optional[bool] = None,
         existing: Optional[dict] = None,
         parent_view: Optional["StickyDetailConfigView"] = None,
     ):
@@ -288,6 +311,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
         self.trigger_mode = str((existing or {}).get("trigger_mode") or trigger_mode or "count")
         self.cooldown_sec = int((existing or {}).get("cooldown_sec", cooldown_sec) or 3)
         self.color = str((existing or {}).get("color") or color or "gold")
+        self.use_embed = bool(use_embed) if use_embed is not None else bool((existing or {}).get("use_embed", True))
         self.parent_view = parent_view
         if existing:
             self.title_input.default = existing.get("title", "")[:120]
@@ -340,12 +364,13 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
             "title": (title_val or "").strip()[:120],
             "content": (content_val or "").strip()[:1800],
             "color": self.color if self.color in community_core.STICKY_COLOR_MAP else "gold",
+            "use_embed": self.use_embed,
             "interval": parsed_iv,
             "delay_sec": parsed_dl,
             "trigger_mode": eff_mode,
         }
         try:
-            posted = await self.channel.send(embed=_build_sticky_embed(preview_cfg))
+            posted = await self.channel.send(**_build_sticky_payload(preview_cfg))
         except discord.Forbidden:
             await interaction.followup.send(f"❌ {self.channel.mention} 채널에 메시지를 전송할 권한이 없습니다.", ephemeral=True)
             return
@@ -363,6 +388,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
                     title_val,
                     content_val,
                     color=self.color,
+                    use_embed=self.use_embed,
                     interval=parsed_iv,
                     delay_sec=parsed_dl,
                     trigger_mode=eff_mode,
@@ -376,6 +402,11 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
                 return dict(cfg)
 
         cfg = await asyncio.to_thread(_save_sticky)
+        fmt_badge = (
+            f"🪪 임베드 (`{community_core.STICKY_COLOR_LABELS.get(cfg['color'], cfg['color'])}`)"
+            if cfg.get("use_embed", True)
+            else "📝 일반 텍스트 (임베드 안 씀)"
+        )
         if self.parent_view is not None:
             self.parent_view.cfg = cfg
             self.parent_view._refresh_components()
@@ -383,7 +414,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
                 content=(
                     f"✅ {self.channel.mention} 채널에 **자동 고정 메시지**가 등록되어 하단에 게시되었습니다!\n"
                     f"• **갱신 조건:** {community_core.format_sticky_trigger_summary(cfg)} · "
-                    f"**색상:** `{community_core.STICKY_COLOR_LABELS.get(cfg['color'], cfg['color'])}`"
+                    f"**표시 형태:** {fmt_badge}"
                 ),
                 embed=self.parent_view.build_embed(),
                 view=self.parent_view,
@@ -395,7 +426,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
         await interaction.followup.send(
             content=(
                 f"✅ {self.channel.mention} 채널에 **자동 고정 메시지**가 등록되어 하단에 게시되었습니다!\n"
-                f"아래 상세 설정 패널에서 **갱신 방식·메시지 개수·대기 시간(초)·색상**을 언제든 선택해 바꿀 수 있습니다."
+                f"아래 상세 설정 패널에서 **임베드 사용 여부·갱신 방식·메시지 개수·대기 시간(초)·색상**을 언제든 선택해 바꿀 수 있습니다."
             ),
             embed=view.build_embed(),
             view=view,
@@ -446,6 +477,7 @@ class StickyDetailConfigView(core.SafeView):
         iv = max(1, int(self.cfg.get("interval", 1) or 1))
         dl = max(0, int(self.cfg.get("delay_sec", 0) or 0))
         color = str(self.cfg.get("color") or "gold")
+        use_embed = bool(self.cfg.get("use_embed", True))
         enabled = bool(self.cfg.get("enabled", True)) if self.cfg else False
 
         self.mode_select.options = [
@@ -481,14 +513,27 @@ class StickyDetailConfigView(core.SafeView):
             for s in dl_presets[:25]
         ]
 
-        self.color_select.options = [
+        color_options = [
             discord.SelectOption(
-                label=f"🎨 임베드 색상: {lbl}",
-                value=k,
-                default=(color == k),
+                label="📝 일반 텍스트 메시지 (임베드 박스 안 씀)",
+                value="__plain__",
+                description="임베드 박스 없이 일반 채팅 메시지 형태로 고정합니다.",
+                default=(not use_embed),
             )
-            for k, lbl in community_core.STICKY_COLOR_LABELS.items()
         ]
+        for k, lbl in community_core.STICKY_COLOR_LABELS.items():
+            color_options.append(
+                discord.SelectOption(
+                    label=f"🪪 임베드 사용 — 색상: {lbl}",
+                    value=k,
+                    description="컬러 임베드 카드 형태로 고정 메시지를 표시합니다.",
+                    default=(use_embed and color == k),
+                )
+            )
+        self.color_select.options = color_options
+
+        self.btn_embed_mode.label = "🪪 임베드: ON" if use_embed else "📝 임베드: OFF (일반채팅)"
+        self.btn_embed_mode.style = discord.ButtonStyle.success if use_embed else discord.ButtonStyle.secondary
 
         if self.cfg:
             self.btn_toggle.disabled = False
@@ -504,17 +549,20 @@ class StickyDetailConfigView(core.SafeView):
     def build_embed(self) -> discord.Embed:
         ch_mention = self.channel.mention if self.channel else "현재 채널"
         if not self.cfg:
+            use_embed_pre = bool(self.cfg.get("use_embed", True)) if isinstance(self.cfg, dict) else True
+            fmt_pre = "🪪 임베드 카드" if use_embed_pre else "📝 일반 텍스트 (임베드 안 씀)"
             return discord.Embed(
                 title="📌 자동 고정 메시지 상세 설정",
                 description=(
-                    f"대상 채널: {ch_mention}\n"
+                    f"대상 채널: {ch_mention} · 현재 형태: `{fmt_pre}`\n"
                     f"현재 등록된 자동 고정 메시지가 없습니다.\n\n"
                     f"아래 **`[✏️ 제목·본문·수치 작성]`** 버튼을 눌러 고정 메시지를 등록하고,\n"
-                    f"드롭다운에서 **갱신 방식 · 메시지 개수 · 마지막 메시지 후 대기 초 · 색상**을 자유롭게 선택하세요!"
+                    f"**임베드 사용 여부(일반 텍스트 전환) · 갱신 방식 · 메시지 개수 · 대기 초 · 색상**을 자유롭게 선택하세요!"
                 ),
                 color=discord.Color.gold(),
             )
         enabled = bool(self.cfg.get("enabled", True))
+        use_embed = bool(self.cfg.get("use_embed", True))
         status_str = "🟢 활성화 (작동 중)" if enabled else "🔴 일시 중지됨"
         title_str = (self.cfg.get("title") or "").strip() or "*(제목 없음 — 본문만 표시)*"
         content_preview = (self.cfg.get("content") or "").strip()
@@ -523,19 +571,20 @@ class StickyDetailConfigView(core.SafeView):
         color_key = str(self.cfg.get("color") or "gold")
         color_lbl = community_core.STICKY_COLOR_LABELS.get(color_key, color_key)
         color_val = community_core.STICKY_COLOR_MAP.get(color_key, 0xF1C40F)
+        format_str = f"🪪 **임베드 사용** (색상: `{color_lbl}`)" if use_embed else "📝 **일반 텍스트 메시지** (`임베드 안 씀`)"
 
         embed = discord.Embed(
             title="📌 자동 고정 메시지 상세 설정 패널",
             description=(
                 f"• **대상 채널:** {ch_mention} (`{status_str}`)\n"
+                f"• **표시 형태:** {format_str}\n"
                 f"• **갱신 조건:** {community_core.format_sticky_trigger_summary(self.cfg)}\n"
                 f"• **메시지 기준:** `{self.cfg.get('interval', 1)}개` 메시지 이후 · "
                 f"**대기 시간:** 마지막 메시지로부터 `{self.cfg.get('delay_sec', 0)}초` 뒤\n"
-                f"• **임베드 색상:** `{color_lbl}`\n"
                 f"• **제목:** {title_str}\n"
                 f"• **본문 미리보기:**\n>>> {content_preview or '*(내용 없음)*'}"
             ),
-            color=discord.Color(color_val),
+            color=discord.Color(color_val) if use_embed else discord.Color.light_grey(),
         )
         return embed
 
@@ -569,18 +618,18 @@ class StickyDetailConfigView(core.SafeView):
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
             await core.safe_send_response(
                 interaction,
-                "ℹ️ 아직 본문이 등록되지 않았습니다. `[✏️ 제목·본문·수치 작성]` 버튼을 눌러 고정 메시지를 게시해 주세요!",
+                "ℹ️ 설정값을 미리 반영했습니다! `[✏️ 제목·본문·수치 작성]` 버튼을 눌러 고정 메시지 본문을 등록해 주세요.",
                 ephemeral=True,
             )
             return
 
         self.cfg = updated
         self._refresh_components()
-        # 색상 등 시각 항목 변경 시 채널에 게시된 현재 고정 메시지도 즉시 갱신
-        if ("color" in updates) and updated.get("last_message_id") and self.channel:
+        # 색상 또는 임베드 사용 여부 변경 시 채널에 게시된 현재 고정 메시지도 즉시 갱신
+        if ("color" in updates or "use_embed" in updates) and updated.get("last_message_id") and self.channel:
             try:
                 live_msg = await self.channel.fetch_message(int(updated["last_message_id"]))
-                await live_msg.edit(embed=_build_sticky_embed(updated))
+                await live_msg.edit(**_build_sticky_payload(updated, for_edit=True))
             except Exception:
                 pass
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
@@ -613,9 +662,13 @@ class StickyDetailConfigView(core.SafeView):
             new_mode = "delay"
         await self._update_cfg_fields(interaction, delay_sec=dl, trigger_mode=new_mode)
 
-    @discord.ui.select(placeholder="🎨 고정 메시지 임베드 색상 선택...", row=3)
+    @discord.ui.select(placeholder="🎨 표시 형태(임베드 ON/OFF) 및 임베드 색상 선택...", row=3)
     async def color_select(self, interaction: discord.Interaction, select: discord.ui.Select):
-        await self._update_cfg_fields(interaction, color=select.values[0])
+        val = select.values[0]
+        if val == "__plain__":
+            await self._update_cfg_fields(interaction, use_embed=False)
+        else:
+            await self._update_cfg_fields(interaction, use_embed=True, color=val)
 
     @discord.ui.button(label="✏️ 제목·본문·수치 작성", style=discord.ButtonStyle.primary, row=4)
     async def btn_edit_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -628,10 +681,18 @@ class StickyDetailConfigView(core.SafeView):
             trigger_mode=str(self.cfg.get("trigger_mode") or "count"),
             cooldown_sec=int(self.cfg.get("cooldown_sec", 3) or 3),
             color=str(self.cfg.get("color") or "gold"),
+            use_embed=bool(self.cfg.get("use_embed", True)),
             existing=self.cfg or None,
             parent_view=self,
         )
         await interaction.response.send_modal(modal)
+
+    @discord.ui.button(label="🪪 임베드: ON", style=discord.ButtonStyle.success, row=4)
+    async def btn_embed_mode(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self._ensure_context(interaction):
+            return
+        new_embed_state = not bool(self.cfg.get("use_embed", True))
+        await self._update_cfg_fields(interaction, use_embed=new_embed_state)
 
     @discord.ui.button(label="🔄 켜기/중지", style=discord.ButtonStyle.secondary, row=4)
     async def btn_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4433,7 +4494,7 @@ class CommunityCog(commands.Cog):
                     pass
 
             try:
-                posted = await channel.send(embed=_build_sticky_embed(cfg_snapshot))
+                posted = await channel.send(**_build_sticky_payload(cfg_snapshot))
                 self._last_sticky_post_ts[channel_id] = time.monotonic()
 
                 def _commit():
@@ -4492,17 +4553,22 @@ class CommunityCog(commands.Cog):
     # ------------------------------------------
     # #8 관리자 자동 고정 메시지 커맨드
     # ------------------------------------------
-    @sticky_group.command(name="설정", description="[관리자] 지정 채널 하단에 항상 유지될 고정 메시지(개수·대기초·색상)를 상세 설정합니다.")
+    @sticky_group.command(name="설정", description="[관리자] 지정 채널 하단에 항상 유지될 고정 메시지(임베드 여부·개수·대기초·색상)를 상세 설정합니다.")
     @app_commands.describe(
         채널="고정 메시지를 유지할 텍스트 채널 (미입력 시 현재 채널)",
+        임베드="임베드(박스) 형태로 보낼지 일반 텍스트로 보낼지 선택 (미선택 시 기존 설정 또는 임베드 사용)",
         방식="갱신 작동 방식 (메시지 개수 기준 / 마지막 메시지 몇 초 뒤 / 복합 조건)",
         간격="몇 개의 메시지 이후 하단으로 갱신할지 설정 (1~100, 기본 1)",
         대기초="마지막 메시지로부터 몇 초 뒤에 갱신할지 설정 (0~600초, 0=즉시)",
-        색상="고정 메시지 임베드 색상",
+        색상="고정 메시지 임베드 색상 (임베드 사용 시 적용)",
         제목="(선택) 제목을 바로 입력하려면 작성 (비워두면 제목 생략 가능)",
         내용="(선택) 본문을 바로 입력하려면 작성 (미입력 시 상세 설정 패널 열림)",
     )
     @app_commands.choices(
+        임베드=[
+            app_commands.Choice(name="🪪 임베드 사용 (컬러 박스 형태 · 기본)", value="on"),
+            app_commands.Choice(name="📝 일반 텍스트 (임베드 안 씀)", value="off"),
+        ],
         방식=[
             app_commands.Choice(name=label, value=key)
             for key, label in community_core.STICKY_TRIGGER_MODE_LABELS.items()
@@ -4516,6 +4582,7 @@ class CommunityCog(commands.Cog):
         self,
         interaction: discord.Interaction,
         채널: Optional[discord.TextChannel] = None,
+        임베드: Optional[app_commands.Choice[str]] = None,
         방식: Optional[app_commands.Choice[str]] = None,
         간격: Optional[app_commands.Range[int, 1, 100]] = 1,
         대기초: Optional[app_commands.Range[int, 0, 600]] = 0,
@@ -4533,6 +4600,7 @@ class CommunityCog(commands.Cog):
             return
 
         color_val = 색상.value if 색상 else "gold"
+        use_embed_opt: Optional[bool] = (임베드.value == "on") if 임베드 else None
         interval_val = int(간격 or 1)
         delay_val = int(대기초 or 0)
         mode_val = 방식.value if 방식 else ("both" if (delay_val > 0 and interval_val > 1) else ("delay" if delay_val > 0 else "count"))
@@ -4546,6 +4614,7 @@ class CommunityCog(commands.Cog):
                 delay_sec=delay_val,
                 trigger_mode=mode_val,
                 color=color_val,
+                use_embed=use_embed_opt,
                 existing=existing,
             )
             if 제목:
@@ -4557,13 +4626,16 @@ class CommunityCog(commands.Cog):
         guild_id = interaction.guild.id
         channel_id = target_ch.id
 
-        def _get_prev_id():
+        def _get_prev_state():
             with core._DATA_LOCK:
                 d = core.load_data()
                 prev = community_core.get_sticky_config(d, guild_id, channel_id)
-                return prev.get("last_message_id") if prev else None
+                if not prev:
+                    return None, True
+                return prev.get("last_message_id"), bool(prev.get("use_embed", True))
 
-        prev_msg_id = await asyncio.to_thread(_get_prev_id)
+        prev_msg_id, prev_use_embed = await asyncio.to_thread(_get_prev_state)
+        eff_use_embed = use_embed_opt if use_embed_opt is not None else prev_use_embed
         if prev_msg_id:
             try:
                 old_msg = await target_ch.fetch_message(int(prev_msg_id))
@@ -4575,10 +4647,11 @@ class CommunityCog(commands.Cog):
             "title": (제목 or "").strip()[:120],
             "content": (내용 or "").strip()[:1800],
             "color": color_val if color_val in community_core.STICKY_COLOR_MAP else "gold",
-            "interval": max(1, min(30, int(interval_val or 1))),
+            "use_embed": eff_use_embed,
+            "interval": max(1, min(100, int(interval_val or 1))),
         }
         try:
-            posted = await target_ch.send(embed=_build_sticky_embed(preview_cfg))
+            posted = await target_ch.send(**_build_sticky_payload(preview_cfg))
         except discord.Forbidden:
             await interaction.followup.send(f"❌ {target_ch.mention} 채널에 메시지를 보낼 권한이 없습니다.", ephemeral=True)
             return
@@ -4598,6 +4671,7 @@ class CommunityCog(commands.Cog):
                     제목 or "",
                     내용,
                     color=color_val,
+                    use_embed=eff_use_embed,
                     interval=interval_val,
                     delay_sec=delay_val,
                     trigger_mode=mode_val,
@@ -4609,8 +4683,9 @@ class CommunityCog(commands.Cog):
                 return cfg
 
         cfg = await asyncio.to_thread(_save_sticky)
+        fmt_str = "🪪 임베드 사용" if cfg.get("use_embed", True) else "📝 일반 텍스트(임베드 미사용)"
         await interaction.followup.send(
-            f"✅ {target_ch.mention} 채널에 **자동 고정 메시지**가 등록되었습니다! (`{cfg['interval']}개` 메시지마다 갱신)",
+            f"✅ {target_ch.mention} 채널에 **자동 고정 메시지**가 등록되었습니다! (`{fmt_str}` · `{cfg['interval']}개` 메시지마다 갱신)",
             ephemeral=True,
         )
 
@@ -4731,10 +4806,12 @@ class CommunityCog(commands.Cog):
             if not isinstance(cfg, dict):
                 continue
             status = "🟢" if cfg.get("enabled", True) else "🔴"
+            use_embed = bool(cfg.get("use_embed", True))
             color_badge = community_core.STICKY_COLOR_LABELS.get(str(cfg.get("color") or "gold"), "🟡 골드")
+            fmt_badge = f"🪪 임베드({color_badge})" if use_embed else "📝 일반 텍스트"
             trig_summary = community_core.format_sticky_trigger_summary(cfg)
             lines.append(
-                f"{status} <#{ch_id_s}> — **{cfg.get('title') or '(제목 없음)'}** (`{trig_summary}` · {color_badge})\n"
+                f"{status} <#{ch_id_s}> — **{cfg.get('title') or '(제목 없음)'}** (`{trig_summary}` · {fmt_badge})\n"
                 f"└ *{str(cfg.get('content', ''))[:60]}*"
             )
         footer_note = f"총 {len(lines)}개 채널 운영 중"

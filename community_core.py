@@ -78,6 +78,7 @@ def set_sticky_config(
     content: str,
     *,
     color: str = "gold",
+    use_embed: Optional[bool] = None,
     interval: int = 1,
     delay_sec: int = 0,
     trigger_mode: str = "count",
@@ -87,7 +88,10 @@ def set_sticky_config(
 ) -> dict:
     g_map = core.ensure_dict_path(data, "sticky_messages", str(guild_id))
     prev = g_map.get(str(channel_id)) if isinstance(g_map.get(str(channel_id)), dict) else {}
-    safe_color = color if color in STICKY_COLOR_MAP else "gold"
+    safe_color = color if color in STICKY_COLOR_MAP else str(prev.get("color") or "gold")
+    if safe_color not in STICKY_COLOR_MAP:
+        safe_color = "gold"
+    safe_use_embed = bool(use_embed) if use_embed is not None else bool(prev.get("use_embed", True))
     safe_interval = max(1, min(100, int(interval or prev.get("interval") or 1)))
     raw_delay = delay_sec if delay_sec is not None else int(prev.get("delay_sec", 0) or 0)
     safe_delay = max(0, min(600, int(raw_delay or 0)))
@@ -101,6 +105,7 @@ def set_sticky_config(
         "title": (title or "").strip()[:120],
         "content": (content or "").strip()[:1800],
         "color": safe_color,
+        "use_embed": safe_use_embed,
         "interval": safe_interval,
         "delay_sec": safe_delay,
         "trigger_mode": safe_mode,
