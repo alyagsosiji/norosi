@@ -612,8 +612,7 @@ class ReactionRoleBuilderView(core.SafeView):
                 f"• **패널 제목:** `{self.title}`\n"
                 f"• **안내 문구:** {self.description}\n"
                 f"• **선택 모드:** `{'단일 선택 (Unique)' if self.mode == 'unique' else '다중 선택 (Multiple)'}`\n"
-                f"• **발행 대상 채널:** {self.target_channel.mention if self.target_channel else '*(아래 채널 선택 드롭다운에서 선택)*'}\n"
-                "━━━━━━━━━━━━━━━━"
+                f"• **발행 대상 채널:** {self.target_channel.mention if self.target_channel else '*(미선택)*'}"
             ),
             color=discord.Color.blue()
         )
@@ -625,9 +624,8 @@ class ReactionRoleBuilderView(core.SafeView):
                 lines.append(f"`#{idx}` {r['emoji']} ➔ <@&{r['role_id']}> (`{r['role_name']}`){desc_p}")
             embed.add_field(name=f"📋 등록된 역할 매핑 ({len(self.roles_list)}개)", value="\n".join(lines), inline=False)
         else:
-            embed.add_field(name="📋 등록된 역할 매핑", value="아직 매핑된 역할이 없습니다. 아래 **`[➕ 역할-이모지 추가]`** 버튼을 눌러 추가하세요.", inline=False)
+            embed.add_field(name="📋 등록된 역할 매핑", value="*(등록된 역할 매핑이 없습니다)*", inline=False)
 
-        embed.set_footer(text="설정이 완료되면 [🚀 이 채널에 패널 발행]을 눌러주세요!")
         return embed
 
     @discord.ui.select(
@@ -743,8 +741,7 @@ class ReactionRoleBuilderView(core.SafeView):
                 f"🎉 **반응역할 패널이 성공적으로 발행되었습니다!**\n\n"
                 f"• **게시 채널:** {self.target_channel.mention}\n"
                 f"• **등록된 역할:** 총 `{len(self.roles_list)}개`\n"
-                f"• **메시지 링크:** [👉 발행된 메시지 바로가기]({jump_url}){warn_msg}\n\n"
-                f"💡 멤버들이 이모지를 누르거나 버튼을 클릭하면 즉시 역할이 부여/회수됩니다."
+                f"• **메시지 링크:** [👉 발행된 메시지 바로가기]({jump_url}){warn_msg}"
             ),
             embed=None,
             view=None
@@ -1122,23 +1119,19 @@ class ReactionRoleStudioView(core.SafeView):
         embed = discord.Embed(
             title="🎭 이모지 반응 역할 (Reaction Roles) 마스터 스튜디오",
             description=(
-                f"안녕하세요, **{self.author.display_name}** 관리자님!\n"
-                "서버 멤버들이 이모지를 누르면 원하는 역할을 자동으로 부여/회수하는 반응 역할을 간편하게 제작하고 관리합니다.\n\n"
-                f"📊 **현재 서버 ({self.guild.name}) 현황:**\n"
-                f"• 📜 활성 반응역할 패널: **`{total_panels}개`**\n"
-                f"• 🛡️ 배정 중인 역할 총합: **`{total_roles}개`**\n"
-                "━━━━━━━━━━━━━━━━\n"
-                "**💡 주요 기능 안내:**\n"
-                "• **`[🚀 사진 스타일 버튼 패널]`** : 제목/본문/버튼이름/이모지를 자유롭게 넣어 깔끔한 버튼 패널 즉시 제작\n"
-                "• **`[➕ 새 패널 발행]`** : 단계별 빌더를 통해 다중 역할 안내 임베드 패널 발행\n"
-                "• **`[🔗 기존 메시지 연결]`** : 이미 작성된 공지나 규칙 글에 이모지 역할 추가\n"
-                "• **`[📋 등록 목록 & 관리]`** : 현재 서버에 띄워진 반응역할 확인 및 원클릭 해제\n"
-                "• **`[🛡️ 봇 권한 상태 점검]`** : 봇 역할 위치와 권한 오류를 사전 진단"
+                f"📊 **현재 서버 ({self.guild.name}) 현황**\n"
+                f"• 📜 활성 반응역할 패널: **`{total_panels}개`** · 🛡️ 배정 중인 역할 총합: **`{total_roles}개`**\n\n"
+                "**💡 기능 안내**\n"
+                "• **`[🚀 사진 스타일 버튼 패널]`** : 제목·본문·버튼이름·이모지를 지정해 버튼 패널 즉시 제작\n"
+                "• **`[➕ 새 패널 발행]`** : 단계별 빌더로 다중 역할 안내 패널 발행\n"
+                "• **`[🔗 기존 메시지에 연결]`** : 기존 공지·규칙 메시지에 이모지 역할 추가\n"
+                "• **`[📋 등록 목록 & 관리]`** : 등록된 반응역할 조회 및 해제\n"
+                "• **`[🛡️ 봇 권한 상태 점검]`** : 봇 역할 서열 및 권한 사전 진단"
             ),
             color=discord.Color.from_rgb(114, 137, 218),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_footer(text="서버 관리자 및 역할 관리 권한자 전용 • norosi Role Engine")
+        embed.set_footer(text="서버 관리자 및 역할 관리 권한자 전용")
         return embed
 
     @discord.ui.button(label="🚀 사진 스타일 버튼 패널", style=discord.ButtonStyle.primary, emoji="🚀", row=0)

@@ -167,7 +167,7 @@ def _build_hsr_result_embed(result: dict, user: discord.abc.User | None) -> tupl
     stat_bar = f"★★★★★ `{len(r5)}` · ★★★★ `{len(r4)}` · ★★★ `{len(r3)}` · 🎯픽업 `{len(pickups)}`{rew_sum}"
 
     header = f"{mode_banner}🚄 **워프:** `{b_cfg['name']}`{rot_tag}\n🎯 **현재 픽업:** `{feat_str}`\n\n"
-    footer_block = f"\n\n━━━━━━━━━━━━━━━━\n{stat_bar}\n{pity_line}"
+    footer_block = f"\n\n{stat_bar}\n{pity_line}"
     body = "\n".join(lines)
     max_b = max(200, 4040 - len(header) - len(footer_block))
     if len(body) > max_b:
@@ -181,7 +181,7 @@ def _build_hsr_result_embed(result: dict, user: discord.abc.User | None) -> tupl
     )
     if user:
         emb.set_author(name=f"{user.display_name}님의 은하열차 워프", icon_url=user.display_avatar.url)
-    emb.set_footer(text=f"보유 별빛 {u_state.get('starlight', 0):,} · 잔재 {u_state.get('embers', 0):,} · 헤르타채권 {u_state.get('herta_bond', 0):,} | 하단에서 캐릭터·광추·유물 배너 전환")
+    emb.set_footer(text=f"보유 별빛 {u_state.get('starlight', 0):,} · 잔재 {u_state.get('embers', 0):,} · 헤르타채권 {u_state.get('herta_bond', 0):,}")
 
     high_items = [it for it in drawn if it["rank"] >= 5]
     if not high_items and len(drawn) == 1:
@@ -815,7 +815,7 @@ class HSRInventoryView(core.SafeView):
             )[:4050],
             color=discord.Color.from_rgb(122, 74, 214),
             timestamp=datetime.datetime.now(core.KST),
-        ).set_footer(text=f"페이지 {self.page + 1}/{max_page} • 아래에서 항목 선택 시 일러스트/잠금/레벨업 가능")
+        ).set_footer(text=f"페이지 {self.page + 1}/{max_page}")
 
 
 class HSRItemDetailView(core.SafeView):

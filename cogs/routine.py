@@ -84,7 +84,7 @@ class DailyRoutineHubView(core.SafeView):
         elif st["bonus_eligible"]:
             bonus_line = (
                 f"🎁 **일일 완주 보너스 수령 가능!** "
-                f"(`+{routine_core.DAILY_ROUTINE_BONUS_CRYSTALS}💎` · `+{routine_core.DAILY_ROUTINE_BONUS_GOLD}🪙` — 아래 일괄 수령 클릭!)"
+                f"(`+{routine_core.DAILY_ROUTINE_BONUS_CRYSTALS}💎` · `+{routine_core.DAILY_ROUTINE_BONUS_GOLD}🪙`)"
             )
         else:
             rem = max(0, routine_core.DAILY_ROUTINE_MIN_COMPLETE - done_cnt)
@@ -101,14 +101,13 @@ class DailyRoutineHubView(core.SafeView):
                 f"• **보유 재화:** 💎 **`{st['crystals']:,}💎`**  ·  🪙 **`{st['gold']:,}🪙`**\n"
                 f"• **오늘 진행률:** `{done_cnt}/{tot_cnt}`  {bar}\n"
                 f"• {bonus_line}"
-                f"{banner}\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"{banner}\n\n"
                 + "\n".join(lines)
             )[:4096],
             color=0xF59E0B if done_cnt < routine_core.DAILY_ROUTINE_MIN_COMPLETE else 0x10B981,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="🎁 [가능 보상 일괄 수령]으로 낚시 의뢰·농장·공동농장·완주 보너스를 한 번에 처리하세요!")
+        embed.set_footer(text="🎁 [일괄 수령]: 낚시 의뢰 · 농장 · 공동농장 · 완주 보너스 통합 수령")
         return embed
 
     @discord.ui.button(label="🎁 일괄 수령", style=discord.ButtonStyle.success, row=0)
@@ -250,8 +249,7 @@ class CurrencyExchangeView(core.SafeView):
         embed = discord.Embed(
             title="💱 크리스탈 ⇄ 낚시 골드 일일 환전소",
             description=(
-                f"• **현재 보유:** 💎 **`{st['crystals']:,}💎`**  ·  🪙 **`{st['gold']:,}🪙`**\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **현재 보유:** 💎 **`{st['crystals']:,}💎`**  ·  🪙 **`{st['gold']:,}🪙`**\n\n"
                 f"1️⃣ **골드 ➔ 크리스탈:** `{routine_core.EXCHANGE_GOLD_TO_CRYSTAL_COST:,}🪙` ➔ **`+{routine_core.EXCHANGE_GOLD_TO_CRYSTAL_GAIN:,}💎`**\n"
                 f"   └ 오늘 사용: `{st['g2c_used']} / {st['limit']}회`\n"
                 f"2️⃣ **크리스탈 ➔ 골드:** `{routine_core.EXCHANGE_CRYSTAL_TO_GOLD_COST:,}💎` ➔ **`+{routine_core.EXCHANGE_CRYSTAL_TO_GOLD_GAIN:,}🪙`**\n"
@@ -261,7 +259,7 @@ class CurrencyExchangeView(core.SafeView):
             color=0x38BDF8,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text=f"기준일: {st['today']} (KST 자정 초기화)  ·  경제 밸런스를 위해 방향별 일일 {st['limit']}회 제한")
+        embed.set_footer(text=f"기준일: {st['today']} (KST 자정 초기화)  ·  방향별 일일 {st['limit']}회 제한")
         return embed
 
     @discord.ui.button(label="🪙 500골드 ➔ 💎 100", style=discord.ButtonStyle.success, row=0)
@@ -361,14 +359,13 @@ class WeeklyMissionView(core.SafeView):
             description=(
                 f"• **보유 재화:** 💎 **`{st['crystals']:,}💎`**  ·  🪙 **`{st['gold']:,}🪙`**\n"
                 f"• **달성 현황:** `{st['done_cnt']}/{len(st['missions'])}`  {_progress_bar(st['done_cnt'], len(st['missions']), 10)}"
-                f"{banner}\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"{banner}\n\n"
                 + "\n".join(lines)
             )[:4096],
             color=0x8B5CF6,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="매주 월요일 00:00 (KST) 자동 초기화  ·  완료 미션은 일괄 수령 버튼으로 즉시 획득!")
+        embed.set_footer(text="매주 월요일 00:00 (KST) 자동 초기화")
         return embed
 
     @discord.ui.button(label="🎁 완료 미션 일괄 수령", style=discord.ButtonStyle.success, row=0)
@@ -456,14 +453,13 @@ class ShowcaseView(core.SafeView):
             u_lines = [
                 f"• {b['emoji']} **{b['name']}** — *{b['desc']}*"
                 for b in unlocked
-            ] or ["*(아직 해금된 업적 뱃지가 없습니다 — 출석·뽑기·낚시로 첫 뱃지를 열어보세요!)*"]
+            ] or ["*(해금된 업적 뱃지가 없습니다)*"]
             l_lines = [
                 f"• 🔒 **{b['name']}** (`{b['current']:,}/{b['target']:,}`) — *{b['desc']}*"
                 for b in locked[:8]
-            ] or ["🎉 **모든 크로스 기능 업적 뱃지를 100% 달성했습니다!**"]
+            ] or ["🎉 **모든 업적 뱃지를 100% 달성했습니다!**"]
             embed.description = (
-                f"🏅 **업적 달성도:** `{ach['unlocked_count']}/{ach['total_count']}` (`{pct}%`)  `[{bar}]`\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"🏅 **업적 달성도:** `{ach['unlocked_count']}/{ach['total_count']}` (`{pct}%`)  `[{bar}]`\n\n"
                 "**✨ 해금 완료 뱃지**\n" + "\n".join(u_lines) + "\n\n"
                 "**🎯 도전 중인 업적**\n" + "\n".join(l_lines)
             )[:4096]
@@ -479,8 +475,7 @@ class ShowcaseView(core.SafeView):
             ] or ["*(보유 카드 없음)*"]
             embed.description = (
                 f"💖 **대표 오시:** `{sc['oshi']}`  ·  📚 **보유 카드:** `{sc['sekai_total']:,}종`\n"
-                f"⚔️ **5인 덱 종합력:** **`{sc['sekai_deck_power']:,}`**\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"⚔️ **5인 덱 종합력:** **`{sc['sekai_deck_power']:,}`**\n\n"
                 "**🎴 편성된 5인 유닛 덱**\n" + "\n".join(deck_lines) + "\n\n"
                 "**🌟 내 최강 카드 TOP 3**\n" + "\n".join(top_lines)
             )[:4096]
@@ -494,8 +489,7 @@ class ShowcaseView(core.SafeView):
                 for i, c in enumerate(sc["hsr_party"], 1)
             ] or ["*(편성된 스타레일 편대 없음)*"]
             embed.description = (
-                f"🌠 **원신:** 총 `{sc['gi_total']}종` (★5 `{sc['gi_r5']}종`)\n" + "\n".join(gi_lines) + "\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"🌠 **원신:** 총 `{sc['gi_total']}종` (★5 `{sc['gi_r5']}종`)\n" + "\n".join(gi_lines) + "\n\n"
                 f"🚄 **스타레일:** 총 `{sc['hsr_total']}종` (★5 `{sc['hsr_r5']}종`)\n" + "\n".join(hsr_lines)
             )[:4096]
         elif self.tab == "life":
@@ -504,8 +498,7 @@ class ShowcaseView(core.SafeView):
                 for i, f in enumerate(sc["tank_top3"], 1)
             ] or ["*(전시 중인 대물이 없습니다)*"]
             embed.description = (
-                f"🐠 **수족관 대표 대물 TOP 3** *(시간당 `+{sc['tank_hourly']:,}🪙`)*\n" + "\n".join(tank_lines) + "\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"🐠 **수족관 대표 대물 TOP 3** *(시간당 `+{sc['tank_hourly']:,}🪙`)*\n" + "\n".join(tank_lines) + "\n\n"
                 f"📖 **낚시 어류 도감:** `{sc['fish_dex']:,}종`\n"
                 f"👶 **타인의 삶:** 해금 엔딩 `{sc['ol_endings']:,}종` · 최고 점수 **`{sc['ol_best']:,}점`**"
             )[:4096]
@@ -513,8 +506,7 @@ class ShowcaseView(core.SafeView):
             badge_strip = ach.get("badge_strip") or "없음"
             embed.description = (
                 f"💖 **대표 오시:** `{sc['oshi']}`  ·  💎 **`{sc['crystals']:,}💎`**  ·  🪙 **`{sc['gold']:,}🪙`**\n"
-                f"🏅 **업적 뱃지 ({ach['unlocked_count']}/{ach['total_count']}):** {badge_strip}\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"🏅 **업적 뱃지 ({ach['unlocked_count']}/{ach['total_count']}):** {badge_strip}\n\n"
                 f"• 🎤 **프로세카:** 보유 `{sc['sekai_total']:,}종` · 5인 덱 종합력 **`{sc['sekai_deck_power']:,}`**\n"
                 f"• 🌠 **원신:** 보유 `{sc['gi_total']:,}종` (★5 `{sc['gi_r5']}종`) · 파티 `{len(sc['gi_party'])}/4`\n"
                 f"• 🚄 **스타레일:** 보유 `{sc['hsr_total']:,}종` (★5 `{sc['hsr_r5']}종`) · 편대 `{len(sc['hsr_party'])}/4`\n"
@@ -522,7 +514,6 @@ class ShowcaseView(core.SafeView):
                 f"• 👶 **타인의 삶:** 엔딩 `{sc['ol_endings']:,}종` · 최고 점수 `{sc['ol_best']:,}점`"
             )[:4096]
 
-        embed.set_footer(text="하단 탭 버튼으로 세부 쇼케이스 및 업적·뱃지 현황을 전환할 수 있습니다.")
         return embed
 
     @discord.ui.button(label="🌟 종합", style=discord.ButtonStyle.primary, row=0)
@@ -599,20 +590,19 @@ class DiceDuelView(core.SafeView):
                 ]
             body = "\n".join(lines)
         else:
-            body = "*(아직 참가자가 없습니다! 아래 `[🎲 참가 & 주사위 굴리기]` 버튼을 눌러주세요)*"
+            body = "*(아직 참가자가 없습니다)*"
 
-        res_block = f"\n━━━━━━━━━━━━━━━━\n{self.result_summary}" if self.result_summary else ""
+        res_block = f"\n\n{self.result_summary}" if self.result_summary else ""
         embed = discord.Embed(
             title=f"🎲 하이로우 주사위 대결 ({mode_txt})",
             description=(
-                f"• **개설자:** `{host_name}`  ·  **참가 인원:** `{len(self.rolls)}/6명`\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **개설자:** `{host_name}`  ·  **참가 인원:** `{len(self.rolls)}/6명`\n\n"
                 f"{body}{res_block}"
             )[:4096],
             color=0x22C55E if self.finished else 0x6366F1,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="2개 주사위(2d6) 합계가 가장 높은 사람이 승리합니다! (최대 6명 · 유료 내기는 정산 시 눈금 공개)")
+        embed.set_footer(text="2d6 합계 최고점 승리 (최대 6명 · 유료 내기는 정산 시 공개)")
         return embed
 
     async def on_timeout(self):
@@ -754,7 +744,7 @@ class ChosungQuizView(core.SafeView):
             ans = q["answer"]
             hints.append(f"• **💡 힌트:** 첫 글자 **`{ans[0]}`**" + (f" · 마지막 글자 **`{ans[-1]}`**" if self.hint_level >= 2 and len(ans) > 1 else ""))
 
-        log_block = f"\n━━━━━━━━━━━━━━━━\n{self.last_log}" if self.last_log else ""
+        log_block = f"\n\n{self.last_log}" if self.last_log else ""
         embed = discord.Embed(
             title=f"🔤 실시간 초성 퀴즈 — #{self.round_num}번 문제",
             description=(
@@ -765,7 +755,7 @@ class ChosungQuizView(core.SafeView):
             color=0x10B981 if self.solved else 0x0EA5E9,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text=f"정답 시 +{routine_core.CHOSUNG_REWARD_CRYSTALS}💎 (일일 최대 {routine_core.CHOSUNG_DAILY_REWARD_CAP}회 보상) · 누구나 참여 가능!")
+        embed.set_footer(text=f"정답 보상: +{routine_core.CHOSUNG_REWARD_CRYSTALS}💎 (일일 최대 {routine_core.CHOSUNG_DAILY_REWARD_CAP}회)")
         return embed
 
     async def handle_guess(self, interaction: discord.Interaction, guess: str):
@@ -857,15 +847,12 @@ class MiniBattleHubView(core.SafeView):
         embed = discord.Embed(
             title="🎲 채널 즉석 미니 대전 허브",
             description=(
-                "채널 멤버들과 버튼 클릭만으로 가볍게 즐기는 즉석 미니게임입니다!\n"
-                "━━━━━━━━━━━━━━━━\n"
-                "• **🎲 하이로우 주사위 대결 (무료 / 50💎 내기):** 2~6명이 2d6 주사위를 굴려 최고 점수 승자 결정\n"
+                "• **🎲 하이로우 주사위 대결 (무료 / 50💎 내기):** 2~6명 2d6 최고점 승자 결정\n"
                 "• **🔤 실시간 초성 퀴즈:** 프로세카·원신·스타레일·음식·상식 72종 초성 맞히기 (`+30💎`/문제)"
             ),
             color=0x6366F1,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="아래 버튼을 누르면 현재 채널에 바로 대결/퀴즈 방이 열립니다!")
         return embed
 
     @discord.ui.button(label="🎲 주사위 대결 (무료)", style=discord.ButtonStyle.success, row=0)

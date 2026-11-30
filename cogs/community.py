@@ -555,9 +555,7 @@ class StickyDetailConfigView(core.SafeView):
                 title="📌 자동 고정 메시지 상세 설정",
                 description=(
                     f"대상 채널: {ch_mention} · 현재 형태: `{fmt_pre}`\n"
-                    f"현재 등록된 자동 고정 메시지가 없습니다.\n\n"
-                    f"아래 **`[✏️ 제목·본문·수치 작성]`** 버튼을 눌러 고정 메시지를 등록하고,\n"
-                    f"**임베드 사용 여부(일반 텍스트 전환) · 갱신 방식 · 메시지 개수 · 대기 초 · 색상**을 자유롭게 선택하세요!"
+                    f"등록된 자동 고정 메시지가 없습니다."
                 ),
                 color=discord.Color.gold(),
             )
@@ -852,8 +850,7 @@ class LinkPreviewConfigView(core.SafeView):
                 + " *(`?si=`, `?igsh=`, `?utm_*`, `?fbclid=`, `?s=&t=` 등)*\n"
                 "• **원본 삭제 · 깔끔 치환:** " + ("🟢 켜짐 *(이모지 업스케일 방식)*" if c["suppress_original"] else "⚪ 꺼짐 *(답글만 표시)*") + "\n"
                 f"• **제외된 채널:** {ignored_str}\n\n"
-                "💡 일반 메시지는 작성자 프로필·닉네임 웹훅으로, 답장 메시지는 앱 네이티브 답장으로 깔끔 치환됩니다.\n"
-                "💡 치환된 메시지에 ❌(`:x:`) 반응을 달면 작성자/관리자가 즉시 삭제할 수 있으며, `<링크>` · `||스포일러||` · `코드블록` 은 자동 제외됩니다."
+                "💡 치환 메시지에 ❌(`:x:`) 반응 시 작성자/관리자가 즉시 삭제 가능 · `<링크>` · `||스포일러||` · `코드블록` 자동 제외"
             ),
             color=discord.Color.blue() if c["enabled"] else discord.Color.dark_grey(),
             timestamp=datetime.datetime.now(core.KST),
@@ -1555,15 +1552,13 @@ def _build_temp_voice_panel_embed(
             f"• **현재 방장:** 👑 {owner_txt}\n"
             f"• **현재 인원 / 정원:** `{cur_members}명` / {limit_txt}\n"
             f"• **입장 잠금:** {'🔒 **잠김** (방장·관리자만 입장)' if locked else '🔓 **열림** (누구나 입장 가능)'}\n"
-            f"• **채널 노출:** {'👻 **숨김** (일반 멤버에게 채널 비공개)' if hidden else '👁️ **공개** (채널 목록에 표시)'}\n"
-            "────────────────\n"
-            "💡 **모든 인원이 퇴장하면 이 음성방은 자동으로 깔끔하게 삭제됩니다.**\n"
-            "💡 원래 방장이 퇴장한 상태라면 방 안의 다른 멤버가 `[👑 방장 인계받기]`를 누를 수 있어요!"
+            f"• **채널 노출:** {'👻 **숨김** (일반 멤버에게 채널 비공개)' if hidden else '👁️ **공개** (채널 목록에 표시)'}\n\n"
+            "💡 전원 퇴장 시 자동 삭제되며, 방장 퇴장 시 방 안의 멤버가 `[👑 방장 인계받기]`를 사용할 수 있습니다."
         ),
         color=discord.Color.from_rgb(88, 101, 242),
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text="방장 전용 리모컨 · /설정 (👤 개인 ➔ 🎛️ 내 임시음성방 리모컨)으로 언제든 다시 호출 가능")
+    embed.set_footer(text="방장 전용 리모컨 · /설정 (👤 개인 ➔ 🎛️ 내 임시음성방 리모컨)")
     return embed
 
 
@@ -2270,9 +2265,9 @@ class TempVoiceSetupView(core.SafeView):
         c = self.cfg
         gname = getattr(self.guild, "name", None) or "서버"
         gen_ids = c.get("generator_channel_ids") or ([c["generator_channel_id"]] if c.get("generator_channel_id") else [])
-        gen_str = " · ".join(f"<#{gid}>" for gid in gen_ids) if gen_ids else "⚠️ 미지정 *(카테고리 지정 후 위 버튼으로 생성하거나 2️⃣번 드롭다운에서 추가)*"
+        gen_str = " · ".join(f"<#{gid}>" for gid in gen_ids) if gen_ids else "⚠️ 미지정"
         cat_id = c.get("category_id")
-        cat_str = f"<#{cat_id}>" if cat_id else "⚠️ 미지정 *(아래 1️⃣번 드롭다운에서 카테고리를 먼저 지정해 주세요)*"
+        cat_str = f"<#{cat_id}>" if cat_id else "⚠️ 미지정"
         limit_val = int(c.get("default_limit", 0) or 0)
         limit_str = "무제한 (`0명`)" if limit_val <= 0 else f"`{limit_val}명`"
         active_cnt = len(c.get("active_rooms") or {})
@@ -2295,11 +2290,7 @@ class TempVoiceSetupView(core.SafeView):
                 f"• **방 이름 템플릿:** `{c.get('name_template')}` *(예: `{example_name}`)*\n"
                 f"• **기본 최대 인원:** {limit_str}\n"
                 f"• **현재 활성 임시방:** **`{active_cnt}개`**\n"
-                f"• **봇 필수 권한 진단:** {perm_diag_str}\n\n"
-                "💡 **설정 순서:**\n"
-                "1️⃣ 아래 드롭다운에서 **카테고리를 지정**한 뒤 **[➕ 지정 카테고리에 자동채널 생성]** 버튼을 누르거나,\n"
-                "2️⃣ **[📁 새 카테고리+자동채널 생성]** 버튼으로 카테고리부터 한 번에 만들 수 있습니다.\n"
-                "*(자동생성 채널 추가·제거·설정은 서버 관리자만 가능하며, 멤버가 해당 채널에 입장하면 지정된 카테고리에 개인 음성방이 자동 생성됩니다.)*"
+                f"• **봇 필수 권한 진단:** {perm_diag_str}"
             ),
             color=discord.Color.green() if c.get("enabled") else discord.Color.dark_grey(),
             timestamp=datetime.datetime.now(core.KST),
@@ -2508,7 +2499,7 @@ def build_event_rsvp_embed(event: dict) -> discord.Embed:
         f"👥 **참가 정원:** {cap_txt}",
     ]
     if desc_body:
-        lines.append(f"━━━━━━━━━━━━━━━━\n📝 {desc_body}")
+        lines.append(f"\n📝 {desc_body}")
 
     embed = discord.Embed(
         title=f"🗓️ {event.get('title') or '예약 이벤트'}",
@@ -2957,8 +2948,7 @@ class EventHubView(core.SafeView):
         g_name = self.guild.name if self.guild else "서버"
         if not self.events:
             body = (
-                "현재 예정된 예약 이벤트가 없습니다.\n"
-                "아래 **`[➕ 새 이벤트]`** 버튼을 눌러 RSVP 신청표를 만들어 보세요!\n\n"
+                "현재 예정된 예약 이벤트가 없습니다.\n\n"
                 "• ✅ 참가 / 🤔 보류 / ❌ 불참 원클릭 집계\n"
                 "• ⏳ 정원 초과 시 대기열 등록 및 빈자리 자동 승격\n"
                 "• ⏰ 시작 15분 전 참가자 자동 리마인드 알림"
@@ -2982,7 +2972,7 @@ class EventHubView(core.SafeView):
             color=0x3498DB,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text=f"진행 중 이벤트 {len(self.events)}건  |  드롭다운에서 이벤트를 선택하면 바로 신청할 수 있습니다.")
+        embed.set_footer(text=f"진행 중 이벤트 {len(self.events)}건")
         return embed
 
     async def _on_create_clicked(self, interaction: discord.Interaction):
@@ -3424,7 +3414,7 @@ class WelcomeConfigView(core.SafeView):
         r_str = (
             f"(`{len(role_ids)}개`) " + " · ".join(f"<@&{rid}>" for rid in role_ids)
             if role_ids
-            else "없음 *(아래 3️⃣번 드롭다운에서 최대 10개까지 다중 선택 가능)*"
+            else "없음 *(최대 10개 다중 선택 가능)*"
         )
         rgb = community_core.hex_to_rgb_tuple(str(c.get("accent_color") or "#5865F2"))
         color_val = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]
@@ -3445,19 +3435,16 @@ class WelcomeConfigView(core.SafeView):
                 f"• **퇴장 작별 알림:** {'🟢 **ON**' if c.get('goodbye_enabled') else '🔴 **OFF**'} (채널: {g_ch})\n"
                 f"• **고해상도 PNG 배너 카드:** {'🖼️ **사용함 (ON)**' if c.get('banner_enabled', True) else '📝 **텍스트 임베드만 (OFF)**'}\n"
                 f"• **입장 시 자동 부여 역할:** {r_str}\n"
-                f"• **배너 포인트 색상:** `{c.get('accent_color', '#5865F2')}` *(프리셋: 블루·그린·골드·핑크·퍼플·레드·민트·하늘·주황)*\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **배너 포인트 색상:** `{c.get('accent_color', '#5865F2')}` *(프리셋: 블루·그린·골드·핑크·퍼플·레드·민트·하늘·주황)*\n\n"
                 f"📌 **[임베드 제목 설정]** *(비우거나 `없음` 입력 시 제목 제거)*\n"
-                f"• **환영 임베드 제목:** {w_title_disp}\n"
-                f"• **작별 임베드 제목:** {g_title_disp}\n\n"
-                f"🖼️ **[카드 이미지 안 텍스트]** *(`[🎨 카드 안 멘트·색상]` 버튼으로 변경)*\n"
+                f"• **환영 임베드 제목:** {w_title_disp} · **작별 임베드 제목:** {g_title_disp}\n\n"
+                f"🖼️ **[카드 이미지 안 텍스트]**\n"
                 f"• **카드 안 환영 멘트:** `{w_sub_disp}` *(배지: `{w_badge_disp}`)*\n"
                 f"• **카드 안 작별 멘트:** `{g_sub_disp}` *(배지: `{g_badge_disp}`)*\n\n"
-                f"💬 **[임베드 본문 멘트 미리보기]** *(`[✏️ 제목·본문 편집]` 버튼으로 변경)*\n"
+                f"💬 **[임베드 본문 멘트 미리보기]**\n"
                 f"• **환영 본문:** {c.get('welcome_message')}\n"
                 f"• **작별 본문:** {c.get('goodbye_message')}\n\n"
-                "💡 치환 변수: `{user}`(멘션), `{username}`(닉네임), `{server}`(서버명), `{count}`(현재 인원수)\n"
-                "💡 **다중 자동 역할 팁:** 3️⃣번 드롭다운에서 여러 역할을 한 번에 선택하거나 추가로 더할 수 있으며, 이미 등록된 역할 1개만 다시 선택하면 해당 역할만 개별 해제됩니다."
+                "💡 치환 변수: `{user}`(멘션), `{username}`(닉네임), `{server}`(서버명), `{count}`(현재 인원수) · 이미 등록된 역할을 1개만 다시 선택하면 개별 해제됩니다."
             ),
             color=color_val,
             timestamp=datetime.datetime.now(core.KST),
@@ -3703,13 +3690,13 @@ def _build_countdown_card_embed(timer: dict) -> discord.Embed:
             f"• **남은 시간:** 🔥 **<t:{target_ts}:R>**\n"
             f"• **목표 시각:** <t:{target_ts}:F>\n"
             f"• **진행률:** `[{bar_str}] {pct}%`\n"
-            f"• **시작 알림 예약:** **`{len(subs)}명`** *(아래 [🔔 시작 알림 받기] 클릭)*"
+            f"• **시작 알림 예약:** **`{len(subs)}명`**"
         )
 
     lines: list[str] = []
     if desc_raw:
         lines.append(desc_raw)
-        lines.append("━━━━━━━━━━━━━━━━")
+        lines.append("")
     lines.append(time_block)
     if creator_id:
         lines.append(f"• **등록 관리자:** <@{creator_id}>")
@@ -4202,7 +4189,7 @@ class CountdownStudioView(core.SafeView):
         m_str = m_label_map.get(self.mention_target, f"🎭 {self.mention_target} 역할 + 알림 구독자")
 
         if not self.active_timers:
-            timer_list_txt = "*(현재 진행 중인 카운트다운이 없습니다. 위 버튼으로 새 타이머를 발행해 보세요!)*"
+            timer_list_txt = "*(진행 중인 카운트다운 없음)*"
         else:
             lines = []
             for idx, t in enumerate(self.active_timers[:10], start=1):
@@ -4219,11 +4206,8 @@ class CountdownStudioView(core.SafeView):
             description=(
                 f"• **발송 대상 채널:** {ch_str}\n"
                 f"• **종료 시 멘션 대상:** {m_str}\n"
-                f"• **진행 중 카운트다운:** **`{len(self.active_timers)}건`**\n"
-                "━━━━━━━━━━━━━━━━\n"
-                f"**[진행 중인 카운트다운 목록]**\n{timer_list_txt}\n\n"
-                "💡 **활용 팁:** 내전·방송·시험·이벤트 시작 전 카운트다운 임베드를 띄워두면 디스코드 화면에서 초 단위로 남은 시간이 실시간 표시되며, "
-                "시간이 되면 알림을 신청한 멤버들에게 자동으로 시작 알림을 보내줍니다."
+                f"• **진행 중 카운트다운:** **`{len(self.active_timers)}건`**\n\n"
+                f"**[진행 중인 카운트다운 목록]**\n{timer_list_txt}"
             ),
             color=0x5865F2,
             timestamp=datetime.datetime.now(core.KST),
@@ -4410,7 +4394,7 @@ class CommunityCog(commands.Cog):
                 done_embed = discord.Embed(
                     title=f"🚀 카운트다운 종료! — {t.get('title')}",
                     description=(
-                        (f"{t.get('description')}\n━━━━━━━━━━━━━━━━\n" if t.get("description") else "")
+                        (f"{t.get('description')}\n\n" if t.get("description") else "")
                         + f"🕒 목표 시각(<t:{int(t.get('target_ts') or 0)}:F>)에 도달하여 지금 시작합니다!"
                     ),
                     color=0x2ECC71,

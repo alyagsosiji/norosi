@@ -941,12 +941,11 @@ class DuplicateConvertConfirmView(core.SafeView):
                 f"{mark} `{c['rarity_label']}` **{c['char_name']}** [{c['prefix']}]{mr_tag} — 초과 `{c['excess']}장` ➔ **`+{c['crystals']:,}💎`**"
             )
         if len(page_cards) > 10:
-            preview_lines.append(f"*…외 현재 페이지 `{len(page_cards) - 10}종` (아래 드롭다운에서 모두 선택/해제 가능)*")
+            preview_lines.append(f"*…외 현재 페이지 `{len(page_cards) - 10}종`*")
 
         notice_line = f"\n> {self.status_note}\n" if self.status_note else ""
         embed.description = (
-            "보유 수량이 `2장 이상`인 카드에서 **원본 1장을 남기고** 초과분만 변환합니다.\n"
-            "아래 드롭다운에서 **원하는 카드를 여러 장 한꺼번에 선택/해제**하거나 **프리셋·일괄 선택**으로 변환할 수 있습니다!"
+            "보유 수량이 `2장 이상`인 카드에서 **원본 1장을 남기고** 초과분만 변환합니다."
             f"{notice_line}"
         )
         embed.add_field(name="📋 등급별 전체 / 선택 현황", value="\n".join(r_lines) or "-", inline=False)
@@ -972,7 +971,6 @@ class DuplicateConvertConfirmView(core.SafeView):
                 value=f"잠긴 카드 초과분 `{locked_skip:,}장`은 변환하지 않고 보존됩니다.",
                 inline=False,
             )
-        embed.set_footer(text="드롭다운에서 여러 카드를 동시에 클릭해 체크(✅)/해제(☐)할 수 있습니다")
         return embed
 
     async def _check_owner(self, interaction: discord.Interaction) -> bool:
@@ -2267,11 +2265,10 @@ class SelectListGachaView(core.SafeView):
         else:
             embed.add_field(
                 name="🌟 내 셀렉트 리스트 선택 목록",
-                value="💡 아래 드롭다운에서 ★4를 고르거나 **`🎲 미보유 자동 10장 채우기`** 버튼을 눌러보세요!",
+                value="*(선택된 ★4 카드 없음)*",
                 inline=False,
             )
 
-        embed.set_footer(text="드롭다운에서 여러 장 한꺼번에 추가·해제 가능 • 10장 선택 후 즉시 10연차")
         return embed
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -2759,7 +2756,7 @@ class CharacterRankView(core.SafeView):
 
     def _build_equipped_flags_line(self) -> str:
         if not self.equipped_flags:
-            return "미장착 *(Rank 5 이상 달성 후 캐릭터를 선택해 최대 3개까지 장착해 보세요!)*"
+            return "미장착 *(Rank 5 이상 달성 시 최대 3개 장착 가능)*"
         return "\n".join(
             f"• {f['emoji']} **`[{f['title']}]`** (`{f['grade']}` · `Rank {f.get('current_rank', f['tier_rank'])}`)"
             for f in self.equipped_flags
@@ -2801,7 +2798,7 @@ class CharacterRankView(core.SafeView):
                 inline=False,
             )
             embed.add_field(name="🏆 내 캐릭터 랭크 TOP 12", value="\n".join(top_lines)[:1024], inline=False)
-            embed.set_footer(text="랭크업 +50💎 · 5단위 +150💎 · 10단위 +300💎 • 아래에서 캐릭터 선택 시 깃발 배너 확인")
+            embed.set_footer(text="랭크업 +50💎 · 5단위 +150💎 · 10단위 +300💎")
             return embed, None
 
         # 캐릭터 상세 모드 + 프로세카 인게임 스타일 깃발 배너 PNG 생성
@@ -4725,7 +4722,6 @@ class ProsekaRatePaginationView(core.SafeView):
                 max_chars=950,
             )
 
-        embed.set_footer(text="하단 드롭다운에서 필터 또는 배너(일반/페스티벌/생일)별 확률을 전환할 수 있습니다")
         return embed
 
     @discord.ui.button(label="⏪ -5", style=discord.ButtonStyle.secondary, row=0)
@@ -5195,7 +5191,7 @@ class MyInventoryView(core.SafeView):
 
         if not page_items:
             if self.selected_char_id is not None or self.selected_unit != "ALL":
-                empty_msg = f"`{unit_label}` · `{char_label}` 조건에 해당하는 보유 카드가 없습니다. 하단 드롭다운에서 필터를 변경해 보세요."
+                empty_msg = f"`{unit_label}` · `{char_label}` 조건에 해당하는 보유 카드가 없습니다."
             elif self.search_keyword:
                 empty_msg = f"`{self.search_keyword}` 검색 조건에 맞는 보유 카드가 없습니다."
             else:
@@ -5227,7 +5223,6 @@ class MyInventoryView(core.SafeView):
                 max_chars=950
             )
 
-        embed.set_footer(text="하단 드롭다운으로 필터링 · ★3·★4 특훈 전·후 일러스트 감상 · 잠금(🔒) 관리가 가능합니다")
         return embed
 
     @discord.ui.button(label="⏪ -5", style=discord.ButtonStyle.secondary, row=0)
@@ -5612,7 +5607,6 @@ class CardPokedexView(core.SafeView):
                     max_chars=950
                 )
 
-        embed.set_footer(text="상단 버튼으로 [수집률] · [미획득] · [보유] 탭을 전환하세요")
         return embed
 
     @discord.ui.button(label="📊 수집률", style=discord.ButtonStyle.primary, row=0)

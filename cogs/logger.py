@@ -773,14 +773,12 @@ class ServerLogHubView(core.SafeView):
                     f"⚙️ **전체 감사 로그 상태:** {status_str}\n\n"
                     "### 📋 카테고리별 채널 · ON/OFF · 상세 설정 현황\n"
                     + "\n".join(cat_lines)
-                    + "\n\n💡 **카테고리별 개별 채널 & 상세 설정 방법:**\n"
-                    "상단 첫 번째 드롭다운(**`🎯 개별 채널·ON/OFF·상세 항목을 설정할 카테고리를 선택하세요`**)에서 원하는 카테고리를 선택하면 "
-                    "**전용 수신 채널 분리**, **카테고리 ON/OFF**, **ON 시 세부 감지 이벤트**를 맞춤 설정할 수 있습니다."
+                    + "\n\n💡 카테고리를 선택하면 **전용 수신 채널 분리 · 카테고리 ON/OFF · 세부 감지 이벤트**를 설정할 수 있습니다."
                 ),
                 color=discord.Color.from_rgb(0, 204, 221) if active_route else discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST),
             )
-            embed.set_footer(text="서버 관리자(Administrator) 전용 감사 로그 스튜디오 · 카테고리별 개별 채널 라우팅 지원")
+            embed.set_footer(text="서버 관리자(Administrator) 전용 · 카테고리별 개별 채널 라우팅 지원")
             return embed
 
         # === 개별 카테고리 상세 설정 임베드 ===
@@ -795,7 +793,7 @@ class ServerLogHubView(core.SafeView):
         elif base_ch_id:
             route_str = f"🔗 **기본 통합 채널 공유 중:** {self._format_channel_label(base_ch_id)}"
         else:
-            route_str = "⚠️ **수신 채널 미지정** *(아래 채널 선택기에서 전용 채널을 지정하거나 기본 채널을 설정해 주세요)*"
+            route_str = "⚠️ **수신 채널 미지정**"
 
         sub_meta = LOG_SUB_EVENTS_META.get(cat_key, [])
         cat_subs = core.as_dict(core.as_dict(self.guild_cfg.get("sub_events")).get(cat_key))
@@ -805,27 +803,14 @@ class ServerLogHubView(core.SafeView):
             s_badge = "🟢 ON" if (cat_on and s_on) else ("⏸️ 대기(ON)" if s_on else "🔴 OFF")
             sub_lines.append(f"• **{s_label}:** `{s_badge}` — *{s_desc}*")
 
-        if cat_on:
-            guide_box = (
-                "✅ **현재 이 카테고리가 `🟢 ON` 상태이므로 모든 상세 설정이 활성화되어 있습니다.**\n"
-                "• **2번째 줄 채널 선택기:** 이 카테고리 로그만 따로 받을 전용 채널을 지정할 수 있습니다.\n"
-                "• **3번째 줄 세부 항목 선택기:** 원하는 세부 이벤트만 골라서 켜고 끌 수 있습니다."
-            )
-        else:
-            guide_box = (
-                "🔒 **현재 이 카테고리가 `🔴 OFF` 상태입니다.**\n"
-                "• 하단의 **`[🔴 이 카테고리 OFF (클릭 시 ON & 상세설정 활성화)]`** 버튼을 누르거나 **전용 수신 채널을 선택**하면 즉시 `🟢 ON`으로 전환되며 세부 항목 설정이 열립니다."
-            )
-
         embed = discord.Embed(
             title=f"🎛️ [{cat_label}] 카테고리 채널 & 상세 설정",
             description=(
                 f"📌 **카테고리 설명:** {cat_desc}\n"
                 f"⚙️ **카테고리 감지 상태:** {'🟢 **ON (감지 활성)**' if cat_on else '🔴 **OFF (감지 비활성)**'}\n"
                 f"📡 **로그 수신 채널:** {route_str}\n\n"
-                f"### 🔍 [{cat_label}] 세부 감지 항목 설정 (ON 시 상세 설정)\n"
+                f"### 🔍 [{cat_label}] 세부 감지 항목 설정\n"
                 + "\n".join(sub_lines)
-                + f"\n\n{guide_box}"
             ),
             color=discord.Color.from_rgb(46, 204, 113) if (cat_on and eff_ch_id and enabled) else discord.Color.orange(),
             timestamp=datetime.datetime.now(core.KST),
@@ -4566,15 +4551,9 @@ class AnnouncementPreviewView(core.SafeView):
         ch_mention = getattr(self.target_channel, "mention", None) or "현재 채널"
 
         return (
-            "┏━━━━━━━━━━━━━━━━┓\n"
-            "   📢 **norosi 공지사항 프리미엄 스튜디오 (미리보기)**\n"
-            "┗━━━━━━━━━━━━━━━━┛\n"
-            f"• 📢 **발송 채널:** {ch_mention}\n"
-            f"• 🔔 **멘션 모드:** `{m_label}`\n"
-            f"• 🏷️ **분류 배지:** `{badge_label}`  ·  🎨 **테마 색상:** `{color_label}`\n"
-            f"• 🖼️ **배너 첨부:** `{'이미지 등록됨' if self.banner_url else '없음'}`\n\n"
-            "👇 **[발송 전 실시간 검수]** 아래 임베드가 실제 채널에 게시될 모습입니다.\n"
-            "수정이 필요하면 `[✏️ 내용/제목 수정]`을, 템플릿/색상/채널 변경은 **하단 드롭다운**을 선택하세요!"
+            "📢 **공지사항 스튜디오 (미리보기)**\n"
+            f"• **발송 채널:** {ch_mention} · **멘션 모드:** `{m_label}`\n"
+            f"• **분류 배지:** `{badge_label}` · **테마 색상:** `{color_label}` · **배너:** `{'등록됨' if self.banner_url else '없음'}`"
         )
 
     def build_embed(self) -> discord.Embed:
@@ -4892,10 +4871,8 @@ class InactiveUserListView(core.SafeView):
             description=(
                 f"📊 **조회 기준:** 최근 **`{self.days_threshold}일 이상`** 활동(출석/채팅)이 없는 멤버 스캔\n"
                 f"• **서버 전체 인원:** `{self.total_members:,}명` (봇 제외)\n"
-                f"• **활동 멤버:** `{active_cnt:,}명` (**{active_ratio:.1f}%**)\n"
-                f"• **비활성 유저:** `{inactive_cnt:,}명` (**{inactive_ratio:.1f}%**)\n"
-                f"• **활동 비율:** `{gauge_str}`\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **활동 멤버:** `{active_cnt:,}명` (**{active_ratio:.1f}%**) · **비활성 유저:** `{inactive_cnt:,}명` (**{inactive_ratio:.1f}%**)\n"
+                f"• **활동 비율:** `{gauge_str}`\n\n"
                 + "\n".join(lines)
             ),
             color=discord.Color.from_rgb(235, 69, 158) if inactive_cnt > 0 else discord.Color.green(),

@@ -257,7 +257,7 @@ def _build_ticket_config_embed(cfg: Dict[str, Any], guild: Optional[discord.Guil
         color=0x38BDF8,
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text="아래 역할 드롭다운으로 특수문자 포함 역할을 바로 선택하거나, /설정 (⚙️ 고급 1p > 🎫 1:1 문의티켓 설정)에서 패널을 발행하세요!")
+    embed.set_footer(text="/설정 (⚙️ 고급 1p > 🎫 1:1 문의티켓 설정)에서 패널을 발행할 수 있습니다.")
     return embed
 
 
@@ -265,26 +265,23 @@ def _build_ticket_welcome_embed(rec: Dict[str, Any], cfg: Dict[str, Any]) -> dis
     tno = int(rec.get("ticket_no", 0) or 0)
     status = rec.get("status", "open")
     status_badge = "🟢 **진행 중 (Open)**" if status == "open" else "🔒 **종료됨 (Closed)**"
-    claimed_txt = f"<@{rec['claimed_by']}> (`{rec.get('claimed_name', '')}`)" if rec.get("claimed_by") else "⏳ *대기 중 (`[🙋 담당자 접수]` 클릭)*"
+    claimed_txt = f"<@{rec['claimed_by']}> (`{rec.get('claimed_name', '')}`)" if rec.get("claimed_by") else "⏳ *대기 중*"
     staff_txt = f"<@&{cfg['staff_role_id']}>" if cfg.get("staff_role_id") else "서버 관리자"
 
     embed = discord.Embed(
         title=f"🎫 1:1 문의 티켓 #{tno:04d} — {rec.get('subject', '문의')}",
         description=(
-            f"안녕하세요 <@{rec.get('opener_id')}>님! 문의가 정상적으로 접수되었습니다.\n"
-            f"담당 운영진({staff_txt})이 확인 후 답변해 드립니다.\n\n"
-            "━━━━━━━━━━━━━━━━\n"
+            f"<@{rec.get('opener_id')}>님의 문의가 접수되었습니다. 담당 운영진({staff_txt})이 확인 후 답변해 드립니다.\n\n"
             f"• **상태:** {status_badge}\n"
             f"• **개설자:** <@{rec.get('opener_id')}> (`{rec.get('opener_name', '-')}`)\n"
             f"• **담당자:** {claimed_txt}\n"
-            f"• **개설 시각:** `{rec.get('created_at', '-')}`\n"
-            "━━━━━━━━━━━━━━━━\n"
+            f"• **개설 시각:** `{rec.get('created_at', '-')}`\n\n"
             f"**📝 문의 상세 내용**\n>>> {rec.get('details', '-')}"
         )[:4096],
         color=0x22C55E if status == "open" else 0x64748B,
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text=f"Ticket #{tno:04d} · 닫기 시 전체 대화 내역이 UTF-8 .txt 파일로 안전 아카이브됩니다.")
+    embed.set_footer(text=f"Ticket #{tno:04d} · 닫기 시 전체 대화 내역이 UTF-8 .txt 파일로 백업됩니다.")
     return embed
 
 
@@ -397,8 +394,7 @@ async def _perform_close_ticket(
         title=f"🔒 티켓 #{tno:04d} 상담 종료",
         description=(
             f"• **처리자:** {getattr(actor, 'mention', getattr(actor, 'display_name', '-'))}\n"
-            f"• **트랜스크립트:** `{filename}` ({len(msgs)}개 메시지 UTF-8 백업 완료)\n"
-            "• 운영진은 아래 `[🔓 다시 열기]` 또는 `[🗑️ 티켓 삭제]` 버튼을 사용할 수 있습니다."
+            f"• **트랜스크립트:** `{filename}` ({len(msgs)}개 메시지 UTF-8 백업 완료)"
         ),
         color=0xEF4444,
         timestamp=datetime.datetime.now(core.KST),

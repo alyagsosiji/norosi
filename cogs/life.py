@@ -221,7 +221,7 @@ class FarmView(core.SafeView):
             sid = p.get("seed_id")
             if not sid or sid not in life_core.SEEDS:
                 empty_cnt += 1
-                plot_lines.append(f"`{idx}번 밭` 🟫 **비어 있음** *(아래 드롭다운에서 씨앗 심기)*")
+                plot_lines.append(f"`{idx}번 밭` 🟫 **비어 있음**")
             else:
                 sp = life_core.SEEDS[sid]
                 if float(p.get("ready_at", 0) or 0) <= now_ts:
@@ -249,14 +249,13 @@ class FarmView(core.SafeView):
                 f"• **📊 밭 현황:** 🌾 수확 가능 `{ready_cnt}` · 🌱 성장 중 `{growing_cnt}` · 🟫 빈 밭 `{empty_cnt}`\n"
                 f"• **🌱 보유 씨앗:** {seed_txt}\n"
                 f"• **🧺 수확 작물(요리 재료/판매):** {crop_txt}"
-                f"{banner}\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"{banner}\n\n"
                 + "\n".join(plot_lines)
             )[:4096],
             color=0x84CC16,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="수확 작물은 즉시 판매하거나 /설정 ➔ 🎮 미니게임(세카이 라이프 요리)에서 버프 재료로 활용할 수 있습니다.")
+        embed.set_footer(text="수확 작물은 즉시 판매하거나 요리 탭에서 버프 재료로 사용할 수 있습니다.")
         return embed
 
     async def _on_quick_manage(self, interaction: discord.Interaction):
@@ -395,18 +394,17 @@ class CommunityFarmView(core.SafeView):
         embed = discord.Embed(
             title=f"🌾 {gname} 서버 공동 농장 (Lv.{lvl}/10)",
             description=(
-                f"서버 멤버 모두가 함께 가꾸는 협동 농장! 성장할수록 **서버 전체 멤버에게 낚시·출석 버프**가 적용됩니다.\n"
-                f"{banner}\n"
                 f"• **성장도:** {bar} (`{rem}/{need} EXP` · 총 `{gf['exp']:,}`)\n"
                 f"• **✨ 서버 공용 패시브 버프:** 낚시 희귀 `+{rare_b}%` · 판매골드 `+{gold_b}%` · 출석 `+{att_b}💎/일`\n"
                 f"• **내 오늘 상태:** 무료 물주기 `{water_today}/3회` · 일일 수확 배당 `{'✅ 수령 완료' if claimed_today else '🎁 수령 가능'}`\n"
                 f"• **내 보유 재화:** 🪙 `{self.overview['gold']:,}🪙` · 💎 `{self.overview['crystals']:,}💎`"
+                f"{banner}"
             )[:4096],
             color=0x22C55E,
             timestamp=datetime.datetime.now(core.KST),
         )
         embed.add_field(name="🏆 공동 농장 기여도 TOP 5", value=c_val, inline=False)
-        embed.set_footer(text="물주기(1일 3회 무료 보상 +25🪙/+5💎) · 골드/크리스탈 기부 시 펫 간식 답례!")
+        embed.set_footer(text="물주기(1일 3회 무료 +25🪙/+5💎) · 기부 시 펫 간식 지급")
         return embed
 
     @discord.ui.button(label="💧 물주기 (+25🪙·+5💎)", style=discord.ButtonStyle.success, row=0)
@@ -575,7 +573,7 @@ class PetCareView(core.SafeView):
                 f"골드 `+{int(eq_pet['gold_bonus']*100)}%` · 월척 `+{int(eq_pet['trophy_bonus']*100)}%` · 출석 `+{eq_pet['att_bonus']}💎`"
             )
         else:
-            eq_txt = "*(동반 중인 펫이 없습니다! 위 드롭다운에서 600🪙 고등어 냥이부터 입양해 보세요!)*"
+            eq_txt = "*(동반 중인 펫이 없습니다)*"
 
         owned_lines = []
         for pid, pu in (lu.get("pets") or {}).items():
@@ -598,7 +596,7 @@ class PetCareView(core.SafeView):
             color=0xEC4899,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="동반 펫은 낚시 출조 쿨타임·희귀 확률·판매가와 매일 출석 보너스에 실시간 적용됩니다!")
+        embed.set_footer(text="동반 펫 버프는 낚시 출조 쿨타임·희귀 확률·판매가와 일일 출석 보너스에 실시간 적용됩니다.")
         return embed
 
     async def _on_quick_care(self, interaction: discord.Interaction):
@@ -822,11 +820,10 @@ class CookingView(core.SafeView):
         embed = discord.Embed(
             title=f"🍳 {lu['name']}님의 세카이 주방 & 통합 생활 버프",
             description=(
-                f"낚시 가방 속 **미잠금 ★1~★2 물고기**와 **수확 농작물**을 요리해 낚시·출석 버프를 획득하세요!\n"
-                f"• **🐟 요리 가능 물고기(미잠금):** ★1 `{r1}마리` · ★2 `{r2}마리` *(★3~★5·잠금 어종은 보호됨)*\n"
+                f"• **🐟 요리 가능 물고기(미잠금):** ★1 `{r1}마리` · ★2 `{r2}마리` *(★3~★5·잠금 어종 보호)*\n"
                 f"• **🌾 보유 농작물:** {crop_txt}\n"
                 f"• **🍱 보관 중인 요리:** {dish_txt}"
-                f"{banner}\n"
+                f"{banner}\n\n"
                 "**📜 레시피 카탈로그**\n" + "\n".join(recipe_lines)
             )[:4096],
             color=0xF97316,
@@ -883,20 +880,16 @@ class LifeDashboardView(core.SafeView):
         embed = discord.Embed(
             title=f"🌿 {lu['name']}님의 생활 컨텐츠 종합 허브",
             description=(
-                "개인 농장, 서버 공동 농장, 동반 펫, 생선 요리로 낚시와 일일 출석 보상을 극대화하세요!\n\n"
-                "━━━━━━━━━━━━━━━━\n"
                 f"• **💰 보유 재화:** 🪙 `{ov['gold']:,}🪙` · 💎 `{ov['crystals']:,}💎`\n"
                 f"• **🌾 개인 농장 (Lv.{lu['farm_level']}):** 밭 `{lu['plot_slots']}칸` (수확 가능 `{ready_cnt}` · 성장중 `{growing_cnt}`)\n"
                 f"• **🤝 서버 공동 농장 (Lv.{gf['level']}/10):** 공용 희귀 `+{(gf['level']-1)*2}%` · 골드 `+{(gf['level']-1)*3}%` · 출석 `+{gf['level']*5 if gf['exp']>0 else 0}💎`\n"
                 f"• **🐾 동반 펫:** {pet_str} · 간식 `{lu['pet_food']}개`\n"
                 f"• **🍳 요리 & 활성 버프:** 요리 `{sum((lu.get('dishes') or {}).values())}개` · 활성 버프 `{len(buffs.get('active_dishes') or [])}/3종`\n"
-                f"• **⚡ 현재 통합 보정:** 쿨타임 `-{buffs['cooldown_reduce']:.2f}초` · 희귀 `+{int(buffs['rare_bonus']*100)}%` · 골드 `+{int(buffs['gold_bonus']*100)}%` · 출석 `+{buffs['attendance_total_bonus']}💎`\n"
-                "━━━━━━━━━━━━━━━━"
+                f"• **⚡ 현재 통합 보정:** 쿨타임 `-{buffs['cooldown_reduce']:.2f}초` · 희귀 `+{int(buffs['rare_bonus']*100)}%` · 골드 `+{int(buffs['gold_bonus']*100)}%` · 출석 `+{buffs['attendance_total_bonus']}💎`"
             ),
             color=0x10B981,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="아래 버튼으로 개인 농장 · 공동 농장 · 펫 하우스 · 생선 요리를 즉시 열어보세요!")
         return embed
 
     @discord.ui.button(label="🌾 개인 농장", style=discord.ButtonStyle.success, row=0)

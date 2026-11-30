@@ -86,7 +86,7 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
             value="\n".join(ms_summary_lines),
             inline=False
         )
-        dup_embed.set_footer(text="아래 버튼으로 월간 캘린더 상세, 출석 랭킹, 카드도감, 통합 설정(/설정)을 바로 열어보세요!")
+        dup_embed.set_footer(text="각 서버별 1일 1회 출석 가능 (매일 00:00 KST 초기화)")
         return dup_embed, None, quick_view
 
     # 현재 서버 오늘 첫 출석 성공 시
@@ -155,7 +155,7 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
         value="\n".join(ms_summary_lines),
         inline=False
     )
-    embed.set_footer(text="각 서버별 1일 1회(00:00 KST 초기화) • 아래 버튼으로 캘린더, 랭킹, 카드도감을 바로 확인하세요!")
+    embed.set_footer(text="각 서버별 1일 1회 출석 가능 (매일 00:00 KST 초기화)")
 
     card_obj = quote_info.get("card")
     if card_obj:
@@ -737,7 +737,7 @@ class TodoTrackerView(core.SafeView):
         if not tasks_list:
             embed.add_field(
                 name="📋 오늘의 목표 목록",
-                value="아직 등록된 목표가 없습니다. 아래 **`[➕ 새 목표 추가]`** 버튼을 눌러 할 일을 등록해 보세요!",
+                value="등록된 목표가 없습니다.",
                 inline=False
             )
         else:
@@ -754,7 +754,6 @@ class TodoTrackerView(core.SafeView):
             value=f"{grass_bar}\n\n{grass_details}",
             inline=False
         )
-        embed.set_footer(text="아래 메뉴에서 목표를 선택하면 완료(✅)/미완료(⬜) 상태가 즉시 전환됩니다.")
         return embed
 
     @discord.ui.select(
@@ -1352,19 +1351,16 @@ class DDayCategoryPickView(core.SafeView):
             if self.mode == "create"
             else "📁 전광판 채널 생성 · 이동 — 카테고리 선택"
         )
-        action_verb = "생성" if self.mode == "create" else "생성/이동"
         embed = discord.Embed(
             title=title_txt,
             description=(
                 f"• **일정:** {emoji_val} **{name_val}** (`{date_val}` · `{dday_text}`)\n"
                 f"• **전광판 채널명:** 🔊 `{ch_preview}`\n"
-                f"• **서버 기본 카테고리:** {default_txt}\n\n"
-                f"아래 드롭다운에서 **원하는 카테고리를 선택**하면 해당 카테고리에 전광판 음성채널이 즉시 {action_verb}됩니다!"
+                f"• **서버 기본 카테고리:** {default_txt}"
             ),
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="카테고리 선택 즉시 반영됩니다 · 카테고리 없이 서버 최상단에 만들 수도 있습니다.")
         return embed
 
     async def _refresh_parent_view(self):
@@ -1583,7 +1579,7 @@ class DDayChannelSetupView(core.SafeView):
         alert_ch_id = core.get_guild_setting(self.data, gid, "dday_alert_channel_id")
         default_cat_id = core.get_guild_setting(self.data, gid, "default_category_id")
 
-        alert_txt = "미지정 *(아래 드롭다운에서 텍스트 채널 선택)*"
+        alert_txt = "미지정"
         if alert_ch_id and self.guild:
             ch = self.guild.get_channel(int(alert_ch_id))
             alert_txt = ch.mention if ch else f"⚠️ 삭제된 채널 (`{alert_ch_id}`)"
@@ -1605,10 +1601,10 @@ class DDayChannelSetupView(core.SafeView):
                 cat_note = f" *(📁 {ch_obj.category.name})*" if ch_obj.category else ""
                 ch_status = f"🔊 `{ch_obj.name}`{cat_note}"
             else:
-                ch_status = "⚠️ 전광판 채널 미생성 *(아래 3번째 드롭다운으로 즉시 생성)*"
+                ch_status = "⚠️ 전광판 채널 미생성"
             lines.append(f"• {emoji} **{disp}** (`{date_s}`)\n　└ {ch_status}")
 
-        dday_body = "\n".join(lines) if lines else "📭 등록된 D-Day가 없습니다. 아래 **`➕ 새 D-Day+채널 추가`** 버튼으로 바로 만들어 보세요!"
+        dday_body = "\n".join(lines) if lines else "📭 등록된 D-Day가 없습니다."
         embed = discord.Embed(
             title="📺 D-Day 전광판 채널 · 카테고리 · 알림 설정",
             description=(
@@ -1620,7 +1616,6 @@ class DDayChannelSetupView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST),
         )
         embed.add_field(name="📋 D-Day별 전광판 음성채널 현황", value=dday_body[:1024], inline=False)
-        embed.set_footer(text="드롭다운으로 카테고리·알림채널을 고르거나 기존 D-Day에 전광판 채널을 즉시 생성·이동할 수 있습니다.")
         return embed
 
     def refresh_components(self):
@@ -1881,10 +1876,7 @@ class DDayListBoardView(core.SafeView):
         if self.filter_mode == "past":
             embed = discord.Embed(
                 title="📦 추억 보관소 (지나간 D-Day 전체 목록)",
-                description=(
-                    f"목표일이 지나간 서버 D-Day 일정은 총 **`{len(all_past)}개`** 입니다.\n"
-                    "*(다시 진행 중 일정으로 돌아가려면 아래 `[🌠 진행중 보기]` 또는 `[📅 임박순]` 버튼을 눌러주세요)*"
-                ),
+                description=f"목표일이 지나간 서버 D-Day 일정은 총 **`{len(all_past)}개`** 입니다.",
                 color=discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST)
             )
@@ -1956,7 +1948,7 @@ class DDayListBoardView(core.SafeView):
             embed,
             base_name=f"🌠 진행 중인 D-Day 상세 ({len(filtered_upcoming)}개)",
             lines=detail_lines,
-            empty_text="조건에 해당하는 예정된 D-Day 일정이 없습니다. 아래 `[➕ 디데이+채널 등록]` 버튼을 눌러 추가해 보세요!",
+            empty_text="조건에 해당하는 예정된 D-Day 일정이 없습니다.",
             separator="\n\n"
         )
 
@@ -1968,7 +1960,7 @@ class DDayListBoardView(core.SafeView):
                 for it in shown_past
             ]
             if len(all_past) > 10:
-                past_lines.append(f"*(외 `{len(all_past) - 10}개` — 상단 **`[📦 지나간 D-Day]`** 버튼을 누르면 전체 목록을 볼 수 있습니다)*")
+                past_lines.append(f"*(외 `{len(all_past) - 10}개`)*")
             core.add_chunked_embed_fields(
                 embed,
                 base_name=f"📦 지나간 D-Day 일정 ({len(all_past)}개)",
@@ -1980,8 +1972,6 @@ class DDayListBoardView(core.SafeView):
             f"정렬: {'남은 기간 임박순' if self.sort_mode == 'diff' else '진행률 높은순'}",
             f"필터: {'7일 이내 임박만' if self.filter_mode == 'urgent' else '전체 일정'}"
         ]
-        if all_past:
-            footer_parts.append(f"[📦 지나간 D-Day] 버튼으로 지난 일정 {len(all_past)}개 전체 보기 가능")
         embed.set_footer(text=" • ".join(footer_parts))
         return embed
 
@@ -2224,10 +2214,7 @@ class SecretDDayHubView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST)
         )
         if not self.s_ddays:
-            embed.description = (
-                "📭 등록된 비밀 디데이가 없습니다.\n"
-                "아래 **`[➕ 비밀 디데이 추가]`** 버튼을 눌러 나만 볼 수 있는 일정과 타임캡슐 메시지를 등록해 보세요!"
-            )
+            embed.description = "📭 등록된 비밀 디데이가 없습니다."
         else:
             lines = []
             for s_name, s_info in sorted(self.s_ddays.items(), key=lambda x: x[1].get("date", "")):
@@ -2412,7 +2399,7 @@ class PartnerHubView(core.SafeView):
             title="💑 우리의 파트너 스페이스",
             description=(
                 f"• **나의 파트너:** <@{self.partner_id}> (연결일: `{pair_info.get('since', '-')}`)\n"
-                f"• **공유 음악 보관함 곡 수:** `{len(combined_urls):,}곡` (`[🎵 공유 음악 보관함]` 버튼으로 열기)"
+                f"• **공유 음악 보관함 곡 수:** `{len(combined_urls):,}곡`"
             ),
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST)
@@ -2431,7 +2418,7 @@ class PartnerHubView(core.SafeView):
             embed,
             base_name="📅 우리 둘만의 공동 D-Day",
             lines=lines,
-            empty_text="등록된 공동 D-Day가 없습니다. 아래 **`[➕ 공동 D-Day 추가]`** 버튼을 눌러보세요!",
+            empty_text="등록된 공동 D-Day가 없습니다.",
             separator="\n\n"
         )
 
@@ -3752,7 +3739,6 @@ class DDayCog(commands.Cog):
             color=discord.Color.purple(),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_footer(text="중도 포기 없이 완주 시 은하수 보라잔디와 대량 크리스탈이 즉시 지급됩니다! 화이팅! 💪")
         await core.safe_send_response(interaction, embed=embed)
 
         # 음성 연결 준비 (음악 재생 중인 세션 하이재킹 방지)
@@ -3928,7 +3914,6 @@ class DDayCog(commands.Cog):
                     color=discord.Color.from_rgb(155, 89, 182),
                     timestamp=datetime.datetime.now(core.KST)
                 )
-                finish_embed.set_footer(text="자격증 합격과 AI 코딩 정복을 응원합니다! 훌륭한 집중력이었습니다! ✨")
 
                 if interaction.channel:
                     try:
@@ -4229,7 +4214,7 @@ class BirthdayBoardView(core.SafeView):
             my_dday_str = "🎉 **오늘이 바로 생일입니다!**" if my_rem == 0 else f"`D-{my_rem}일`"
             my_status = f"✅ **`{my_bday['month']:02d}월 {my_bday['day']:02d}일`** ({my_dday_str})"
         else:
-            my_status = "*(미등록 — 하단 버튼으로 내 생일을 등록해 보세요!)*"
+            my_status = "*(미등록)*"
 
         lines = []
         for idx, (rem_days, info) in enumerate(entries[:12], start=1):
@@ -4239,7 +4224,7 @@ class BirthdayBoardView(core.SafeView):
                 f"**{idx}.** 🎂 **`{info['month']:02d}월 {info['day']:02d}일`** — <@{info['user_id']}> (`{info.get('user_name', '멤버')}`) · {badge}{memo_part}"
             )
 
-        list_str = "\n".join(lines) if lines else "아직 등록된 생일이 없습니다. 첫 번째로 생일을 등록해 보세요! 🎈"
+        list_str = "\n".join(lines) if lines else "등록된 생일이 없습니다."
 
         today_celebrants = [info for rem_d, info in entries if rem_d == 0]
         if today_celebrants:
@@ -4256,8 +4241,7 @@ class BirthdayBoardView(core.SafeView):
             description=(
                 f"{spotlight}"
                 f"👤 **내 생일 ({who_display}):** {my_status}\n"
-                f"🎁 **당일 혜택:** 자정 자동 축하 & **`+500 💎`** 지급\n"
-                "────────────────\n"
+                f"🎁 **당일 혜택:** 자정 자동 축하 & **`+500 💎`** 지급\n\n"
                 f"### 🎈 다가오는 생일 목록\n{list_str}"
             ),
             color=discord.Color.from_rgb(255, 105, 180),
@@ -4432,14 +4416,12 @@ class ReminderHubView(core.SafeView):
                 f"   └ 📝 내용: **{r.get('content', '')}**"
             )
 
-        list_str = "\n\n".join(lines) if lines else "현재 예약된 개인 알림이 없습니다.\n아래 **[➕ 새 알림 예약하기]** 버튼을 눌러 간편하게 등록해 보세요!"
+        list_str = "\n\n".join(lines) if lines else "현재 예약된 개인 알림이 없습니다."
 
         embed = discord.Embed(
             title=f"⏰ {uname}님의 스마트 개인 알리미 관리 보드",
             description=(
-                "원하는 상대 시간(`30분 뒤`, `2시간 후`)이나 지정 시각(`15:30`, `오후 8시`)을 입력하면\n"
-                "정확한 시각에 **개인 DM 및 채널 멘션**으로 잊지 않게 챙겨드립니다!\n"
-                "────────────────\n"
+                "상대 시간(`30분 뒤`, `2시간 후`) 또는 지정 시각(`15:30`, `오후 8시`)에 **개인 DM 및 채널 멘션**으로 알림을 발송합니다.\n\n"
                 f"### 📋 대기 중인 내 예약 알림 ({len(my_rems)}개)\n{list_str}"
             ),
             color=discord.Color.from_rgb(0, 204, 221),

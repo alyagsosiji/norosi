@@ -181,7 +181,7 @@ def _build_genshin_result_embed(result: dict, user: discord.abc.User | None) -> 
     stat_bar = f"★★★★★ `{len(r5)}` · ★★★★ `{len(r4)}` · ★★★ `{len(r3)}` · 🎯픽업 `{len(pickups)}`{rew_sum}"
 
     header = f"{mode_banner}🎰 **기원:** `{b_cfg['name']}`{rot_tag}\n🎯 **현재 픽업:** `{feat_str}`\n\n"
-    footer_block = f"\n\n━━━━━━━━━━━━━━━━\n{stat_bar}\n{pity_line}"
+    footer_block = f"\n\n{stat_bar}\n{pity_line}"
     body = "\n".join(lines)
     max_b = max(200, 4040 - len(header) - len(footer_block))
     if len(body) > max_b:
@@ -195,7 +195,7 @@ def _build_genshin_result_embed(result: dict, user: discord.abc.User | None) -> 
     )
     if user:
         embed.set_author(name=f"{user.display_name}님의 티바트 기원", icon_url=user.display_avatar.url)
-    embed.set_footer(text=f"보유 스타라이트 {u_state.get('starglitter', 0):,} · 스타더스트 {u_state.get('stardust', 0):,} | 하단에서 캐릭터·무기·성유물 배너 전환")
+    embed.set_footer(text=f"보유 스타라이트 {u_state.get('starglitter', 0):,} · 스타더스트 {u_state.get('stardust', 0):,}")
 
     high_items = [it for it in drawn if it["rank"] >= 5]
     if not high_items and len(drawn) == 1:
@@ -852,7 +852,7 @@ class GenshinInventoryView(core.SafeView):
             )[:4050],
             color=discord.Color.from_rgb(40, 74, 150),
             timestamp=datetime.datetime.now(core.KST),
-        ).set_footer(text=f"페이지 {self.page + 1}/{max_page} • 아래에서 항목을 고르면 스플래시 아트/잠금/레벨업 가능")
+        ).set_footer(text=f"페이지 {self.page + 1}/{max_page}")
 
 
 class GenshinItemDetailView(core.SafeView):
@@ -1405,7 +1405,7 @@ class GenshinPartyView(core.SafeView):
                 + f"\n\n🔥 **총 파티 전투력:** **`{analysis['total_power']:,}`**"
             ),
             color=discord.Color.from_rgb(56, 174, 248),
-        ).set_footer(text="/설정 (👤 개인 ➔ ⚔️ 원신 4인 파티 편성) 또는 하단 드롭다운으로 최대 4명까지 편성할 수 있습니다.")
+        )
 
 
 class GenshinRankingView(core.SafeView):

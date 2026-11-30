@@ -2058,19 +2058,16 @@ def build_emoji_upscale_embed(
     has_sig = bool(get_emote_cdn_signing_key())
     sig_badge = "🔐 HMAC-SHA256 서명 활성" if has_sig else "⚡ 자동 WebP CDN 폴백 활성"
     desc_lines = [
-        "커스텀 디스코드 이모지(1~3개)만 포함된 채팅이나 **커스텀 이모지 1개 + 일반 채팅**을 보내면 원본 메시지를 삭제한 뒤,",
-        "채팅 내역을 그대로 표기하면서 투명 여백 패딩 없이 **원본 종횡비를 100% 유지한 `160×160` WebP** (`emote-cdn-rust` · Lanczos3 · 24시간 캐시)로 변환하여",
-        "**보낸 사람의 프로필 사진과 서버 닉네임**으로 즉시 전송합니다.",
-        "• **📱 모바일 & 데스크탑 완벽 호환:** 투명 캔버스 없이 `160×160` 박스 내 원본 비율(`compute_aspect_dimensions` · Lanczos3)로 리사이징된 WebP CDN 언펄을 사용하여 **모바일과 데스크탑 모두에서 화면이 가득 차지 않고 스티커 크기(`160×160`)와 원본 종횡비·애니메이션이 그대로 유지**됩니다.",
-        "• **🗑️ 삭제 방법:** 전송된 이모지 메시지에 직접 `:x:`(❌) 반응을 추가하면 즉시 삭제됩니다.",
+        "커스텀 이모지(1~3개) 단독 채팅 또는 **커스텀 이모지 1개 + 일반 채팅** 전송 시 원본을 삭제하고,",
+        "투명 여백 없이 **원본 종횡비를 유지한 `160×160` WebP** (`emote-cdn-rust` · Lanczos3 · 24시간 캐시)로 변환하여 **발신자 프로필·닉네임**으로 전송합니다.",
+        "• **📱 모바일 & 데스크탑 호환:** 투명 패딩 없이 `160×160` 박스 내 원본 비율·애니메이션을 유지합니다.",
+        "• **🗑️ 삭제 방법:** 전송된 이모지 메시지에 `:x:`(❌) 반응을 추가하면 즉시 삭제됩니다.",
         "",
-        "━━━━━━━━━━━━━━━━",
         f"• **🏠 대상 서버:** `{guild.name}`",
         f"• **⚡ 현재 기능 상태:** {status_badge}",
         f"• **🌐 연동 CDN 엔드포인트:** `{cdn_base}/e/{{id}}.webp` ({sig_badge})",
         "• **🖼️ 리사이징 엔진:** `160×160 WebP` (투명 패딩 없음 · 원본 종횡비 유지 · Lanczos3 · Animated WebP / APNG 지원)",
-        "• **🛡️ 변경 가능 권한:** **서버 관리자** (`Administrator` / `서버 관리`)",
-        "• **🔒 기본 동작 정책:** 모든 서버 최초 기본값은 **OFF** 입니다.",
+        "• **🛡️ 변경 권한:** 서버 관리자 (`Administrator` / `서버 관리`) · **기본값:** `OFF`",
     ]
 
     if channel and guild.me and hasattr(channel, "permissions_for"):
@@ -2091,15 +2088,13 @@ def build_emoji_upscale_embed(
         else:
             desc_lines.append("• **🤖 현재 채널 봇 권한:** ✅ 정상 작동 가능 (메시지 관리 · 웹후크 보유)")
 
-    desc_lines.append("━━━━━━━━━━━━━━━━")
-
     embed = discord.Embed(
         title="🔍 커스텀 이모지 160×160 WebP 리사이저 설정",
         description="\n".join(desc_lines),
         color=discord.Color.from_rgb(87, 242, 135) if enabled else discord.Color.from_rgb(149, 165, 166),
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text="서버 관리자만 아래 버튼(/설정 → 고급 → 이모지 업스케일)으로 ON/OFF를 전환할 수 있습니다.")
+    embed.set_footer(text="/설정 → ⚙️ 고급 → 이모지 업스케일")
     return embed
 
 

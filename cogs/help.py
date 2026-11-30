@@ -1629,8 +1629,6 @@ def build_help_embed(
             f"• **`👤 일반` ({user_cnt}종)** — 출석 · 가챠 · 낚시 · 농장 · 음악 · 내 보관함",
             f"• **`🛡️ 관리자` ({admin_cnt}종)** — 역할 · 공지 · 티켓 · **D-Day 채널** · 보안 · 로그",
             f"• **`👑 봇주인` ({owner_cnt}종)** — 픽업 · GitHub 알림 · 봇 진단 · DB 백업",
-            "",
-            "👇 아래 **카테고리 드롭다운** · **권한 필터** · **`🔍 검색`** 으로 바로 찾아보세요!",
         ]
         embed = discord.Embed(
             title="📖 norosi 통합 도움말 & /설정 가이드",
@@ -1660,7 +1658,7 @@ def build_help_embed(
             )
 
         embed.set_footer(
-            text=f"총 {total_cmds}종 기능 수록  ·  [⚙️ /설정]으로 모든 기능 즉시 실행"
+            text=f"총 {total_cmds}종 기능 수록  ·  ⚙️ /설정 통합 허브 지원"
         )
         return embed
 

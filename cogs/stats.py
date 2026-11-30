@@ -218,8 +218,7 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
             description=(
                 f"🏠 **서버 멤버:** {members_desc}\n"
                 f"📢 **채널 현황:** 텍스트 `{len(text_chs)}개` · 음성 `{len(voice_chs)}개` · 역할 `{roles_cnt}개` (부스트 `Lv.{boost_lvl} / {boost_cnt}개`)\n"
-                f"📅 **기준 일시:** `{now_kst.strftime('%Y-%m-%d %H:%M KST')}`\n"
-                "────────────────\n"
+                f"📅 **기준 일시:** `{now_kst.strftime('%Y-%m-%d %H:%M KST')}`\n\n"
                 f"💬 **채팅 메시지량:** {msg_val_str}\n"
                 f"🔊 **음성채널 실시간 현황:** {vc_active_str}\n"
                 f"📅 **오늘 출석 참여율:** `{att_rate}%` (`{today_att_count:,}` / 👤 유저 `{humans_count:,}명` · 누적 등록 `{total_att_registered:,}명`)\n\n"
@@ -518,22 +517,18 @@ class RecruitLobbyView(core.SafeView):
             status_badge = "🚀 **[출발 완료]** 게임이 시작되었습니다!"
             title_text = f"{emoji} [{self.game}] 파티가 출발했습니다!"
             embed_color = discord.Color.dark_gray()
-            bottom_guide = "🚀 **파티가 출발했습니다! 참가 멤버분들 모두 즐거운 플레이 되세요!**"
         elif self.status == "cancelled":
             status_badge = "🛑 **[모집 취소]** 모집이 중단되었습니다."
             title_text = f"✖️ [{self.game}] 파티 모집이 취소되었습니다."
             embed_color = discord.Color.red()
-            bottom_guide = "🛑 **방장 또는 관리자에 의해 종료된 파티 모집입니다.**"
         elif is_full or self.status == "ready":
             status_badge = "🎉 **[모집 완료]** 모든 파티원이 모였습니다! 출발 준비 완료!"
             title_text = f"🎉 [{self.game}] 모집 완료! ({curr_cnt}/{self.capacity}명)"
             embed_color = discord.Color.green()
-            bottom_guide = "👑 **정원이 모두 찼습니다! 방장님은 `[🚀 지금 출발]` 버튼을 눌러 출발해 주세요.**"
         else:
             status_badge = f"🔥 **[모집 진행 중]** 참가자를 기다리고 있습니다! (`{self.capacity - curr_cnt}명` 남음)"
             title_text = f"{emoji} [{self.game}] 파티원 모집 중! ({curr_cnt}/{self.capacity}명)"
             embed_color = color
-            bottom_guide = "👇 **참가를 원하시면 아래 `[🖐️ 파티 참가]` 버튼을 눌러주세요!**"
 
         filled_blocks = min(10, max(0, int((curr_cnt / self.capacity) * 10)))
         gauge_str = ("🟩" * filled_blocks) + ("⬜" * (10 - filled_blocks))
@@ -557,7 +552,7 @@ class RecruitLobbyView(core.SafeView):
             f"• ⏰ **출발 예정:** `{self.departure_time or '인원 충원 즉시 출발'}`",
         ]
         if self.room_code:
-            info_lines.append(f"• 🔑 **방 번호 / 룸 코드:** `{self.room_code}` *(터치하여 복사)*")
+            info_lines.append(f"• 🔑 **방 번호 / 룸 코드:** `{self.room_code}`")
         if self.memo:
             info_lines.append(f"• 📝 **안내 / 메모:** {self.memo}")
 
@@ -565,14 +560,11 @@ class RecruitLobbyView(core.SafeView):
 
         desc = (
             f"{status_badge}\n\n"
-            f"📊 **모집 현황:** `{gauge_str}` **{pct}%** (`{curr_cnt}/{self.capacity}명`)\n"
-            "━━━━━━━━━━━━━━━━\n"
+            f"📊 **모집 현황:** `{gauge_str}` **{pct}%** (`{curr_cnt}/{self.capacity}명`)\n\n"
             f"📋 **파티 상세 정보:**\n"
             f"{info_str}\n\n"
             f"👥 **참가 파티원 명단:**\n"
-            f"{slots_str}\n"
-            "━━━━━━━━━━━━━━━━\n"
-            f"{bottom_guide}"
+            f"{slots_str}"
         )
 
         embed = discord.Embed(
@@ -818,12 +810,10 @@ def build_sponsor_embed(bot_user: Optional[discord.abc.User] = None) -> discord.
     embed = discord.Embed(
         title="💖 팀 봉화 (norosi) 후원 안내",
         description=(
-            "후원은 **팀 봉화 (소유주 : 아시)** 에게 후원되는 것으로, **봇 운영에 도움이 됩니다.**\n"
-            "────────────────\n"
+            "후원은 **팀 봉화 (소유주 : 아시)** 에게 전달되며 봇 운영에 활용됩니다.\n\n"
             "• **후원 대상:** `팀 봉화 (소유주 : 아시)`\n"
             "• **후원 용도:** 24/7 서버 호스팅 · 유지비 · 신규 기능 개발 및 안정적 운영\n"
-            f"• **후원 페이지:** {SPONSOR_URL}\n\n"
-            "아래 버튼을 누르면 **GitHub Sponsors** 후원 페이지로 바로 이동합니다. 따뜻한 응원 감사합니다! 🙌"
+            f"• **후원 페이지:** {SPONSOR_URL}"
         ),
         color=discord.Color.from_rgb(234, 74, 170),
         timestamp=datetime.datetime.now(core.KST),
@@ -1774,8 +1764,7 @@ class StatsCog(commands.Cog):
             title=f"🪪 {target.display_name}{bot_badge}님의 상세 멤버 프로필",
             description=(
                 f"👤 **유저 멘션:** {target.mention} (`{target.name}`)\n"
-                f"🆔 **고유 ID:** `{target.id}` · **권한 등급:** `{perm_summary}`\n"
-                "────────────────"
+                f"🆔 **고유 ID:** `{target.id}` · **권한 등급:** `{perm_summary}`"
             ),
             color=embed_color,
             timestamp=now_kst
@@ -1811,7 +1800,7 @@ class StatsCog(commands.Cog):
             inline=False
         )
 
-        embed.set_footer(text=f"요청자: {interaction.user.display_name} • 하단 메뉴에서 다른 서버 멤버를 선택해 조회할 수 있습니다")
+        embed.set_footer(text=f"요청자: {interaction.user.display_name}")
 
         await interaction.followup.send(embed=embed, view=UserProfileInspectView(interaction.user.id), wait=True)
 
@@ -2188,8 +2177,7 @@ class WeatherRefreshView(core.SafeView):
         embed = discord.Embed(
             title=f"{w.get('weather_emoji', '🌤️')} [{w.get('location', self.query or '서울')}] 초정밀 실시간 기상 & 대기질 리포트",
             description=(
-                f"📍 **관측 좌표:** `위도 {w.get('lat', '-')}, 경도 {w.get('lon', '-')}` · 🕒 **기준:** `{now_kst.strftime('%Y-%m-%d %H:%M KST')}`\n"
-                "────────────────\n"
+                f"📍 **관측 좌표:** `위도 {w.get('lat', '-')}, 경도 {w.get('lon', '-')}` · 🕒 **기준:** `{now_kst.strftime('%Y-%m-%d %H:%M KST')}`\n\n"
                 f"### 🌡️ 현재 기온: **`{w.get('temp', 0.0):.1f}°C`** ({w.get('weather_desc', '맑음')})\n"
                 f"• **체감 온도:** **`{w.get('feels_like', 0.0):.1f}°C`**  |  **오늘 최저/최고:** `{w.get('min_temp', 0.0):.1f}°C` / `{w.get('max_temp', 0.0):.1f}°C`\n"
                 f"• **상대 습도:** `{w.get('humidity', 0)}%`  |  **풍속:** `{w.get('wind', 0)} km/h`  |  **기압:** `{w.get('pressure', 1013.0):.0f} hPa`"
@@ -2308,7 +2296,7 @@ class WordChainGameView(core.SafeView):
         self.turn_user = host_user
         self.rally_count = 0
         self.finished = False
-        self.status_notice = "아래 **[✏️ 단어 입력하기]** 버튼을 눌러 끝말잇기를 이어가세요!"
+        self.status_notice = ""
 
     def build_embed(self) -> discord.Embed:
         last_char = self.current_word[-1]
@@ -2317,17 +2305,17 @@ class WordChainGameView(core.SafeView):
 
         mode_str = f"⚔️ **{self.host_user.display_name}** vs **{self.opponent.display_name}**" if self.opponent else f"🤖 **{self.host_user.display_name}** vs **노로시 봇 (7랠리 돌파 시 +150💎)**"
         recent_chain = " ➔ ".join(self.chain_history[-8:])
+        notice_line = f"\n\n💡 **진행 상황:** {self.status_notice}" if self.status_notice else ""
 
         embed = discord.Embed(
             title="🔤 실시간 스피드 끝말잇기 배틀 (표준 두음법칙 적용)",
             description=(
                 f"🎮 **대결 모드:** {mode_str}\n"
-                f"🔥 **현재 랠리:** `{self.rally_count}회` 연속 성공\n"
-                "────────────────\n"
+                f"🔥 **현재 랠리:** `{self.rally_count}회` 연속 성공\n\n"
                 f"### 🎯 현재 제시어: **`{self.current_word}`**\n"
                 f"👉 이어갈 첫 글자: {dueum_str} 시작 2글자 이상 단어\n\n"
-                f"📜 **단어 체인 기록:**\n{recent_chain}\n\n"
-                f"💡 **진행 안내:** {self.status_notice}"
+                f"📜 **단어 체인 기록:**\n{recent_chain}"
+                f"{notice_line}"
             ),
             color=discord.Color.gold() if self.finished else discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST)
@@ -2600,15 +2588,14 @@ class RussianRouletteView(core.SafeView):
             title="🔫 스릴 만점 세카이 러시안룰렛 (6연발 리볼버)",
             description=(
                 f"🎯 **장전 실탄:** `6발 중 {self.bullets}발` (현재 격발 확률: **`{danger_pct}%`**)\n"
-                f"💎 **누적 생존 상금:** **`{self.pot_crystals:,} 💎`** (생존 콤보: `{self.survivor_streak}연속`)\n"
-                "────────────────\n"
+                f"💎 **누적 생존 상금:** **`{self.pot_crystals:,} 💎`** (생존 콤보: `{self.survivor_streak}연속`)\n\n"
                 f"### 🔄 실린더 상태: `{self._cylinder_visual()}`\n\n"
                 f"📢 **상황 중계:**\n> {self.last_log}"
             ),
             color=discord.Color.red() if self.finished else discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_footer(text=f"개설자: {self.host_user.display_name} • [방아쇠 당기기]로 스릴을 즐기거나 [생존 스톱]으로 상금을 챙기세요!")
+        embed.set_footer(text=f"개설자: {self.host_user.display_name}")
         return embed
 
     @discord.ui.button(label="🔫 방아쇠 당기기", style=discord.ButtonStyle.danger, row=0)
@@ -2903,7 +2890,6 @@ def build_suggestion_result_embed(entry: dict) -> discord.Embed:
             f"🔒 **공개 유형:** {'🔒 익명 건의 (내 계정 정보 비공개)' if is_anon else '📢 계정 공개 건의 (답변 및 피드백 가능)'}\n"
             f"🕒 **접수 시각:** `{entry['created_at']}`\n\n"
             f"**접수된 내용 요약:**\n> {entry['content'][:250]}{'...' if len(entry['content']) > 250 else ''}\n\n"
-            "────────────────\n"
             f"{SUGGESTION_TERMS_SUMMARY}"
         ),
         color=discord.Color.green(),
@@ -3002,7 +2988,7 @@ class SuggestionTypeSelectView(core.SafeView):
 
     def build_overview_embed(self) -> discord.Embed:
         desc_lines = [
-            "norosi 봇을 이용해 주셔서 감사합니다! 원하시는 건의 방식을 아래 버튼에서 선택해 주세요.",
+            "원하시는 건의 방식을 선택해 주세요.",
             ""
         ]
         if self.attachment_name:
@@ -3013,13 +2999,11 @@ class SuggestionTypeSelectView(core.SafeView):
         desc_lines.extend([
             "### 🔒 익명 건의",
             "• 사용자의 디스코드 프로필, 유저 ID, 아바타 정보를 일체 수집하지 않습니다.",
-            "• 편안하고 자유롭게 의견이나 개선점을 남기실 수 있습니다.",
             "",
             "### 📢 계정 공개 건의",
             "• 닉네임과 디스코드 ID가 포함되어 접수됩니다.",
             "• 개발진이 필요시 추가 확인이나 답변, 보상 크리스탈(💎)을 드릴 수 있습니다.",
             "",
-            "────────────────",
             SUGGESTION_TERMS_SUMMARY
         ])
 
@@ -3031,7 +3015,6 @@ class SuggestionTypeSelectView(core.SafeView):
         )
         if self.attachment_url and any(ext in self.attachment_url.lower() for ext in (".png", ".jpg", ".jpeg", ".webp", ".gif")):
             embed.set_thumbnail(url=self.attachment_url)
-        embed.set_footer(text="버튼을 누르면 건의 작성 모달 창이 열립니다.")
         return embed
 
     @discord.ui.button(label="익명 건의 작성", style=discord.ButtonStyle.secondary, emoji="🔒", row=0)

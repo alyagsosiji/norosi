@@ -647,7 +647,7 @@ class FishingCastView(core.SafeView):
             ),
             inline=False,
         )
-        embed.set_footer(text=f"💡 [🪝 찌 던지기](쿨타임 {cd_note}) ➔ 입질 시 초록색 [🎣 지금 당기기!] 클릭 · /낚시 시세 · /낚시 레이드 · /낚시 공방 · /낚시 대결")
+        embed.set_footer(text=f"투척 쿨타임: {cd_note} • /낚시 시세 · /낚시 레이드 · /낚시 공방 · /낚시 대결")
         return embed
 
     def build_catch_embed(self, res: Dict[str, Any]) -> discord.Embed:
@@ -1609,7 +1609,7 @@ class FishingBagView(core.SafeView):
         sel_summary = (
             f"• **☑️ 현재 선택:** `{len(sel_items):,}마리` (시세 `{sel_gold:,}🪙`)"
             if sel_items
-            else "• **☑️ 현재 선택:** `0마리` *(드롭다운 복수 선택 또는 [☑️ 전체선택])*"
+            else "• **☑️ 현재 선택:** `0마리`"
         )
 
         lines = []
@@ -1631,20 +1631,19 @@ class FishingBagView(core.SafeView):
                 f"`{cm_val:.1f}cm` · `{_format_weight(wt_val)}` · `{mk_g:,}🪙`{mk_badge}"
             )
 
-        body = "\n".join(lines) if lines else "> *(조건에 맞는 물고기가 가방에 없습니다. `/설정` (`🎣 낚시 출조`)에서 물고기를 낚아 보세요!)*"
+        body = "\n".join(lines) if lines else "> *(조건에 맞는 물고기가 가방에 없습니다.)*"
         embed = discord.Embed(
             title=f"🎒 {self.user.display_name}님의 낚시 가방 ({len(bag_raw):,}/{bag_cap:,}마리)",
             description=(
                 f"• **보유 골드:** `{u['gold']:,}🪙`  ·  **실시간 시세 총액:** `{total_gold:,}🪙` (미잠금 `{unlocked_cnt:,}마리 = {unlocked_gold:,}🪙`)\n"
                 f"• **📈 어시장 시세:** {market['headline']}\n"
-                f"{sel_summary}  ·  **페이지:** `{self.page + 1} / {total_p}`\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"{sel_summary}  ·  **페이지:** `{self.page + 1} / {total_p}`\n\n"
                 f"{body}"
             )[:4096],
             color=0x38BDF8,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="🔒 ★4↑·월척·변이·금관은 자동 잠금 · 하단 스마트 정리(★1~2판매/중복정리/미끼제작/선물)로 쾌속 관리!")
+        embed.set_footer(text="🔒 ★4↑·월척·변이·금관은 자동 잠금 보호됩니다.")
         return embed
 
     @discord.ui.button(label="◀", style=discord.ButtonStyle.secondary, row=1)
@@ -2284,14 +2283,12 @@ class FishingPokedexView(core.SafeView):
                 f"🌊 강 `{by_h['river']['owned']:,}/{by_h['river']['total']:,}`  ·  "
                 f"⚓ 바다 `{by_h['sea']['owned']:,}/{by_h['sea']['total']:,}`\n"
                 f"• **👑 금관 & 변이:** {var_line}\n"
-                f"• **필터:** `{r_label}` · `{z_label}`{q_label} (`{len(items):,}종 일치`)  ·  **페이지:** `{self.page + 1:,} / {total_p:,}`\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **필터:** `{r_label}` · `{z_label}`{q_label} (`{len(items):,}종 일치`)  ·  **페이지:** `{self.page + 1:,} / {total_p:,}`\n\n"
                 f"{body}"
             )[:4096],
             color=0x0EA5E9,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="💡 [🔍 검색] 버튼으로 한글·영문·학명 검색 및 페이지 점프 · 🏆 최대금관 / 🥈 최소은관 / ✨❄️🌌 변이 기록 자동 누적!")
         return embed
 
     @discord.ui.button(label="🏞️ 호수", style=discord.ButtonStyle.primary, row=0)
@@ -2566,7 +2563,7 @@ class FishingAquariumView(core.SafeView):
         theme = self.summary.get("tank_theme") or fishing_core.TANK_THEMES["coral"]
         feed_active = bool(self.summary.get("tank_feed_active", False))
         feed_rem_min = int(self.summary.get("tank_feed_rem_min", 0) or 0)
-        feed_txt = f"🍖 **먹이 버프 활성 (+35% · `{feed_rem_min}분` 남음)**" if feed_active else f"🍖 미적용 *(`[🍖 먹이주기]` {fishing_core.TANK_FEED_COST}🪙 ➔ 4시간 +35% & 전시어 성장!)*"
+        feed_txt = f"🍖 **먹이 버프 활성 (+35% · `{feed_rem_min}분` 남음)**" if feed_active else f"🍖 미적용 *(먹이주기 {fishing_core.TANK_FEED_COST}🪙 ➔ 4시간 +35% & 전시어 성장)*"
 
         lines = []
         for idx, it in enumerate(tank, start=1):
@@ -2585,7 +2582,7 @@ class FishingAquariumView(core.SafeView):
                 f"`{idx}.` {it.get('emoji', '🐟')} {v_s}{tr_s}**★{it.get('rarity', 1)} {it.get('name', '물고기')}** — "
                 f"`{cm_val:.1f}cm` · `{_format_weight(wt_val)}` (`+{rate}🪙/시간`)"
             )
-        body = "\n".join(lines) if lines else "> *(아직 전시된 물고기가 없습니다! 낚시 가방에서 아끼는 대물을 수족관에 전시해 보세요.)*"
+        body = "\n".join(lines) if lines else "> *(전시된 물고기가 없습니다.)*"
         next_cost = 600 + (max_slots - 4) * 500
         exp_txt = "최대 크기 달성!" if max_slots >= 20 else f"다음 확장(+2칸): `{next_cost:,}🪙`"
 
@@ -2594,8 +2591,7 @@ class FishingAquariumView(core.SafeView):
             description=(
                 f"• **수조 테마:** {theme['emoji']} **`{theme['name']}`**  ·  **어항 크기:** `{max_slots}/20칸` ({exp_txt})\n"
                 f"• **시간당 관람 수익:** **`+{hourly:,}🪙/시간`**  ·  **수확 대기 골드:** **`+{pending:,}🪙`** *(최대 24시간)*\n"
-                f"• **먹이 상태:** {feed_txt}\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **먹이 상태:** {feed_txt}\n\n"
                 f"{body}"
             )[:4096],
             color=0x14B8A6,
@@ -2603,7 +2599,6 @@ class FishingAquariumView(core.SafeView):
         )
         if with_image:
             emb.set_image(url="attachment://aquarium.png")
-        emb.set_footer(text="💡 하단 드롭다운으로 수조 테마를 꾸미고, [🍖 먹이주기]로 전시어를 키우며 수익 +35% 버프를 받으세요!")
         return emb
 
     @discord.ui.button(label="🪙 수익 수확", style=discord.ButtonStyle.success, row=1)
@@ -2978,8 +2973,7 @@ class FishingShopView(core.SafeView):
         return discord.Embed(
             title=title,
             description=(
-                f"🪙 **보유 낚시 골드:** **`{u['gold']:,}🪙`**\n"
-                "━━━━━━━━━━━━━━━━\n" + "\n".join(lines)
+                f"🪙 **보유 낚시 골드:** **`{u['gold']:,}🪙`**\n\n" + "\n".join(lines)
             )[:4096],
             color=0xF59E0B,
             timestamp=datetime.datetime.now(core.KST),
@@ -3259,7 +3253,6 @@ class FishingRankingView(core.SafeView):
                 color=0x0EA5E9,
                 timestamp=datetime.datetime.now(core.KST),
             )
-            embed.set_footer(text="상단 드롭다운에서 '전체 서버 대물 순위표 보기'를 고르거나 탭 버튼을 눌러 순위표로 돌아가세요.")
             return embed
 
         lines = []
@@ -3295,14 +3288,13 @@ class FishingRankingView(core.SafeView):
                     f"{m} **{rec['user_name']}** — **`{rec['pokedex_cnt']}/{tot}종`** (`{pct:.1f}%`) · Lv.{rec['level']} · `{rec['total_catches']}마리`{rec_badge}"
                 )
 
-        body = "\n".join(lines) if lines else "> *(아직 이 조건의 서버 낚시 기록이 없습니다. `/설정` (`🎮 미니게임` ➔ `🎣 세카이 낚시 출조`)로 첫 신기록의 주인공이 되어보세요!)*"
+        body = "\n".join(lines) if lines else "> *(아직 이 조건의 서버 낚시 기록이 없습니다.)*"
         embed = discord.Embed(
             title=title,
             description=body[:4096],
             color=0xF59E0B,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="아래 드롭다운에서 특정 낚시 랭커를 선택하면 장착 장비·보유 신기록을 자세히 확인할 수 있습니다.")
         return embed
 
     @discord.ui.button(label="📏 길이순", style=discord.ButtonStyle.primary, row=0)
@@ -3579,8 +3571,7 @@ class FishingTournamentView(core.SafeView):
                     f"> *{season['desc']}*\n\n"
                     "✨ **계절(제철) 어종 특별 혜택**\n"
                     "• 상시 포획 시 **판매 가치 `+25%🪙`** 자동 보너스!\n"
-                    "• 낚시 대회 진행 중 포획 시 **계절 포인트 `1.5배` · 최장어 환산 `+15%`** 적용!\n"
-                    "━━━━━━━━━━━━━━━━\n"
+                    "• 낚시 대회 진행 중 포획 시 **계절 포인트 `1.5배` · 최장어 환산 `+15%`** 적용!\n\n"
                     f"{body}"
                 )[:4096],
                 color=season["color"],
@@ -3591,7 +3582,7 @@ class FishingTournamentView(core.SafeView):
 
         if self.tab == "history":
             if not history:
-                hist_txt = "> *(아직 종료된 대회 기록이 없습니다. 첫 대회를 개최하거나 주말 자동 대회를 완주해 보세요!)*"
+                hist_txt = "> *(종료된 대회 기록이 없습니다.)*"
             else:
                 h_blocks = []
                 for idx, h in enumerate(history[:5], 1):
@@ -3616,8 +3607,7 @@ class FishingTournamentView(core.SafeView):
                     "• 🥇 **1위 (챔피언):** `15,000🪙` + `500💎` + 우승 트로피 `+1`\n"
                     "• 🥈 **2위 (준우승):** `8,000🪙` + `300💎`\n"
                     "• 🥉 **3위 (입상):** `4,000🪙` + `150💎`\n"
-                    "• 🎖️ **참가 완주상 (4위~):** `1,000🪙` + `30💎`\n"
-                    "━━━━━━━━━━━━━━━━\n"
+                    "• 🎖️ **참가 완주상 (4위~):** `1,000🪙` + `30💎`\n\n"
                     f"{hist_txt}"
                 )[:4096],
                 color=0xF59E0B,
@@ -3631,17 +3621,15 @@ class FishingTournamentView(core.SafeView):
             embed = discord.Embed(
                 title=f"🏆 낚시 토너먼트 본부 ({season['emoji']} {season['name']} 시즌)",
                 description=(
-                    "현재 진행 중인 대회가 없습니다!\n"
-                    "• **🗓️ 주말 정규 토너먼트:** 매주 **토요일 00:00 ~ 일요일 23:59 (KST)** 자동 오픈!\n"
-                    "• **🏁 깜짝 번개 대회:** 아래 **`[🏁 새 대회 개최]`** 버튼으로 지금 바로 30분~2시간 대회를 열 수 있습니다.\n"
-                    f"• **{season['emoji']} 이번 계절 제철 어종 (+25%🪙 / 대회 1.5x):** {feat_preview}\n"
-                    "━━━━━━━━━━━━━━━━\n"
+                    "현재 진행 중인 대회가 없습니다.\n"
+                    "• **🗓️ 주말 정규 토너먼트:** 매주 **토요일 00:00 ~ 일요일 23:59 (KST)** 자동 오픈\n"
+                    "• **🏁 번개 대회:** 30분~2시간 맞춤 대회 개최 가능\n"
+                    f"• **{season['emoji']} 이번 계절 제철 어종 (+25%🪙 / 대회 1.5x):** {feat_preview}\n\n"
                     "🎁 **시상 보상:** 🥇 `15,000🪙 + 500💎` · 🥈 `8,000🪙 + 300💎` · 🥉 `4,000🪙 + 150💎` · 참가상 `1,000🪙 + 30💎`"
                 )[:4096],
                 color=season["color"],
                 timestamp=datetime.datetime.now(core.KST),
             )
-            embed.set_footer(text="💡 [🏁 새 대회 개최] 버튼을 눌러 친구들과 실시간 대물 대결을 시작해 보세요!")
             return embed
 
         m_meta = fishing_core.TOURNAMENT_MODES.get(active.get("mode", "seasonal_pts"), fishing_core.TOURNAMENT_MODES["seasonal_pts"])
@@ -3665,7 +3653,7 @@ class FishingTournamentView(core.SafeView):
                 f"{medal} **{r['user_name']}** — {score_txt}  |  대표어: {r['best_fish_emoji']}{s_mark} `★{r['best_fish_rarity']} {r['best_fish_name']} ({r['max_cm']:.1f}cm)`"
             )
 
-        board_txt = "\n".join(rank_lines) if rank_lines else "> *(아직 첫 물고기를 낚은 참가자가 없습니다! 지금 `/설정` (`🎣 세카이 낚시 출조`) 또는 아래 `[🎣 바로 출조하기]`로 첫 1위를 차지하세요!)*"
+        board_txt = "\n".join(rank_lines) if rank_lines else "> *(아직 첫 물고기를 낚은 참가자가 없습니다.)*"
         feat_names = ", ".join(f"{s['emoji']}{s['name']}" for s in featured[:6])
 
         embed = discord.Embed(
@@ -3674,8 +3662,7 @@ class FishingTournamentView(core.SafeView):
                 f"• **종목:** {m_meta['emoji']} **`{m_meta['name']}`**  ·  **주최:** `{active.get('host_name', '시스템')}`\n"
                 f"• **대상 수역:** {hab_lbl}  ·  **남은 시간:** ⏳ **`{rem_str}`**\n"
                 f"> *{m_meta['desc']}*\n"
-                f"• **{season['emoji']} {season['name']} 제철 보너스 어종:** {feat_names}\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **{season['emoji']} {season['name']} 제철 보너스 어종:** {feat_names}\n\n"
                 "📊 **실시간 리더보드 (TOP 10)**\n"
                 f"{board_txt}"
             )[:4096],
@@ -3821,8 +3808,7 @@ class FishingMarketView(core.SafeView):
             title="📈 실시간 노로시 수산 어시장 시세표 (3시간 KST 주기)",
             description=(
                 f"• **적용 시간대:** `{mk['updated_label']}`  ·  **다음 시세 갱신:** ⏳ `{mk['remain_str']}`\n"
-                f"• **시황 요약:** {mk['headline']}\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **시황 요약:** {mk['headline']}\n\n"
                 "**🗺️ 서식지별 실시간 매입 배율**\n"
                 + "\n".join(hab_lines)
                 + f"\n\n**⭐ 수요 급증 성급:** {rm['emoji']} **`{rm['stars']} {rm['name']}`** 어종 전체 **`×{boosted_m:.2f}`**\n\n"
@@ -3832,7 +3818,7 @@ class FishingMarketView(core.SafeView):
             color=0x10B981,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="💡 가방에서 물고기를 판매할 때 위 실시간 시세가 자동 적용됩니다! 아래 버튼으로 특가어만 골라 팔 수 있습니다.")
+        embed.set_footer(text="가방에서 물고기를 판매할 때 실시간 시세가 자동 적용됩니다.")
         return embed
 
     @discord.ui.button(label="🔥 내 가방 특가어 즉시 판매", style=discord.ButtonStyle.success, row=0)
@@ -3917,7 +3903,7 @@ class FishingBossRaidView(core.SafeView):
 
         if not isinstance(active, dict) or active.get("defeated"):
             cd_min = int(self.status.get("cooldown_rem_min", 0) or 0)
-            cd_txt = f"⏳ 다음 보스 소환까지 약 **`{cd_min}분`** 남았습니다." if cd_min > 0 else "🌊 지금 **`[🌊 거대 보스 소환]`** 버튼을 눌러 서버 협동 레이드를 시작할 수 있습니다!"
+            cd_txt = f"⏳ 다음 보스 소환까지 약 **`{cd_min}분`** 남았습니다." if cd_min > 0 else "🌊 거대 보스를 소환하여 서버 협동 레이드를 시작할 수 있습니다."
             pool_lines = "\n".join(
                 f"• {b['emoji']} **{b['name']}** (HP `{b['max_hp']:,}`) — 보상 풀 `{b['pool_gold']:,}🪙` + `{b['pool_crystals']:,}💎` + 특급 미끼"
                 for b in fishing_core.BOSS_SPECIES_POOL
@@ -3926,8 +3912,7 @@ class FishingBossRaidView(core.SafeView):
                 title="🐙 서버 협동 거대 대어 보스 레이드 본부",
                 description=(
                     f"{cd_txt}\n"
-                    "• *폭풍우·피딩타임 중 낚시 출조 시에도 보스가 돌발 출현합니다!*\n"
-                    "━━━━━━━━━━━━━━━━\n"
+                    "• *폭풍우·피딩타임 중 낚시 출조 시에도 보스가 돌발 출현합니다!*\n\n"
                     "**🌊 출현 가능 전설 대어 보스**\n"
                     f"{pool_lines}"
                 )[:4096],
@@ -3948,7 +3933,7 @@ class FishingBossRaidView(core.SafeView):
         for idx, r in enumerate(rankings[:10], 1):
             m_icon = medals.get(idx, f"`#{idx}`")
             rk_lines.append(f"{m_icon} **{r['user_name']}** — 누적 피해 **`{r['damage']:,}`** (`{r['hits']}회`)")
-        board = "\n".join(rk_lines) if rk_lines else "> *(아직 릴을 당긴 출조사가 없습니다! 첫 공격을 가해 MVP를 노려보세요!)*"
+        board = "\n".join(rk_lines) if rk_lines else "> *(아직 공격 기록이 없습니다.)*"
 
         embed = discord.Embed(
             title=f"🚨 [협동 레이드] {active['emoji']} {active['name']} 출현!",
@@ -3956,15 +3941,14 @@ class FishingBossRaidView(core.SafeView):
                 f"> *{active['desc']}*\n\n"
                 f"• **보스 체력:** {hp_bar} **`{hp:,} / {max_hp:,}`** (`{ratio * 100:.1f}%`)\n"
                 f"• **남은 시간:** ⏳ `{rem_str}`  ·  **발견:** `{active.get('spawner_name', '서버')}`\n"
-                f"• **토벌 보상:** 기본 `{active['base_gold']:,}🪙+{active['base_crystals']}💎` + 기여도 분배(`{active['pool_gold']:,}🪙+{active['pool_crystals']}💎`) + `{bait_name} ×{active['bait_qty']}` *(MVP 보너스 +1,500🪙+60💎)*\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **토벌 보상:** 기본 `{active['base_gold']:,}🪙+{active['base_crystals']}💎` + 기여도 분배(`{active['pool_gold']:,}🪙+{active['pool_crystals']}💎`) + `{bait_name} ×{active['bait_qty']}` *(MVP 보너스 +1,500🪙+60💎)*\n\n"
                 "**⚔️ 실시간 서버 합동 기여도 TOP 10**\n"
                 f"{board}"
             )[:4096],
             color=0xEF4444,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="💡 서버 멤버 누구나 [🎣 합동 릴 당기기!] 클릭 가능 (개인 쿨타임 8초 · 장비 티어 & 강화 수치에 비례해 피해 증가!)")
+        embed.set_footer(text="개인 쿨타임 8초 • 장비 티어 및 강화 수치에 비례해 피해량이 증가합니다.")
         return embed
 
     @discord.ui.button(label="🎣 합동 릴 당기기!", style=discord.ButtonStyle.danger, row=0)
@@ -4763,8 +4747,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             description=(
                 f"• **EXP:** `{summary['rem_exp']} / {summary['need_exp']}`  ·  **누적 포획:** `{u['total_catches']:,}마리` (👑 월척 `{u['total_trophy']:,}` · 🏆 대회 우승 `{wins}`)\n"
                 f"• **🪙 보유 골드:** **`{u['gold']:,}🪙`** (누적 `{u['total_gold_earned']:,}🪙`)  ·  **💎 크리스탈:** **`{summary['crystals']:,}💎`**\n"
-                f"• **⚡ 최고 콤보:** `{u.get('max_combo', 0)}연승`  ·  **🏴‍☠️ 보물 인양:** `{u.get('treasures_found', 0)}회`  ·  **🐙 보스 토벌:** `{u.get('boss_defeats', 0)}회`  ·  **⚔️ 1:1 대결:** `{u.get('duel_wins', 0)}승 {u.get('duel_losses', 0)}패`\n"
-                "━━━━━━━━━━━━━━━━\n"
+                f"• **⚡ 최고 콤보:** `{u.get('max_combo', 0)}연승`  ·  **🏴‍☠️ 보물 인양:** `{u.get('treasures_found', 0)}회`  ·  **🐙 보스 토벌:** `{u.get('boss_defeats', 0)}회`  ·  **⚔️ 1:1 대결:** `{u.get('duel_wins', 0)}승 {u.get('duel_losses', 0)}패`\n\n"
                 f"• **낚싯대:** {rod['emoji']} `{rod['name']}`{r_tag}  ·  **릴:** {reel['emoji']} `{reel['name']}`{rl_tag}\n"
                 f"• **그물:** {net_txt}  ·  **기본 미끼:** {bait['emoji']} `{bait['name']}`\n"
                 f"• **🗺️ 해금 특수터:** {spots_txt}\n"

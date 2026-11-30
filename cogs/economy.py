@@ -83,7 +83,7 @@ async def _send_profile_card(
         if un_txt:
             embed.add_field(name="🎉 새 업적 칭호 자동 해금!", value=un_txt, inline=False)
 
-    embed.set_footer(text="칭호 꾸미기·자산 송금은 /설정 ➔ 👤 개인에서 이용할 수 있습니다.")
+    embed.set_footer(text="norosi Unified Profile Card")
 
     if png_buf is not None:
         file = discord.File(fp=png_buf, filename="profile_card.png")
@@ -271,7 +271,7 @@ class TitleStudioView(core.SafeView):
             color=discord.Color.from_rgb(*cur.get("rgb", (56, 189, 248))),
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="아래 드롭다운에서 보유 칭호를 즉시 장착하거나 새 칭호를 구매할 수 있습니다 (/설정 ➔ 👤 개인 프로필카드 반영)")
+        embed.set_footer(text="장착 칭호는 프로필 카드와 랭킹에 즉시 반영됩니다.")
         return embed
 
 
@@ -351,7 +351,7 @@ class LotteryStudioView(core.SafeView):
         my_lines = [
             f"• `#{t['ticket_id']}` — **`[ {', '.join(str(n) for n in (t.get('numbers') or []))} ]`**"
             for t in my_tickets[:10]
-        ] or ["*(이번 회차 구매한 복권이 없습니다 — 아래 버튼으로 행운에 도전해 보세요!)*"]
+        ] or ["*(이번 회차 구매한 복권이 없습니다)*"]
 
         last_draw = ov.get("last_draw")
         if isinstance(last_draw, dict) and last_draw.get("winning_numbers"):
@@ -361,7 +361,7 @@ class LotteryStudioView(core.SafeView):
                 f"(1등 `{last_draw.get('rank1_count', 0)}명` · 2등 `{last_draw.get('rank2_count', 0)}명` · 3등 `{last_draw.get('rank3_count', 0)}명`)"
             )
         else:
-            last_txt = "*(아직 추첨 기록이 없습니다 — 매주 월요일 자정 00:00 KST 자동 추첨!)*"
+            last_txt = "*(추첨 기록 없음 — 매주 월요일 00:00 KST 자동 추첨)*"
 
         notice = f"\n\n{self.status_msg}" if self.status_msg else ""
         embed = discord.Embed(
@@ -596,7 +596,7 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 통합
             color=discord.Color.green(),
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="송금 수수료 5%가 자동 차감되며, 일일 최대 송금 한도는 5,000💎입니다.")
+        embed.set_footer(text="수수료 5% · 일일 한도 5,000💎")
         await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="칭호", description="🏷️ 칭호 상점 및 업적 자동 해금 배지 쇼케이스를 엽니다.")

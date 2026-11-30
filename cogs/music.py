@@ -233,7 +233,7 @@ class MusicLibraryPaginationView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST)
         )
         if not page_items:
-            embed.description = "📭 보관함이 비어 있습니다.\n추천 음악의 **`❤️ 보관함에 담기`** 버튼을 눌러 좋아하는 곡을 저장해 보세요!"
+            embed.description = "📭 보관함이 비어 있습니다."
         else:
             lines = []
             for idx, m in enumerate(page_items, start=start_idx + 1):
@@ -243,7 +243,7 @@ class MusicLibraryPaginationView(core.SafeView):
                     f"   └ 🎤 `{m.get('artist', '-')}` · 🌐 `{m.get('platform', '-')}` · 🕒 `{m.get('added_at', '-')[:10]}`{by_str}"
                 )
             embed.description = "\n\n".join(lines)
-            embed.set_footer(text=f"페이지 {self.current_page + 1} / {self.max_page + 1} • 총 {len(self.music_list)}곡 보관 중 (🔀 버튼으로 보관함 내 랜덤 선곡)")
+            embed.set_footer(text=f"페이지 {self.current_page + 1} / {self.max_page + 1} • 총 {len(self.music_list)}곡 보관 중")
         return embed
 
     @discord.ui.button(label="⏪ -5", style=discord.ButtonStyle.secondary, row=0)
@@ -528,10 +528,7 @@ class MusicScheduleHubView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST)
         )
         if not self.schedules:
-            embed.description = (
-                "📭 현재 이 서버에 등록된 맞춤 음악 알림 타이머가 없습니다.\n"
-                "아래 **`[➕ 새 알림 타이머 추가]`** 버튼을 눌러 원하는 시간과 테마를 등록해 보세요!"
-            )
+            embed.description = "📭 현재 이 서버에 등록된 맞춤 음악 알림 타이머가 없습니다."
         else:
             lines = []
             for idx, s in enumerate(sorted(self.schedules, key=lambda x: x.get("time", "")), start=1):
@@ -540,7 +537,7 @@ class MusicScheduleHubView(core.SafeView):
                     f"   └ 📢 채널: <#{s.get('channel_id')}> · 🎸 테마: `{s.get('genre') or '요일·시간대 감성 자동'}`"
                 )
             embed.description = "\n\n".join(lines)[:4000]
-        embed.set_footer(text=f"총 {len(self.schedules)}개 타이머 등록됨 • 아래 버튼으로 추가하거나 드롭다운에서 바로 삭제할 수 있습니다.")
+        embed.set_footer(text=f"총 {len(self.schedules)}개 타이머 등록됨")
         return embed
 
     @discord.ui.button(label="➕ 새 알림 타이머 추가", style=discord.ButtonStyle.primary, row=0)
@@ -2624,7 +2621,7 @@ class MoodRadioView(core.SafeView):
             for i, t in enumerate(st["tracks"], 1)
         ]
 
-        vc_status = "⏸️ 현재 음성채널 대기 중 (음성방 입장 후 `[▶️ 라디오 재생]` 클릭)"
+        vc_status = "⏸️ 현재 음성채널 대기 중"
         if self.guild:
             player = _VOICE_PLAYERS.get(self.guild.id)
             if player and player.is_playing_flag and player.voice_client and player.voice_client.is_connected():
@@ -2638,14 +2635,12 @@ class MoodRadioView(core.SafeView):
             description=(
                 f"{st['desc']}\n\n"
                 f"📡 **음성 상태:** {vc_status}\n"
-                f"🔀 **재생 순서:** `{'셔플 랜덤' if self.shuffle_on else '순번 재생'}`  ·  🔁 **무한 반복:** `전체 반복 ON`\n"
-                f"━━━━━━━━━━━━━━━━\n"
+                f"🔀 **재생 순서:** `{'셔플 랜덤' if self.shuffle_on else '순번 재생'}`  ·  🔁 **무한 반복:** `전체 반복 ON`\n\n"
                 f"**🎵 수록 큐레이션 ({len(st['tracks'])}곡)**\n" + "\n".join(track_lines)
             ),
             color=st["color"],
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="원하는 분위기를 고른 뒤 [▶️ 라디오 재생]을 누르면 현재 음성채널로 바로 송출됩니다.")
         return embed
 
     def _make_select_cb(self, mood_key: str):
@@ -3598,7 +3593,7 @@ class PlaylistTrackDetailView(core.SafeView):
         )
         if self.track.get("image"):
             embed.set_thumbnail(url=self.track["image"])
-        embed.set_footer(text=f"수록일: {self.track.get('added_at', '-')[:10]} • [🔊 이 곡부터 음성채널 재생] 또는 순번 이동(⬆️/⬇️) 가능!")
+        embed.set_footer(text=f"수록일: {self.track.get('added_at', '-')[:10]}")
         return embed
 
     @discord.ui.button(label="🔊 여기서 재생", style=discord.ButtonStyle.success, row=1)
@@ -3866,8 +3861,8 @@ class SharedPlaylistView(core.SafeView):
             description=(
                 f"> 💬 *\"{self.playlist.get('desc', '함께 듣고 싶은 나만의 음악 플레이리스트 ✨')}\"*\n\n"
                 f"• 👤 **제작자:** {self.owner.mention}  |  ❤️ **추천수:** **`{likes_cnt:,}개`** (공유 `{share_cnt:,}회`)\n"
-                f"• 🌐 **현재 선택 플랫폼:** **{p_meta['label']}** *(하단 버튼으로 유튜브·스포티파이·사클 전환 가능)*\n"
-                f"• 💿 **총 수록곡:** **`{len(tracks):,}곡`** *(하단 **[🔊 음성채널 자동재생]** 클릭 시 1번부터 순차 재생!)*"
+                f"• 🌐 **현재 선택 플랫폼:** **{p_meta['label']}**\n"
+                f"• 💿 **총 수록곡:** **`{len(tracks):,}곡`**"
             ),
             color=discord.Color.from_rgb(r, g, b),
             timestamp=datetime.datetime.now(core.KST)
@@ -3898,7 +3893,6 @@ class SharedPlaylistView(core.SafeView):
             if first_img:
                 embed.set_thumbnail(url=first_img)
 
-        embed.set_footer(text="[🔊 음성채널 자동재생]을 누르면 봇이 음성채널로 찾아와 1번 곡부터 순번대로 틀어줍니다!")
         return embed
 
     @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=0)
@@ -4167,8 +4161,7 @@ class PlaylistStudioView(core.SafeView):
                 f"> 💬 *\"{cur_pl.get('desc', '나만의 감성 음악 플레이리스트 ✨')}\"*\n\n"
                 f"• 🌐 **선택된 스트리밍 플랫폼:** **{p_meta['label']}**\n"
                 f"• 💿 **수록곡 수:** **`{len(tracks):,} / 100곡`**  |  📁 **보유 플리:** `{len(pls)} / 20개`\n"
-                f"• ❤️ **받은 좋아요:** `{likes_cnt:,}개`  |  📢 **공유 횟수:** `{share_cnt:,}회`\n"
-                f"• 🔊 **음성채널 자동실행:** 하단 **`[🔊 음성채널 순차 자동재생]`** 클릭 시 `#01번`부터 순서대로 재생!"
+                f"• ❤️ **받은 좋아요:** `{likes_cnt:,}개`  |  📢 **공유 횟수:** `{share_cnt:,}회`"
             ),
             color=discord.Color.from_rgb(r, g, b),
             timestamp=datetime.datetime.now(core.KST)
@@ -4178,12 +4171,8 @@ class PlaylistStudioView(core.SafeView):
         page_tracks = self.get_page_tracks()
         if not page_tracks:
             embed.add_field(
-                name="📭 아직 수록된 곡이 없습니다!",
-                value=(
-                    "1️⃣ 상단 **`[🌐 플랫폼]`** 버튼으로 **유튜브 / 스포티파이 / 사운드클라우드** 중 원하는 플랫폼을 고르세요.\n"
-                    "2️⃣ 아래 **`[➕ 곡 추가]`** 또는 `[🔗 플리 링크 가져오기]`로 링크를 넣어 수록곡을 한 번에 담으세요!\n"
-                    "3️⃣ 음성채널에 입장한 뒤 `[🔊 음성채널 순차 자동재생]`을 누르면 1번 곡부터 자동 실행됩니다!"
-                ),
+                name="📭 수록곡 없음",
+                value="수록된 곡이 없습니다.",
                 inline=False
             )
         else:
@@ -4214,7 +4203,6 @@ class PlaylistStudioView(core.SafeView):
             if first_img:
                 embed.set_thumbnail(url=first_img)
 
-        embed.set_footer(text="[🔊 음성채널 순차 자동재생]으로 보이스룸에서 함께 감상하거나 [⚙️ 순번·편의기능]에서 순서를 조정해 보세요!")
         return embed
 
     @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=0)

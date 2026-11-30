@@ -2112,15 +2112,14 @@ class HomeShortcutEditView(core.SafeView):
         embed = discord.Embed(
             title="⭐ 나만의 /설정 홈 즐겨찾기 단축바 편집",
             description=(
-                "자주 쓰는 기능 **1~5개**를 골라 `/설정` 홈 화면 2번째 줄 단축 버튼으로 고정할 수 있습니다.\n"
-                "아래 드롭다운에서 원하는 기능을 고른 뒤 `[💾 저장 & 적용]`을 눌러주세요!\n\n"
-                f"📌 **현재 선택 미리보기 ({badge})**\n"
+                "자주 쓰는 기능 **1~5개**를 `/설정` 홈 2번째 줄 단축 버튼으로 고정합니다.\n\n"
+                f"📌 **현재 선택 ({badge})**\n"
                 f"{preview_chips or '*(선택 없음)*'}"
             ),
             color=0xF1C40F,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="설정은 내 계정에 저장되어 모든 서버의 /설정 홈에 자동 적용됩니다.")
+        embed.set_footer(text="내 계정에 저장되어 모든 서버의 /설정 홈에 자동 적용됩니다.")
         return embed
 
     async def _on_select_changed(self, interaction: discord.Interaction):
@@ -2288,27 +2287,23 @@ def build_feature_disabled_embed(
     g_name = getattr(guild, "name", "현재 서버") if guild else "현재 서버"
     is_default_off = (feat_key in core.DEFAULT_OFF_FEATURE_KEYS)
     reason_line = (
-        "🔒 **사유:** 기본 OFF로 설정된 서버 자동화 기능입니다. (서버 관리자가 켜기 전까지 비활성)"
+        "🔒 **사유:** 기본 OFF 서버 자동화 기능 (관리자 활성화 전까지 비활성)"
         if is_default_off
-        else "🛡️ **사유:** 서버 관리자가 이 서버에서 해당 기능(또는 상위 모듈)을 **OFF(비활성)** 상태로 설정했습니다."
+        else "🛡️ **사유:** 서버 관리자가 해당 기능(또는 상위 모듈)을 **OFF**로 설정함"
     )
 
     if caller_tier in (PERM_ADMIN, PERM_OWNER):
-        guide_line = (
-            "💡 **관리자 빠른 제어:** 아래 **`[🟢 이 기능 즉시 켜기]`** 또는 **`[▶️ 켜고 바로 실행하기]`** 버튼을 누르면 즉시 활성화할 수 있습니다!"
-        )
+        guide_line = "💡 **권한:** 관리자 빠른 제어 가능 (즉시 켜기 / 제어판 열기)"
     else:
-        guide_line = (
-            "💡 **이용 안내:** 서버 관리자가 **`/설정` ➔ `⚙️ 고급` ➔ `🎛️ 서버 기능 ON/OFF`** 에서 언제든 다시 켤 수 있습니다."
-        )
+        guide_line = "💡 **활성화 경로:** 서버 관리자 `/설정` ➔ `⚙️ 고급` ➔ `🎛️ 서버 기능 ON/OFF`"
 
     embed = discord.Embed(
         title=f"⛔ [{g_name}] 비활성화(OFF)된 기능 안내",
         description=(
-            f"선택하신 {feat_emoji} **`{feat_label}`** 기능은 현재 이 서버에서 **`🔴 OFF (비활성)`** 상태입니다.\n\n"
+            f"{feat_emoji} **`{feat_label}`** — 현재 **`🔴 OFF (비활성)`**\n\n"
             f"• **소속 모듈:** {mod_emoji} `{mod_label}`\n"
-            f"• {reason_line}\n\n"
-            f"{guide_line}"
+            f"• {reason_line}\n"
+            f"• {guide_line}"
         ),
         color=discord.Color.orange(),
         timestamp=datetime.datetime.now(core.KST),
@@ -2742,12 +2737,11 @@ class GuildFeatureToggleView(core.SafeView):
                     f"{header_block}\n\n"
                     "### 🗂️ 13대 기능 모듈 활성 요약\n"
                     + "\n".join(mod_lines)
-                    + "\n\n💡 위 드롭다운에서 모듈을 선택하거나 하단 버튼을 눌러 모듈별·개별 세부 기능을 즉시 켜고 끌 수 있습니다."
                 ),
                 color=discord.Color.from_rgb(0, 204, 221),
                 timestamp=datetime.datetime.now(core.KST),
             )
-            embed.set_footer(text="꺼진(OFF) 기능은 /설정 대시보드 버튼에 [OFF]가 표시되며 클릭 시 비활성 안내가 전송됩니다.")
+            embed.set_footer(text="OFF 기능은 /설정 대시보드에 [OFF]로 표시됩니다.")
             return embed
 
         cur_mod = self._current_module()
@@ -2782,14 +2776,14 @@ class GuildFeatureToggleView(core.SafeView):
                 f"### {cur_mod['emoji']} 현재 선택 모듈: {cur_mod['label']}\n"
                 f"> • **모듈 상태:** {mod_status_txt} (`{on_c}/{tot_c}`)\n"
                 f"> • **포함 범위:** {cur_mod['desc']}\n\n"
-                "### 🧩 개별 세부 기능 ON/OFF 상태 (아래 버튼 클릭 시 즉시 토글)\n"
+                "### 🧩 개별 세부 기능 상태\n"
                 + "\n".join(feat_lines)
             ),
             color=embed_color,
             timestamp=datetime.datetime.now(core.KST),
         )
         embed.set_footer(
-            text="초록(🟢)/회색(🔴) 버튼 클릭: 개별 기능 토글  ·  [이 모듈 전체 ON/OFF]: 모듈 단위 일괄 제어"
+            text="초록(🟢)/회색(🔴): 개별 기능 토글  ·  [이 모듈 전체 ON/OFF]: 일괄 제어"
         )
         return embed
 
@@ -6633,7 +6627,7 @@ class MasterDashboardView(core.SafeView):
         view = CrystalTransferUserSelectView(interaction.user)
         embed = discord.Embed(
             title="💸 크리스탈 송금 대상 선택",
-            description="아래 유저 선택 드롭다운에서 크리스탈을 받을 서버 멤버를 선택하면 금액 입력 창이 열립니다.\n*(수수료 5% · 일일 송금 한도 5,000💎)*",
+            description="• **수수료:** `5%`  ·  **일일 한도:** `5,000💎`\n• 받을 서버 멤버를 선택하면 금액 입력 창이 열립니다.",
             color=discord.Color.green(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -6705,10 +6699,9 @@ class MasterDashboardView(core.SafeView):
                 )
 
             desc = (
-                "현재 편성된 5인 유닛 덱 목록입니다:\n\n" + "\n".join(deck_cards_lines)
-                + "\n\n💡 아래 **`[⚡ 최고 종합력 5인 자동 편성]`** 또는 **`[✏️ 카드 ID·이름으로 5인 직접 편성]`** 버튼으로 즉시 편성을 변경할 수 있습니다!"
+                "현재 편성된 5인 유닛 덱:\n\n" + "\n".join(deck_cards_lines)
                 if deck_cards_lines
-                else "현재 편성된 덱이 없습니다.\n아래 **`[⚡ 최고 종합력 5인 자동 편성]`** 또는 **`[✏️ 카드 ID·이름으로 5인 직접 편성]`** 버튼을 눌러 5장을 편성해 보세요!"
+                else "현재 편성된 덱이 없습니다."
             )
             embed = discord.Embed(
                 title=f"🎴 {interaction.user.display_name}님의 5인 유닛 덱 현황 & 편성",
@@ -6731,7 +6724,7 @@ class MasterDashboardView(core.SafeView):
         view = CardTradeUserSelectView(interaction.user, self.bot or interaction.client)
         embed = discord.Embed(
             title="🔄 프로세카 1:1 카드 교환 장터 (100💎)",
-            description="아래 드롭다운에서 **카드를 교환할 서버 멤버**를 선택하면 1:1 카드 교환 스튜디오가 열립니다!",
+            description="• **수수료:** `100💎`\n• 카드를 교환할 서버 멤버를 선택하면 1:1 교환 스튜디오가 열립니다.",
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -6937,7 +6930,7 @@ class MasterDashboardView(core.SafeView):
                 view = PartnerProposeUserSelectView(interaction.user, self.bot or interaction.client)
                 embed = discord.Embed(
                     title="💌 파트너(짝꿍) 신청하기",
-                    description="현재 등록된 파트너가 없습니다.\n아래 드롭다운에서 소중한 친구나 연인을 선택해 **파트너를 신청**해 보세요! 💖",
+                    description="현재 등록된 파트너가 없습니다.\n• **혜택:** 카드 선물(`50💎`), 파트너 농장 물주기(`+15💎`), 공동 D-Day·음악 연동",
                     color=discord.Color.from_rgb(255, 105, 180),
                     timestamp=datetime.datetime.now(core.KST),
                 )
@@ -6953,7 +6946,7 @@ class MasterDashboardView(core.SafeView):
         view = PartnerProposeUserSelectView(interaction.user, self.bot or interaction.client)
         embed = discord.Embed(
             title="💌 파트너(짝꿍) 신청 대상 선택",
-            description="아래 드롭다운에서 파트너를 맺을 서버 멤버를 선택하면 상대방에게 파트너 수락 버튼이 발송됩니다!",
+            description="신청할 서버 멤버를 선택하면 상대방에게 파트너 수락 카드가 발송됩니다.",
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST),
         )
