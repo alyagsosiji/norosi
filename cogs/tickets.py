@@ -279,7 +279,7 @@ def _build_ticket_welcome_embed(rec: Dict[str, Any], cfg: Dict[str, Any]) -> dis
             f"• **상담자(개설자):** <@{rec.get('opener_id')}> (`{rec.get('opener_name', '-')}`)\n"
             f"• **담당자:** {claimed_txt}\n"
             f"• **개설 시각:** `{rec.get('created_at', '-')}`\n"
-            f"• **권한 안내:** 상담자는 **`[🔒 티켓 닫기]`**까지 가능 · **티켓 삭제/재개/멤버관리/대화록은 담당자 전용**\n\n"
+            f"• **권한 안내:** 상담자는 **`[🔒 티켓 닫기]`** 기능까지 가능 · **티켓 삭제/재개/멤버관리/대화록은 담당자 전용**\n\n"
             f"**📝 문의 상세 내용**\n>>> {rec.get('details', '-')}"
         )[:4096],
         color=0x22C55E if status == "open" else 0x64748B,
@@ -573,7 +573,7 @@ class TicketMemberModal(core.SafeModal, title="👥 티켓에 멤버 초대 (담
         if not _is_ticket_staff(interaction.user, guild.id, interaction.client, rec):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 멤버 초대/관리는 **티켓 담당자**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 멤버 초대/관리는 **티켓 담당자**만 가능합니다.",
                 ephemeral=True,
             )
             return
@@ -650,7 +650,7 @@ class TicketControlView(core.SafeView):
         if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 접수는 **담당자**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 티켓 접수는 **담당자**만 가능합니다.",
                 ephemeral=True,
             )
             return
@@ -681,7 +681,7 @@ class TicketControlView(core.SafeView):
         if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 멤버 추가/관리는 **티켓 담당자**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 멤버 추가/관리는 **티켓 담당자**만 가능합니다.",
                 ephemeral=True,
             )
             return
@@ -723,7 +723,7 @@ class TicketControlView(core.SafeView):
         if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 닫힌 티켓을 다시 여는 기능은 **티켓 담당자**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 닫힌 티켓을 다시 여는 기능은 **티켓 담당자**만 가능합니다.",
                 ephemeral=True,
             )
             return
@@ -761,7 +761,7 @@ class TicketControlView(core.SafeView):
         if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 수동 대화록 추출은 **티켓 담당자**만 가능합니다. (티켓 닫기 시 상담자에게도 DM 사본이 자동 전송됩니다)",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 수동 대화록 추출은 **티켓 담당자**만 가능합니다. (티켓 닫기 시 상담자에게도 DM 사본이 자동 전송됩니다)",
                 ephemeral=True,
             )
             return
@@ -790,7 +790,7 @@ class TicketControlView(core.SafeView):
         if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 채널 영구 삭제는 **티켓 담당자**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 티켓 채널 영구 삭제는 **티켓 담당자**만 가능합니다.",
                 ephemeral=True,
             )
             return
@@ -1095,7 +1095,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot, rec_cur):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 채널 영구 삭제는 **티켓 담당자**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 티켓 채널 영구 삭제는 **티켓 담당자**만 가능합니다.",
                 ephemeral=True,
             )
             return
@@ -1120,7 +1120,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot, rec_cur):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 닫힌 티켓 재개는 **티켓 담당자**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 닫힌 티켓 재개는 **티켓 담당자**만 가능합니다.",
                 ephemeral=True,
             )
             return
@@ -1151,7 +1151,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot, rec_cur):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 멤버 추가는 **티켓 담당자**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 티켓 멤버 추가는 **티켓 담당자**만 가능합니다.",
                 ephemeral=True,
             )
             return
@@ -1177,7 +1177,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot, rec_cur):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 멤버 제외는 **티켓 담당자**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 티켓 멤버 제외는 **티켓 담당자**만 가능합니다.",
                 ephemeral=True,
             )
             return

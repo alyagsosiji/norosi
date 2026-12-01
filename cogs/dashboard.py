@@ -7051,7 +7051,7 @@ class MasterDashboardView(core.SafeView):
         if not _tickets_mod._is_ticket_staff(interaction.user, interaction.guild.id, self.bot or interaction.client, rec):
             await core.safe_send_response(
                 interaction,
-                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 멤버 추가/제거는 **티켓 담당자(또는 관리자)**만 가능합니다.",
+                "❌ 상담자(문의자)는 **`[🔒 티켓 닫기]`** 기능까지만 가능하며, 멤버 추가/제거는 **티켓 담당자(또는 관리자)** 만 가능합니다.",
                 ephemeral=True,
             )
             return

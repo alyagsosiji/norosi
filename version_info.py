@@ -11,6 +11,14 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-01",
+        "title": "티켓 권한 안내 문구 Discord Markdown 볼드 렌더링 오류 수정 및 GitHub Actions CI 통과 복구",
+        "fixed": [
+            "`cogs/tickets.py`, `cogs/dashboard.py`: CommonMark 볼드 닫힘 규칙(`BOLD_CLOSE_FLANK`) 위반으로 디스코드에서 `**` 기호가 그대로 노출되고 GitHub Actions CI(`scripts/ci_check.py`)가 실패하던 티켓 권한 안내 문구 13곳을 정상 렌더링되도록 수정",
+        ],
+    },
+    {
+        "commit": "4f1a3bf",
         "date": "2026-11-30",
         "title": "퍼블릭 봇 & 후원 운영 법적 컴플라이언스 개편 · 통합 PNG 프로필 카드 전면 리뉴얼 · 전 기능 가독성 개선 · 서버 기능 ON/OFF 제어판 · 7대 감사로그 & 고정메시지 임베드 토글 · SHA-256 보안 강화",
         "added": [
