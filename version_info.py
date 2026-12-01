@@ -12,6 +12,22 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "실제 데이터·구현과 안내·표기 불일치 전수 해결 (프로세카 가챠 ★5 오표기·미래시 17개 이벤트·생일 중복집계·스타레일 광추 워프 키 오류 등)",
+        "fixed": [
+            "`cogs/gacha.py` (`_build_gacha_result_payload`): 내부 정렬용 `star_num=5`를 그대로 출력해 모든 ★4 카드 푸터에 `★5`가 표시되던 치명 오표기를 `core.get_card_rarity_short_label(c)`로 수정하여 `★4` 및 `🎂 생일 한정`이 정확히 표시되도록 복구",
+            "`core.py` (`BUILTIN_FORECAST_EVENTS`): 프로세카 내장 미래시 17개 이벤트(`id=184~201`)의 잘못된 유닛 배정(15건), 누락된 블룸 페스 플래그(`id=200` `is_fes=True`), 임의 작성된 테마곡을 실제 일섭 공식 데이터 기준으로 전량 교정 및 속성 아이콘 정규화",
+            "`economy_core.py` (`collect_user_unified_stats`), `cogs/gacha.py` (`my_profile_cmd`), `cogs/dashboard.py`: 프로세카 `🎀생일` 카드가 `sekai_star4`에 중복 집계되던 통계 오류 수정 및 5인 덱 조회 경로를 `prof.get('deck') or g_user.get('deck')`로 통일",
+            "`cogs/dashboard.py` (`hsr_banner_hub`): `/설정` 스타레일 광추 10연차 버튼이 존재하지 않는 키 `'lightcone'`을 전달해 캐릭터 워프 ①(`char1`)로 폴백 실행되던 실제 버그를 `'lc'`로 수정하고, 배너 명칭을 실제 DB(`빛의 자취`, `뭇별의 워프`)와 일치화",
+            "`cogs/gacha.py` (`build_gacha_pull_embed`, `set_pickup_cmd`, `CharacterCostumeWardrobeView`): 생일 배너에서 일반 ★4만 등장해도 `생일 카드 등장!`이 출력되던 제목 오류 수정, 페스·생일 배너의 한정 자동 포함 및 생일 80% 배분 규칙 정확 반영, 3D 의상실 한정 헤어(한정 카드 한정) 및 라이브 시너지(`+5%` 기본 / 어나더 컬러 `+10%`) 안내 교정",
+        ],
+        "changed": [
+            "`core.py`, `cogs/gacha.py`, `cogs/dashboard.py`: 프로세카 배너(`★4·생일 3.0%` · `6.0%` · `3.5%`) 및 50pt/100pt 보너스 게이지(`★4·생일`) 표기 통일, 세카이 라이브 `7일 스탬프` -> `7회 스탬프` 정정, `/중복카드변환` 다중 선택 안내 반영 및 구버전 `/설정` 버튼·카테고리 안내 경로 24건 최신화",
+            "`cogs/dashboard.py`, `cogs/help.py`, `bot.py`, `deploy/force_resync.py`, `economy_core.py`, `cogs/emoji_upscale.py`, `README.md`: 감사 로그 세부 항목(`36개` -> `35개`), 크로스 기능 업적(`12종` -> `13종`), 핵심 슬래시 명령어(`3종/6종` -> `7종`), 가챠 분류(`4대 가챠` -> `3대 가챠`), `/링크미리보기 설정` 명령어명, `주간 무료 행운 추첨`, `SHA-256 ETag`, 프로세카 한섭 실시간 이벤트 자동 연동 설명 등 전 모듈 수치·명칭 정합성 통일",
+        ],
+    },
+    {
+        "commit": "a31b03a",
+        "date": "2026-12-01",
         "title": "전 기능·상호작용 종합 전수 점검: 치명 런타임 크래시 9건 수정 · safe_edit_response 초기화/embeds 복구 · 즐겨찾기 27종 전체 선택 및 문구 정합성 통일",
         "fixed": [
             "`core.py` (`safe_edit_response`): `embeds` 키워드 미지원으로 프로세카 가챠 결과·보관함의 `[🌸 특훈 전]`, `[✨ 특훈 후]`, `[🖼️ 전·후 동시]`, `[💫 3성일러 ON/OFF]`, `[🔓 카드 잠금]` 버튼 클릭 시 즉시 `TypeError` 크래시가 발생하던 버그 수정, 및 `discord.utils.MISSING` 센티널 도입으로 `view=None`/`embed=None`/`content=None` 전달 시 버튼·임베드·본문이 실제로 정상 제거되도록 전 코그 40+ 호출처 일괄 복구",

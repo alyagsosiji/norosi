@@ -126,7 +126,7 @@ def build_gacha_animation_stages(
         elif pity.get("hit_100"):
             bonus_callout = "\n> 🔥 **100pt 가챠 보너스 발동 · 픽업 최고 등급 확정!**"
         elif pity.get("hit_50"):
-            bonus_callout = "\n> ⚡ **50pt 가챠 보너스 발동 · ★4 확정!**"
+            bonus_callout = "\n> ⚡ **50pt 가챠 보너스 발동 · ★4·생일 확정!**"
 
         # 높은 성 카드 다수 출현 시: 나온 캐릭터 수 × 0.3초를 앞 연출(오브/승격)에 균등 분배
         n_high = len(high_cards)
@@ -369,9 +369,10 @@ def build_gacha_pull_embed(
     if banner_type == "select_list":
         title_str = "🎟️ 셀렉트 리스트 10연차 확정 결과"
     elif banner_type == "fes":
-        title_str = f"🎊 페스티벌 ★4 2배 {pull_lbl} 결과" + (" — 최고 등급 등장!" if has_4star else "")
+        title_str = f"🎊 페스티벌 ★4·생일 2배 {pull_lbl} 결과" + (" — 최고 등급 등장!" if has_4star else "")
     elif banner_type == "birthday":
-        title_str = f"🎂 생일 스페셜 {pull_lbl} 결과" + (" — 생일 카드 등장!" if has_4star else "")
+        bday_suffix = " — 생일 카드 등장!" if rb_cnt > 0 else (" — ★4 등장!" if r4_cnt > 0 else "")
+        title_str = f"🎂 생일 스페셜 {pull_lbl} 결과" + bday_suffix
     elif has_4star:
         title_str = f"🌈 프로세카 {pull_lbl} 결과 — 최고 등급 등장!"
     else:
@@ -382,10 +383,10 @@ def build_gacha_pull_embed(
         header_lines.append(f"> {mode_note}")
     if pity_info:
         if pity_info.get("hit_100"):
-            p_txt = "픽업 ★4 확정 출현!" if pity_info.get("had_pickup_pool") else "★4 확정 출현!"
+            p_txt = "픽업 ★4·생일 확정 출현!" if pity_info.get("had_pickup_pool") else "★4·생일 확정 출현!"
             header_lines.append(f"> 🔥 **100pt 가챠 보너스 발동** — 🎯 {p_txt} *(게이지 리셋)*")
         elif pity_info.get("hit_50"):
-            header_lines.append("> ⚡ **50pt 가챠 보너스 발동** — 🌟 ★4 최고 등급 1장 확정 출현!")
+            header_lines.append("> ⚡ **50pt 가챠 보너스 발동** — 🌟 ★4·생일 최고 등급 1장 확정 출현!")
     today_bdays = core.get_today_birthday_characters()
     if today_bdays:
         bday_names = ", ".join(b["char_name"] for b in today_bdays)
@@ -409,7 +410,7 @@ def build_gacha_pull_embed(
     if pity_info:
         gauge_text, badge_text = core.format_gacha_pity_display(pity_info)
         embed.add_field(
-            name="⚡ 가챠 보너스 게이지 (50pt ★4 · 100pt 픽업 ★4)",
+            name="⚡ 가챠 보너스 게이지 (50pt ★4·생일 · 100pt 픽업 ★4·생일)",
             value=gauge_text,
             inline=False,
         )
@@ -636,7 +637,7 @@ async def _build_gacha_result_payload(
                 inline=False,
             )
 
-        star_lbl = f"★{s_num_val}"
+        star_lbl = core.get_card_rarity_short_label(c)
         if awakenable:
             if c_mode == "dual":
                 card_embed.set_footer(text=f"프로세카 {star_lbl} 특훈 전·후 (Normal & After Training) 공식 일러스트")
@@ -1445,19 +1446,19 @@ class GachaPullAgainView(core.SafeView):
 
         self.banner_select.options = [
             discord.SelectOption(
-                label="🌟 일반 / 현재 픽업 가챠 (★4 3.0%)",
+                label="🌟 일반 / 현재 픽업 가챠 (★4·생일 3.0%)",
                 value="normal",
                 description=core.BANNER_CONFIGS["normal"]["desc"][:100],
                 default=(self.banner_type == "normal"),
             ),
             discord.SelectOption(
-                label="🎊 컬러풀 페스티벌 (★4 2배 · 6.0%!)",
+                label="🎊 컬러풀 페스티벌 (★4·생일 2배 · 6.0%!)",
                 value="fes",
                 description=core.BANNER_CONFIGS["fes"]["desc"][:100],
                 default=(self.banner_type == "fes"),
             ),
             discord.SelectOption(
-                label="🎂 생일 / 기념일 스페셜 가챠 (생일 UP!)",
+                label="🎂 생일 / 기념일 스페셜 (★4·생일 3.5%)",
                 value="birthday",
                 description=core.BANNER_CONFIGS["birthday"]["desc"][:100],
                 default=(self.banner_type == "birthday"),
@@ -1468,7 +1469,7 @@ class GachaPullAgainView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                "❌ 가챠를 실행한 본인만 재뽑기 버튼을 사용할 수 있습니다. `/설정` (`🎮 미니게임` ➔ `🎰 프로세카 뽑기`)에서 직접 뽑아보세요!",
+                "❌ 가챠를 실행한 본인만 재뽑기 버튼을 사용할 수 있습니다. `/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)에서 직접 뽑아보세요!",
                 ephemeral=True,
             )
             return
@@ -2071,7 +2072,7 @@ class GachaCeilingExchangeView(core.SafeView):
         )
         gauge_text, badge_text = core.format_gacha_pity_display(self.pity_state)
         embed.add_field(name=f"🏅 가챠 배지 천장 ({cost}개)", value=badge_text, inline=False)
-        embed.add_field(name="⚡ 가챠 보너스 게이지 (50pt ★4 · 100pt 픽업 ★4)", value=gauge_text, inline=False)
+        embed.add_field(name="⚡ 가챠 보너스 게이지 (50pt ★4·생일 · 100pt 픽업 ★4·생일)", value=gauge_text, inline=False)
 
         if selected_card:
             cid_str = str(selected_card["id"])
@@ -3119,17 +3120,17 @@ class RerollSimulatorView(core.SafeView):
     def _refresh_select(self):
         self.sim_banner_select.options = [
             discord.SelectOption(
-                label="🌟 일반 / 현재 픽업 가챠 (★4 3.0%)",
+                label="🌟 일반 / 현재 픽업 가챠 (★4·생일 3.0%)",
                 value="normal",
                 default=(self.banner_type == "normal"),
             ),
             discord.SelectOption(
-                label="🎊 컬러풀 페스티벌 (★4 2배 · 6.0%!)",
+                label="🎊 컬러풀 페스티벌 (★4·생일 2배 · 6.0%!)",
                 value="fes",
                 default=(self.banner_type == "fes"),
             ),
             discord.SelectOption(
-                label="🎂 생일 / 기념일 스페셜 가챠",
+                label="🎂 생일 / 기념일 스페셜 가챠 (★4·생일 3.5%)",
                 value="birthday",
                 default=(self.banner_type == "birthday"),
             ),
@@ -3705,7 +3706,7 @@ class CardTradeAcceptView(core.SafeView):
     @discord.ui.button(label="🤝 교환 수락", style=discord.ButtonStyle.success, row=0)
     async def accept_trade(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target or not self.requester or not self.req_card or not self.tgt_card or self.requester.id == self.target.id:
-            await core.safe_send_response(interaction, "⚠️ 교환 요청 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🤝 1:1 카드 교환/선물`)에서 다시 신청해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 교환 요청 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 신청해 주세요.", ephemeral=True)
             return
         if interaction.user.id != self.target.id:
             await core.safe_send_response(interaction, "❌ 교환 신청을 받은 당사자만 수락할 수 있습니다.", ephemeral=True)
@@ -3766,7 +3767,7 @@ class CardTradeAcceptView(core.SafeView):
     async def preview_req_card(self, interaction: discord.Interaction, button: discord.ui.Button):
         c = self.req_card
         if not c or "id" not in c:
-            await core.safe_send_response(interaction, "⚠️ 카드 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🤝 1:1 카드 교환/선물`)에서 다시 확인해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 카드 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 확인해 주세요.", ephemeral=True)
             return
         req_name = self.requester.display_name if self.requester else "신청자"
         can_train = core.can_card_awaken(c)
@@ -3786,7 +3787,7 @@ class CardTradeAcceptView(core.SafeView):
     async def preview_tgt_card(self, interaction: discord.Interaction, button: discord.ui.Button):
         c = self.tgt_card
         if not c or "id" not in c:
-            await core.safe_send_response(interaction, "⚠️ 카드 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🤝 1:1 카드 교환/선물`)에서 다시 확인해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 카드 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 확인해 주세요.", ephemeral=True)
             return
         tgt_name = self.target.display_name if self.target else "상대"
         can_train = core.can_card_awaken(c)
@@ -3926,7 +3927,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
     )
     async def my_card_select(self, interaction: discord.Interaction, select: discord.ui.Select):
         if not self.requester or not self.req_cards:
-            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다. `/설정` (`👤 개인` ➔ `🤝 1:1 카드 교환/선물`)에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 열어주세요.", ephemeral=True)
             return
         if interaction.user.id != self.requester.id:
             await core.safe_send_response(interaction, "❌ 교환 스튜디오를 연 본인만 조작할 수 있습니다.", ephemeral=True)
@@ -3946,7 +3947,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
     )
     async def tgt_card_select(self, interaction: discord.Interaction, select: discord.ui.Select):
         if not self.requester or not self.tgt_cards:
-            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다. `/설정` (`👤 개인` ➔ `🤝 1:1 카드 교환/선물`)에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 열어주세요.", ephemeral=True)
             return
         if interaction.user.id != self.requester.id:
             await core.safe_send_response(interaction, "❌ 교환 스튜디오를 연 본인만 조작할 수 있습니다.", ephemeral=True)
@@ -3962,7 +3963,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
     @discord.ui.button(label="📨 교환 신청서 발송하기 (100💎)", style=discord.ButtonStyle.success, row=2, disabled=True)
     async def send_offer_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.requester or not self.target or self.requester.id == self.target.id:
-            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다. `/설정` (`👤 개인` ➔ `🤝 1:1 카드 교환/선물`)에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 열어주세요.", ephemeral=True)
             return
         if interaction.user.id != self.requester.id:
             await core.safe_send_response(interaction, "❌ 교환 스튜디오를 연 본인만 발송할 수 있습니다.", ephemeral=True)
@@ -4180,7 +4181,7 @@ class CardIllustToggleView(core.SafeView):
 
     async def switch_mode(self, interaction: discord.Interaction, target_mode: str):
         if not self.card or "id" not in self.card:
-            await core.safe_send_response(interaction, "❌ 카드 정보를 찾을 수 없습니다. `/설정` (`👤 개인` ➔ `🎒 프로세카 카드 보관함`)에서 다시 선택해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 카드 정보를 찾을 수 없습니다. `/설정` (`👤 개인` ➔ `🎒 프로세카 보관함`)에서 다시 선택해 주세요.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         if self.has_awakening and target_mode in ("after_training", "dual"):
@@ -4343,7 +4344,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 의상실은 **{self.user.display_name}**님의 개인 의상실입니다. `/설정` (`👤 개인` ➔ `👗 캐릭터 3D 의상실`)에서 본인의 의상실을 열어보세요!",
+                f"❌ 이 의상실은 **{self.user.display_name}**님의 개인 의상실입니다. `/설정` (`🎮 미니게임` ➔ `👗 3D 의상실 & 헤어`)에서 본인의 의상실을 열어보세요!",
                 ephemeral=True
             )
             return False
@@ -4515,9 +4516,10 @@ class CharacterCostumeWardrobeView(core.SafeView):
             f"└ 파츠: `{parts_str}` · 컬러: `{equipped.get('color_variant_label', '기본 오리지널 컬러')}`",
         ]
         if equipped.get("hair_unlocked"):
-            cos_lines.append("└ 💇 **한정 헤어 해금됨** *(✦MR.2 특전 · 라이브 시너지 `+10%`)*")
+            syn_pct = "+10%" if equipped.get("color_variant", "orig") != "orig" else "+5%"
+            cos_lines.append(f"└ 💇 **한정 헤어 해금됨** *(✦MR.2 특전 · 현재 라이브 시너지 `{syn_pct}`, 어나더 컬러 적용 시 `+10%`)*")
         elif not equipped.get("is_default") and not equipped.get("another_color_unlocked"):
-            cos_lines.append("└ 🔒 *어나더 컬러 3종: ✦MR.2 달성 시 해금*")
+            cos_lines.append("└ 🔒 *어나더 컬러 3종: ✦MR.2 달성 시 해금 (적용 시 라이브 시너지 `+10%`)*")
         if is_different_char:
             cos_lines.append(f"└ 💡 착용 모델 `{char_info['name']}` *(의상 원작: `{equipped.get('char_name')}`)*")
 
@@ -4692,8 +4694,8 @@ class CharacterCostumeWardrobeView(core.SafeView):
         info_emb.add_field(
             name="🎨 어나더 컬러 & 한정 헤어 (✦MR.2)",
             value=(
-                "원본 카드를 **✦MR.2 이상** 돌파하면 어나더 컬러 3종(파스텔·다크·골드)과 한정 헤어가 해금됩니다.\n"
-                "└ 적용 시 세카이 라이브 멤버당 **`+10%` 시너지**가 추가됩니다."
+                "원본 카드를 **✦MR.2 이상** 돌파하면 어나더 컬러 3종(파스텔·다크·골드)이 해금됩니다. *(한정 3D 의상 카드는 한정 헤어도 함께 해금)*\n"
+                "└ 기본 3D 의상 착용 시 세카이 라이브 멤버당 **`+5%`**, 어나더 컬러 적용 시 **`+10%` 시너지**가 추가됩니다."
             ),
             inline=False,
         )
@@ -4769,12 +4771,12 @@ class ProsekaRatePaginationView(core.SafeView):
 
         self.banner_select.options = [
             discord.SelectOption(
-                label="🌟 일반 / 현재 픽업 가챠 (★4 3.0%)",
+                label="🌟 일반 / 현재 픽업 가챠 (★4·생일 3.0%)",
                 value="normal",
                 default=(self.banner_type == "normal"),
             ),
             discord.SelectOption(
-                label="🎊 컬러풀 페스티벌 (★4 2배 · 6.0%!)",
+                label="🎊 컬러풀 페스티벌 (★4·생일 2배 · 6.0%!)",
                 value="fes",
                 default=(self.banner_type == "fes"),
             ),
@@ -5042,7 +5044,7 @@ class MyInventoryView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 보관함은 **{self.user.display_name}**님의 개인 보관함입니다. `/설정` (`👤 개인` ➔ `🎒 프로세카 카드 보관함`)에서 본인의 보관함을 열어보세요!",
+                f"❌ 이 보관함은 **{self.user.display_name}**님의 개인 보관함입니다. `/설정` (`👤 개인` ➔ `🎒 프로세카 보관함`)에서 본인의 보관함을 열어보세요!",
                 ephemeral=True
             )
             return False
@@ -5319,7 +5321,7 @@ class MyInventoryView(core.SafeView):
             elif self.search_keyword:
                 empty_msg = f"`{self.search_keyword}` 검색 조건에 맞는 보유 카드가 없습니다."
             else:
-                empty_msg = "`/설정` (`🎮 미니게임` ➔ `🎰 프로세카 뽑기`)에서 첫 카드를 뽑아보세요!"
+                empty_msg = "`/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)에서 첫 카드를 뽑아보세요!"
             embed.add_field(name="📭 조회된 카드 없음", value=empty_msg, inline=False)
         else:
             lines = []
@@ -5520,7 +5522,7 @@ class CardPokedexView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 도감은 **{self.user.display_name}**님의 개인 도감입니다. `/설정` (`🎮 미니게임` ➔ `📚 통합 도감 & 확률 허브`)에서 본인의 도감을 열어보세요!",
+                f"❌ 이 도감은 **{self.user.display_name}**님의 개인 도감입니다. `/설정` (`🎮 미니게임` ➔ `📖 통합 도감 & 확률표`)에서 본인의 도감을 열어보세요!",
                 ephemeral=True
             )
             return False
@@ -5711,7 +5713,7 @@ class CardPokedexView(core.SafeView):
             if not page_items:
                 embed.add_field(
                     name="📭 보유한 카드가 없습니다",
-                    value="`/설정` (`🎮 미니게임` ➔ `🎰 프로세카 뽑기`)에서 첫 카드를 수집해 보세요!",
+                    value="`/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)에서 첫 카드를 수집해 보세요!",
                     inline=False
                 )
             else:
@@ -6329,7 +6331,7 @@ class MasterRankView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 마스터 랭크 메뉴는 **{self.user.display_name}**님 전용입니다. `/설정` (`👤 개인` ➔ `🏆 마스터 랭크`)에서 열어보세요!",
+                f"❌ 이 마스터 랭크 메뉴는 **{self.user.display_name}**님 전용입니다. `/설정` (`🎮 미니게임` ➔ `🏆 마스터 랭크 돌파`)에서 열어보세요!",
                 ephemeral=True
             )
             return False
@@ -6786,7 +6788,7 @@ class MasterRankView(core.SafeView):
     async def card_select(self, interaction: discord.Interaction, select: discord.ui.Select):
         val = select.values[0]
         if val == "NONE":
-            await core.safe_send_response(interaction, "ℹ️ 표시된 카드가 없습니다. 위 필터를 변경하거나 `/설정` (`🎰 프로세카 뽑기`)에서 카드를 뽑아주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "ℹ️ 표시된 카드가 없습니다. 위 필터를 변경하거나 `/설정` (`🌈 프로세카 10회 뽑기`)에서 카드를 뽑아주세요.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         self.selected_card_id = str(val)
@@ -6920,7 +6922,7 @@ class MasterRankView(core.SafeView):
 
 
 class SekaiLiveView(core.SafeView):
-    """내 5인 유닛 덱 & 3D 의상 시너지로 즐기는 세카이 라이브 & 7일 스탬프 랠리 뷰"""
+    """내 5인 유닛 덱 & 3D 의상 시너지로 즐기는 세카이 라이브 & 7회 스탬프 랠리 뷰"""
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, initial_song_id: str | None = None):
         super().__init__(timeout=600)
         self.user = user
@@ -7047,7 +7049,7 @@ class SekaiLiveView(core.SafeView):
             )
 
         if not deck_cards:
-            embed.add_field(name="🎸 출전 유닛 덱", value="보유한 카드가 없습니다! `/설정` (`🎰 프로세카 뽑기`)에서 카드를 뽑아보세요.", inline=False)
+            embed.add_field(name="🎸 출전 유닛 덱", value="보유한 카드가 없습니다! `/설정` (`🌈 프로세카 10회 뽑기`)에서 카드를 뽑아보세요.", inline=False)
         else:
             deck_lines = []
             base_pwr = 0
@@ -7161,9 +7163,9 @@ class GachaCog(commands.Cog):
             app_commands.Choice(name="🌈 10회 뽑기 (10연차 - ★3 이상 확정!)", value=10)
         ],
         배너=[
-            app_commands.Choice(name="🌟 일반 / 현재 픽업 가챠 (★4 3.0%)", value="normal"),
-            app_commands.Choice(name="🎊 컬러풀 페스티벌 (★4 2배 · 6.0%!)", value="fes"),
-            app_commands.Choice(name="🎂 생일 / 기념일 스페셜 (생일한정 UP!)", value="birthday"),
+            app_commands.Choice(name="🌟 일반 / 현재 픽업 가챠 (★4·생일 3.0%)", value="normal"),
+            app_commands.Choice(name="🎊 컬러풀 페스티벌 (★4·생일 2배 · 6.0%!)", value="fes"),
+            app_commands.Choice(name="🎂 생일 / 기념일 스페셜 (★4·생일 3.5%)", value="birthday"),
         ],
         연출=[
             app_commands.Choice(name="✨ 무지개 승격 & 대사 연출 보기 (기본)", value="anim"),
@@ -7347,7 +7349,7 @@ class GachaCog(commands.Cog):
         )
         await core.safe_send_response(interaction, f"{'🎉' if ok else 'ℹ️'} {msg}", ephemeral=True)
 
-    @app_commands.command(name="중복카드변환", description="2장 이상 중복 보유한 카드(원본 1장 및 🔒잠금 카드 제외)를 성급별 크리스탈로 일괄 변환합니다.")
+    @app_commands.command(name="중복카드변환", description="2장 이상 중복 보유한 카드(원본 1장 및 🔒잠금 카드 제외)를 성급별 크리스탈로 선택 또는 일괄 변환합니다.")
     async def convert_duplicates_cmd(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
         guild_id = interaction.guild_id or 0
@@ -7358,8 +7360,8 @@ class GachaCog(commands.Cog):
     @app_commands.command(name="프로세카확률목록", description="한국 서버 모든 캐릭터(한정 포함) 텍스트 및 배너별 확률 목록을 5개씩 페이지로 확인합니다.")
     @app_commands.describe(배너="[봇주인 전용] 확인할 가챠 배너 확률표 (미지정 시 현재 전역 설정된 픽업 배너)")
     @app_commands.choices(배너=[
-        app_commands.Choice(name="🌟 일반 / 현재 픽업 가챠 (★4 3.0%)", value="normal"),
-        app_commands.Choice(name="🎊 컬러풀 페스티벌 (★4 2배 · 6.0%)", value="fes"),
+        app_commands.Choice(name="🌟 일반 / 현재 픽업 가챠 (★4·생일 3.0%)", value="normal"),
+        app_commands.Choice(name="🎊 컬러풀 페스티벌 (★4·생일 2배 · 6.0%)", value="fes"),
         app_commands.Choice(name="🎂 생일 / 기념일 스페셜 (★4·생일 3.5%)", value="birthday"),
     ])
     async def proseka_rate_list_cmd(self, interaction: discord.Interaction, 배너: app_commands.Choice[str] = None):
@@ -7498,7 +7500,7 @@ class GachaCog(commands.Cog):
             req_cards = core.safe_get_dict(data, "gacha_users", g_key, r_key, "cards")
             tgt_cards = core.safe_get_dict(data, "gacha_users", g_key, t_key, "cards")
             if not req_cards:
-                await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🎰 프로세카 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
+                await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🌈 프로세카 10회 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
                 return
             if not tgt_cards:
                 await interaction.followup.send(f"❌ **{상대유저.display_name}**님이 아직 이 서버에서 보유한 카드가 없습니다.", ephemeral=True)
@@ -7539,7 +7541,7 @@ class GachaCog(commands.Cog):
             await interaction.followup.send("❌ 동일한 카드는 서로 교환할 수 없습니다.", ephemeral=True)
             return
         if req_cards[내카드].get("locked", False):
-            await interaction.followup.send("🔒 선택한 `내카드`가 **잠금 보호** 상태입니다! 교환하려면 `/설정` (`🎒 프로세카 카드 보관함`)에서 잠금을 먼저 해제해 주세요.", ephemeral=True)
+            await interaction.followup.send("🔒 선택한 `내카드`가 **잠금 보호** 상태입니다! 교환하려면 `/설정` (`🎒 프로세카 보관함`)에서 잠금을 먼저 해제해 주세요.", ephemeral=True)
             return
         if tgt_cards[상대카드].get("locked", False):
             await interaction.followup.send(f"🔒 {상대유저.display_name}님의 해당 카드는 **잠금 보호** 상태여서 교환을 요청할 수 없습니다.", ephemeral=True)
@@ -7760,7 +7762,7 @@ class GachaCog(commands.Cog):
 
         user_cards_dict = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
         if not user_cards_dict:
-            await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🎰 프로세카 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
+            await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🌈 프로세카 10회 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
             return
 
         raw_slots = [리더, 멤버2, 멤버3, 멤버4, 멤버5]
@@ -7864,9 +7866,10 @@ class GachaCog(commands.Cog):
         u_key = str(target_user.id)
 
         profile = core.ensure_user_profile(data, u_key, target_user.display_name)
+        u_gacha = core.safe_get_dict(data, "gacha_users", g_key, u_key)
         oshi_raw = profile.get("oshi")
         liked_music_count = len(profile.get("liked_music", []))
-        deck_ids = profile.get("deck", [])
+        deck_ids = profile.get("deck") or u_gacha.get("deck") or []
         partner_id = profile.get("partner_id")
         crystals = profile.get("crystals", 0)
 
@@ -7880,7 +7883,6 @@ class GachaCog(commands.Cog):
 
         grass_bar, _ = core.get_todo_galaxy_grass(profile)
 
-        u_gacha = core.safe_get_dict(data, "gacha_users", g_key, u_key)
         user_cards_dict = core.as_dict(u_gacha.get("cards"))
         cards = [c for c in user_cards_dict.values() if isinstance(c, dict)]
 
@@ -7934,7 +7936,7 @@ class GachaCog(commands.Cog):
 
         gauge_text, badge_text = core.format_gacha_pity_display(pity_state, show_zero_tickets=True)
         embed.add_field(
-            name="⚡ 가챠 보너스 게이지 (50pt ★4 · 100pt 픽업 ★4)",
+            name="⚡ 가챠 보너스 게이지 (50pt ★4·생일 · 100pt 픽업 ★4·생일)",
             value=gauge_text,
             inline=False,
         )
@@ -8067,7 +8069,7 @@ class GachaCog(commands.Cog):
 
         has_hof = bool(hall_of_fame.get("top_records") or hall_of_fame.get("recent_pickup_logs") or hall_of_fame.get("recent_high_logs"))
         if not stats_list and not has_hof:
-            await interaction.followup.send("📭 아직 이 서버에서 가챠를 진행한 유저가 없습니다. `/설정` (`🎮 미니게임` ➔ `🎰 프로세카 뽑기`)로 첫 주인공이 되어보세요!")
+            await interaction.followup.send("📭 아직 이 서버에서 가챠를 진행한 유저가 없습니다. `/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)로 첫 주인공이 되어보세요!")
             return
 
         guild_name = interaction.guild.name if interaction.guild else "서버"
@@ -8099,9 +8101,9 @@ class GachaCog(commands.Cog):
             app_commands.Choice(name="버츄얼 싱어", value="버츄얼 싱어")
         ],
         배너=[
-            app_commands.Choice(name="🌟 일반 / 현재 픽업 가챠 (★4 3.0%)", value="normal"),
-            app_commands.Choice(name="🎊 컬러풀 페스티벌 (★4 2배 · 6.0%!)", value="fes"),
-            app_commands.Choice(name="🎂 생일 / 기념일 스페셜 (생일한정 UP!)", value="birthday"),
+            app_commands.Choice(name="🌟 일반 / 현재 픽업 가챠 (★4·생일 3.0%)", value="normal"),
+            app_commands.Choice(name="🎊 컬러풀 페스티벌 (★4·생일 2배 · 6.0%!)", value="fes"),
+            app_commands.Choice(name="🎂 생일 / 기념일 스페셜 (★4·생일 3.5%)", value="birthday"),
         ],
     )
     async def set_pickup_cmd(
@@ -8139,7 +8141,8 @@ class GachaCog(commands.Cog):
                 pickup_obj["banner_type"] = 배너.value
                 pickup_obj["updated_at"] = now_iso
 
-            b_cfg = core.BANNER_CONFIGS.get(core.get_active_proseka_banner(pickup_obj), core.BANNER_CONFIGS["normal"])
+            sync_banner = core.get_active_proseka_banner(pickup_obj)
+            b_cfg = core.BANNER_CONFIGS.get(sync_banner, core.BANNER_CONFIGS["normal"])
             labels = pickup_obj.get("pickup_card_labels") or []
             cards_txt = "\n".join(f"• {lbl}" for lbl in labels[:12]) if labels else f"• 유닛 픽업: `{pickup_obj.get('unit') or '전체 동일'}`"
             embed = discord.Embed(
@@ -8151,7 +8154,12 @@ class GachaCog(commands.Cog):
             embed.add_field(name="🎰 적용 배너", value=f"`{b_cfg['name']}`", inline=True)
             embed.add_field(name="✨ 한정/페스/생일", value="`포함됨`", inline=True)
             embed.add_field(name=f"🌟 픽업 대상 ({len(labels)}종)", value=cards_txt[:1024], inline=False)
-            embed.set_footer(text="뽑기 및 확률표에 등급 내 50% 픽업 집중 배분이 즉시 반영됩니다")
+            sync_footer = (
+                "생일 스페셜 배너에서는 🎀생일 한정 카드에 최상위 등급 확률의 80%가 집중 배분됩니다"
+                if sync_banner == "birthday"
+                else "뽑기 및 확률표에 등급 내 50% 픽업 집중 배분이 즉시 반영됩니다"
+            )
+            embed.set_footer(text=sync_footer)
             await core.safe_send_response(interaction, embed=embed)
             return
 
@@ -8243,19 +8251,28 @@ class GachaCog(commands.Cog):
         saved_gp = await asyncio.to_thread(_do_manual_pickup)
         active_banner = core.get_active_proseka_banner(saved_gp)
         b_cfg = core.BANNER_CONFIGS.get(active_banner, core.BANNER_CONFIGS["normal"])
+        if active_banner in ("fes", "birthday") and not 한정포함:
+            lim_status_txt = "포함됨 (페스/생일 배너 자동 포함)"
+        else:
+            lim_status_txt = "포함됨" if (한정포함 or active_banner in ("fes", "birthday")) else "제외 (통상만)"
         embed = discord.Embed(
             title="🎯 [봇주인] 프로세카 픽업 설정 완료",
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST),
         )
         embed.add_field(name="🎰 적용 배너", value=f"`{b_cfg['name']}`", inline=True)
-        embed.add_field(name="✨ 한정/페스/생일", value=f"`{'포함됨' if 한정포함 else '제외 (통상만)'}`", inline=True)
+        embed.add_field(name="✨ 한정/페스/생일", value=f"`{lim_status_txt}`", inline=True)
         if saved_gp.get("event_name"):
             embed.add_field(name="🎪 유지된 이벤트 픽업", value=f"`{saved_gp.get('event_name')}` (`{len(saved_gp.get('card_ids') or [])}종`)", inline=False)
         else:
             embed.add_field(name="🏷️ 픽업 유닛", value=f"`{saved_gp.get('unit') or '미지정 (전체 동일)'}`", inline=True)
             embed.add_field(name="👤 픽업 캐릭터", value=f"`{saved_gp.get('character') or '미지정 (전체 동일)'}`", inline=True)
-        embed.set_footer(text="뽑기 및 확률표에 등급 내 50% 픽업 집중 배분이 즉시 반영됩니다")
+        manual_footer = (
+            "생일 스페셜 배너에서는 🎀생일 한정 카드에 최상위 등급 확률의 80%가 집중 배분됩니다"
+            if active_banner == "birthday"
+            else "뽑기 및 확률표에 등급 내 50% 픽업 집중 배분이 즉시 반영됩니다"
+        )
+        embed.set_footer(text=manual_footer)
         await core.safe_send_response(interaction, embed=embed)
 
     @app_commands.command(name="서버캐릭터초기화", description="[서버 관리자 전용] 현재 디스코드 서버 유저들의 프로세카 캐릭터 보관함을 초기화합니다.")
@@ -8397,10 +8414,10 @@ class GachaCog(commands.Cog):
 
         status, res = await asyncio.to_thread(_do_enhance)
         if status == "NO_CARDS":
-            await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🎰 프로세카 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
+            await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🌈 프로세카 10회 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
             return
         if status == "NOT_FOUND":
-            await interaction.followup.send(f"❌ 검색어 `{카드선택}`에 해당하는 보유 카드를 찾지 못했습니다. `/설정` (`👤 개인` ➔ `🎒 프로세카 카드 보관함`)에서 보유 카드 목록과 ID를 확인해 주세요.", ephemeral=True)
+            await interaction.followup.send(f"❌ 검색어 `{카드선택}`에 해당하는 보유 카드를 찾지 못했습니다. `/설정` (`👤 개인` ➔ `🎒 프로세카 보관함`)에서 보유 카드 목록과 ID를 확인해 주세요.", ephemeral=True)
             return
         if status == "ALREADY_MAX":
             t_card = res["target"]
@@ -8497,7 +8514,7 @@ class GachaCog(commands.Cog):
         view = MasterRankView(interaction.user, guild_id=interaction.guild_id or 0, initial_card_id=initial_cid)
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
-    @app_commands.command(name="라이브", description="편성한 5인 유닛 덱과 3D 의상 시너지로 세카이 라이브를 플레이하고 7일 스탬프 랠리 보상(💎)을 받습니다.")
+    @app_commands.command(name="라이브", description="편성한 5인 유닛 덱과 3D 의상 시너지로 세카이 라이브를 플레이하고 7회 스탬프 랠리 보상(💎)을 받습니다.")
     @app_commands.describe(곡="(선택) 플레이할 세카이 라이브 곡을 선택합니다.")
     @app_commands.choices(곡=[
         app_commands.Choice(name=f"{s['attr']} {s['title']} ({s['unit']})"[:100], value=s["id"])
@@ -8780,7 +8797,7 @@ class MySekaiHubView(core.SafeView):
             self.owner = interaction.user
             self.caller = interaction.user
         if interaction.user.id != self.owner.id:
-            await core.safe_send_response(interaction, "❌ 본인의 마이세카이만 꾸밀 수 있습니다. `/설정` (`👤 개인` ➔ `🏠 마이세카이 룸`)에서 열어보세요!", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 본인의 마이세카이만 꾸밀 수 있습니다. `/설정` (`🎮 미니게임` ➔ `🏠 마이세카이 미니룸`)에서 열어보세요!", ephemeral=True)
             return
 
         t_key = select.values[0]
@@ -8846,7 +8863,7 @@ class MySekaiHubView(core.SafeView):
             self.owner = interaction.user
             self.caller = interaction.user
         if interaction.user.id != self.owner.id:
-            await core.safe_send_response(interaction, "❌ 본인의 마이세카이만 꾸밀 수 있습니다. `/설정` (`👤 개인` ➔ `🏠 마이세카이 룸`)에서 열어보세요!", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 본인의 마이세카이만 꾸밀 수 있습니다. `/설정` (`🎮 미니게임` ➔ `🏠 마이세카이 미니룸`)에서 열어보세요!", ephemeral=True)
             return
 
         f_key = select.values[0]

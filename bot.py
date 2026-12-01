@@ -1377,7 +1377,7 @@ class NorosiBot(commands.Bot):
 
     async def _safe_startup_sync(self):
         """
-        봇 부팅 시 백그라운드에서 슬래시 명령어를 핵심 3종('/설정', '/도움말', '/후원')으로 단일화하여 동기화합니다.
+        봇 부팅 시 백그라운드에서 슬래시 명령어를 핵심 7종('/설정', '/도움말', '/후원', '/초대', '/약관', '/데이터삭제', '/서버데이터삭제')으로 단일화하여 동기화합니다.
         기존 길드별 잔류 슬래시 캐시도 정리하여 디스코드에서 핵심 슬래시 명령어 외의 항목이 남지 않게 합니다.
         """
         try:
@@ -1391,7 +1391,8 @@ class NorosiBot(commands.Bot):
                 except Exception:
                     pass
             synced_cmds = await self.tree.sync()
-            print(f"✅ [동기화 완료] 슬래시 명령어 총 {len(synced_cmds)}개(/설정, /도움말, /후원) 글로벌 등록 완료!", flush=True)
+            synced_names = ", ".join(f"/{c.name}" for c in synced_cmds) or "/설정, /도움말, /후원, /초대, /약관, /데이터삭제, /서버데이터삭제"
+            print(f"✅ [동기화 완료] 슬래시 명령어 총 {len(synced_cmds)}개({synced_names}) 글로벌 등록 완료!", flush=True)
         except discord.HTTPException as e:
             if e.status == 429:
                 print(f"⏳ [동기화 알림] Discord API 속도 제한(429 Rate Limit) 감지: {e}. 백그라운드에서 대기 후 자동 재시도됩니다.", flush=True)
@@ -2292,10 +2293,11 @@ class SyncControlView(core.SafeView):
 
             synced_global = await bot.tree.sync()
 
+            core_list_txt = "`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
             embed = discord.Embed(
                 title="⚡ 슬래시 명령어 현재 서버에 0초 즉시 반영 완료!",
                 description=(
-                    f"✅ **현재 서버**({target_guild.name if target_guild else '글로벌'})에 슬래시 명령어 `{g_cnt}개`(`/설정`, `/도움말`, `/후원`)가 0초 만에 즉시 등록되었습니다!\n"
+                    f"✅ **현재 서버**({target_guild.name if target_guild else '글로벌'})에 슬래시 명령어 `{g_cnt}개`({core_list_txt})가 0초 만에 즉시 등록되었습니다!\n"
                     f"👉 글로벌 슬래시 커맨드 총 `{len(synced_global)}개`도 전역 등록 완료되었습니다.\n\n"
                     "💡 모든 기능은 `/설정` 통합 허브 안에서 버튼으로 오류 없이 이용하실 수 있습니다!"
                 ),
@@ -2316,10 +2318,11 @@ class SyncControlView(core.SafeView):
         try:
             bot.prune_slash_tree_to_core()
             synced = await bot.tree.sync()
+            core_list_txt = "`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
             embed = discord.Embed(
                 title="🌐 글로벌 슬래시 명령어 전역 동기화 완료!",
                 description=(
-                    f"✅ **총 `{len(synced)}개`**(`/설정`, `/도움말`, `/후원`)의 슬래시 명령어가 Discord API에 글로벌 등록되었습니다.\n"
+                    f"✅ **총 `{len(synced)}개`**({core_list_txt})의 슬래시 명령어가 Discord API에 글로벌 등록되었습니다.\n"
                     "나머지 모든 기능은 `/설정` 통합 허브에서 이용 가능합니다."
                 ),
                 color=discord.Color.blue(),
@@ -2351,11 +2354,12 @@ class SyncControlView(core.SafeView):
                     pass
 
             synced_global = await bot.tree.sync()
+            core_list_txt = "`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
 
             embed = discord.Embed(
                 title="✨ 슬래시 명령어 중복 정리 완료!",
                 description=(
-                    "✅ 현재 서버의 길드 전용 캐시를 비우고 글로벌 단일 세트(`/설정`, `/도움말`, `/후원`)로 정돈했습니다.\n"
+                    f"✅ 현재 서버의 길드 전용 캐시를 비우고 글로벌 단일 세트({core_list_txt})로 정돈했습니다.\n"
                     f"👉 글로벌 슬래시 명령어: **`{len(synced_global)}개`**"
                 ),
                 color=discord.Color.green(),

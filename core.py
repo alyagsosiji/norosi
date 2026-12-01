@@ -2037,9 +2037,9 @@ BANNER_CONFIGS = {
     },
     "fes": {
         "key": "fes",
-        "name": "🎊 컬러풀 페스티벌 (페스 ★4 2배!)",
-        "short_name": "🎊 페스티벌 (★4 2배)",
-        "desc": "★4 출현율 2배 (6.0%) & 페스/블룸페스 한정 카드 확률 UP!",
+        "name": "🎊 컬러풀 페스티벌 (페스 ★4·생일 2배!)",
+        "short_name": "🎊 페스티벌 (★4·생일 2배)",
+        "desc": "★4·생일 출현율 2배 (6.0%) & 페스/블룸페스 한정 카드 확률 UP!",
         "top_rate": 6.0,
         "mid_rate": 8.5,
         "low_rate": 85.5,
@@ -2049,7 +2049,7 @@ BANNER_CONFIGS = {
         "key": "birthday",
         "name": "🎂 생일 / 기념일 스페셜 가챠",
         "short_name": "🎂 생일 스페셜",
-        "desc": "이번 달 생일 캐릭터 & 🎀생일 한정 카드 확률 대폭 UP!",
+        "desc": "이번 달 생일 캐릭터 & 🎀생일 한정 카드 확률 대폭 UP! (★4·생일 3.5%)",
         "top_rate": 3.5,
         "mid_rate": 8.5,
         "low_rate": 88.0,
@@ -2330,7 +2330,7 @@ def upgrade_card_master_rank(guild_id: int, user_id: int, card_id_str: str, use_
 def execute_sekai_live(guild_id: int, user_id: int, song_id: str | None = None, user_name: str = "") -> tuple[bool, str, dict]:
     """
     내 5인 유닛 덱(미편성 시 보유 상위 5장 자동 편성)으로 세카이 라이브를 실행하고
-    스코어/랭크/보상/7일 스탬프 랠리를 처리합니다. (보상은 1일 최대 3회, 연습 라이브는 무제한)
+    스코어/랭크/보상/7회 스탬프 랠리를 처리합니다. (보상은 1일 최대 3회, 연습 라이브는 무제한)
     """
     with _DATA_LOCK:
         data = load_data()
@@ -2341,7 +2341,7 @@ def execute_sekai_live(guild_id: int, user_id: int, song_id: str | None = None, 
         u_cards = {k: v for k, v in as_dict(g_user.get("cards")).items() if isinstance(v, dict)}
 
         if not u_cards:
-            return False, "보유한 프로세카 카드가 없습니다! 먼저 `/설정` (`🎰 프로세카 뽑기`)에서 캐릭터를 뽑아주세요.", {}
+            return False, "보유한 프로세카 카드가 없습니다! 먼저 `/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)에서 캐릭터를 뽑아주세요.", {}
 
         # 1. 곡 선택
         song = next((s for s in PROSEKA_LIVE_SONGS if s["id"] == song_id), None) if song_id else None
@@ -2415,7 +2415,7 @@ def execute_sekai_live(guild_id: int, user_id: int, song_id: str | None = None, 
             rank_label = "🥉 C 랭크"
             base_reward = 40
 
-        # 일일 보상 (1일 3회) & 7일 스탬프 랠리
+        # 일일 보상 (1일 3회) & 7회 스탬프 랠리
         today_str = get_today_str()
         if not isinstance(prof.get("sekai_live"), dict):
             prof["sekai_live"] = {
@@ -3464,7 +3464,7 @@ def fetch_live_event_and_gacha_info(server_key: str = "kr"):
 FORECAST_DISCLAIMER = "※ 본 미래시 일정은 일본 서버(JP)의 이벤트 순서 및 주기를 바탕으로 추정한 예상 일정이며, 한국 서버(KR) 운영 상황 및 일정 조율에 따라 실제 시작/종료일 및 진행 순서가 일부 달라질 수 있습니다."
 
 BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
-        'attribute': '✨ 퓨어',
+        'attribute': '🌿퓨어',
         'eventType': 'marathon',
         'featured_cards': ['★4 [자신의 경계를 넘어] 시노노메 에나', '★4 [독자적인 시점] 요이사키 카나데', "★4 [망설임 없는 '나다움'을] KAITO"],
         'gacha_name': 'Colors of Pure Sense 픽업 가챠',
@@ -3477,10 +3477,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2026-11-08',
         'kr_estimated_start': '2026-10-31',
         'name': 'Colors of Pure Sense',
-        'theme_song': 'Pure Sense / 센스 하모니',
-        'unit': '전 유닛 합동'},
+        'theme_song': '그 그림의 이름은 (その絵の名前は)',
+        'unit': '25시, 나이트 코드에서.'},
     {   'assetbundleName': 'event_protagonist_2025',
-        'attribute': '💖 큐트',
+        'attribute': '🌸큐트',
         'eventType': 'marathon',
         'featured_cards': ['★4 [그 꽃이 피어날 때] 쿠사나기 네네', '★4 [해피해피해피한 서비스] 오오토리 에무', '★4 [작은 수호자] 카가미네 린'],
         'gacha_name': '초월의 프로타고니스타 픽업 가챠',
@@ -3493,10 +3493,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2026-11-18',
         'kr_estimated_start': '2026-11-10',
         'name': '초월의 프로타고니스타',
-        'theme_song': '프로타고니스타 / 서바이벌 스테이지',
-        'unit': 'Vivid BAD SQUAD'},
+        'theme_song': '征け (나아가라)',
+        'unit': '원더랜즈×쇼타임'},
     {   'assetbundleName': 'event_overcome_2025',
-        'attribute': '🌙 미스테리어스',
+        'attribute': '🌙미스테리어스',
         'eventType': 'marathon',
         'featured_cards': ['★4 [끌어모은 무기로] 시노노메 아키토', '★4 [사전 준비는 철저히] 아즈사와 코하네', '★4 [전화로 물어보기] 시라이시 안'],
         'gacha_name': "Overcome one's limits 픽업 가챠",
@@ -3509,10 +3509,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2026-11-28',
         'kr_estimated_start': '2026-11-20',
         'name': "Overcome one's limits",
-        'theme_song': 'Beyond the Limit / 오버컴',
-        'unit': '전 유닛 합동'},
+        'theme_song': 'Fighter (ファイター)',
+        'unit': 'Vivid BAD SQUAD'},
     {   'assetbundleName': 'event_lookup_2025',
-        'attribute': '💖 큐트',
+        'attribute': '🌸큐트',
         'eventType': 'marathon',
         'featured_cards': ['★4 [밤바람에 날아간 진심] 텐마 사키', "★4 [당신'에게 전하는 말] 호시노 이치카", '★4 [산책 중의 말썽꾸러기] 모치즈키 호나미'],
         'gacha_name': '올려다본 밤하늘에 별은 길을 잃고 픽업 가챠',
@@ -3525,10 +3525,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2026-12-08',
         'kr_estimated_start': '2026-11-30',
         'name': '올려다본 밤하늘에 별은 길을 잃고',
-        'theme_song': '별이 지는 밤하늘 / 스테이지 라이트',
+        'theme_song': '하나무스비 (花結び)',
         'unit': 'Leo/need'},
     {   'assetbundleName': 'event_trueroute_2025',
-        'attribute': '☀️ 해피',
+        'attribute': '🧡해피',
         'eventType': 'marathon',
         'featured_cards': ['★4 [추억을 손에 들고] 아사히나 마후유', '★4 [스릴 넘치는 술래잡기] 아즈사와 코하네', '★4 [떠오르는 예감] 메구리네 루카'],
         'gacha_name': '함께, 트루 루트를 향해서 픽업 가챠',
@@ -3541,10 +3541,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2026-12-19',
         'kr_estimated_start': '2026-12-10',
         'name': '함께, 트루 루트를 향해서',
-        'theme_song': '트루 루트의 궤적 / 메모리즈',
-        'unit': 'Leo/need'},
+        'theme_song': '없음 (혼합 이벤트)',
+        'unit': '전 유닛 합동'},
     {   'assetbundleName': 'event_hope_2025',
-        'attribute': '❄️ 쿨',
+        'attribute': '❄️쿨',
         'eventType': 'marathon',
         'featured_cards': ['★4 [흔들리지 않는 마음은 열기를 띠고] 키리타니 하루카', '★4 [역경까지도 파워로!] 모모이 아이리', '★4 [스테이지의 지식인] 카가미네 렌'],
         'gacha_name': '이 이야기는 희망을 싣고 픽업 가챠',
@@ -3557,10 +3557,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2026-12-29',
         'kr_estimated_start': '2026-12-21',
         'name': '이 이야기는 희망을 싣고',
-        'theme_song': '희망을 실은 멜로디 / 호프 스퀘어',
-        'unit': '25시, 나이트코드에서.'},
+        'theme_song': 'Polar Star',
+        'unit': 'MORE MORE JUMP!'},
     {   'assetbundleName': 'event_celebrate_2025',
-        'attribute': '❄️ 쿨',
+        'attribute': '❄️쿨',
         'eventType': 'marathon',
         'featured_cards': [   '★4 [햇볕 같은 지금을] 히노모리 시호',
                               '★4 [내가 돌아갈 곳] 오오토리 에무',
@@ -3577,10 +3577,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-01-09',
         'kr_estimated_start': '2026-12-31',
         'name': '새해를 축복하는 기도의 춤',
-        'theme_song': '신년 기도의 춤 / 축복의 종소리',
-        'unit': '25시, 나이트코드에서.'},
+        'theme_song': '없음 (혼합 · 신년 블룸 페스)',
+        'unit': '전 유닛 합동'},
     {   'assetbundleName': 'event_knock_2026',
-        'attribute': '☀️ 해피',
+        'attribute': '🧡해피',
         'eventType': 'marathon',
         'featured_cards': ['★4 [술렁이는 가슴] 요이사키 카나데', '★4 [해 질 녘 창가] 시노노메 에나', '★4 [지키는 자와 흔드는 자] MEIKO'],
         'gacha_name': '깨지 않는 환상을 노크하며 픽업 가챠',
@@ -3593,10 +3593,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-01-19',
         'kr_estimated_start': '2027-01-11',
         'name': '깨지 않는 환상을 노크하며',
-        'theme_song': '환상의 노크 / 원더 판타지',
-        'unit': '전 유닛 합동'},
+        'theme_song': '행복형 (幸福刑)',
+        'unit': '25시, 나이트 코드에서.'},
     {   'assetbundleName': 'event_allout_2026',
-        'attribute': '✨ 퓨어',
+        'attribute': '🌿퓨어',
         'eventType': 'marathon',
         'featured_cards': ['★4 [타오르는 투지] 아오야기 토우야', '★4 [액자 속의 모습] 시라이시 안', '★4 [온 힘을 다해 달리는 너에게] KAITO'],
         'gacha_name': 'GO ALL OUT 픽업 가챠',
@@ -3609,10 +3609,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-01-29',
         'kr_estimated_start': '2027-01-21',
         'name': 'GO ALL OUT',
-        'theme_song': 'GO ALL OUT / 풀 파워 스테이지',
-        'unit': '전 유닛 합동'},
+        'theme_song': '투과하는 온도 (透過する温度)',
+        'unit': 'Vivid BAD SQUAD'},
     {   'assetbundleName': 'event_revenge_2026',
-        'attribute': '💖 큐트',
+        'attribute': '🌸큐트',
         'eventType': 'marathon',
         'featured_cards': ['★4 [작렬! 사랑의 일격] 텐마 츠카사', '★4 [우울한 모험] 시노노메 아키토', '★4 [즐거운 떠보기] 아키야마 미즈키'],
         'gacha_name': '분쇄하라! 언밸런타인의 복수 픽업 가챠',
@@ -3625,10 +3625,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-02-08',
         'kr_estimated_start': '2027-01-31',
         'name': '분쇄하라! 언밸런타인의 복수',
-        'theme_song': '언밸런타인 리벤지 / 쇼콜라 스위트',
-        'unit': 'Leo/need'},
+        'theme_song': '없음 (혼합 이벤트)',
+        'unit': '전 유닛 합동'},
     {   'assetbundleName': 'event_path_2026',
-        'attribute': '❄️ 쿨',
+        'attribute': '❄️쿨',
         'eventType': 'marathon',
         'featured_cards': ["★4 [지금'의 나를 울리며] 히노모리 시호", '★4 [명프로듀서 등장!] 텐마 사키', '★4 [최고의 연습 상대] 메구리네 루카'],
         'gacha_name': 'Path made by faith 픽업 가챠',
@@ -3641,10 +3641,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-02-17',
         'kr_estimated_start': '2027-02-10',
         'name': 'Path made by faith',
-        'theme_song': 'Faith on the Path / 신념의 길',
+        'theme_song': '이대로 가자 (このまんまでいこう)',
         'unit': 'Leo/need'},
     {   'assetbundleName': 'event_princess_2026',
-        'attribute': '🌙 미스테리어스',
+        'attribute': '🌙미스테리어스',
         'eventType': 'marathon',
         'featured_cards': ['★4 [똑 닮은 얼굴에 깜짝?!] 오오토리 에무', '★4 [우주에서 좌충우돌 슈팅!] 카미시로 루이', '★4 [린이 있잖아!] 카가미네 린'],
         'gacha_name': 'CHANGE! 에무는 왕녀님?! 픽업 가챠',
@@ -3657,10 +3657,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-02-26',
         'kr_estimated_start': '2027-02-19',
         'name': 'CHANGE! 에무는 왕녀님?!',
-        'theme_song': '에무 왕녀님의 원더랜드 / 프린세스 쇼',
-        'unit': 'Vivid BAD SQUAD'},
+        'theme_song': '뛰쳐나와라! 원더뿅 (とびだせ！わんだぴょい)',
+        'unit': '원더랜즈×쇼타임'},
     {   'assetbundleName': 'event_nightmare_2026',
-        'attribute': '☀️ 해피',
+        'attribute': '🧡해피',
         'eventType': 'marathon',
         'featured_cards': ['★4 [악몽의 세계에 울리는 노래는] 시노노메 에나', '★4 [어두운 정원과 호기심] 아즈사와 코하네', '★4 [가리킨 곳에 있는 길] 카가미네 렌'],
         'gacha_name': '악몽의 정원을 노래로 밝히며 픽업 가챠',
@@ -3673,10 +3673,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-03-08',
         'kr_estimated_start': '2027-02-28',
         'name': '악몽의 정원을 노래로 밝히며',
-        'theme_song': '악몽의 정원 / 나이트 가든 보이스',
-        'unit': 'Vivid BAD SQUAD'},
+        'theme_song': '없음 (혼합 이벤트)',
+        'unit': '전 유닛 합동'},
     {   'assetbundleName': 'event_horizons_2026',
-        'attribute': '✨ 퓨어',
+        'attribute': '🌿퓨어',
         'eventType': 'marathon',
         'featured_cards': ['★4 [진심으로 눈물을] 모모이 아이리', '★4 [나도 모르게 입에서] 하나사토 미노리', '★4 [다 정말 근사한걸!] 히노모리 시즈쿠'],
         'gacha_name': 'Open up new horizons! 픽업 가챠',
@@ -3689,10 +3689,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-03-18',
         'kr_estimated_start': '2027-03-10',
         'name': 'Open up new horizons!',
-        'theme_song': 'New Horizons / 수평선을 향해',
-        'unit': '25시, 나이트코드에서.'},
+        'theme_song': '컬러풀 파운데이션 (カラフルファンデーション)',
+        'unit': 'MORE MORE JUMP!'},
     {   'assetbundleName': 'event_wavering_2026',
-        'attribute': '💖 큐트',
+        'attribute': '🌸큐트',
         'eventType': 'marathon',
         'featured_cards': ['★4 [옷 만들기 분투 중] 아키야마 미즈키', '★4 [아침 해와 코코아] 요이사키 카나데', '★4 [좋아하는 옷] 하츠네 미쿠'],
         'gacha_name': 'Amid the Wavering Light 픽업 가챠',
@@ -3705,10 +3705,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-03-28',
         'kr_estimated_start': '2027-03-20',
         'name': 'Amid the Wavering Light',
-        'theme_song': 'Wavering Light / 흔들리는 등불',
-        'unit': '전 유닛 합동'},
+        'theme_song': '고백 (告白)',
+        'unit': '25시, 나이트 코드에서.'},
     {   'assetbundleName': 'event_direction_2026',
-        'attribute': '❄️ 쿨',
+        'attribute': '❄️쿨',
         'eventType': 'marathon',
         'featured_cards': [   '★4 [발자취를 따라서] 히노모리 시즈쿠',
                               '★4 [네가 발견해 주었기에] 아사히나 마후유',
@@ -3717,7 +3717,7 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
                               '★4 [명탐정 MEIKO?!] MEIKO'],
         'gacha_name': '저녁놀의 Inside Direction 픽업 가챠',
         'id': 200,
-        'is_fes': False,
+        'is_fes': True,
         'is_limited': True,
         'jp_end': '2026-04-07',
         'jp_name': '残照のInside Direction',
@@ -3725,10 +3725,10 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-04-07',
         'kr_estimated_start': '2027-03-30',
         'name': '저녁놀의 Inside Direction',
-        'theme_song': 'Inside Direction / 노을빛 방향',
-        'unit': 'Vivid BAD SQUAD'},
+        'theme_song': '꼭두각시의 현실 (傀儡のうつつ)',
+        'unit': '원더랜즈×쇼타임'},
     {   'assetbundleName': 'event_show_2026',
-        'attribute': '🌙 미스테리어스',
+        'attribute': '🌙미스테리어스',
         'eventType': 'marathon',
         'featured_cards': ['★4 [엿보이는 날카로운 이빨] 시라이시 안', '★4 [이 벽을 뛰어넘기 위해] 시노노메 아키토', '★4 [응원하는 마음도 가득 올려서!] 메구리네 루카'],
         'gacha_name': "Show 'em what's up! 픽업 가챠",
@@ -3741,8 +3741,8 @@ BUILTIN_FORECAST_EVENTS = [   {   'assetbundleName': 'event_colors_2025',
         'kr_estimated_end': '2027-04-16',
         'kr_estimated_start': '2027-04-09',
         'name': "Show 'em what's up!",
-        'theme_song': "Show 'em what's up! / 비트 스트리트",
-        'unit': '전 유닛 합동'}]
+        'theme_song': 'CRASH THE PARTY',
+        'unit': 'Vivid BAD SQUAD'}]
 
 _FORECAST_CACHE = None
 _FORECAST_CACHE_TIME = 0.0
@@ -6834,19 +6834,19 @@ def format_gacha_pity_display(
     g_delta = f" (`+{added_g}pt`)" if added_g > 0 else ""
 
     if pity_info.get("hit_100"):
-        hit_label = "100pt 픽업 ★4 확정 달성! (리셋)" if pity_info.get("had_pickup_pool", True) else "100pt ★4 확정 달성! (리셋)"
+        hit_label = "100pt 픽업 ★4·생일 확정 달성! (리셋)" if pity_info.get("had_pickup_pool", True) else "100pt ★4·생일 확정 달성! (리셋)"
         g_status = f" · 🔥 **{hit_label}**"
     elif pity_info.get("hit_50"):
-        g_status = " · ⚡ **50pt ★4 확정 달성!**"
+        g_status = " · ⚡ **50pt ★4·생일 확정 달성!**"
     else:
         g_status = ""
 
     if g_val < GACHA_BONUS_HALF_PT:
         next_rem = GACHA_BONUS_HALF_PT - g_val
-        next_line = f"└ 다음 확정: **🌟 50pt ★4 확정**까지 `{next_rem}pt` 남음"
+        next_line = f"└ 다음 확정: **🌟 50pt ★4·생일 확정**까지 `{next_rem}pt` 남음"
     else:
         next_rem = GACHA_BONUS_MAX_PT - g_val
-        next_line = f"└ 다음 확정: **🎯 100pt 픽업 ★4 확정**까지 `{next_rem}pt` 남음"
+        next_line = f"└ 다음 확정: **🎯 100pt 픽업 ★4·생일 확정**까지 `{next_rem}pt` 남음"
 
     gauge_text = f"**{g_val} / {GACHA_BONUS_MAX_PT}pt**{g_delta}{g_status}\n{g_bar}\n{next_line}"
 
@@ -6888,10 +6888,10 @@ def get_user_gacha_pity_state(guild_id: int, user_id: int, data: dict | None = N
 
     if gauge < GACHA_BONUS_HALF_PT:
         next_target = GACHA_BONUS_HALF_PT
-        next_label = "50pt ★4 확정"
+        next_label = "50pt ★4·생일 확정"
     else:
         next_target = GACHA_BONUS_MAX_PT
-        next_label = "100pt 픽업 ★4 확정"
+        next_label = "100pt 픽업 ★4·생일 확정"
     return {
         "bonus_gauge": gauge,
         "gauge_bar": format_gacha_bonus_gauge_bar(gauge),

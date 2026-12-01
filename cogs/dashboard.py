@@ -87,7 +87,7 @@ CATEGORY_INFO = {
     },
     "minigame": {
         "label": "🎮 미니게임",
-        "title": "🎮 미니게임 & 4대 가챠/생활 허브",
+        "title": "🎮 미니게임 & 3대 가챠/생활 허브",
         "emoji": "🎮",
         "perm_summary": "👤 일반 이용자 (누구나 플레이 가능)",
         "color": (87, 242, 135),
@@ -1081,7 +1081,7 @@ class DashboardHSROwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] �
         max_length=80,
     )
     lightcones_5 = discord.ui.TextInput(
-        label="세월의 응고 5성 픽업 광추 (쉼표 구분, 선택)",
+        label="빛의 자취 5성 픽업 광추 (쉼표 구분, 선택)",
         placeholder="예: 꿈이 어디로 돌아가야 하는지, 거울 속 지난날의 나",
         required=False,
         max_length=100,
@@ -1733,7 +1733,7 @@ HOME_SHORTCUT_CATALOG: List[Dict[str, Any]] = [
     {"key": "terms", "label": "약관·개인정보", "emoji": "📜", "style": discord.ButtonStyle.secondary, "desc": "이용약관 · 개인정보 처리방침 · 면책 고지", "cb_name": "_act_terms_privacy"},
     {"key": "data_delete", "label": "데이터 삭제", "emoji": "🗑️", "style": discord.ButtonStyle.danger, "desc": "내 개인 데이터 즉시 영구 삭제 (/데이터삭제)", "cb_name": "_act_user_data_delete"},
     {"key": "search", "label": "기능 검색", "emoji": "🔍", "style": discord.ButtonStyle.primary, "desc": "키워드로 130+ 기능 즉시 검색 & 실행", "cb_name": "_act_feature_search"},
-    {"key": "achievements", "label": "업적 뱃지", "emoji": "🏅", "style": discord.ButtonStyle.primary, "desc": "크로스 기능 12종 업적·뱃지 달성 현황", "cb_name": "_act_achievements"},
+    {"key": "achievements", "label": "업적 뱃지", "emoji": "🏅", "style": discord.ButtonStyle.primary, "desc": "크로스 기능 13종 업적·뱃지 달성 현황", "cb_name": "_act_achievements"},
 ]
 HOME_SHORTCUT_MAP: Dict[str, Dict[str, Any]] = {item["key"]: item for item in HOME_SHORTCUT_CATALOG}
 HOME_SHORTCUT_KEYS: set[str] = set(HOME_SHORTCUT_MAP.keys())
@@ -3638,7 +3638,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📜",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_ADMIN,
-                            "desc": "7대 카테고리별 감사 로그 채널·ON/OFF·36개 세부 항목 설정 (삭제 원본·상세 사유 복원)",
+                            "desc": "7대 카테고리별 감사 로그 채널·ON/OFF·35개 세부 항목 설정 (삭제 원본·상세 사유 복원)",
                             "cb": self._act_admin_audit_log,
                         },
                     ],
@@ -4323,7 +4323,7 @@ class MasterDashboardView(core.SafeView):
                     discord.SelectOption(label="🔍 통합 기능 검색 (키워드 점프)", value="feature_search", description="키워드로 130+ 기능 즉시 실행"),
                     discord.SelectOption(label="🎛️ [관리자] 서버 기능 ON/OFF 제어판", value="admin_feature_toggle", description="모듈·세부 기능 ON/OFF (기본OFF 제외 전체ON)"),
                     discord.SelectOption(label="⭐ 홈 즐겨찾기 단축바 편집", value="home_shortcuts", description="홈 버튼 5개 커스텀"),
-                    discord.SelectOption(label="🏅 내 업적 & 뱃지 (12종)", value="achievements", description="크로스 기능 업적 달성 현황"),
+                    discord.SelectOption(label="🏅 내 업적 & 뱃지 (13종)", value="achievements", description="크로스 기능 업적 달성 현황"),
                     discord.SelectOption(label="📅 D-Day 채널·알림·보관소 설정", value="admin_dday", description="전광판 채널·카테고리·9시 알림·보관소"),
                     discord.SelectOption(label="📻 무드 음성 라디오", value="mood_radio", description="6대 분위기 BGM"),
                     discord.SelectOption(label="🗓️ 예약 이벤트 신청표", value="guild_events", description="RSVP·대기열·알림"),
@@ -4765,8 +4765,8 @@ class MasterDashboardView(core.SafeView):
                 "perm": PERM_OWNER,
                 "buttons": [
                     ("한섭 실시간 이벤트 자동맞춤", "🎯", discord.ButtonStyle.success, self._sub_owner_sekai_auto),
-                    ("일반 픽업 배너 (★4 3%)", "🌟", discord.ButtonStyle.primary, self._sub_owner_sekai_normal),
-                    ("컬러풀 페스 (★4 6% 2배)", "🎊", discord.ButtonStyle.primary, self._sub_owner_sekai_fes),
+                    ("일반 픽업 배너 (★4·생일 3%)", "🌟", discord.ButtonStyle.primary, self._sub_owner_sekai_normal),
+                    ("컬러풀 페스 (★4·생일 6% 2배)", "🎊", discord.ButtonStyle.primary, self._sub_owner_sekai_fes),
                     ("생일 기념 배너 전환", "🎂", discord.ButtonStyle.primary, self._sub_owner_sekai_bday),
                     ("셀렉트 티켓 지급·관리", "🎟️", discord.ButtonStyle.success, self._sub_owner_sekai_select_tickets),
                     ("수동 유닛·캐릭터·한정 설정", "🎛️", discord.ButtonStyle.secondary, self._sub_owner_sekai_custom_modal),
@@ -4885,14 +4885,14 @@ class MasterDashboardView(core.SafeView):
             },
             "hsr_banner_hub": {
                 "title": "🚄 스타레일 배너별 워프 · 상시 300 선택 · 연습 허브",
-                "desc": "캐릭터 이벤트 워프 ①/②, 세월의 응고(광추), 터널 유물 워프, 상시 워프 및 무료 리세마라 연습 워프를 실행합니다.",
+                "desc": "캐릭터 이벤트 워프 ①/②, 빛의 자취(광추), 터널 유물 워프, 상시 워프 및 무료 리세마라 연습 워프를 실행합니다.",
                 "perm": PERM_USER,
                 "buttons": [
                     ("캐릭터 워프 ① (10연차)", "🚆", discord.ButtonStyle.primary, self._make_hsr_warp_cb("char1", 10, False)),
                     ("캐릭터 워프 ② (10연차)", "🌠", discord.ButtonStyle.primary, self._make_hsr_warp_cb("char2", 10, False)),
-                    ("세월의 응고 광추 (10연차)", "⚔️", discord.ButtonStyle.success, self._make_hsr_warp_cb("lightcone", 10, False)),
+                    ("빛의 자취 광추 (10연차)", "⚔️", discord.ButtonStyle.success, self._make_hsr_warp_cb("lc", 10, False)),
                     ("터널 유물 워프 (10연차)", "👑", discord.ButtonStyle.secondary, self._make_hsr_warp_cb("relic", 10, False)),
-                    ("상시 별무리 워프 (10연차)", "🌌", discord.ButtonStyle.secondary, self._make_hsr_warp_cb("standard", 10, False)),
+                    ("상시 뭇별의 워프 (10연차)", "🌌", discord.ButtonStyle.secondary, self._make_hsr_warp_cb("standard", 10, False)),
                     ("캐릭터 워프 ① (1회 단차)", "🎫", discord.ButtonStyle.secondary, self._make_hsr_warp_cb("char1", 1, False)),
                     ("리세마라 연습모드 (10연 무료)", "🧪", discord.ButtonStyle.secondary, self._make_hsr_warp_cb("char1", 10, True)),
                     ("상시 300회 5성 선택권", "🎁", discord.ButtonStyle.primary, self._act_hsr_300),
@@ -5225,7 +5225,8 @@ class MasterDashboardView(core.SafeView):
             oshi = profile.get("oshi") or "미설정"
             return f"🪪 보유 `{crystals:,}💎` · 오시 `{oshi}` · PNG 프로필카드 즉시 발급"
         if page == 1:
-            deck_cnt = len(profile.get("deck", []))
+            u_gacha = core.safe_get_dict(self.data, "gacha_users", g_key, u_key)
+            deck_cnt = len(profile.get("deck") or u_gacha.get("deck") or [])
             return f"🎒 프로세카 5인 덱 `{deck_cnt}/5장` · 원신/스타레일/낚시 보관함"
         if page == 2:
             todo = core.ensure_user_todo_today(profile)

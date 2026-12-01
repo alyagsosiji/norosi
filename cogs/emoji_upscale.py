@@ -4,7 +4,7 @@ cogs/emoji_upscale.py - 서버별 커스텀 이모지 & 스티커 160x160 WebP �
 - 기본 상태: 모든 서버 OFF (False)
 - 서버 관리자(Administrator / Manage Server) 전용 ON/OFF 및 상태 패널 (/이모지업스케일)
 - 원본 종횡비를 100% 유지하며 160x160 박스 내 최대 크기(Lanczos3)로 리사이징 후 WebP(정적/애니메이션) 포맷으로 변환
-- 24시간 TTL 메모리 캐시 + SHA-1 ETag(W/"...") + 선택적 HMAC-SHA256 서명 검증(SIGNING_KEY) + HTTP CDN 엔드포인트(/emoji/:id, /e/:id, /sticker/:id, /s/:id) 지원
+- 24시간 TTL 메모리 캐시 + SHA-256 ETag(W/"...") + 선택적 HMAC-SHA256 서명 검증(SIGNING_KEY) + HTTP CDN 엔드포인트(/emoji/:id, /e/:id, /sticker/:id, /s/:id) 지원
 
 ================================================================================
 License Notice for Referenced Implementation (Kamilake/emote-cdn-rust):

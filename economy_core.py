@@ -2,7 +2,7 @@
 economy_core.py - 통합 경제 & 커스터마이징 엔진
 1. 칭호(Titles) 상점 & 업적 기반 배지(Badges) 자동 해금/평가
 2. 크리스탈 송금 & 세금(5%, 일일 상한 5,000💎) 원자적 처리
-3. 주간 로또 복권(1~20 중 4개 추첨, 이월 잭팟, 자동 정산/지급)
+3. 주간 무료 행운 추첨(1~20 중 4개 추첨, 무료 참여, 자동 정산/지급)
 4. 4대 게임 통합 고화질 프로필 카드 PNG 생성기 (프로세카·원신·스타레일·낚시/생활)
 5. 서버/전역 통합 자산 랭킹 집계
 """
@@ -298,11 +298,13 @@ def collect_user_unified_stats(
     sekai_bday = 0
     for c_obj in cards_map.values():
         if isinstance(c_obj, dict):
-            if _safe_int(c_obj.get("star_num"), 0) >= 4 or c_obj.get("rarity_type") == "rarity_4":
-                sekai_star4 += 1
-            if c_obj.get("rarity_type") == "rarity_birthday":
+            r_type = c_obj.get("rarity_type")
+            if r_type == "rarity_birthday":
                 sekai_bday += 1
-    deck_ids = [str(cid) for cid in (prof.get("deck") or []) if cid is not None]
+            elif r_type == "rarity_4" or _safe_int(c_obj.get("star_num"), 0) >= 5:
+                sekai_star4 += 1
+    raw_deck = prof.get("deck") or g_user.get("deck") or []
+    deck_ids = [str(cid) for cid in raw_deck if cid is not None] if isinstance(raw_deck, list) else []
     deck_power = 0
     for cid in deck_ids[:5]:
         c_obj = cards_map.get(cid)
@@ -1080,7 +1082,7 @@ def set_lottery_announce_channel(guild_id: int | str, channel_id: Optional[int])
 
 def execute_lottery_draw(triggered_by: str = "auto", winning_override: Optional[List[int]] = None) -> Dict[str, Any]:
     """
-    주간 로또 추첨을 실행하고 당첨자에게 크리스탈을 즉시 지급합니다.
+    주간 무료 행운 추첨을 실행하고 당첨자에게 크리스탈을 즉시 지급합니다.
     1등 당첨자가 없으면 잭팟을 다음 회차로 이월합니다.
     """
     with core._DATA_LOCK:
