@@ -4787,6 +4787,7 @@ class MasterDashboardView(core.SafeView):
                     ("Firebase 연결점검 & 즉시동기화", "🔥", discord.ButtonStyle.success, self._sub_owner_firebase_sync),
                     ("슬래시 명령어 즉시 동기화 패널", "⚡", discord.ButtonStyle.secondary, self._sub_owner_sync_panel),
                     ("봇 프로필 배너 변경/초기화", "🖼️", discord.ButtonStyle.secondary, self._sub_owner_bot_banner),
+                    ("후원자 칭호·배지 관리 (/후원자-관리)", "💖", discord.ButtonStyle.primary, self._sub_owner_supporter_manage),
                 ],
             },
             "pokedex_hub": {
@@ -6258,6 +6259,15 @@ class MasterDashboardView(core.SafeView):
         if not await self.check_bot_owner_permission(interaction, action_name="봇 프로필 배너 변경/초기화"):
             return
         await interaction.response.send_modal(BotBannerModal())
+
+    async def _sub_owner_supporter_manage(self, interaction: discord.Interaction):
+        if not await self.check_bot_owner_permission(interaction, action_name="후원자 전용 칭호·배지 관리"):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        bot_ref = self.bot or interaction.client
+        view = stats.SupporterManageView(bot_ref, interaction.user.id)
+        embed = await asyncio.to_thread(view.build_embed)
+        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
     async def _sub_owner_firebase_sync(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="Firebase 연결점검 & 즉시동기화"):

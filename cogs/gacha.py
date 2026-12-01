@@ -439,7 +439,7 @@ async def _build_gacha_result_payload(
     grid_tag: str = "",
     pity_info: dict | None = None,
     illust_mode: str = "normal",
-    show_3star_illust: bool = False,
+    show_3star_illust: bool = True,
     prebuilt_grid: tuple[bytes | None, str | None] = (None, None),
 ) -> tuple[list[discord.Embed], list[tuple[bytes, str]], list[tuple[discord.Embed, dict, str]], tuple[bytes | None, str | None]]:
     embed, has_4star = build_gacha_pull_embed(
@@ -451,9 +451,16 @@ async def _build_gacha_result_payload(
         mode_note=mode_note,
         pity_info=pity_info,
     )
-    # 일러스트 임베드: show_3star_illust=True일 때만 ★3도 포함하며, 포함 시 ★3 ➔ ★4·생일 순으로 정렬 (기본 OFF = ★4·생일만)
+    # 일러스트 임베드: 기본 ON(★3·★4·생일 모두 일러스트 출력, ★3 ➔ ★4·생일 순 정렬).
+    # 만약 해당 등급 카드가 없을 경우에도 뽑힌 카드 중 대표(스포트라이트) 카드 일러스트를 항상 출력합니다.
     min_illust_star = 3 if show_3star_illust else 4
     all_high = [c for c in drawn if c.get("star_num", 0) >= min_illust_star or c.get("rarity_type") == "rarity_birthday"]
+    if not all_high and drawn:
+        if len(drawn) == 1:
+            all_high = [drawn[0]]
+        else:
+            spot = _pick_spotlight_card(drawn) or drawn[-1]
+            all_high = [spot]
     total_high = len(all_high)
     prioritized = sorted(
         enumerate(all_high),
@@ -467,11 +474,23 @@ async def _build_gacha_result_payload(
     high_cards = display_high + [c for _, c in prioritized[9:]]
     want_grid = len(drawn) >= 2
     want_single_img = (not display_high) and (not want_grid) and len(drawn) == 1
-    eff_mode = "after_training" if illust_mode == "after_training" else "normal"
+    if illust_mode == "dual":
+        eff_mode = "dual"
+    elif illust_mode == "after_training":
+        eff_mode = "after_training"
+    else:
+        eff_mode = "normal"
 
     async def _fetch_one(card_obj: dict):
-        c_mode = eff_mode if core.can_card_awaken(card_obj) else "normal"
-        pair = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, card_obj, c_mode)
+        if not core.can_card_awaken(card_obj):
+            c_mode = "normal"
+            pair = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, card_obj, "normal")
+        elif eff_mode == "dual":
+            c_mode = "dual"
+            pair = await asyncio.to_thread(core.build_dual_proseka_card_image_bytes, card_obj)
+        else:
+            c_mode = eff_mode
+            pair = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, card_obj, c_mode)
         return c_mode, pair
 
     async def _fetch_images():
@@ -499,6 +518,10 @@ async def _build_gacha_result_payload(
         file_specs.append((grid_bytes, grid_fn))
         total_bytes += len(grid_bytes)
         embed.set_image(url=f"attachment://{grid_fn}")
+    elif drawn and want_grid:
+        spot_fallback = _pick_spotlight_card(drawn) or drawn[-1]
+        fb_url_mode = "after_training" if (eff_mode in ("after_training", "dual") and core.can_card_awaken(spot_fallback)) else "normal"
+        embed.set_image(url=core.get_proseka_card_image_url(spot_fallback, fb_url_mode))
 
     if not display_high:
         single_pairs: list[tuple[discord.Embed, dict, str]] = []
@@ -506,11 +529,12 @@ async def _build_gacha_result_payload(
             c0 = drawn[0]
             c0_mode, (img_bytes, img_fn) = results[0]
             if core.can_card_awaken(c0):
-                stage_lbl = (
-                    "✨ 특훈 후 일러스트"
-                    if c0_mode == "after_training"
-                    else "🌸 특훈 전 일러스트"
-                )
+                if c0_mode == "dual":
+                    stage_lbl = "🖼️ 특훈 전·후 동시 일러스트"
+                elif c0_mode == "after_training":
+                    stage_lbl = "✨ 특훈 후 일러스트"
+                else:
+                    stage_lbl = "🌸 특훈 전 일러스트"
                 embed.set_footer(text=f"{embed.footer.text or ''} • {stage_lbl}".strip(" •"))
             if img_bytes and img_fn and len(file_specs) < MAX_FILES and (total_bytes + len(img_bytes) <= MAX_TOTAL_BYTES):
                 safe_fn = f"pull_1_{c0_mode}_{img_fn}"
@@ -518,7 +542,8 @@ async def _build_gacha_result_payload(
                 total_bytes += len(img_bytes)
                 embed.set_image(url=f"attachment://{safe_fn}")
             else:
-                embed.set_image(url=core.get_proseka_card_image_url(c0, c0_mode))
+                url_mode = "after_training" if c0_mode in ("after_training", "dual") else "normal"
+                embed.set_image(url=core.get_proseka_card_image_url(c0, url_mode))
             single_pairs.append((embed, c0, c0_mode))
         return [embed], file_specs, single_pairs, (grid_bytes, grid_fn)
 
@@ -534,8 +559,19 @@ async def _build_gacha_result_payload(
 
     for idx, (c, (c_mode, (img_bytes, img_fn))) in enumerate(zip(display_high, results), start=1):
         is_bday_card = (c.get("rarity_type") == "rarity_birthday")
-        is_3star_card = (not is_bday_card) and int(c.get("star_num", 4)) == 3
-        card_badge = "🎂 생일" if is_bday_card else ("💫 ★3" if is_3star_card else "🌟 ★4")
+        s_num_val = int(c.get("star_num", 4))
+        is_3star_card = (not is_bday_card) and s_num_val == 3
+        is_low_card = (not is_bday_card) and s_num_val <= 2
+        if is_bday_card:
+            card_badge = "🎂 생일"
+        elif s_num_val >= 4:
+            card_badge = "🌟 ★4"
+        elif is_3star_card:
+            card_badge = "💫 ★3"
+        elif s_num_val == 2:
+            card_badge = "⭐ ★2"
+        else:
+            card_badge = "🔹 ★1"
         trig = c.get("bonus_trigger")
         title_tags = []
         if trig == "select_list":
@@ -554,7 +590,15 @@ async def _build_gacha_result_payload(
         unit_str = f"{c.get('unit', '')}" + (f" ({c.get('support_unit')})" if c.get("support_unit") else "")
 
         awakenable = core.can_card_awaken(c)
-        stage_prefix = ("✨ [특훈 후] " if c_mode == "after_training" else "🌸 [특훈 전] ") if awakenable else ""
+        if awakenable:
+            if c_mode == "dual":
+                stage_prefix = "🖼️ [특훈 전·후] "
+            elif c_mode == "after_training":
+                stage_prefix = "✨ [특훈 후] "
+            else:
+                stage_prefix = "🌸 [특훈 전] "
+        else:
+            stage_prefix = ""
         card_title = f"{card_badge} {stage_prefix}[{c.get('prefix', '')}] {c.get('char_name', '')}{order_txt}"
         desc_parts = []
         if title_tags:
@@ -568,10 +612,15 @@ async def _build_gacha_result_payload(
         if raw_phrase and raw_phrase != "-":
             desc_parts.append(f"> 💬 *\"{raw_phrase}\"*")
 
+        emb_color = (
+            discord.Color.from_rgb(0, 204, 221)
+            if is_low_card
+            else (discord.Color.from_rgb(242, 184, 48) if is_3star_card else discord.Color.from_rgb(255, 105, 180))
+        )
         card_embed = discord.Embed(
             title=card_title[:256],
             description="\n\n".join(desc_parts),
-            color=discord.Color.from_rgb(242, 184, 48) if is_3star_card else discord.Color.from_rgb(255, 105, 180),
+            color=emb_color,
             timestamp=datetime.datetime.now(core.KST)
         )
         card_embed.add_field(name="🏷️ 유닛", value=f"`{unit_str}`", inline=True)
@@ -587,9 +636,11 @@ async def _build_gacha_result_payload(
                 inline=False,
             )
 
-        star_lbl = "★3" if is_3star_card else "★4"
+        star_lbl = f"★{s_num_val}"
         if awakenable:
-            if c_mode == "after_training":
+            if c_mode == "dual":
+                card_embed.set_footer(text=f"프로세카 {star_lbl} 특훈 전·후 (Normal & After Training) 공식 일러스트")
+            elif c_mode == "after_training":
                 card_embed.set_footer(text=f"프로세카 {star_lbl} 특훈 후 (After Training) 공식 일러스트")
             else:
                 card_embed.set_footer(text=f"프로세카 {star_lbl} 특훈 전 (Normal) 공식 일러스트")
@@ -597,15 +648,16 @@ async def _build_gacha_result_payload(
             footer_kind = "🎂 생일 한정" if is_bday_card else star_lbl
             card_embed.set_footer(text=f"프로세카 {footer_kind} 공식 일러스트")
 
+        url_fallback_mode = "after_training" if (c_mode in ("after_training", "dual") and awakenable) else "normal"
         if img_bytes and img_fn and len(file_specs) < MAX_FILES and (total_bytes + len(img_bytes) <= MAX_TOTAL_BYTES):
             safe_fn = f"pull_{idx}_{c_mode}_{img_fn}"
             file_specs.append((img_bytes, safe_fn))
             total_bytes += len(img_bytes)
             card_embed.set_image(url=f"attachment://{safe_fn}")
         else:
-            card_embed.set_image(url=core.get_proseka_card_image_url(c, c_mode))
+            card_embed.set_image(url=core.get_proseka_card_image_url(c, url_fallback_mode))
         embeds.append(card_embed)
-        card_embed_pairs.append((card_embed, c, c_mode))
+        card_embed_pairs.append((card_embed, c, url_fallback_mode))
 
     return embeds, file_specs, card_embed_pairs, (grid_bytes, grid_fn)
 
@@ -623,8 +675,9 @@ async def send_gacha_pull_result(
     grid_tag: str = "",
     pity_info: dict | None = None,
 ):
-    """뽑기 결과 전송: 기본은 특훈 전(Normal) 일러스트로 표시하며 버튼으로 특훈 전·후 및 ★3 일러 ON/OFF를 전환할 수 있습니다."""
-    eff_3star = bool(show_3star_illust) if show_3star_illust is not None else bool(getattr(view, "show_3star_illust", False))
+    """뽑기 결과 전송: 기본은 ★3·★4·생일 모든 주요 카드 일러스트를 출력하며 버튼으로 특훈 전·후·동시 및 ★3 일러 ON/OFF를 전환할 수 있습니다."""
+    eff_3star = bool(show_3star_illust) if show_3star_illust is not None else bool(getattr(view, "show_3star_illust", True))
+    init_illust_mode = getattr(view, "illust_mode", "normal") or "normal"
     payload_task = asyncio.create_task(
         _build_gacha_result_payload(
             drawn,
@@ -635,7 +688,7 @@ async def send_gacha_pull_result(
             mode_note=mode_note,
             grid_tag=grid_tag,
             pity_info=pity_info,
-            illust_mode="normal",
+            illust_mode=init_illust_mode,
             show_3star_illust=eff_3star,
         )
     )
@@ -1268,7 +1321,7 @@ class GachaPullAgainView(core.SafeView):
         self.banner_type = banner_type if banner_type in core.BANNER_CONFIGS else core.get_active_proseka_banner()
         uid = getattr(user, "id", 0) or 0
         self.skip_anim = bool(skip_anim) if skip_anim is not None else bool(core.get_user_ui_pref(uid, "pjsk_skip_anim", False))
-        self.show_3star_illust = bool(show_3star_illust) if show_3star_illust is not None else bool(core.get_user_ui_pref(uid, "pjsk_show_3star_illust", False))
+        self.show_3star_illust = bool(show_3star_illust) if show_3star_illust is not None else bool(core.get_user_ui_pref(uid, "pjsk_show_3star_illust_v2", True))
         self.pity_info = pity_info or {}
         self.illust_mode = "normal"
         self._bound = False
@@ -1287,7 +1340,8 @@ class GachaPullAgainView(core.SafeView):
         min_star = 3 if self.show_3star_illust else 4
         if any(c.get("star_num", 0) >= min_star and core.can_card_awaken(c) for c in self.drawn_cards):
             return True
-        return len(self.drawn_cards) == 1 and core.can_card_awaken(self.drawn_cards[0])
+        spot = _pick_spotlight_card(self.drawn_cards) or self.drawn_cards[-1]
+        return core.can_card_awaken(spot)
 
     def bind_pull_result(
         self,
@@ -1376,13 +1430,18 @@ class GachaPullAgainView(core.SafeView):
                 self.add_item(self.normal_illust_btn)
             if self.trained_illust_btn not in self.children:
                 self.add_item(self.trained_illust_btn)
+            if self.dual_illust_btn not in self.children:
+                self.add_item(self.dual_illust_btn)
             self.normal_illust_btn.disabled = (self.illust_mode == "normal")
             self.trained_illust_btn.disabled = (self.illust_mode == "after_training")
+            self.dual_illust_btn.disabled = (self.illust_mode == "dual")
         else:
             if self.normal_illust_btn in self.children:
                 self.remove_item(self.normal_illust_btn)
             if self.trained_illust_btn in self.children:
                 self.remove_item(self.trained_illust_btn)
+            if self.dual_illust_btn in self.children:
+                self.remove_item(self.dual_illust_btn)
 
         self.banner_select.options = [
             discord.SelectOption(
@@ -1631,7 +1690,12 @@ class GachaPullAgainView(core.SafeView):
 
     async def _switch_result_illust(self, interaction: discord.Interaction, target_mode: str):
         await core.safe_defer(interaction)
-        self.illust_mode = "after_training" if target_mode == "after_training" else "normal"
+        if target_mode == "dual":
+            self.illust_mode = "dual"
+        elif target_mode == "after_training":
+            self.illust_mode = "after_training"
+        else:
+            self.illust_mode = "normal"
         self._refresh_components()
 
         if self.drawn_cards:
@@ -1665,22 +1729,22 @@ class GachaPullAgainView(core.SafeView):
             return
         new_embeds: list[discord.Embed] = []
         target_indices = range(1, len(orig_embeds)) if len(orig_embeds) > 1 else range(0, 1)
+        url_mode = "after_training" if self.illust_mode in ("after_training", "dual") else "normal"
         for idx, e in enumerate(orig_embeds):
             cloned = discord.Embed.from_dict(e.to_dict())
             if idx in target_indices:
                 matched = _resolve_proseka_card_from_embed(e)
                 if matched and core.can_card_awaken(matched):
                     if cloned.title:
-                        cloned.title = (
-                            cloned.title.replace("🌸 [특훈 전] ", "✨ [특훈 후] ")
-                            if self.illust_mode == "after_training"
-                            else cloned.title.replace("✨ [특훈 후] ", "🌸 [특훈 전] ")
-                        )
-                    cloned.set_image(url=core.get_proseka_card_image_url(matched, self.illust_mode))
+                        for old_tag in ("🌸 [특훈 전] ", "✨ [특훈 후] ", "🖼️ [특훈 전·후] "):
+                            if old_tag in cloned.title:
+                                new_tag = "✨ [특훈 후] " if url_mode == "after_training" else "🌸 [특훈 전] "
+                                cloned.title = cloned.title.replace(old_tag, new_tag)
+                    cloned.set_image(url=core.get_proseka_card_image_url(matched, url_mode))
             new_embeds.append(cloned)
         await core.safe_edit_response(interaction, embeds=new_embeds, view=self)
 
-    @discord.ui.button(label="💫 3성일러: OFF", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="💫 3성일러: ON", style=discord.ButtonStyle.success, row=4)
     async def toggle_3star_illust(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 가챠를 실행한 본인만 ★3 일러스트 표시 설정을 바꿀 수 있습니다.", ephemeral=True)
@@ -1688,13 +1752,13 @@ class GachaPullAgainView(core.SafeView):
         if not self.user:
             self.user = interaction.user
         self.show_3star_illust = not self.show_3star_illust
-        await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, 'pjsk_show_3star_illust', self.show_3star_illust)
+        await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, 'pjsk_show_3star_illust_v2', self.show_3star_illust)
         self._refresh_components()
         if self.drawn_cards:
             await self._switch_result_illust(interaction, self.illust_mode)
             return
         await core.safe_edit_response(interaction, view=self)
-        state_txt = "**ON (★3 카드도 ★4와 동일하게 일러스트 표시 · ★3➔★4 순)**" if self.show_3star_illust else "**OFF (★4·생일 카드만 일러스트 표시 · 기본)**"
+        state_txt = "**ON (★3 카드도 ★4와 동일하게 일러스트 표시 · 기본)**" if self.show_3star_illust else "**OFF (★4·생일 카드 우선 일러스트 표시)**"
         await core.safe_send_response(interaction, f"🖼️ ★3 일러스트 표시 설정 변경: {state_txt}", ephemeral=True)
 
     @discord.ui.button(label="🌸 특훈 전", style=discord.ButtonStyle.secondary, row=3)
@@ -1704,6 +1768,10 @@ class GachaPullAgainView(core.SafeView):
     @discord.ui.button(label="✨ 특훈 후", style=discord.ButtonStyle.primary, row=3)
     async def trained_illust_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_result_illust(interaction, "after_training")
+
+    @discord.ui.button(label="🖼️ 전·후 동시", style=discord.ButtonStyle.secondary, row=4)
+    async def dual_illust_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._switch_result_illust(interaction, "dual")
 
 
 def _resolve_proseka_card_from_embed(emb: discord.Embed | None) -> dict | None:
@@ -1759,9 +1827,11 @@ class SimpleCardIllustToggleView(core.SafeView):
         if not self.has_awakening:
             self.normal_btn.disabled = True
             self.awakened_btn.disabled = True
+            self.dual_btn.disabled = True
         else:
             self.normal_btn.disabled = (self.current_mode == "normal")
             self.awakened_btn.disabled = (self.current_mode == "after_training")
+            self.dual_btn.disabled = (self.current_mode == "dual")
 
     async def _switch_mode(self, interaction: discord.Interaction, target_mode: str):
         if not self.card or "id" not in self.card:
@@ -1771,7 +1841,10 @@ class SimpleCardIllustToggleView(core.SafeView):
             return
         await core.safe_defer(interaction)
         self.has_awakening = core.can_card_awaken(self.card)
-        self.current_mode = "after_training" if (self.has_awakening and target_mode == "after_training") else "normal"
+        if self.has_awakening and target_mode in ("after_training", "dual"):
+            self.current_mode = target_mode
+        else:
+            self.current_mode = "normal"
         self.update_buttons()
 
         orig_embeds = list(getattr(interaction.message, "embeds", None) or [])
@@ -1780,33 +1853,33 @@ class SimpleCardIllustToggleView(core.SafeView):
             return
 
         cloned = discord.Embed.from_dict(orig_embeds[0].to_dict())
+        new_tag = (
+            "🖼️ [특훈 전·후] "
+            if self.current_mode == "dual"
+            else ("✨ [특훈 후] " if self.current_mode == "after_training" else "🌸 [특훈 전] ")
+        )
         if cloned.title:
-            if self.current_mode == "after_training":
-                if "🌸 [특훈 전] " in cloned.title:
-                    cloned.title = cloned.title.replace("🌸 [특훈 전] ", "✨ [특훈 후] ")
-            else:
-                if "✨ [특훈 후] " in cloned.title:
-                    cloned.title = cloned.title.replace("✨ [특훈 후] ", "🌸 [특훈 전] ")
+            for old_tag in ("🌸 [특훈 전] ", "✨ [특훈 후] ", "🖼️ [특훈 전·후] "):
+                if old_tag in cloned.title:
+                    cloned.title = cloned.title.replace(old_tag, new_tag)
+                    break
 
-        old_footer = getattr(cloned.footer, "text", None) or ""
-        if "특훈 전" in old_footer or "특훈 후" in old_footer:
-            new_footer = (
-                old_footer.replace("🌸 특훈 전 (Normal)", "✨ 특훈 후 (After Training)").replace("특훈 전", "특훈 후")
-                if self.current_mode == "after_training"
-                else old_footer.replace("✨ 특훈 후 (After Training)", "🌸 특훈 전 (Normal)").replace("특훈 후", "특훈 전")
-            )
-            cloned.set_footer(text=new_footer)
-
-        img_bytes, fn = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, self.card, self.current_mode)
+        if self.current_mode == "dual":
+            img_bytes, fn = await asyncio.to_thread(core.build_dual_proseka_card_image_bytes, self.card)
+        else:
+            img_bytes, fn = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, self.card, self.current_mode)
         if img_bytes and fn:
             safe_fn = f"card_toggle_{self.current_mode}_{fn}"
             cloned.set_image(url=f"attachment://{safe_fn}")
-            await core.safe_edit_response(interaction, embed=cloned,
+            await core.safe_edit_response(
+                interaction,
+                embed=cloned,
                 attachments=[discord.File(io.BytesIO(img_bytes), filename=safe_fn)],
                 view=self,
             )
         else:
-            cloned.set_image(url=core.get_proseka_card_image_url(self.card, self.current_mode))
+            url_mode = "after_training" if self.current_mode in ("after_training", "dual") else "normal"
+            cloned.set_image(url=core.get_proseka_card_image_url(self.card, url_mode))
             await core.safe_edit_response(interaction, embed=cloned, attachments=[], view=self)
 
     @discord.ui.button(label="🌸 특훈 전", style=discord.ButtonStyle.secondary, row=0)
@@ -1816,6 +1889,10 @@ class SimpleCardIllustToggleView(core.SafeView):
     @discord.ui.button(label="✨ 특훈 후", style=discord.ButtonStyle.primary, row=0)
     async def awakened_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_mode(interaction, "after_training")
+
+    @discord.ui.button(label="🖼️ 전·후 동시", style=discord.ButtonStyle.secondary, row=0)
+    async def dual_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._switch_mode(interaction, "dual")
 
 
 class GachaCeilingExchangeView(core.SafeView):
@@ -3085,6 +3162,9 @@ class RerollSimulatorView(core.SafeView):
         embed.set_author(name=f"{u_name}님의 연습 시뮬레이션", icon_url=u_icon)
         if grid_filename:
             embed.set_image(url=f"attachment://{grid_filename}")
+        elif self.drawn:
+            spot = _pick_spotlight_card(self.drawn) or self.drawn[-1]
+            embed.set_image(url=core.get_proseka_card_image_url(spot, "normal"))
         embed.set_footer(text=f"연습 모드 (보관함·랭킹 미반영) • 픽업: {core.truncate_text(core.format_pickup_summary(self.pickup_cfg), 55)}")
         return embed
 
@@ -3326,6 +3406,9 @@ class DestinyRerollView(core.SafeView):
         embed.set_author(name=f"{u_name}님의 일일 운명 다시 뽑기", icon_url=u_icon)
         if grid_filename:
             embed.set_image(url=f"attachment://{grid_filename}")
+        elif cur_cards:
+            spot = _pick_spotlight_card(cur_cards) or cur_cards[-1]
+            embed.set_image(url=core.get_proseka_card_image_url(spot, "normal"))
         embed.set_footer(text="확정 수령 버튼을 누르기 전까지 보관함에 저장되지 않습니다")
         return embed
 
@@ -3983,11 +4066,13 @@ class CardIllustToggleView(core.SafeView):
             self.normal_btn.label = "🖼️ 기본 일러스트"
             self.awakened_btn.disabled = True
             self.awakened_btn.label = "✨ 특훈 후 (★3·★4 전용)"
+            self.dual_btn.disabled = True
         else:
             self.normal_btn.disabled = (self.current_mode == "normal")
             self.normal_btn.label = "🌸 특훈 전"
             self.awakened_btn.disabled = (self.current_mode == "after_training")
             self.awakened_btn.label = "✨ 특훈 후"
+            self.dual_btn.disabled = (self.current_mode == "dual")
 
         is_locked = bool(self.card.get("locked", False))
         if is_locked:
@@ -4000,6 +4085,8 @@ class CardIllustToggleView(core.SafeView):
     def build_embed(self):
         if not self.has_awakening:
             mode_text = "🖼️ 기본 일러스트 (Normal)"
+        elif self.current_mode == "dual":
+            mode_text = "🖼️ 특훈 전·후 동시 (Normal & After Training)"
         elif self.current_mode == "after_training":
             mode_text = "✨ 특훈 후 (After Training)"
         else:
@@ -4037,14 +4124,19 @@ class CardIllustToggleView(core.SafeView):
     async def build_embeds_and_files(self) -> tuple[list[discord.Embed], list[discord.File]]:
         primary_embed = self.build_embed()
         files: list[discord.File] = []
-        fetch_mode = "after_training" if (self.has_awakening and self.current_mode == "after_training") else "normal"
-        img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, self.card, fetch_mode)
+        if self.has_awakening and self.current_mode == "dual":
+            img_bytes, filename = await asyncio.to_thread(core.build_dual_proseka_card_image_bytes, self.card)
+            fetch_mode = "dual"
+        else:
+            fetch_mode = "after_training" if (self.has_awakening and self.current_mode == "after_training") else "normal"
+            img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, self.card, fetch_mode)
         if img_bytes and filename:
             safe_fn = f"inv_{fetch_mode}_{filename}"
             files.append(discord.File(io.BytesIO(img_bytes), filename=safe_fn))
             primary_embed.set_image(url=f"attachment://{safe_fn}")
         else:
-            primary_embed.set_image(url=core.get_proseka_card_image_url(self.card, fetch_mode))
+            url_mode = "after_training" if fetch_mode in ("after_training", "dual") else "normal"
+            primary_embed.set_image(url=core.get_proseka_card_image_url(self.card, url_mode))
         return [primary_embed], files
 
     async def switch_mode(self, interaction: discord.Interaction, target_mode: str):
@@ -4052,7 +4144,10 @@ class CardIllustToggleView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 카드 정보를 찾을 수 없습니다. `/설정` (`👤 개인` ➔ `🎒 프로세카 카드 보관함`)에서 다시 선택해 주세요.", ephemeral=True)
             return
         await core.safe_defer(interaction)
-        self.current_mode = "after_training" if (self.has_awakening and target_mode == "after_training") else "normal"
+        if self.has_awakening and target_mode in ("after_training", "dual"):
+            self.current_mode = target_mode
+        else:
+            self.current_mode = "normal"
         self.update_buttons()
         embeds, files = await self.build_embeds_and_files()
         await core.safe_edit_response(interaction, embeds=embeds, attachments=files, view=self)
@@ -4064,6 +4159,10 @@ class CardIllustToggleView(core.SafeView):
     @discord.ui.button(label="✨ 특훈 후", style=discord.ButtonStyle.primary, row=0)
     async def awakened_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.switch_mode(interaction, "after_training")
+
+    @discord.ui.button(label="🖼️ 전·후 동시", style=discord.ButtonStyle.secondary, row=0)
+    async def dual_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.switch_mode(interaction, "dual")
 
     @discord.ui.button(label="🔓 카드 잠금", style=discord.ButtonStyle.success, row=1)
     async def lock_toggle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

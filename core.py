@@ -11885,29 +11885,189 @@ def set_guild_blacklist(guild_id: int | str, blocked: bool, reason: str = "운�
         return True
 
 
-def set_user_supporter_status(user_id: int | str, user_name: str, is_supporter: bool) -> dict:
-    """후원자 전용 치장 혜택(💖 [봉화 후원자] 칭호 및 배지, 프로필 카드 로즈골드 테마)을 부여하거나 해제합니다. (재화/확률 보너스 일절 없음)"""
+SUPPORTER_TITLE_KEYS = ("supporter", "supporter_gold", "supporter_star")
+
+
+def get_user_supporter_status(user_id: int | str, data: Optional[dict] = None) -> dict:
+    """특정 유저의 후원자 자격·전용 칭호·배지·커스텀 표기 상태를 정규화된 딕셔너리로 반환합니다."""
     uid_str = str(user_id).strip()
+    d = data if isinstance(data, dict) else get_cached_data_ro()
+    u_profs = as_dict(d.get("user_profiles"))
+    p_raw = as_dict(u_profs.get(uid_str))
+    owned = p_raw.get("owned_titles") if isinstance(p_raw.get("owned_titles"), list) else []
+    sup_titles = [t for t in owned if t in SUPPORTER_TITLE_KEYS]
+    has_badge = bool(p_raw.get("supporter_badge", bool(p_raw.get("is_supporter", False))))
+    is_sup = bool(p_raw.get("is_supporter", False)) or bool(sup_titles) or has_badge
+    u_name = as_dict(p_raw.get("attendance")).get("user_name") or f"User({uid_str})"
+    memo_val = str(p_raw.get("supporter_memo") or "")
+    since_val = str(p_raw.get("supporter_since") or "-")
+    return {
+        "user_id": uid_str,
+        "user_name": str(u_name),
+        "is_supporter": is_sup,
+        "has_badge": has_badge,
+        "supporter_titles": sup_titles,
+        "equipped_title": str(p_raw.get("equipped_title") or "newbie"),
+        "custom_title": str(p_raw.get("supporter_custom_title") or ""),
+        "custom_emoji": str(p_raw.get("supporter_custom_emoji") or ""),
+        "custom_badge_name": str(p_raw.get("supporter_custom_badge_name") or ""),
+        "custom_badge_emoji": str(p_raw.get("supporter_custom_badge_emoji") or ""),
+        "supporter_since": since_val,
+        "since": since_val,
+        "memo": memo_val,
+        "note": memo_val,
+    }
+
+
+def manage_supporter_perks(
+    user_id: int | str,
+    user_name: str = "",
+    action: str = "grant_all",
+    title_id: str = "supporter",
+    custom_title: Optional[str] = None,
+    custom_emoji: Optional[str] = None,
+    custom_badge_name: Optional[str] = None,
+    custom_badge_emoji: Optional[str] = None,
+    memo: Optional[str] = None,
+    note: Optional[str] = None,
+    equip_now: bool = True,
+) -> dict:
+    """
+    [봇 주인 전용] 후원자 전용 칭호(💖 [봉화 후원자] / 💝 [봉화 로얄 서포터] / 🌟 [세카이 명예 후원자] / 커스텀 칭호)와
+    후원자 전용 배지(엠블럼)를 개별 또는 일괄 부여·변경·회수합니다. (재화/확률 보너스 일절 없음)
+    """
+    uid_str = str(user_id).strip()
+    eff_title_id = title_id if title_id in SUPPORTER_TITLE_KEYS else "supporter"
+    eff_memo = note if note is not None else memo
     with _DATA_LOCK:
         data = load_data()
         prof = ensure_user_profile(data, uid_str, user_name or "후원자")
-        prof["is_supporter"] = bool(is_supporter)
+        if user_name:
+            ensure_dict_path(prof, "attendance")["user_name"] = user_name
         owned = prof.get("owned_titles")
         if not isinstance(owned, list):
             owned = ["newbie"]
-        if is_supporter:
-            if "supporter" not in owned:
-                owned.append("supporter")
-            prof["equipped_title"] = "supporter"
-            prof["supporter_since"] = prof.get("supporter_since") or get_today_str()
-        else:
-            if "supporter" in owned:
-                owned.remove("supporter")
-            if prof.get("equipped_title") == "supporter":
+
+        if action == "revoke_all":
+            prof["is_supporter"] = False
+            prof["supporter_badge"] = False
+            prof.pop("supporter_custom_title", None)
+            prof.pop("supporter_custom_emoji", None)
+            prof.pop("supporter_custom_badge_name", None)
+            prof.pop("supporter_custom_badge_emoji", None)
+            prof.pop("supporter_memo", None)
+            owned = [t for t in owned if t not in SUPPORTER_TITLE_KEYS]
+            if not owned:
+                owned = ["newbie"]
+            if prof.get("equipped_title") in SUPPORTER_TITLE_KEYS:
                 prof["equipped_title"] = "newbie"
+        elif action == "revoke_title":
+            owned = [t for t in owned if t not in SUPPORTER_TITLE_KEYS]
+            if not owned:
+                owned = ["newbie"]
+            if prof.get("equipped_title") in SUPPORTER_TITLE_KEYS:
+                prof["equipped_title"] = "newbie"
+            prof.pop("supporter_custom_title", None)
+            prof.pop("supporter_custom_emoji", None)
+            prof["is_supporter"] = bool(prof.get("supporter_badge", False))
+        elif action == "revoke_badge":
+            prof["supporter_badge"] = False
+            prof.pop("supporter_custom_badge_name", None)
+            prof.pop("supporter_custom_badge_emoji", None)
+            prof["is_supporter"] = any(t in owned for t in SUPPORTER_TITLE_KEYS)
+        elif action == "toggle_badge":
+            cur_badge = bool(prof.get("supporter_badge", prof.get("is_supporter", False)))
+            new_badge = not cur_badge
+            prof["supporter_badge"] = new_badge
+            if new_badge:
+                prof["is_supporter"] = True
+                prof["supporter_since"] = prof.get("supporter_since") or get_today_str()
+            else:
+                prof["is_supporter"] = any(t in owned for t in SUPPORTER_TITLE_KEYS)
+        elif action == "grant_badge":
+            prof["is_supporter"] = True
+            prof["supporter_badge"] = True
+            prof["supporter_since"] = prof.get("supporter_since") or get_today_str()
+        elif action == "grant_title":
+            prof["is_supporter"] = True
+            if eff_title_id not in owned:
+                owned.append(eff_title_id)
+            if equip_now:
+                prof["equipped_title"] = eff_title_id
+            prof["supporter_since"] = prof.get("supporter_since") or get_today_str()
+            if "supporter_badge" not in prof:
+                prof["supporter_badge"] = False
+        else:  # grant_all
+            prof["is_supporter"] = True
+            prof["supporter_badge"] = True
+            for tk in SUPPORTER_TITLE_KEYS:
+                if tk not in owned:
+                    owned.append(tk)
+            if equip_now:
+                prof["equipped_title"] = eff_title_id
+            prof["supporter_since"] = prof.get("supporter_since") or get_today_str()
+
+        if action not in ("revoke_all", "revoke_title", "revoke_badge"):
+            if custom_title is not None:
+                ct = custom_title.strip().strip("[]").strip()
+                if ct:
+                    prof["supporter_custom_title"] = ct[:28]
+                else:
+                    prof.pop("supporter_custom_title", None)
+            if custom_emoji is not None:
+                ce = custom_emoji.strip()
+                if ce:
+                    prof["supporter_custom_emoji"] = ce[:8]
+                else:
+                    prof.pop("supporter_custom_emoji", None)
+            if custom_badge_name is not None:
+                cbn = custom_badge_name.strip()
+                if cbn:
+                    prof["supporter_custom_badge_name"] = cbn[:24]
+                else:
+                    prof.pop("supporter_custom_badge_name", None)
+            if custom_badge_emoji is not None:
+                cbe = custom_badge_emoji.strip()
+                if cbe:
+                    prof["supporter_custom_badge_emoji"] = cbe[:8]
+                else:
+                    prof.pop("supporter_custom_badge_emoji", None)
+            if eff_memo is not None:
+                mm = eff_memo.strip()
+                if mm:
+                    prof["supporter_memo"] = mm[:120]
+                else:
+                    prof.pop("supporter_memo", None)
+
         prof["owned_titles"] = owned
         save_data(data)
-        return dict(prof)
+        return get_user_supporter_status(uid_str, data=data)
+
+
+def set_user_supporter_status(user_id: int | str, user_name: str, is_supporter: bool) -> dict:
+    """후원자 전용 치장 혜택(💖 [봉화 후원자] 칭호 및 배지, 프로필 카드 로즈골드 테마)을 부여하거나 해제합니다. (재화/확률 보너스 일절 없음)"""
+    return manage_supporter_perks(
+        user_id=user_id,
+        user_name=user_name,
+        action="grant_all" if is_supporter else "revoke_all",
+        title_id="supporter",
+    )
+
+
+def list_all_supporters(data: Optional[dict] = None) -> list[dict]:
+    """등록된 모든 후원자(전용 칭호 또는 전용 배지 보유자) 목록을 반환합니다."""
+    d = data if isinstance(data, dict) else get_cached_data_ro()
+    u_profs = as_dict(d.get("user_profiles"))
+    out: list[dict] = []
+    for uid_str, p_raw in u_profs.items():
+        if not isinstance(p_raw, dict):
+            continue
+        st = get_user_supporter_status(uid_str, data=d)
+        if not st["is_supporter"]:
+            continue
+        out.append(st)
+    out.sort(key=lambda x: (x.get("supporter_since") or "", x.get("user_id") or ""), reverse=True)
+    return out
 
 
 def delete_all_user_data(user_id: int | str) -> dict:

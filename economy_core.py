@@ -156,7 +156,29 @@ TITLES: Dict[str, Dict[str, Any]] = {
         "unlock_hint": "팀 봉화(norosi) 자발적 후원 감사 전용 치장 칭호 (재화·확률 혜택 없음)",
         "rgb": (244, 114, 182),
     },
+    "supporter_gold": {
+        "id": "supporter_gold",
+        "name": "봉화 로얄 서포터",
+        "tag": "[봉화 로얄 서포터]",
+        "emoji": "💝",
+        "price": 0,
+        "supporter_only": True,
+        "unlock_hint": "팀 봉화(norosi) 로얄 후원자 전용 치장 칭호 (재화·확률 혜택 없음)",
+        "rgb": (251, 191, 36),
+    },
+    "supporter_star": {
+        "id": "supporter_star",
+        "name": "세카이 명예 후원자",
+        "tag": "[세카이 명예 후원자]",
+        "emoji": "🌟",
+        "price": 0,
+        "supporter_only": True,
+        "unlock_hint": "팀 봉화(norosi) 명예 후원자 전용 치장 칭호 (재화·확률 혜택 없음)",
+        "rgb": (236, 72, 153),
+    },
 }
+
+SUPPORTER_TITLE_IDS = ("supporter", "supporter_gold", "supporter_star")
 
 BADGE_CATALOG: List[Dict[str, Any]] = [
     {"id": "att_7", "emoji": "🔥", "name": "출석 개근(7일+)", "desc": "누적 또는 연속 출석 7일 달성", "target": 7},
@@ -177,7 +199,17 @@ BADGE_CATALOG: List[Dict[str, Any]] = [
 
 def get_equipped_title_info(profile: dict) -> Dict[str, Any]:
     tid = str(profile.get("equipped_title") or "newbie")
-    return TITLES.get(tid, TITLES["newbie"])
+    base = dict(TITLES.get(tid, TITLES["newbie"]))
+    if tid in SUPPORTER_TITLE_IDS:
+        custom_tag = str(profile.get("supporter_custom_title") or "").strip()
+        custom_emoji = str(profile.get("supporter_custom_emoji") or "").strip()
+        if custom_tag:
+            clean_name = custom_tag.strip("[]").strip() or base["name"]
+            base["name"] = clean_name
+            base["tag"] = f"[{clean_name}]"
+        if custom_emoji:
+            base["emoji"] = custom_emoji
+    return base
 
 
 # ==========================================
@@ -376,9 +408,8 @@ def collect_user_unified_stats(
         merged_todo_dates[cur_todo_date] = max(merged_todo_dates.get(cur_todo_date, 0), cur_done)
     todo_total_done = sum(merged_todo_dates.values())
 
-    is_supporter = bool(prof.get("is_supporter", False)) or ("supporter" in owned_titles)
-    if is_supporter and "supporter" not in owned_titles:
-        owned_titles.append("supporter")
+    is_supporter = bool(prof.get("is_supporter", False)) or any(t in owned_titles for t in SUPPORTER_TITLE_IDS)
+    has_supporter_badge = bool(prof.get("supporter_badge", is_supporter))
 
     # 13종 크로스 기능 업적/배지 평가
     att_best = max(att_total, att_max_streak)
@@ -396,14 +427,22 @@ def collect_user_unified_stats(
         "fisher_master": fish_dex_cnt,
         "other_life_5": ol_endings_cnt,
         "todo_10": todo_total_done,
-        "supporter_emblem": 1 if is_supporter else 0,
+        "supporter_emblem": 1 if has_supporter_badge else 0,
     }
     badges: List[Dict[str, Any]] = []
     locked_badges: List[Dict[str, Any]] = []
     for b in BADGE_CATALOG:
         cur_val = progress_map.get(b["id"], 0)
         tgt_val = int(b.get("target", 1) or 1)
-        entry = {**b, "current": cur_val, "target": tgt_val, "unlocked": cur_val >= tgt_val}
+        b_copy = dict(b)
+        if b_copy["id"] == "supporter_emblem":
+            c_b_name = str(prof.get("supporter_custom_badge_name") or "").strip()
+            c_b_emoji = str(prof.get("supporter_custom_badge_emoji") or "").strip()
+            if c_b_name:
+                b_copy["name"] = c_b_name[:24]
+            if c_b_emoji:
+                b_copy["emoji"] = c_b_emoji[:8]
+        entry = {**b_copy, "current": cur_val, "target": tgt_val, "unlocked": cur_val >= tgt_val}
         if entry["unlocked"]:
             badges.append(entry)
         else:
