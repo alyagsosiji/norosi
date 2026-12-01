@@ -12,6 +12,27 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "운영 안정성 보강: DB 손상 자동 백업 복구 · 안전 종료 데이터 플러시 · 빈 음성채널 유휴 퇴장 · yt-dlp 타임아웃 · 이모지 공유 세션 재사용",
+        "user_notes": {
+            "fixed": [
+                "서버 재시작이나 예기치 않은 종료 시에도 최근 활동 데이터가 유실되지 않도록 자동 저장·백업 복구 시스템을 강화했어요.",
+                "음악 재생이 끝난 뒤 음성채널에 멤버가 모두 나가면 24/7 모드가 꺼진 서버에서 봇이 자동으로 퇴장하도록 개선했어요.",
+                "외부 음악 링크 불러오기와 커스텀 이모지 확대 처리 속도와 안정성을 높였어요.",
+            ],
+        },
+        "added": [
+            "`core.py` (`_load_local_file_safely`): 로컬 DB 손상 시 `.bak.1`~`.bak.3` 롤링 백업에서 자동 복구하는 폴백 추가",
+            "`bot.py` (`NorosiBot.close`): 봇 종료(`SIGTERM`/`SIGINT`/`systemctl restart`) 시 `core.flush_pending_saves()` 자동 실행",
+        ],
+        "fixed": [
+            "`cogs/music.py` (`on_voice_state_update`): 24/7 모드가 꺼진 서버에서 재생 종료·대기 상태로 빈 음성채널에 남아 있던 경우에도 5초 후 자동 퇴장하도록 보완",
+            "`core.py` (`fetch_soundcloud_track_sync`, `fetch_youtube_track_sync`): `yt-dlp` 추출 옵션에 `socket_timeout: 12` 추가",
+            "`cogs/emoji_upscale.py`: 아바타 다운로드 및 URL 검증 헬퍼가 매 호출마다 새 `aiohttp.ClientSession`을 생성하던 구조를 공유 세션(`_get_cdn_shared_session`) 재사용으로 개선",
+        ],
+    },
+    {
+        "commit": "a48ea9e",
+        "date": "2026-12-01",
         "title": "!업뎃공지 메시지에 디스코드 마크다운 문법(## 제목 · ### 소제목 · - 목록 · > 인용구 · -# 서브텍스트) 적용",
         "user_notes": {
             "added": [

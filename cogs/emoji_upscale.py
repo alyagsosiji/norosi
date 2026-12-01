@@ -1279,32 +1279,19 @@ async def _download_avatar_png_bytes(
     if not download_urls:
         return None
 
-    own_session = session is None or session.closed
-    if own_session:
-        timeout = aiohttp.ClientTimeout(total=8)
-        connector = aiohttp.TCPConnector(family=socket.AF_INET, limit=8)
-        http = aiohttp.ClientSession(timeout=timeout, connector=connector, headers={"User-Agent": USER_AGENT})
-    else:
-        http = session
+    http = session if (session is not None and not session.closed) else await _get_cdn_shared_session()
 
-    try:
-        for url in download_urls:
-            try:
-                async with http.get(url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=6)) as resp:
-                    if 200 <= resp.status < 300:
-                        raw = await _read_response_bytes_bounded(resp, _MAX_AVATAR_DOWNLOAD_BYTES)
-                        if raw:
-                            png = await asyncio.to_thread(_normalize_avatar_to_png_bytes, raw)
-                            if png:
-                                return png
-            except Exception:
-                continue
-    finally:
-        if own_session:
-            try:
-                await http.close()
-            except Exception:
-                pass
+    for url in download_urls:
+        try:
+            async with http.get(url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=6)) as resp:
+                if 200 <= resp.status < 300:
+                    raw = await _read_response_bytes_bounded(resp, _MAX_AVATAR_DOWNLOAD_BYTES)
+                    if raw:
+                        png = await asyncio.to_thread(_normalize_avatar_to_png_bytes, raw)
+                        if png:
+                            return png
+        except Exception:
+            continue
     return None
 
 
@@ -1451,13 +1438,7 @@ async def _check_webhook_avatar_cdn_ok(
         _VERIFIED_WEBHOOK_AVATAR_URLS.pop(base_url, None)
 
     check_url = base_url + "?size=64"
-    own_session = session is None or session.closed
-    if own_session:
-        timeout = aiohttp.ClientTimeout(total=4)
-        connector = aiohttp.TCPConnector(family=socket.AF_INET, limit=4)
-        http = aiohttp.ClientSession(timeout=timeout, connector=connector, headers={"User-Agent": USER_AGENT})
-    else:
-        http = session
+    http = session if (session is not None and not session.closed) else await _get_cdn_shared_session()
     try:
         for attempt in range(2):
             async with http.get(check_url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=3)) as resp:
@@ -1475,12 +1456,6 @@ async def _check_webhook_avatar_cdn_ok(
         return False
     except Exception:
         return True
-    finally:
-        if own_session:
-            try:
-                await http.close()
-            except Exception:
-                pass
 
 
 async def _check_external_image_url_ok(
@@ -1491,13 +1466,7 @@ async def _check_external_image_url_ok(
     """외부 프록시 URL(wsrv.nl 등)이 실제로 HTTP 200 이미지를 반환하는지 채널 전송 전에 사전 확인합니다."""
     if not url or not url.startswith("https://"):
         return False
-    own_session = session is None or session.closed
-    if own_session:
-        timeout = aiohttp.ClientTimeout(total=4)
-        connector = aiohttp.TCPConnector(family=socket.AF_INET, limit=4)
-        http = aiohttp.ClientSession(timeout=timeout, connector=connector, headers={"User-Agent": USER_AGENT})
-    else:
-        http = session
+    http = session if (session is not None and not session.closed) else await _get_cdn_shared_session()
     try:
         async with http.get(url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=3)) as resp:
             if resp.status >= 400:
@@ -1506,12 +1475,6 @@ async def _check_external_image_url_ok(
             return (not ctype) or ctype.startswith("image/")
     except Exception:
         return False
-    finally:
-        if own_session:
-            try:
-                await http.close()
-            except Exception:
-                pass
 
 
 async def _is_webhook_avatar_broken_live(

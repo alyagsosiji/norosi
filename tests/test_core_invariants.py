@@ -160,6 +160,24 @@ class TestCoreInvariants(unittest.TestCase):
             for line in section:
                 self.assertIsNone(re.search(r"\b\w+\.py\b", line), f"Raw .py filename in user_notes: {line}")
 
+    def test_local_db_backup_auto_recovery(self):
+        import json
+        import tempfile
+
+        orig_data_file = core.DATA_FILE
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                fake_db = pathlib.Path(tmpdir) / "ddays_data.json"
+                fake_bak1 = pathlib.Path(tmpdir) / "ddays_data.json.bak.1"
+                fake_db.write_text("{corrupted_json!!!", encoding="utf-8")
+                fake_bak1.write_text(json.dumps({"users": {"7": {"name": "recovered"}}}), encoding="utf-8")
+                core.DATA_FILE = str(fake_db)
+                recovered = core._load_local_file_safely()
+                self.assertIsInstance(recovered, dict)
+                self.assertEqual(recovered.get("user_profiles", {}).get("7", {}).get("name") or recovered.get("users", {}).get("7", {}).get("name"), "recovered")
+        finally:
+            core.DATA_FILE = orig_data_file
+
 
 if __name__ == "__main__":
     unittest.main()

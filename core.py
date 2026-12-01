@@ -4999,15 +4999,19 @@ def normalize_data(data):
 
 
 def _load_local_file_safely():
-    if not os.path.exists(DATA_FILE):
-        return None
-    try:
-        with open(DATA_FILE, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-            if isinstance(raw, dict):
-                return normalize_data(raw)
-    except Exception as e:
-        print(f"⚠️ 로컬 데이터 파일 읽기 오류: {e}", flush=True)
+    candidates = [DATA_FILE] + [f"{DATA_FILE}.bak.{i}" for i in (1, 2, 3)]
+    for idx, path in enumerate(candidates):
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+                if isinstance(raw, dict):
+                    if idx > 0:
+                        print(f"🛟 [DB 자동 복구] 손상된 기본 DB 대신 백업 파일({os.path.basename(path)})에서 정상 복구했습니다.", flush=True)
+                    return normalize_data(raw)
+        except Exception as e:
+            print(f"⚠️ 로컬 데이터 파일 읽기 오류 ({os.path.basename(path)}): {e}", flush=True)
     return None
 
 
@@ -8838,7 +8842,7 @@ class _QuietYdlLogger:
 def fetch_soundcloud_track_sync(genre=None, artist=None, playlist_url=None):
     if playlist_url and not is_allowed_music_url(playlist_url):
         return None, "허용되지 않은 사운드클라우드 링크입니다."
-    ydl_flat_opts = {"extract_flat": True, "quiet": True, "no_warnings": True, "logger": _QuietYdlLogger()}
+    ydl_flat_opts = {"extract_flat": True, "quiet": True, "no_warnings": True, "socket_timeout": 12, "logger": _QuietYdlLogger()}
     try:
         with yt_dlp.YoutubeDL(ydl_flat_opts) as ydl:
             if playlist_url:
@@ -8857,7 +8861,7 @@ def fetch_soundcloud_track_sync(genre=None, artist=None, playlist_url=None):
                 chosen = random.choice(entries)
 
         track_url = chosen.get("url") or chosen.get("webpage_url")
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "logger": _QuietYdlLogger()}) as ydl_detail:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "socket_timeout": 12, "logger": _QuietYdlLogger()}) as ydl_detail:
             detail = ydl_detail.extract_info(track_url, download=False)
 
         return {
@@ -8882,6 +8886,7 @@ def fetch_youtube_track_sync(genre, artist, playlist_url=None):
             "quiet": True,
             "no_warnings": True,
             "extract_flat": True,
+            "socket_timeout": 12,
             "logger": _QuietYdlLogger(),
             "default_search": "ytsearch",
         }

@@ -1401,6 +1401,14 @@ class NorosiBot(commands.Bot):
         except Exception as e:
             print(f"⚠️ [동기화 오류] 백그라운드 명령어 동기화 예외: {e}", flush=True)
 
+    async def close(self):
+        """봇 종료(SIGTERM/SIGINT/systemctl restart 등) 시 미저장 백그라운드 데이터를 디스크·Firebase에 안전 플러시합니다."""
+        try:
+            await asyncio.to_thread(core.flush_pending_saves)
+        except Exception as e:
+            print(f"⚠️ 종료 전 데이터 플러시 오류: {e}", flush=True)
+        await super().close()
+
     async def on_ready(self):
         fb_status = "연동됨" if core.get_firebase_endpoint() else "로컬 + 인메모리 캐시 모드"
         print(f"✅ 로그인 완료: {self.user} (이름: norosi | ID: {self.user.id}) | 저장소: {fb_status}", flush=True)

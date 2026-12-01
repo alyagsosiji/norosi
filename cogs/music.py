@@ -4554,16 +4554,16 @@ class MusicCog(commands.Cog):
         if player and getattr(player, "stay_247", False):
             return
 
-        # 채널 내 일반 유저가 0명이 된 경우 5초 유예 후 자동 퇴장
+        # 채널 내 일반 유저가 0명이 된 경우 5초 유예 후 자동 퇴장 (재생 중·대기 중 모두 포함)
         human_cnt = sum(1 for m in vc.channel.members if not m.bot)
         if human_cnt == 0:
-            if player and player.is_playing_flag and not player.stay_247:
-                await asyncio.sleep(5)
-                if player.stay_247:
-                    return
-                vc_now = member.guild.voice_client
-                if vc_now and vc_now.is_connected() and vc_now.channel:
-                    if sum(1 for m in vc_now.channel.members if not m.bot) == 0:
+            await asyncio.sleep(5)
+            if player and getattr(player, "stay_247", False):
+                return
+            vc_now = member.guild.voice_client
+            if vc_now and vc_now.is_connected() and vc_now.channel:
+                if sum(1 for m in vc_now.channel.members if not m.bot) == 0:
+                    if player and player.is_playing_flag:
                         ch = player.text_channel
                         await player.stop_and_disconnect()
                         if ch:
@@ -4571,6 +4571,14 @@ class MusicCog(commands.Cog):
                                 await ch.send("🔇 음성채널에 모든 멤버가 퇴장하여 플레이리스트 자동재생을 마치고 대기 모드로 전환했습니다.")
                             except Exception:
                                 pass
+                    else:
+                        try:
+                            if player:
+                                await player.stop_and_disconnect()
+                            else:
+                                await vc_now.disconnect(force=False)
+                        except Exception:
+                            pass
 
     @app_commands.command(name="플레이리스트", description="유튜브·스포티파이·사운드클라우드로 나만의 플레이리스트를 만들고 음성채널 순차 자동재생 및 공유를 실행합니다.")
     @app_commands.autocomplete(플리선택=core.user_playlist_autocomplete)
