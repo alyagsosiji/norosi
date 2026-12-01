@@ -807,16 +807,20 @@ SPONSOR_URL = "https://github.com/sponsors/alyagsosiji"
 
 def build_sponsor_embed(bot_user: Optional[discord.abc.User] = None) -> discord.Embed:
     """팀 봉화 (소유주 : 아시) GitHub Sponsors 후원 및 비기능 치장 혜택·법적 고지 임베드"""
+    supporters = core.list_all_supporters()
+    public_cnt = sum(1 for s in supporters if s.get("hall_of_fame_public", True))
     embed = discord.Embed(
         title="💖 팀 봉화 (norosi) 후원 및 운영 안내",
         description=(
             "후원은 **팀 봉화 (소유주 : 아시)** 에게 전달되며 24/7 서버 호스팅과 안정적 운영에 전액 사용됩니다.\n\n"
             "• **후원 대상:** `팀 봉화 (소유주 : 아시)`\n"
             "• **후원 용도:** 24/7 클라우드 서버 호스팅 · 데이터베이스 유지비 · 신규 기능 개발\n"
-            f"• **공식 후원 페이지:** {SPONSOR_URL}\n\n"
-            "**🎀 후원 감사 전용 치장(Cosmetic) 기념 혜택**\n"
-            "• **전용 칭호:** 💖 **`[봉화 후원자]`** 칭호 및 로즈골드 프로필 카드 테마\n"
-            "• **전용 배지:** 💖 **`봉화 후원자`** 프로필 카드·쇼케이스 기념 엠블럼\n\n"
+            f"• **공식 후원 페이지:** {SPONSOR_URL}\n"
+            f"• **현재 함께하는 공식 서포터:** **`{len(supporters):,}명`** *(하단 `[🏆 명예 서포터 전당]` 탭에서 `{public_cnt:,}명` 조회 가능)*\n\n"
+            "**🎀 후원 감사 전용 치장(Cosmetic) 기념 혜택 (밸런스 영향 0%)**\n"
+            "• **전용 칭호:** 💖 **`[봉화 후원자]`** / 💝 **`[봉화 로얄 서포터]`** / 🌟 **`[세카이 명예 후원자]`** 및 커스텀 칭호\n"
+            "• **프로필 카드(`PNG`) 전용 테마 4종:** `💖 로즈골드 프리미엄` · `🌌 오로라 퍼플 네온` · `🌸 세카이 민트 홀로그램` · `🌙 미드나잇 로얄 골드`\n"
+            "• **전용 배지 & 명예의 전당:** 💖 **`봉화 후원자`** 엠블럼 및 `/후원` 명예 서포터 전당 한 줄 응원 메시지 등재\n\n"
             "**⚖️ 건전 후원 및 법률 준수 고지 (필독)**\n"
             "• 본 후원은 100% 자발적인 비영리 개발 후원이며, **인게임 재화(크리스탈·골드) 지급이나 뽑기 확률 상승 등 게임 밸런스에 영향을 주는 기능적 혜택을 일절 제공하지 않습니다.**\n"
             "• 후원 결제 취소 및 환불은 GitHub Sponsors 공식 결제 정책에 따라 언제든 처리하실 수 있습니다."
@@ -826,15 +830,120 @@ def build_sponsor_embed(bot_user: Optional[discord.abc.User] = None) -> discord.
     )
     if bot_user and getattr(bot_user, "display_avatar", None):
         embed.set_thumbnail(url=bot_user.display_avatar.url)
-    embed.set_footer(text="팀 봉화 (소유주 : 아시) • 순수 자발적 후원 (재화/확률 혜택 없음)")
+    embed.set_footer(text="팀 봉화 (소유주 : 아시) • 순수 자발적 후원 (재화/확률 혜택 없음) • 하단 버튼으로 명예 서포터 전당을 확인하세요")
     return embed
 
 
-class SponsorView(core.SafeView):
-    """GitHub Sponsors 후원 페이지 바로가기 및 약관/초대 연동 뷰"""
+def build_sponsor_hall_of_fame_embed(bot_user: Optional[discord.abc.User] = None, page: int = 0) -> discord.Embed:
+    """/후원 내 [🏆 명예 서포터 전당] 탭 임베드 (공개 동의한 후원자 리스트 및 한 줄 응원 메시지)"""
+    all_sup = core.list_all_supporters()
+    public_sup = [s for s in all_sup if s.get("hall_of_fame_public", True) and not s.get("is_expired", False)]
+    hidden_cnt = max(0, len(all_sup) - len(public_sup))
 
-    def __init__(self, bot_user_id: Optional[int] = None):
+    per_page = 10
+    total_pages = max(1, (len(public_sup) + per_page - 1) // per_page)
+    cur_p = max(0, min(page, total_pages - 1))
+    items = public_sup[cur_p * per_page : (cur_p + 1) * per_page]
+
+    embed = discord.Embed(
+        title="🏆 팀 봉화 (norosi) 명예 서포터 전당 (Hall of Fame)",
+        description=(
+            "24/7 서버 호스팅과 안정적인 봇 운영을 응원해주시는 **공식 서포터** 분들의 명예 전당입니다.\n"
+            "*(서포터 본인은 하단 `[✍️ 내 전당 메시지·공개 설정]` 버튼으로 한 줄 응원 메시지나 익명/비공개 여부를 언제든 변경할 수 있습니다)*"
+        ),
+        color=discord.Color.from_rgb(251, 191, 36),
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    if items:
+        lines = []
+        for idx, s in enumerate(items, start=cur_p * per_page + 1):
+            t_lbl = s.get("tier_label", "💖 Tier 1 · 공식 서포터")
+            d_title = s.get("display_title", "💖 [봉화 후원자]")
+            u_name = s.get("user_name", "익명 서포터")
+            msg = s.get("hall_of_fame_msg") or "봉화(norosi)의 24/7 안정 운영을 응원합니다!"
+            since_s = s.get("since") or "-"
+            lines.append(
+                f"**`#{idx:02d}`** {s.get('tier_emoji', '💖')} **{u_name}** — **`{d_title}`** *({t_lbl} · 📅 `{since_s}`)*\n"
+                f"　└ 💬 *\"{msg}\"*"
+            )
+        embed.add_field(
+            name=f"🌟 등재된 공식 서포터 ({len(public_sup)}명 공개 · 비공개 {hidden_cnt}명 · {cur_p + 1}/{total_pages}p)",
+            value="\n".join(lines)[:1024],
+            inline=False,
+        )
+    else:
+        embed.add_field(
+            name="🌟 등재된 공식 서포터",
+            value="아직 공개 등재된 서포터가 없습니다. 첫 명예 서포터가 되어 한 줄 응원 메시지를 남겨보세요!",
+            inline=False,
+        )
+
+    if bot_user and getattr(bot_user, "display_avatar", None):
+        embed.set_thumbnail(url=bot_user.display_avatar.url)
+    embed.set_footer(text="후원자 전용 혜택은 100% 프로필 치장(칭호·배지·카드 테마·명예 전당)으로만 구성됩니다.")
+    return embed
+
+
+class SupporterHallOfFameModal(core.SafeModal, title="✍️ 명예 서포터 전당 메시지 & 공개 설정"):
+    public_input = discord.ui.TextInput(
+        label="명예 서포터 전당 공개 여부 ('공개' 또는 '비공개')",
+        placeholder="공개 (비공개 입력 시 명예의 전당 리스트에서 이름이 숨겨집니다)",
+        default="공개",
+        required=True,
+        max_length=10,
+    )
+    msg_input = discord.ui.TextInput(
+        label="명예의 전당 한 줄 응원 메시지 (최대 60자)",
+        placeholder="예: 세카이와 함께하는 봉화 봇 항상 응원합니다! ('초기화' 입력 시 기본 문구)",
+        required=False,
+        max_length=60,
+    )
+
+    def __init__(self, sponsor_view: "SponsorView", cur_status: dict):
+        super().__init__()
+        self.sponsor_view = sponsor_view
+        self.public_input.default = "공개" if cur_status.get("hall_of_fame_public", True) else "비공개"
+        if cur_status.get("hall_of_fame_msg"):
+            self.msg_input.default = str(cur_status["hall_of_fame_msg"])[:60]
+
+    async def on_submit(self, interaction: discord.Interaction):
+        st = await asyncio.to_thread(core.get_user_supporter_status, interaction.user.id)
+        if not st.get("is_supporter"):
+            await core.safe_send_response(
+                interaction,
+                "💖 명예 서포터 전당 메시지는 등록된 **후원자** 만 설정할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        raw_pub = (self.public_input.value or "공개").strip().lower()
+        is_pub = raw_pub not in ("비공개", "off", "false", "숨김", "no", "0")
+        raw_msg = (self.msg_input.value or "").strip()
+        updated = await asyncio.to_thread(
+            core.set_supporter_hall_of_fame_pref,
+            interaction.user.id,
+            is_pub,
+            raw_msg,
+        )
+        self.sponsor_view.mode = "hof"
+        embed = await asyncio.to_thread(build_sponsor_hall_of_fame_embed, interaction.client.user, self.sponsor_view.page)
+        self.sponsor_view._sync_buttons()
+        await core.safe_edit_response(interaction, embed=embed, view=self.sponsor_view)
+        pub_txt = "🟢 공개 등재" if updated.get("hall_of_fame_public", True) else "🔒 비공개(숨김)"
+        await core.safe_send_response(
+            interaction,
+            f"✅ 명예 서포터 전당 설정이 업데이트되었습니다! (**상태:** `{pub_txt}` · **메시지:** `{updated.get('hall_of_fame_msg') or '기본 응원 문구'}`)",
+            ephemeral=True,
+        )
+
+
+class SponsorView(core.SafeView):
+    """GitHub Sponsors 후원 페이지 바로가기 및 명예 서포터 전당(Hall of Fame) 탭 뷰"""
+
+    def __init__(self, bot_user_id: Optional[int] = None, mode: str = "info"):
         super().__init__(timeout=300)
+        self.bot_user_id = bot_user_id
+        self.mode = mode
+        self.page = 0
         self.add_item(
             discord.ui.Button(
                 label="GitHub Sponsors로 후원하기",
@@ -852,6 +961,73 @@ class SponsorView(core.SafeView):
                 row=0,
             )
         )
+        self._sync_buttons()
+
+    def _sync_buttons(self):
+        self.btn_tab_info.style = discord.ButtonStyle.primary if self.mode == "info" else discord.ButtonStyle.secondary
+        self.btn_tab_hof.style = discord.ButtonStyle.success if self.mode == "hof" else discord.ButtonStyle.secondary
+
+    @discord.ui.button(label="💖 후원 안내", style=discord.ButtonStyle.primary, row=1)
+    async def btn_tab_info(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.mode = "info"
+        self._sync_buttons()
+        embed = await asyncio.to_thread(build_sponsor_embed, interaction.client.user)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+
+    @discord.ui.button(label="🏆 명예 서포터 전당", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_tab_hof(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.mode = "hof"
+        self._sync_buttons()
+        embed = await asyncio.to_thread(build_sponsor_hall_of_fame_embed, interaction.client.user, self.page)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+
+    @discord.ui.button(label="✍️ 내 전당 메시지·공개 설정", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_edit_hof_msg(self, interaction: discord.Interaction, button: discord.ui.Button):
+        st = await asyncio.to_thread(core.get_user_supporter_status, interaction.user.id)
+        if not st.get("is_supporter"):
+            await core.safe_send_response(
+                interaction,
+                "💖 **명예 서포터 전당 메시지 설정** 은 현재 활성 후원자만 이용할 수 있습니다.\n"
+                "후원 후 봇 소유자(`팀 봉화`)가 후원자 등록을 완료하면 전용 칭호·카드 테마·전당 메시지를 자유롭게 꾸밀 수 있습니다!",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_modal(SupporterHallOfFameModal(self, st))
+
+
+async def _send_supporter_welcome_dm(bot, user_id: int, status: dict) -> bool:
+    """봇 주인이 후원자 등급·칭호·배지를 부여했을 때 대상 유저에게 자동으로 축하 및 치장 혜택 사용법 안내 DM을 발송합니다."""
+    if not bot or not user_id:
+        return False
+    try:
+        user_obj = bot.get_user(int(user_id)) or await bot.fetch_user(int(user_id))
+        if not user_obj:
+            return False
+        exp_txt = f"`{status.get('expires_at')}` ({status.get('expiry_badge', '')})" if status.get("expires_at") else "`♾️ 무기한 (영구 기념)`"
+        dm_embed = discord.Embed(
+            title="💖 [팀 봉화 · norosi] 공식 후원자 치장 혜택 지급 안내",
+            description=(
+                f"안녕하세요, **{status.get('user_name', user_obj.display_name)}** 님!\n"
+                "**팀 봉화 (norosi)** 의 24/7 안정적인 호스팅과 운영을 후원해주셔서 진심으로 감사드립니다. 🙇‍♂️\n\n"
+                "**🎁 지급된 후원자 전용 치장(Cosmetic) 혜택 요약**\n"
+                f"• **부여 등급 (Tier):** **`{status.get('tier_label', '💖 Tier 1 · 공식 서포터')}`**\n"
+                f"• **전용 장착 칭호:** **`{status.get('display_title', '💖 [봉화 후원자]')}`**\n"
+                f"• **프로필 전용 배지:** 🎖️ **`{status.get('display_badge', '💖 봉화 후원자')}`**\n"
+                f"• **유효 기간:** {exp_txt}\n\n"
+                "**✨ 후원자 전용 치장 기능 200% 활용 가이드**\n"
+                "1️⃣ **프로필 카드(`PNG`) 전용 테마 4종 변경:** `/경제 칭호` 또는 `/프로필카드` ➔ **`[🏷️ 칭호·테마 스튜디오]`** 에서 `💖 로즈골드 프리미엄`, `🌌 오로라 퍼플 네온`, `🌸 세카이 민트 홀로그램`, `🌙 미드나잇 로얄 골드` 테마를 자유롭게 선택하세요!\n"
+                "2️⃣ **명예 서포터 전당 한 줄 메시지 등록:** `/후원` ➔ **`[✍️ 내 전당 메시지·공개 설정]`** 버튼에서 응원 한마디와 공개/비공개 여부를 설정할 수 있습니다."
+            ),
+            color=discord.Color.from_rgb(244, 114, 182),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        dm_embed.set_footer(text="팀 봉화 (소유주 : 아시) • 모든 후원 혜택은 밸런스에 영향을 주지 않는 100% 치장 전용입니다.")
+        await user_obj.send(embed=dm_embed)
+        return True
+    except Exception:
+        return False
 
 
 async def _is_stats_bot_owner(bot, user: Optional[discord.abc.User]) -> bool:
@@ -876,7 +1052,7 @@ async def _is_stats_bot_owner(bot, user: Optional[discord.abc.User]) -> bool:
     return False
 
 
-class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭호·배지 상세 설정"):
+class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭호·배지·만료일 설정"):
     target_id_input = discord.ui.TextInput(
         label="대상 유저 Discord ID (숫자)",
         placeholder="예: 123456789012345678",
@@ -902,10 +1078,10 @@ class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭
         max_length=45,
     )
     note_input = discord.ui.TextInput(
-        label="후원 감사 메모 / 등급 기록 (선택)",
-        placeholder="예: GitHub Sponsors $5 티어 후원자",
+        label="만료일(YYYY-MM-DD/+30d) 및 메모 ('만료일|메모' 형식 가능)",
+        placeholder="예: 2027-01-31|GitHub Sponsors $5 (또는 '+30d|월간후원', '무기한|영구')",
         required=False,
-        max_length=100,
+        max_length=110,
     )
 
     def __init__(self, parent_view: "SupporterManageView"):
@@ -913,6 +1089,18 @@ class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭
         self.parent_view = parent_view
         if parent_view.target_user_id:
             self.target_id_input.default = str(parent_view.target_user_id)
+            try:
+                cur_st = core.get_user_supporter_status(parent_view.target_user_id)
+                exp_s = cur_st.get("expires_at") or ""
+                memo_s = cur_st.get("note") or ""
+                if exp_s and memo_s:
+                    self.note_input.default = f"{exp_s}|{memo_s}"[:110]
+                elif exp_s:
+                    self.note_input.default = exp_s
+                elif memo_s:
+                    self.note_input.default = memo_s[:110]
+            except Exception:
+                pass
 
     async def on_submit(self, interaction: discord.Interaction):
         if not await _is_stats_bot_owner(self.parent_view.bot, interaction.user):
@@ -934,7 +1122,7 @@ class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭
         raw_title = (self.custom_title_input.value or "").strip()
         raw_t_emoji = (self.custom_title_emoji_input.value or "").strip()
         raw_badge = (self.custom_badge_input.value or "").strip()
-        raw_note = (self.note_input.value or "").strip()
+        raw_note_exp = (self.note_input.value or "").strip()
 
         c_title = "" if raw_title in ("초기화", "기본", "reset") else (raw_title if raw_title else None)
         c_t_emoji = "" if raw_title in ("초기화", "기본", "reset") else (raw_t_emoji if raw_t_emoji else None)
@@ -952,7 +1140,23 @@ class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭
             else:
                 c_b_name = raw_badge
 
-        await asyncio.to_thread(
+        parsed_exp: Optional[str] = None
+        parsed_note: Optional[str] = None
+        if raw_note_exp:
+            if "|" in raw_note_exp:
+                exp_part, note_part = raw_note_exp.split("|", 1)
+                parsed_exp = exp_part.strip()
+                parsed_note = note_part.strip()
+            elif (
+                raw_note_exp.startswith("+")
+                or raw_note_exp in ("영구", "무기한", "초기화", "reset")
+                or (len(raw_note_exp) >= 8 and raw_note_exp[:4].isdigit() and "-" in raw_note_exp)
+            ):
+                parsed_exp = raw_note_exp
+            else:
+                parsed_note = raw_note_exp
+
+        st = await asyncio.to_thread(
             core.manage_supporter_perks,
             uid,
             action="grant_all",
@@ -961,35 +1165,166 @@ class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭
             custom_emoji=c_t_emoji,
             custom_badge_name=c_b_name,
             custom_badge_emoji=c_b_emoji,
-            note=raw_note if raw_note else None,
+            note=parsed_note,
+            expires_at=parsed_exp,
             equip_now=True,
         )
+        dm_ok = await _send_supporter_welcome_dm(self.parent_view.bot, uid, st)
+        dm_tag = " (💌 축하·안내 DM 발송 완료)" if dm_ok else " (ℹ️ DM 비활성 유저)"
         await self.parent_view.refresh_message(
             interaction,
-            notice=f"✅ **`{uid}`** 유저에게 후원자 전용 칭호·배지 및 커스텀 설정을 적용했습니다!",
+            notice=f"✅ **`{uid}`** 유저에게 후원자 전용 칭호·배지 및 커스텀 설정을 적용했습니다!{dm_tag}",
         )
+
+
+class SupporterSearchFilterModal(core.SafeModal, title="🔎 후원자 키워드 검색 & 만료일 빠른 변경"):
+    search_input = discord.ui.TextInput(
+        label="후원자 검색어 (닉네임/ID/칭호/메모 · 비우면 전체)",
+        placeholder="예: 아시, 로얄, 123456 (전체 보기는 비워두세요)",
+        required=False,
+        max_length=50,
+    )
+    expiry_input = discord.ui.TextInput(
+        label="[선택된 대상] 만료일 변경 (YYYY-MM-DD / +30d / 무기한)",
+        placeholder="선택된 유저의 만료일만 빠르게 변경할 때 입력 (예: +30d, 2027-03-01, 무기한)",
+        required=False,
+        max_length=25,
+    )
+
+    def __init__(self, parent_view: "SupporterManageView"):
+        super().__init__()
+        self.parent_view = parent_view
+        if parent_view.search_query:
+            self.search_input.default = parent_view.search_query
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not await _is_stats_bot_owner(self.parent_view.bot, interaction.user):
+            await core.safe_send_response(interaction, "❌ **권한 거부:** 봇 주인만 접근할 수 있습니다.", ephemeral=True)
+            return
+        q = (self.search_input.value or "").strip()
+        exp_val = (self.expiry_input.value or "").strip()
+        self.parent_view.search_query = q
+        self.parent_view.page = 0
+        notes = []
+        if q:
+            notes.append(f"🔎 검색어 **`{q}`** 필터 적용")
+        else:
+            notes.append("🔎 검색어 필터 해제 (전체 표시)")
+        if exp_val and self.parent_view.target_user_id:
+            st = await asyncio.to_thread(
+                core.manage_supporter_perks,
+                self.parent_view.target_user_id,
+                action="grant_all",
+                title_id=self.parent_view.selected_title_id,
+                expires_at=exp_val,
+                equip_now=False,
+            )
+            notes.append(f"📅 <@{self.parent_view.target_user_id}> 만료일 ➔ **`{st.get('expires_at') or '무기한'}`** ({st.get('expiry_badge')})")
+        await self.parent_view.refresh_message(interaction, notice=" ｜ ".join(notes))
 
 
 class SupporterManageView(core.SafeView):
-    """👑 [봇 주인 전용] 후원자 전용 칭호 및 배지 통합 관리 뷰"""
+    """👑 [봇 주인 전용] 후원자 데이터베이스 기반 등급·칭호·배지·만료일 대시보드 뷰"""
 
-    def __init__(self, bot, owner_id: int, target_user_id: Optional[int] = None):
+    TIER_FILTER_CYCLE = ("ALL", "supporter_star", "supporter_gold", "supporter", "EXPIRING")
+    TIER_FILTER_LABELS = {
+        "ALL": "🌐 전체 등급",
+        "supporter_star": "🌟 Tier 3 (명예)",
+        "supporter_gold": "💝 Tier 2 (로얄)",
+        "supporter": "💖 Tier 1 (공식)",
+        "EXPIRING": "⚠️ 만료임박·만료",
+    }
+
+    def __init__(self, bot, owner_id: int, target_user_id: Optional[int] = None, target_user_name: str = ""):
         super().__init__(timeout=600)
         self.bot = bot
         self.owner_id = owner_id
         self.target_user_id: Optional[int] = target_user_id
+        self.target_user_name: str = target_user_name
         self.selected_title_id: str = "supporter"
-        self._sync_select_defaults()
+        self.tier_filter: str = "ALL"
+        self.search_query: str = ""
+        self.page: int = 0
+        self.per_page: int = 8
+        self._sync_components()
 
-    def _sync_select_defaults(self):
+    def _get_filtered_supporters(self, all_supporters: list[dict]) -> list[dict]:
+        pool = all_supporters
+        if self.tier_filter == "EXPIRING":
+            pool = [s for s in pool if s.get("is_expiring_soon") or s.get("is_expired")]
+        elif self.tier_filter != "ALL":
+            pool = [s for s in pool if s.get("tier_key") == self.tier_filter]
+        if self.search_query:
+            q_low = self.search_query.lower()
+            pool = [
+                s for s in pool
+                if q_low in str(s.get("user_id", "")).lower()
+                or q_low in str(s.get("user_name", "")).lower()
+                or q_low in str(s.get("display_title", "")).lower()
+                or q_low in str(s.get("note", "")).lower()
+            ]
+        return pool
+
+    def _sync_components(self, all_supporters: Optional[list[dict]] = None):
+        if all_supporters is None:
+            try:
+                all_supporters = core.list_all_supporters()
+            except Exception:
+                all_supporters = []
+
         for opt in self.title_preset_select.options:
             opt.default = (opt.value == self.selected_title_id)
+
+        filtered = self._get_filtered_supporters(all_supporters)
+        total_pages = max(1, (len(filtered) + self.per_page - 1) // self.per_page)
+        if self.page >= total_pages:
+            self.page = max(0, total_pages - 1)
+
+        self.btn_prev_page.disabled = (self.page <= 0)
+        self.btn_next_page.disabled = (self.page >= total_pages - 1)
+        f_lbl = self.TIER_FILTER_LABELS.get(self.tier_filter, "🌐 전체 등급")
+        q_tag = f"·'{self.search_query[:8]}'" if self.search_query else ""
+        self.btn_filter_tier.label = f"🔍 {f_lbl}{q_tag}"[:80]
+
+        # 후원자 DB 빠른 선택 드롭다운 구성 (최대 25명)
+        db_options: list[discord.SelectOption] = []
+        source_list = filtered if filtered else all_supporters
+        for idx, s in enumerate(source_list[:25], 1):
+            uid_s = str(s.get("user_id") or "")
+            if not uid_s:
+                continue
+            u_name = str(s.get("user_name") or f"User({uid_s})")
+            t_code = str(s.get("tier_code") or "T1")
+            t_name = str(s.get("tier_name") or "공식 서포터")
+            d_title = str(s.get("display_title") or "💖 [봉화 후원자]")
+            exp_b = str(s.get("expiry_badge") or "♾️ 무기한")
+            lbl = f"{idx:02d}. [{t_code} {t_name}] {u_name} ({exp_b})"[:100]
+            desc = f"칭호: {d_title} · ID: {uid_s}"[:100]
+            db_options.append(
+                discord.SelectOption(
+                    label=lbl,
+                    value=uid_s,
+                    description=desc,
+                    emoji=s.get("tier_emoji") or "💖",
+                    default=(self.target_user_id is not None and str(self.target_user_id) == uid_s),
+                )
+            )
+        if not db_options:
+            db_options.append(
+                discord.SelectOption(
+                    label="현재 등록된 후원자가 없습니다",
+                    value="NONE",
+                    description="상단 유저 검색 또는 [✍️ ID·만료일·커스텀]으로 첫 후원자를 등록하세요",
+                    emoji="ℹ️",
+                )
+            )
+        self.supporter_db_select.options = db_options[:25]
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await _is_stats_bot_owner(self.bot, interaction.user):
             await core.safe_send_response(
                 interaction,
-                "❌ **접근 제한:** 후원자 칭호·배지 관리 패널은 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.",
+                "❌ **접근 제한:** 후원자 칭호·배지 대시보드는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.",
                 ephemeral=True,
             )
             return False
@@ -998,74 +1333,117 @@ class SupporterManageView(core.SafeView):
     def build_embed(self, notice: str = "") -> discord.Embed:
         data = core.load_data()
         supporters = core.list_all_supporters(data)
+        self._sync_components(supporters)
+
+        total_cnt = len(supporters)
+        t3_cnt = sum(1 for s in supporters if s.get("tier_key") == "supporter_star")
+        t2_cnt = sum(1 for s in supporters if s.get("tier_key") == "supporter_gold")
+        t1_cnt = sum(1 for s in supporters if s.get("tier_key") == "supporter")
+        badge_cnt = sum(1 for s in supporters if s.get("has_badge"))
+        custom_cnt = sum(1 for s in supporters if s.get("custom_title") or s.get("custom_badge_name"))
+        expiring_cnt = sum(1 for s in supporters if s.get("is_expiring_soon") or s.get("is_expired"))
 
         embed = discord.Embed(
-            title="👑 [봇 주인 전용] 후원자 전용 칭호 & 배지 관리 센터",
+            title="👑 [봇 주인 전용] 후원자 등급 & 칭호 통합 대시보드",
             description=(
-                "후원자에게 **전용 특별 칭호**와 **프로필 배지**를 부여·커스텀·회수합니다.\n"
-                "*(공정성 원칙에 따라 모든 후원 혜택은 100% 프로필 치장 전용이며 게임 밸런스에 영향을 주지 않습니다)*"
+                "실시간 후원자 데이터베이스(`user_profiles`)를 기반으로 **후원자별 등급(Tier) · 장착 칭호 · 프로필 배지 · 구독 만료일(D-Day)** 을 통합 관리합니다.\n"
+                "*(혜택 부여 시 대상 유저에게 축하 및 치장 테마 가이드 DM이 자동 발송됩니다)*"
             ),
             color=discord.Color.from_rgb(255, 105, 180),
         )
         if notice:
             embed.add_field(name="📢 처리 결과", value=notice, inline=False)
 
+        # 1. 대시보드 KPI 요약 현황판
+        embed.add_field(
+            name="📊 후원자 데이터베이스 등급·칭호·만료 현황판",
+            value=(
+                f"• **총 등록 후원자:** **`{total_cnt:,}명`** (🎖️ 배지 활성 `{badge_cnt:,}명` · ✨ 커스텀 `{custom_cnt:,}명` · ⚠️ 만료임박/만료 `{expiring_cnt:,}명`)\n"
+                f"• **등급별 분포:** 🌟 **Tier 3 명예** `{t3_cnt}명` ｜ 💝 **Tier 2 로얄** `{t2_cnt}명` ｜ 💖 **Tier 1 공식** `{t1_cnt}명`"
+            ),
+            inline=False,
+        )
+
+        # 2. 현재 선택된 대상 유저 상세 카드
         if self.target_user_id:
             status = core.get_user_supporter_status(self.target_user_id, data=data)
-            badge_txt = f"ON (`{status['custom_badge_emoji'] or '💖'} {status['custom_badge_name'] or '봉화 후원자'}`)" if status["has_badge"] else "OFF (`미보유`)"
-            owned_titles = status["supporter_titles"]
-            titles_txt = ", ".join(f"`{t}`" for t in owned_titles) if owned_titles else "`없음`"
+            preset_str = ", ".join(f"`{lbl}`" for lbl in status["owned_preset_labels"]) if status["owned_preset_labels"] else "`없음`"
             custom_t = (
-                f"`{status['custom_emoji'] or '💖'} {status['custom_title']}`"
+                f"**`{status['custom_emoji'] or status['tier_emoji']} [{status['custom_title']}]`**"
                 if status["custom_title"]
-                else "`기본 프리셋 사용`"
+                else "`미설정 (기본 등급 프리셋 칭호 사용)`"
             )
+            exp_detail = f"`{status['expires_at']}` (**{status['expiry_badge']}**)" if status.get("expires_at") else f"**{status.get('expiry_badge', '♾️ 무기한')}**"
+            hof_state = "🟢 공개" if status.get("hall_of_fame_public", True) else "🔒 비공개"
             embed.add_field(
-                name=f"🎯 현재 선택된 대상 유저: `{self.target_user_id}` (<@{self.target_user_id}>)",
+                name=f"🎯 선택된 관리 대상: {status['user_name']} (`{self.target_user_id}`)",
                 value=(
-                    f"• **후원자 자격:** {'💖 **활성 (후원자)**' if status['is_supporter'] else '⚪ **일반 유저**'}\n"
-                    f"• **전용 배지 상태:** {badge_txt}\n"
-                    f"• **보유 후원 칭호:** {titles_txt} (현재 장착: `{status['equipped_title']}`)\n"
-                    f"• **커스텀 칭호 표기:** {custom_t}\n"
-                    f"• **메모 / 등록일:** `{status['note'] or '-'}` / `{status['since'] or '-'}`"
+                    f"• **유저 멘션:** <@{self.target_user_id}> ｜ **자격:** {'💖 **활성 후원자**' if status['is_supporter'] else '⚪ **일반 유저**'} ｜ **전당:** `{hof_state}`\n"
+                    f"• **후원자 등급 (Tier):** **`{status['tier_label']}`** ｜ **카드 테마:** `{status.get('profile_theme', 'rosegold')}`\n"
+                    f"• **현재 표시 칭호:** **`{status['display_title']}`** *(장착 ID: `{status['equipped_title']}`)*\n"
+                    f"• **보유 등급 칭호:** {preset_str}\n"
+                    f"• **커스텀 칭호 / 전용 배지:** {custom_t} ｜ 🎖️ **`{status['display_badge']}`**\n"
+                    f"• **등록일 / 만료일 / 메모:** 📅 `{status['since'] or '-'}` ➔ {exp_detail} ｜ 📝 `{status['note'] or '-'}`"
                 ),
                 inline=False,
             )
         else:
             embed.add_field(
-                name="🎯 현재 선택된 대상 유저",
-                value="아래 **`👤 유저 선택`** 드롭다운 또는 **`✍️ ID 직접입력 & 커스텀 칭호·배지`** 버튼으로 관리할 유저를 지정하세요.",
+                name="🎯 선택된 관리 대상",
+                value="아래 **`📋 후원자 DB 리스트 선택`** 또는 **`👤 서버 유저 검색`** 드롭다운에서 조회·편집할 유저를 선택하세요.",
                 inline=False,
             )
 
-        if supporters:
-            lines = []
-            for idx, s in enumerate(supporters[:15], 1):
+        # 3. 후원자 등급 & 칭호 대시보드 리스트 (필터 & 검색어 & 페이지네이션)
+        filtered = self._get_filtered_supporters(supporters)
+        total_pages = max(1, (len(filtered) + self.per_page - 1) // self.per_page)
+        start_idx = self.page * self.per_page
+        page_items = filtered[start_idx : start_idx + self.per_page]
+        filter_title = self.TIER_FILTER_LABELS.get(self.tier_filter, "🌐 전체 등급")
+        if self.search_query:
+            filter_title += f" · 검색: '{self.search_query}'"
+
+        if page_items:
+            rows = []
+            for offset, s in enumerate(page_items, start=start_idx + 1):
                 uid = s["user_id"]
-                b_mark = "🎖️배지ON" if s["has_badge"] else "⚪배지OFF"
-                t_cnt = len(s["supporter_titles"])
-                c_lbl = f" · 커스텀:{s['custom_title']}" if s["custom_title"] else ""
-                note_lbl = f" ({s['note']})" if s["note"] else ""
-                lines.append(f"`{idx}.` <@{uid}> (`{uid}`) — {b_mark} · 칭호 `{t_cnt}종`{c_lbl}{note_lbl}")
-            if len(supporters) > 15:
-                lines.append(f"*...외 {len(supporters) - 15}명*")
+                u_name = s["user_name"]
+                tier_lbl = s["tier_label"]
+                disp_title = s["display_title"]
+                badge_info = f"🎖️`{s['display_badge']}`" if s["has_badge"] else "⚪`배지OFF`"
+                exp_badge = s.get("expiry_badge", "♾️ 무기한")
+                custom_tag = " ✨`커스텀`" if s["custom_title"] else ""
+                memo_tag = f"\n　└ 📝 *{s['note']}* (`📅 {s['since']}` · `{exp_badge}`)" if s["note"] else f" · `📅 {s['since']}` · `{exp_badge}`"
+                sel_mark = "👉 " if (self.target_user_id and str(self.target_user_id) == str(uid)) else ""
+                rows.append(
+                    f"{sel_mark}**`#{offset:02d}`** <@{uid}> (**{u_name}** · `{uid}`)\n"
+                    f"　├ **등급:** **`{tier_lbl}`** ｜ **칭호:** **`{disp_title}`**{custom_tag}\n"
+                    f"　└ **배지:** {badge_info}{memo_tag}"
+                )
+            list_text = "\n".join(rows)
+            if len(list_text) > 1020:
+                list_text = list_text[:1015] + "\n..."
             embed.add_field(
-                name=f"💖 등록된 후원자 명단 ({len(supporters)}명)",
-                value="\n".join(lines),
+                name=f"📋 후원자 등급 & 칭호 리스트 — {filter_title} ({len(filtered)}명 · {self.page + 1}/{total_pages}p)",
+                value=list_text,
                 inline=False,
             )
         else:
+            empty_msg = (
+                "현재 후원자 데이터베이스에 등록된 후원자가 없습니다."
+                if total_cnt == 0
+                else f"선택한 조건(**{filter_title}**)에 해당하는 후원자가 없습니다. `🔍 필터` 또는 `🔎 검색·만료일` 버튼을 눌러 초기화하세요."
+            )
             embed.add_field(
-                name="💖 등록된 후원자 명단 (0명)",
-                value="현재 등록된 후원자가 없습니다.",
+                name=f"📋 후원자 등급 & 칭호 리스트 — {filter_title} (0명)",
+                value=empty_msg,
                 inline=False,
             )
 
-        embed.set_footer(text="🔒 오직 봇 주인(Owner)만 이 패널을 조회하고 조작할 수 있습니다.")
+        embed.set_footer(text="🔒 [봇 주인 전용 대시보드] 드롭다운에서 후원자를 선택하면 등급·칭호·배지·만료일을 즉시 변경할 수 있습니다.")
         return embed
 
     async def refresh_message(self, interaction: discord.Interaction, notice: str = ""):
-        self._sync_select_defaults()
         embed = await asyncio.to_thread(self.build_embed, notice)
         if interaction.response.is_done():
             await core.safe_edit_response(interaction, embed=embed, view=self)
@@ -1077,7 +1455,7 @@ class SupporterManageView(core.SafeView):
 
     @discord.ui.select(
         cls=discord.ui.UserSelect,
-        placeholder="👤 관리할 대상 디스코드 유저를 선택하세요...",
+        placeholder="👤 [신규/검색] 서버 내 디스코드 유저를 검색해 대상 지정...",
         min_values=1,
         max_values=1,
         row=0,
@@ -1085,69 +1463,101 @@ class SupporterManageView(core.SafeView):
     async def select_target_user(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
         picked = select.values[0]
         self.target_user_id = int(picked.id)
-        await self.refresh_message(interaction, notice=f"🎯 대상 유저가 **{picked.display_name}** (`{picked.id}`) 님으로 선택되었습니다.")
+        self.target_user_name = getattr(picked, "display_name", "") or ""
+        await self.refresh_message(interaction, notice=f"🎯 관리 대상 유저가 **{picked.display_name}** (`{picked.id}`) 님으로 선택되었습니다.")
 
     @discord.ui.select(
-        placeholder="🏷️ 부여/장착할 후원자 전용 칭호 프리셋 선택...",
+        placeholder="📋 [후원자 DB 리스트] 등록된 후원자를 선택해 등급·칭호 상세 관리...",
         row=1,
         options=[
+            discord.SelectOption(label="후원자 DB 로딩 중...", value="NONE"),
+        ],
+    )
+    async def supporter_db_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        val = select.values[0]
+        if val == "NONE" or not val.isdigit():
+            await core.safe_send_response(interaction, "ℹ️ 아직 등록된 후원자가 없습니다. 상단 유저 검색 또는 ID 입력 모달로 등록해주세요.", ephemeral=True)
+            return
+        self.target_user_id = int(val)
+        st = await asyncio.to_thread(core.get_user_supporter_status, self.target_user_id)
+        if st.get("tier_key") in core.SUPPORTER_TITLE_KEYS:
+            self.selected_title_id = st["tier_key"]
+        await self.refresh_message(
+            interaction,
+            notice=f"📋 후원자 리스트에서 **{st['user_name']}** (`{self.target_user_id}`) — **`{st['tier_label']}`** 님을 불러왔습니다.",
+        )
+
+    @discord.ui.select(
+        placeholder="🏷️ 부여/변경할 후원자 등급(Tier) & 전용 칭호 프리셋 선택...",
+        row=2,
+        options=[
             discord.SelectOption(
-                label="💖 [봉화 후원자] (기본 후원자 칭호)",
+                label="💖 [Tier 1 · 공식 서포터] 💖 [봉화 후원자]",
                 value="supporter",
-                description="팀 봉화 공식 서포터 전용 특별 칭호",
+                description="Tier 1 공식 서포터 등급 및 [봉화 후원자] 전용 칭호",
                 default=True,
             ),
             discord.SelectOption(
-                label="💝 [봉화 로얄 서포터] (골드 후원자 칭호)",
+                label="💝 [Tier 2 · 로얄 서포터] 💝 [봉화 로얄 서포터]",
                 value="supporter_gold",
-                description="팀 봉화 로얄 서포터 전용 특별 칭호",
+                description="Tier 2 로얄 서포터 등급 및 [봉화 로얄 서포터] 전용 칭호 (하위 칭호 포함)",
             ),
             discord.SelectOption(
-                label="🌟 [세카이 명예 후원자] (명예 후원자 칭호)",
+                label="🌟 [Tier 3 · 명예 후원자] 🌟 [세카이 명예 후원자]",
                 value="supporter_star",
-                description="팀 봉화 세카이 명예 후원자 전용 특별 칭호",
+                description="Tier 3 명예 후원자 등급 및 [세카이 명예 후원자] 전용 칭호 (전 등급 칭호 포함)",
             ),
         ],
     )
     async def title_preset_select(self, interaction: discord.Interaction, select: discord.ui.Select):
         self.selected_title_id = select.values[0]
-        await self.refresh_message(interaction, notice=f"🏷️ 칭호 프리셋이 **`{self.selected_title_id}`**(으)로 선택되었습니다.")
+        t_meta = core.SUPPORTER_TIER_META.get(self.selected_title_id, core.SUPPORTER_TIER_META["supporter"])
+        await self.refresh_message(
+            interaction,
+            notice=f"🏷️ 부여할 등급·칭호 프리셋이 **`{t_meta['tier_label']}`** (`{t_meta['full_title']}`)(으)로 선택되었습니다.",
+        )
 
-    @discord.ui.button(label="💖 칭호+배지 일괄부여", style=discord.ButtonStyle.success, row=2)
+    @discord.ui.button(label="💖 등급·칭호+배지 부여", style=discord.ButtonStyle.success, row=3)
     async def btn_grant_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
             return
-        await asyncio.to_thread(
+        st = await asyncio.to_thread(
             core.manage_supporter_perks,
             self.target_user_id,
+            user_name=self.target_user_name,
             action="grant_all",
             title_id=self.selected_title_id,
             equip_now=True,
         )
+        dm_ok = await _send_supporter_welcome_dm(self.bot, self.target_user_id, st)
+        dm_tag = " *(💌 축하·안내 DM 발송 완료)*" if dm_ok else ""
         await self.refresh_message(
             interaction,
-            notice=f"✅ <@{self.target_user_id}> 님에게 **후원자 전용 칭호(`{self.selected_title_id}`)** 와 **프로필 배지**를 일괄 부여 및 장착했습니다!",
+            notice=f"✅ <@{self.target_user_id}> 님에게 **`{st['tier_label']}`** 등급과 **`{st['display_title']}`** 칭호 및 프로필 배지를 일괄 부여했습니다!{dm_tag}",
         )
 
-    @discord.ui.button(label="🏷️ 선택 칭호만 부여", style=discord.ButtonStyle.primary, row=2)
+    @discord.ui.button(label="🏷️ 등급·칭호만 변경", style=discord.ButtonStyle.primary, row=3)
     async def btn_grant_title(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
             return
-        await asyncio.to_thread(
+        st = await asyncio.to_thread(
             core.manage_supporter_perks,
             self.target_user_id,
+            user_name=self.target_user_name,
             action="grant_title",
             title_id=self.selected_title_id,
             equip_now=True,
         )
+        dm_ok = await _send_supporter_welcome_dm(self.bot, self.target_user_id, st)
+        dm_tag = " *(💌 안내 DM 발송 완료)*" if dm_ok else ""
         await self.refresh_message(
             interaction,
-            notice=f"🏷️ <@{self.target_user_id}> 님에게 **`{self.selected_title_id}`** 후원자 전용 칭호를 부여 및 장착했습니다!",
+            notice=f"🏷️ <@{self.target_user_id}> 님의 등급·칭호를 **`{st['tier_label']}`** (`{st['display_title']}`)(으)로 변경했습니다!{dm_tag}",
         )
 
-    @discord.ui.button(label="🎖️ 전용 배지 ON/OFF", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="🎖️ 전용 배지 ON/OFF", style=discord.ButtonStyle.secondary, row=3)
     async def btn_toggle_badge(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -1157,17 +1567,39 @@ class SupporterManageView(core.SafeView):
             self.target_user_id,
             action="toggle_badge",
         )
-        state_str = "ON (배지 표시)" if st["has_badge"] else "OFF (배지 숨김/회수)"
+        state_str = f"ON (`{st['display_badge']}`)" if st["has_badge"] else "OFF (배지 숨김/회수)"
         await self.refresh_message(
             interaction,
             notice=f"🎖️ <@{self.target_user_id}> 님의 후원자 전용 배지 상태를 **{state_str}**(으)로 변경했습니다.",
         )
 
-    @discord.ui.button(label="✍️ ID 직접입력 & 커스텀 칭호·배지", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="✍️ ID·만료일·커스텀", style=discord.ButtonStyle.primary, row=3)
     async def btn_open_custom_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(SupporterCustomModal(self))
 
-    @discord.ui.button(label="🗑️ 칭호만 회수", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="🔎 검색·만료일 변경", style=discord.ButtonStyle.secondary, row=3)
+    async def btn_open_search_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(SupporterSearchFilterModal(self))
+
+    @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=4)
+    async def btn_prev_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page = max(0, self.page - 1)
+        await self.refresh_message(interaction)
+
+    @discord.ui.button(label="다음 ▶", style=discord.ButtonStyle.secondary, row=4)
+    async def btn_next_page(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.page += 1
+        await self.refresh_message(interaction)
+
+    @discord.ui.button(label="🔍 🌐 전체 등급", style=discord.ButtonStyle.secondary, row=4)
+    async def btn_filter_tier(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cur_idx = self.TIER_FILTER_CYCLE.index(self.tier_filter) if self.tier_filter in self.TIER_FILTER_CYCLE else 0
+        self.tier_filter = self.TIER_FILTER_CYCLE[(cur_idx + 1) % len(self.TIER_FILTER_CYCLE)]
+        self.page = 0
+        f_lbl = self.TIER_FILTER_LABELS.get(self.tier_filter, "🌐 전체 등급")
+        await self.refresh_message(interaction, notice=f"🔍 대시보드 리스트 필터가 **{f_lbl}** 기준으로 변경되었습니다.")
+
+    @discord.ui.button(label="🗑️ 칭호 회수", style=discord.ButtonStyle.secondary, row=4)
     async def btn_revoke_title(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -1182,7 +1614,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🗑️ <@{self.target_user_id}> 님의 후원자 전용 칭호를 회수하고 기본 칭호로 초기화했습니다.",
         )
 
-    @discord.ui.button(label="🚫 후원자 자격·배지 전체 회수", style=discord.ButtonStyle.danger, row=3)
+    @discord.ui.button(label="🚫 자격 전체회수", style=discord.ButtonStyle.danger, row=4)
     async def btn_revoke_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2350,6 +2782,7 @@ class StatsCog(commands.Cog):
             await asyncio.to_thread(
                 core.manage_supporter_perks,
                 target_uid,
+                user_name=getattr(유저, "display_name", "") or "",
                 action=eff_action,
                 title_id=preset_id,
                 custom_title=커스텀칭호,
@@ -2359,11 +2792,11 @@ class StatsCog(commands.Cog):
             )
             notice_msg = f"✅ <@{target_uid}> (`{target_uid}`) 님에 대한 **`{eff_action}`** 작업이 적용되었습니다."
         elif action_key != "panel" and not target_uid:
-            notice_msg = "⚠️ 즉시 작업을 실행하려면 `유저`를 함께 지정하거나 아래 패널에서 대상 유저를 선택해주세요."
+            notice_msg = "⚠️ 즉시 작업을 실행하려면 `유저`를 함께 지정하거나 아래 대시보드에서 대상 유저를 선택해주세요."
 
         view = SupporterManageView(self.bot, interaction.user.id, target_user_id=target_uid)
         view.selected_title_id = preset_id
-        view._sync_select_defaults()
+        view._sync_components()
         embed = await asyncio.to_thread(view.build_embed, notice_msg)
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
 
@@ -2374,7 +2807,7 @@ class StatsCog(commands.Cog):
         target: Optional[discord.User] = None,
         action: Optional[str] = "panel",
     ):
-        """👑 [봇 주인 전용] 후원자 전용 칭호 및 배지 관리 패널을 엽니다."""
+        """👑 [봇 주인 전용] 후원자 등급 및 칭호·배지 대시보드 패널을 엽니다."""
         if not await _is_stats_bot_owner(self.bot, ctx.author):
             await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
             return
@@ -2398,7 +2831,13 @@ class StatsCog(commands.Cog):
         }
         if target_uid and norm_act in act_map:
             mapped = act_map[norm_act]
-            await asyncio.to_thread(core.manage_supporter_perks, target_uid, action=mapped, equip_now=True)
+            await asyncio.to_thread(
+                core.manage_supporter_perks,
+                target_uid,
+                user_name=getattr(target, "display_name", "") or "",
+                action=mapped,
+                equip_now=True,
+            )
             notice_msg = f"✅ <@{target_uid}> (`{target_uid}`) 님에 대한 **`{mapped}`** 처리가 완료되었습니다."
         view = SupporterManageView(self.bot, ctx.author.id, target_user_id=target_uid)
         embed = await asyncio.to_thread(view.build_embed, notice_msg)

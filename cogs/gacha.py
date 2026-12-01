@@ -1797,12 +1797,18 @@ def _resolve_proseka_card_from_embed(emb: discord.Embed | None) -> dict | None:
 
 
 class SimpleCardIllustToggleView(core.SafeView):
-    """단일 카드 임베드(도감·천장·교환·선물·덱·프로필 등)에서 기본 특훈 전 표시 후 특훈 전·후를 버튼으로 전환하는 공용 뷰"""
+    """단일 카드 임베드(도감·천장·교환·선물·덱·프로필 등)에서 기본 특훈 전 표시 후 특훈 전·후 및 커스텀 명함(PNG)을 전환하는 공용 뷰"""
 
-    def __init__(self, card: dict | None = None, initial_mode: str = "normal"):
+    def __init__(
+        self,
+        card: dict | None = None,
+        initial_mode: str = "normal",
+        target_user: Optional[discord.abc.User] = None,
+    ):
         super().__init__(timeout=600)
         self.card = dict(card or {})
-        self.has_awakening = core.can_card_awaken(self.card) if self.card else True
+        self.target_user = target_user
+        self.has_awakening = core.can_card_awaken(self.card) if self.card else False
         self.current_mode = "after_training" if (self.has_awakening and initial_mode == "after_training") else "normal"
         self.update_buttons()
 
@@ -1824,7 +1830,7 @@ class SimpleCardIllustToggleView(core.SafeView):
         self.update_buttons()
 
     def update_buttons(self):
-        if not self.has_awakening:
+        if not self.card or not self.has_awakening:
             self.normal_btn.disabled = True
             self.awakened_btn.disabled = True
             self.dual_btn.disabled = True
@@ -1893,6 +1899,37 @@ class SimpleCardIllustToggleView(core.SafeView):
     @discord.ui.button(label="🖼️ 전·후 동시", style=discord.ButtonStyle.secondary, row=0)
     async def dual_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_mode(interaction, "dual")
+
+    @discord.ui.button(label="🪪 커스텀 프로필 명함(PNG)", style=discord.ButtonStyle.success, row=0)
+    async def custom_profile_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        import economy_core
+        await core.safe_defer(interaction)
+        target = self.target_user or interaction.user
+        gid = interaction.guild_id or 0
+        card_override = self.card if (self.card and "id" in self.card) else None
+        stats, png_buf = await economy_core.build_proseka_custom_profile_bytes(
+            target,
+            guild_id=gid,
+            rep_card_override=card_override,
+        )
+        sek = stats.get("sekai") or {}
+        t_info = stats.get("title") or {}
+        cuff_embed = discord.Embed(
+            title=f"🪪 {t_info.get('emoji', '🎤')} {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
+            description=(
+                f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
+                f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`** (`{sek.get('unique_cards', 0)}종`)\n"
+                f"• **캐랭 칭호 깃발:** `{sek.get('rank_flag_line') or '미장착'}`"
+            ),
+            color=discord.Color.from_rgb(*(stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248)))),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        if png_buf is not None:
+            file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
+            cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
+            await interaction.followup.send(embed=cuff_embed, file=file)
+        else:
+            await interaction.followup.send(embed=cuff_embed)
 
 
 class GachaCeilingExchangeView(core.SafeView):
@@ -8014,12 +8051,10 @@ class GachaCog(commands.Cog):
             rep_card = valid_deck_cards[0]
             embed.set_footer(text=f"대표 일러스트 (덱 리더): [{rep_card.get('limit_label', '통상')}] {rep_card['rarity_label']} [{rep_card['prefix']}] {rep_card['char_name']}")
 
+        prof_view = SimpleCardIllustToggleView(rep_card, initial_mode="normal", target_user=target_user)
         if rep_card:
-            prof_view = SimpleCardIllustToggleView(rep_card, initial_mode="normal") if core.can_card_awaken(rep_card) else None
             img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, rep_card, "normal")
-            send_kw = {"embed": embed}
-            if prof_view is not None:
-                send_kw["view"] = prof_view
+            send_kw = {"embed": embed, "view": prof_view}
             if img_bytes and filename:
                 file = discord.File(io.BytesIO(img_bytes), filename=filename)
                 embed.set_image(url=f"attachment://{filename}")
@@ -8030,7 +8065,7 @@ class GachaCog(commands.Cog):
                 await interaction.followup.send(**send_kw)
                 return
 
-        await interaction.followup.send(embed=embed)
+        await interaction.followup.send(embed=embed, view=prof_view)
 
     @app_commands.command(name="가챠랭킹", description="서버의 수집률/★4 보유 순위 및 단일 10연차 최고 비틱 명예의 전당·픽업 로그를 확인합니다.")
     async def gacha_ranking_cmd(self, interaction: discord.Interaction):

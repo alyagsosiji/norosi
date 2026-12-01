@@ -11739,6 +11739,106 @@ def reset_guild_feature_toggles_to_default(guild_id: int) -> dict:
         return data
 
 
+GUILD_FEATURE_PRESETS: dict[str, dict] = {
+    "community": {
+        "key": "community",
+        "label": "💬 커뮤니티·일반형",
+        "emoji": "💬",
+        "desc": "출석·음악·통계·루틴·프로필·관리 도구를 켜고, 가챠·미니게임 모듈은 비활성화하여 깔끔한 커뮤니티 서버로 구성합니다.",
+        "on_modules": [
+            "mod_general",
+            "mod_music",
+            "mod_community",
+            "mod_personal_eco",
+            "mod_routine_study",
+            "mod_admin_tools",
+        ],
+        "off_modules": [
+            "mod_sekai",
+            "mod_genshin",
+            "mod_hsr",
+            "mod_fishing",
+            "mod_life",
+            "mod_minigame_etc",
+        ],
+        "auto_features_on": ["feat_link_fix"],
+    },
+    "gaming": {
+        "key": "gaming",
+        "label": "🎮 게임·친목 풀패키지",
+        "emoji": "🎮",
+        "desc": "프세카·원신·스타레일·낚시·농장·미니게임과 일반·개인·관리 모듈 전체를 활성화하고 SNS 링크보정을 함께 켭니다.",
+        "on_modules": [
+            "mod_general",
+            "mod_music",
+            "mod_community",
+            "mod_sekai",
+            "mod_genshin",
+            "mod_hsr",
+            "mod_fishing",
+            "mod_life",
+            "mod_minigame_etc",
+            "mod_personal_eco",
+            "mod_routine_study",
+            "mod_admin_tools",
+        ],
+        "off_modules": [],
+        "auto_features_on": ["feat_link_fix", "feat_emoji_upscale"],
+    },
+    "security": {
+        "key": "security",
+        "label": "🛡️ 보안·관리 강화형",
+        "emoji": "🛡️",
+        "desc": "모든 기본 모듈을 유지하면서 레이드 비상방어 및 실시간 감사로그 자동화 보안 기능을 즉시 활성화합니다.",
+        "on_modules": [
+            "mod_general",
+            "mod_music",
+            "mod_community",
+            "mod_sekai",
+            "mod_genshin",
+            "mod_hsr",
+            "mod_fishing",
+            "mod_life",
+            "mod_minigame_etc",
+            "mod_personal_eco",
+            "mod_routine_study",
+            "mod_admin_tools",
+        ],
+        "off_modules": [],
+        "auto_features_on": ["feat_raid_defense", "feat_audit_log", "feat_link_fix"],
+    },
+}
+
+
+def apply_guild_feature_preset(guild_id: int, preset_key: str) -> tuple[dict, dict]:
+    """
+    서버 성향별 원클릭 프리셋(community / gaming / security)을 해당 길드에 일괄 적용하고 (data, preset_meta)를 반환합니다.
+    """
+    p_meta = GUILD_FEATURE_PRESETS.get(str(preset_key or "").strip(), GUILD_FEATURE_PRESETS["gaming"])
+    gid = int(guild_id)
+    with _DATA_LOCK:
+        data = load_data()
+        store = _get_guild_toggle_store(data, gid, create=True)
+        on_mods = set(p_meta.get("on_modules") or [])
+        off_mods = set(p_meta.get("off_modules") or [])
+        for mod in GUILD_FEATURE_MODULES:
+            mk = mod["key"]
+            if mk == "mod_admin_auto_off":
+                continue
+            flag = True if mk in on_mods else (False if mk in off_mods else bool(mod.get("default_on", True)))
+            store["modules"][mk] = flag
+            for feat in GUILD_FEATURE_CATALOG:
+                if feat["module"] == mk:
+                    store["features"][feat["key"]] = flag
+
+        auto_on_set = set(p_meta.get("auto_features_on") or [])
+        for feat_k in DEFAULT_OFF_FEATURE_KEYS:
+            _set_native_default_off_feature_state(data, gid, feat_k, feat_k in auto_on_set)
+
+        save_data(data)
+        return data, p_meta
+
+
 def get_guild_feature_status_summary(guild_id: Optional[int], data: Optional[dict] = None) -> dict:
     """
     특정 길드의 전체 모듈 및 세부 기능 ON/OFF 통계 요약을 반환합니다.
@@ -11887,9 +11987,68 @@ def set_guild_blacklist(guild_id: int | str, blocked: bool, reason: str = "운�
 
 SUPPORTER_TITLE_KEYS = ("supporter", "supporter_gold", "supporter_star")
 
+SUPPORTER_TIER_META: dict[str, dict] = {
+    "supporter": {
+        "tier_level": 1,
+        "tier_code": "T1",
+        "tier_name": "공식 서포터",
+        "tier_label": "💖 Tier 1 · 공식 서포터",
+        "emoji": "💖",
+        "title_tag": "[봉화 후원자]",
+        "full_title": "💖 [봉화 후원자]",
+    },
+    "supporter_gold": {
+        "tier_level": 2,
+        "tier_code": "T2",
+        "tier_name": "로얄 서포터",
+        "tier_label": "💝 Tier 2 · 로얄 서포터",
+        "emoji": "💝",
+        "title_tag": "[봉화 로얄 서포터]",
+        "full_title": "💝 [봉화 로얄 서포터]",
+    },
+    "supporter_star": {
+        "tier_level": 3,
+        "tier_code": "T3",
+        "tier_name": "명예 후원자",
+        "tier_label": "🌟 Tier 3 · 명예 후원자",
+        "emoji": "🌟",
+        "title_tag": "[세카이 명예 후원자]",
+        "full_title": "🌟 [세카이 명예 후원자]",
+    },
+}
+
+
+def _parse_supporter_expiry(raw_val: str) -> tuple[str, Optional[int], bool, bool, str]:
+    """
+    후원 만료일(YYYY-MM-DD 또는 +30d 등)을 파싱하고 (expires_at, days_left, is_expired, is_expiring_soon, expiry_badge)를 반환합니다.
+    """
+    s = str(raw_val or "").strip()
+    if not s or s in ("-", "영구", "무기한", "permanent", "초기화", "reset"):
+        return "", None, False, False, "♾️ 무기한"
+    today = datetime.datetime.now(KST).date()
+    # "+30d" 또는 "30일" 형태 입력 시 오늘 기준 N일 뒤로 자동 변환
+    if s.startswith("+") or s.endswith("일") or s.endswith("d"):
+        digits = "".join(ch for ch in s if ch.isdigit())
+        if digits:
+            target_d = today + datetime.timedelta(days=max(1, min(3650, int(digits))))
+            s = target_d.strftime("%Y-%m-%d")
+    try:
+        exp_date = datetime.date.fromisoformat(s[:10])
+        norm_s = exp_date.strftime("%Y-%m-%d")
+        days_left = (exp_date - today).days
+        if days_left < 0:
+            return norm_s, days_left, True, False, f"🚨 만료(D+{abs(days_left)})"
+        if days_left == 0:
+            return norm_s, 0, False, True, "⚠️ 오늘만료(D-Day)"
+        if days_left <= 7:
+            return norm_s, days_left, False, True, f"⚠️ 만료임박(D-{days_left})"
+        return norm_s, days_left, False, False, f"⏳ D-{days_left}"
+    except Exception:
+        return "", None, False, False, "♾️ 무기한"
+
 
 def get_user_supporter_status(user_id: int | str, data: Optional[dict] = None) -> dict:
-    """특정 유저의 후원자 자격·전용 칭호·배지·커스텀 표기 상태를 정규화된 딕셔너리로 반환합니다."""
+    """특정 유저의 후원자 자격·등급(Tier)·전용 칭호·배지·커스텀 표기·만료일·명예의 전당 상태를 정규화된 딕셔너리로 반환합니다."""
     uid_str = str(user_id).strip()
     d = data if isinstance(data, dict) else get_cached_data_ro()
     u_profs = as_dict(d.get("user_profiles"))
@@ -11901,22 +12060,100 @@ def get_user_supporter_status(user_id: int | str, data: Optional[dict] = None) -
     u_name = as_dict(p_raw.get("attendance")).get("user_name") or f"User({uid_str})"
     memo_val = str(p_raw.get("supporter_memo") or "")
     since_val = str(p_raw.get("supporter_since") or "-")
+    exp_raw = str(p_raw.get("supporter_expires_at") or "").strip()
+    exp_str, days_left, is_expired, is_expiring_soon, exp_badge = _parse_supporter_expiry(exp_raw)
+    hof_public = bool(p_raw.get("supporter_hof_public", True))
+    hof_msg = str(p_raw.get("supporter_hof_msg") or "").strip()
+    prof_theme = str(p_raw.get("profile_theme") or ("rosegold" if is_sup else "default"))
+
+    eq_tid = str(p_raw.get("equipped_title") or "newbie")
+    saved_tier = str(p_raw.get("supporter_tier") or "")
+    if saved_tier in SUPPORTER_TIER_META:
+        tier_key = saved_tier
+    elif eq_tid in SUPPORTER_TIER_META:
+        tier_key = eq_tid
+    elif "supporter_star" in sup_titles:
+        tier_key = "supporter_star"
+    elif "supporter_gold" in sup_titles:
+        tier_key = "supporter_gold"
+    else:
+        tier_key = "supporter"
+
+    t_meta = SUPPORTER_TIER_META.get(tier_key, SUPPORTER_TIER_META["supporter"])
+    c_title = str(p_raw.get("supporter_custom_title") or "").strip()
+    c_emoji = str(p_raw.get("supporter_custom_emoji") or "").strip()
+    c_b_name = str(p_raw.get("supporter_custom_badge_name") or "").strip()
+    c_b_emoji = str(p_raw.get("supporter_custom_badge_emoji") or "").strip()
+
+    if c_title:
+        display_title = f"{c_emoji or t_meta['emoji']} [{c_title.strip('[]').strip()}]"
+    elif eq_tid in SUPPORTER_TIER_META:
+        display_title = SUPPORTER_TIER_META[eq_tid]["full_title"]
+    elif sup_titles:
+        display_title = t_meta["full_title"]
+    else:
+        display_title = "미보유"
+
+    display_badge = (
+        f"{c_b_emoji or '💖'} {c_b_name or '봉화 후원자'}"
+        if has_badge
+        else "OFF (미표시)"
+    )
+    owned_preset_labels = [
+        SUPPORTER_TIER_META[tk]["full_title"]
+        for tk in SUPPORTER_TITLE_KEYS
+        if tk in sup_titles
+    ]
+
     return {
         "user_id": uid_str,
         "user_name": str(u_name),
         "is_supporter": is_sup,
         "has_badge": has_badge,
+        "tier_key": tier_key,
+        "tier_level": int(t_meta["tier_level"]),
+        "tier_code": str(t_meta["tier_code"]),
+        "tier_name": str(t_meta["tier_name"]),
+        "tier_label": str(t_meta["tier_label"]),
+        "tier_emoji": str(t_meta["emoji"]),
         "supporter_titles": sup_titles,
-        "equipped_title": str(p_raw.get("equipped_title") or "newbie"),
-        "custom_title": str(p_raw.get("supporter_custom_title") or ""),
-        "custom_emoji": str(p_raw.get("supporter_custom_emoji") or ""),
-        "custom_badge_name": str(p_raw.get("supporter_custom_badge_name") or ""),
-        "custom_badge_emoji": str(p_raw.get("supporter_custom_badge_emoji") or ""),
+        "owned_preset_labels": owned_preset_labels,
+        "equipped_title": eq_tid,
+        "display_title": display_title,
+        "display_badge": display_badge,
+        "custom_title": c_title,
+        "custom_emoji": c_emoji,
+        "custom_badge_name": c_b_name,
+        "custom_badge_emoji": c_b_emoji,
         "supporter_since": since_val,
         "since": since_val,
+        "expires_at": exp_str,
+        "days_left": days_left,
+        "is_expired": is_expired,
+        "is_expiring_soon": is_expiring_soon,
+        "expiry_badge": exp_badge,
+        "hall_of_fame_public": hof_public,
+        "hall_of_fame_msg": hof_msg,
+        "profile_theme": prof_theme,
         "memo": memo_val,
         "note": memo_val,
     }
+
+
+def set_supporter_hall_of_fame_pref(user_id: int | str, is_public: bool, message: str = "") -> dict:
+    """후원자 본인이 `/후원` 명예의 전당 등재 공개 여부와 1줄 응원 메시지를 설정합니다."""
+    uid_str = str(user_id).strip()
+    clean_msg = " ".join(str(message or "").split())[:60]
+    with _DATA_LOCK:
+        data = load_data()
+        prof = ensure_user_profile(data, uid_str)
+        prof["supporter_hof_public"] = bool(is_public)
+        if clean_msg in ("초기화", "삭제", "reset"):
+            prof.pop("supporter_hof_msg", None)
+        elif clean_msg:
+            prof["supporter_hof_msg"] = clean_msg
+        save_data(data)
+        return get_user_supporter_status(uid_str, data=data)
 
 
 def manage_supporter_perks(
@@ -11930,6 +12167,7 @@ def manage_supporter_perks(
     custom_badge_emoji: Optional[str] = None,
     memo: Optional[str] = None,
     note: Optional[str] = None,
+    expires_at: Optional[str] = None,
     equip_now: bool = True,
 ) -> dict:
     """
@@ -11951,11 +12189,15 @@ def manage_supporter_perks(
         if action == "revoke_all":
             prof["is_supporter"] = False
             prof["supporter_badge"] = False
+            prof.pop("supporter_tier", None)
             prof.pop("supporter_custom_title", None)
             prof.pop("supporter_custom_emoji", None)
             prof.pop("supporter_custom_badge_name", None)
             prof.pop("supporter_custom_badge_emoji", None)
             prof.pop("supporter_memo", None)
+            prof.pop("supporter_expires_at", None)
+            if prof.get("profile_theme") in ("rosegold", "aurora", "sekai_holo", "midnight_gold"):
+                prof["profile_theme"] = "default"
             owned = [t for t in owned if t not in SUPPORTER_TITLE_KEYS]
             if not owned:
                 owned = ["newbie"]
@@ -11967,6 +12209,7 @@ def manage_supporter_perks(
                 owned = ["newbie"]
             if prof.get("equipped_title") in SUPPORTER_TITLE_KEYS:
                 prof["equipped_title"] = "newbie"
+            prof.pop("supporter_tier", None)
             prof.pop("supporter_custom_title", None)
             prof.pop("supporter_custom_emoji", None)
             prof["is_supporter"] = bool(prof.get("supporter_badge", False))
@@ -11990,6 +12233,7 @@ def manage_supporter_perks(
             prof["supporter_since"] = prof.get("supporter_since") or get_today_str()
         elif action == "grant_title":
             prof["is_supporter"] = True
+            prof["supporter_tier"] = eff_title_id
             if eff_title_id not in owned:
                 owned.append(eff_title_id)
             if equip_now:
@@ -12000,12 +12244,18 @@ def manage_supporter_perks(
         else:  # grant_all
             prof["is_supporter"] = True
             prof["supporter_badge"] = True
+            prof["supporter_tier"] = eff_title_id
+            t_lvl = SUPPORTER_TIER_META.get(eff_title_id, SUPPORTER_TIER_META["supporter"])["tier_level"]
             for tk in SUPPORTER_TITLE_KEYS:
-                if tk not in owned:
+                if SUPPORTER_TIER_META[tk]["tier_level"] <= t_lvl and tk not in owned:
                     owned.append(tk)
+            if eff_title_id not in owned:
+                owned.append(eff_title_id)
             if equip_now:
                 prof["equipped_title"] = eff_title_id
             prof["supporter_since"] = prof.get("supporter_since") or get_today_str()
+            if not prof.get("profile_theme") or prof.get("profile_theme") == "default":
+                prof["profile_theme"] = "rosegold"
 
         if action not in ("revoke_all", "revoke_title", "revoke_badge"):
             if custom_title is not None:
@@ -12038,6 +12288,12 @@ def manage_supporter_perks(
                     prof["supporter_memo"] = mm[:120]
                 else:
                     prof.pop("supporter_memo", None)
+            if expires_at is not None:
+                exp_norm, _, _, _, _ = _parse_supporter_expiry(expires_at)
+                if exp_norm:
+                    prof["supporter_expires_at"] = exp_norm
+                else:
+                    prof.pop("supporter_expires_at", None)
 
         prof["owned_titles"] = owned
         save_data(data)
@@ -12055,7 +12311,7 @@ def set_user_supporter_status(user_id: int | str, user_name: str, is_supporter: 
 
 
 def list_all_supporters(data: Optional[dict] = None) -> list[dict]:
-    """등록된 모든 후원자(전용 칭호 또는 전용 배지 보유자) 목록을 반환합니다."""
+    """등록된 모든 후원자(전용 칭호 또는 전용 배지 보유자) 목록을 등급(Tier) 및 등록일 순으로 정렬하여 반환합니다."""
     d = data if isinstance(data, dict) else get_cached_data_ro()
     u_profs = as_dict(d.get("user_profiles"))
     out: list[dict] = []
@@ -12066,7 +12322,7 @@ def list_all_supporters(data: Optional[dict] = None) -> list[dict]:
         if not st["is_supporter"]:
             continue
         out.append(st)
-    out.sort(key=lambda x: (x.get("supporter_since") or "", x.get("user_id") or ""), reverse=True)
+    out.sort(key=lambda x: (int(x.get("tier_level", 1)), x.get("supporter_since") or "", x.get("user_id") or ""), reverse=True)
     return out
 
 

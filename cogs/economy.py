@@ -30,6 +30,10 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
     owned_titles_cnt = len(stats.get("owned_titles") or ["newbie"])
     total_titles_cnt = len(economy_core.TITLES)
 
+    theme_meta = stats.get("profile_theme_meta") or economy_core.PROFILE_THEMES["default"]
+    showcase_summary = stats.get("showcase_summary") or "🎤 프세카 대표 쇼케이스"
+    mp = stats.get("daily_mission_pass") or {}
+
     sek = stats["sekai"]
     gen = stats["genshin"]
     hsr = stats["hsr"]
@@ -50,15 +54,17 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
 
     gen_guar = "확정" if gen.get("guaranteed_char") else "반천장"
     hsr_guar = "확정" if hsr.get("guaranteed_char") else "반천장"
+    embed_rgb = theme_meta.get("rgb", title_info.get("rgb", (56, 189, 248))) if stats.get("profile_theme", "default") != "default" else title_info.get("rgb", (56, 189, 248))
 
     embed = discord.Embed(
         title=f"{title_info['emoji']} {title_info['tag']} {stats['user_name']}님의 통합 프로필 카드  ·  🏆 RANK {tier_rank}",
         description=(
             f"• **💎 크리스탈:** **`{stats['crystals']:,}💎`**  ·  **🪙 골드:** **`{stats['fish_gold']:,}G`**  ·  **💰 순자산:** **`{net_worth:,}💎`**\n"
             f"• **📅 출석:** 누적 **`{stats['att_total']:,}일`** · 연속 **`{stats['att_streak']:,}일 🔥`** (최고 `{stats['att_max_streak']:,}일`)  ·  **💞 파트너:** `{partner_name}`\n"
+            f"• **🎨 카드 테마:** {theme_meta['emoji']} **`{theme_meta['name']}`**  ·  **🖼️ 대표 전시:** {showcase_summary}\n"
             f"• **🏅 업적 배지 ({len(badges)}/{len(economy_core.BADGE_CATALOG)}) · 칭호 ({owned_titles_cnt}/{total_titles_cnt}):** {badge_str}"
         ),
-        color=discord.Color.from_rgb(*title_info.get("rgb", (56, 189, 248))),
+        color=discord.Color.from_rgb(*embed_rgb),
         timestamp=datetime.datetime.now(core.KST),
     )
     embed.add_field(
@@ -78,6 +84,22 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
         ),
         inline=False,
     )
+    if mp and isinstance(mp.get("missions"), list):
+        m_chips = " · ".join(
+            f"{'✅' if m['done'] else '⬜'} `{m['label'].split(' ')[0]}`"
+            for m in mp["missions"]
+        )
+        if mp.get("claimed_today"):
+            pass_status = "✅ **오늘 패스 보상 수령 완료**"
+        elif mp.get("can_claim"):
+            pass_status = f"🎁 **보상 수령 가능 (`+{mp.get('reward_crystals', 150)}💎` + 스탬프)**"
+        else:
+            pass_status = f"⏳ **진행 중 (`{mp.get('completed_count', 0)}/4` 완료 · 3개 이상 달성 시 보상)**"
+        embed.add_field(
+            name=f"🎫 오늘의 일일 미션 통합 패스 (누적 스탬프: {mp.get('stamp_total', 0)}개)",
+            value=f"• {m_chips}\n• 상태: {pass_status}",
+            inline=False,
+        )
     if stats.get("newly_unlocked_titles"):
         un_txt = ", ".join(
             f"{economy_core.TITLES[t]['emoji']} {economy_core.TITLES[t]['name']}"
@@ -87,7 +109,7 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
         if un_txt:
             embed.add_field(name="🎉 새 업적 칭호 자동 해금!", value=un_txt, inline=False)
 
-    embed.set_footer(text=f"norosi Unified Profile Card · 종합 티어 RANK {tier_rank} · 하단 버튼으로 칭호/최애/상세 프로필을 바로 열 수 있습니다")
+    embed.set_footer(text=f"norosi Unified Profile Card · 종합 티어 RANK {tier_rank} · 하단 버튼으로 일일 패스/커스텀 명함/테마를 조작할 수 있습니다")
     return embed
 
 
@@ -119,7 +141,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_edit_response(interaction, embed=embed, view=self)
 
     @discord.ui.button(
-        label="🏷️ 칭호·배지 상점",
+        label="🏷️ 칭호·테마 스튜디오",
         style=discord.ButtonStyle.success,
         row=0,
         custom_id="norosi:ProfileCardView:titles",
@@ -127,9 +149,14 @@ class ProfileCardView(core.SafeView):
     async def title_shop_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         gid = interaction.guild.id if interaction.guild else self.guild_id
-        stats = economy_core.collect_user_unified_stats(interaction.user, guild_id=gid)
+        stats = await asyncio.to_thread(
+            economy_core.get_title_shop_state,
+            gid,
+            interaction.user.id,
+            interaction.user.display_name,
+        )
         view = TitleStudioView(interaction.user, gid, stats)
-        embed = view.build_embed(stats)
+        embed = view.build_embed()
         await interaction.followup.send(embed=embed, view=view)
 
     @discord.ui.button(
@@ -187,6 +214,91 @@ class ProfileCardView(core.SafeView):
         embed = view.build_embed()
         await interaction.followup.send(embed=embed, view=view)
 
+    @discord.ui.button(
+        label="🎁 일일미션 패스 보상",
+        style=discord.ButtonStyle.success,
+        row=1,
+        custom_id="norosi:ProfileCardView:daily_pass",
+    )
+    async def daily_pass_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        ok, msg, _ = await asyncio.to_thread(
+            economy_core.claim_daily_mission_pass_reward,
+            gid,
+            interaction.user.id,
+            interaction.user.display_name,
+        )
+        if ok and (self.user is None or self.user.id == interaction.user.id):
+            stats, png_buf = await economy_core.build_unified_profile_card_bytes(interaction.user, guild_id=gid)
+            embed = build_profile_card_embed(stats, interaction.user)
+            if png_buf is not None:
+                file = discord.File(fp=png_buf, filename="profile_card.png")
+                embed.set_image(url="attachment://profile_card.png")
+                await core.safe_edit_response(interaction, embed=embed, attachments=[file], view=self)
+            else:
+                await core.safe_edit_response(interaction, embed=embed, view=self)
+        await interaction.followup.send(msg, ephemeral=True)
+
+    @discord.ui.button(
+        label="🪪 프세카 커스텀명함(PNG)",
+        style=discord.ButtonStyle.primary,
+        row=1,
+        custom_id="norosi:ProfileCardView:pjsk_cuff",
+    )
+    async def pjsk_cuff_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        target = self.user or interaction.user
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        stats, png_buf = await economy_core.build_proseka_custom_profile_bytes(target, guild_id=gid)
+        sek = stats.get("sekai") or {}
+        t_info = stats.get("title") or {}
+        cuff_embed = discord.Embed(
+            title=f"🪪 {t_info.get('emoji', '🎤')} {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
+            description=(
+                f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
+                f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`** (`{sek.get('unique_cards', 0)}종`)\n"
+                f"• **캐랭 칭호 깃발:** `{sek.get('rank_flag_line') or '미장착'}`"
+            ),
+            color=discord.Color.from_rgb(*(stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248)))),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        if png_buf is not None:
+            file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
+            cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
+            await interaction.followup.send(embed=cuff_embed, file=file)
+        else:
+            await interaction.followup.send(embed=cuff_embed)
+
+    @discord.ui.button(
+        label="🖼️ 대표 쇼케이스 전환",
+        style=discord.ButtonStyle.secondary,
+        row=1,
+        custom_id="norosi:ProfileCardView:cycle_showcase",
+    )
+    async def cycle_showcase_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.user and interaction.user.id != self.user.id:
+            await core.safe_send_response(interaction, "❌ 본인의 프로필 대표 쇼케이스만 전환할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        _, msg = await asyncio.to_thread(
+            economy_core.cycle_user_showcase_mode,
+            gid,
+            interaction.user.id,
+            None,
+            interaction.user.display_name,
+        )
+        stats, png_buf = await economy_core.build_unified_profile_card_bytes(interaction.user, guild_id=gid)
+        embed = build_profile_card_embed(stats, interaction.user)
+        if png_buf is not None:
+            file = discord.File(fp=png_buf, filename="profile_card.png")
+            embed.set_image(url="attachment://profile_card.png")
+            await core.safe_edit_response(interaction, embed=embed, attachments=[file], view=self)
+        else:
+            await core.safe_edit_response(interaction, embed=embed, view=self)
+        await interaction.followup.send(msg, ephemeral=True)
+
 
 async def _send_profile_card(
     target_send,
@@ -210,7 +322,7 @@ async def _send_profile_card(
 
 
 # ==========================================
-# 1. 칭호 & 배지 상점 뷰
+# 1. 칭호 & 배지 & 커스텀 프로필 테마 스튜디오 뷰
 # ==========================================
 class TitleShopSelect(discord.ui.Select):
     def __init__(self, parent_view: "TitleStudioView", stats: Dict[str, Any]):
@@ -267,6 +379,63 @@ class TitleShopSelect(discord.ui.Select):
             await interaction.followup.send(msg, ephemeral=True)
 
 
+class ProfileThemeSelect(discord.ui.Select):
+    """후원자 전용 커스텀 프로필 카드(PNG) 테마 & 프레임 선택 드롭다운"""
+
+    def __init__(self, parent_view: "TitleStudioView", stats: Dict[str, Any]):
+        self.parent_view = parent_view
+        cur_theme = str(stats.get("profile_theme") or "default")
+        is_sup = bool(stats.get("is_supporter", False))
+        opts: List[discord.SelectOption] = []
+        for th_id, th_meta in economy_core.PROFILE_THEMES.items():
+            if th_id == cur_theme:
+                st_txt = "✅ 적용중"
+            elif not th_meta.get("supporter_only") or is_sup:
+                st_txt = "🎨 선택 가능"
+            else:
+                st_txt = "💖 후원자 전용 테마"
+            opts.append(
+                discord.SelectOption(
+                    label=f"{th_meta['name']} ({st_txt})"[:95],
+                    value=th_id,
+                    description=th_meta["desc"][:95],
+                    emoji=th_meta["emoji"],
+                    default=(th_id == cur_theme),
+                )
+            )
+        super().__init__(
+            placeholder="🎨 프로필 카드(PNG) 커스텀 네온·프레임 테마 선택...",
+            min_values=1,
+            max_values=1,
+            options=opts[:25],
+            row=1,
+            custom_id="norosi:TitleStudioView:theme_select",
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        pv = self.parent_view
+        if pv.user and interaction.user.id != pv.user.id:
+            await core.safe_send_response(interaction, "❌ 본인만 프로필 테마를 변경할 수 있습니다.", ephemeral=True)
+            return
+        if pv.user is None:
+            pv.user = interaction.user
+        pv.guild_id = pv.guild_id or (interaction.guild_id or 0)
+        await core.safe_defer(interaction)
+        th_id = self.values[0]
+        ok, msg = await asyncio.to_thread(
+            economy_core.set_user_profile_theme,
+            pv.guild_id,
+            interaction.user.id,
+            th_id,
+            interaction.user.display_name,
+        )
+        pv.status_msg = msg
+        await pv.refresh()
+        await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
+        if not ok:
+            await interaction.followup.send(msg, ephemeral=True)
+
+
 class TitleStudioView(core.SafeView):
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, stats: Optional[Dict[str, Any]] = None):
         super().__init__(timeout=300)
@@ -304,19 +473,29 @@ class TitleStudioView(core.SafeView):
     def _rebuild(self):
         self.clear_items()
         self.add_item(TitleShopSelect(self, self.stats))
+        self.add_item(ProfileThemeSelect(self, self.stats))
         btn_card = discord.ui.Button(
             label="🪪 프로필카드 미리보기",
             style=discord.ButtonStyle.primary,
-            row=1,
+            row=2,
             custom_id="norosi:TitleStudioView:preview_card",
         )
         btn_card.callback = self._on_preview_card
         self.add_item(btn_card)
 
+        btn_cuff = discord.ui.Button(
+            label="🎤 프세카 커스텀명함(PNG)",
+            style=discord.ButtonStyle.primary,
+            row=2,
+            custom_id="norosi:TitleStudioView:preview_cuff",
+        )
+        btn_cuff.callback = self._on_preview_cuff
+        self.add_item(btn_cuff)
+
         btn_lotto = discord.ui.Button(
             label="🎟️ 주간 무료 추첨",
             style=discord.ButtonStyle.success,
-            row=1,
+            row=2,
             custom_id="norosi:TitleStudioView:open_lottery",
         )
         btn_lotto.callback = self._on_open_lottery
@@ -325,7 +504,7 @@ class TitleStudioView(core.SafeView):
         btn_ref = discord.ui.Button(
             label="🔄 새로고침",
             style=discord.ButtonStyle.secondary,
-            row=1,
+            row=2,
             custom_id="norosi:TitleStudioView:refresh",
         )
         btn_ref.callback = self._on_refresh
@@ -336,6 +515,28 @@ class TitleStudioView(core.SafeView):
         target = self.user or interaction.user
         gid = self.guild_id or (interaction.guild_id or 0)
         await _send_profile_card(interaction.followup.send, target, gid, is_interaction=True)
+
+    async def _on_preview_cuff(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction)
+        target = self.user or interaction.user
+        gid = self.guild_id or (interaction.guild_id or 0)
+        stats, png_buf = await economy_core.build_proseka_custom_profile_bytes(target, guild_id=gid)
+        sek = stats.get("sekai") or {}
+        cuff_embed = discord.Embed(
+            title=f"🪪 {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
+            description=(
+                f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
+                f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`**"
+            ),
+            color=discord.Color.from_rgb(*(stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248)))),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        if png_buf is not None:
+            file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
+            cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
+            await interaction.followup.send(embed=cuff_embed, file=file)
+        else:
+            await interaction.followup.send(embed=cuff_embed)
 
     async def _on_open_lottery(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
@@ -348,7 +549,7 @@ class TitleStudioView(core.SafeView):
 
     async def _on_refresh(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
-        self.status_msg = "🔄 칭호 및 배지 보유 상태를 최신으로 갱신했습니다."
+        self.status_msg = "🔄 칭호·테마 및 배지 보유 상태를 최신으로 갱신했습니다."
         await self.refresh()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -361,6 +562,7 @@ class TitleStudioView(core.SafeView):
             )
         st = self.stats
         cur = st["title"]
+        theme_meta = st.get("profile_theme_meta") or economy_core.PROFILE_THEMES["default"]
         owned = set(st.get("owned_titles") or ["newbie"])
         lines = []
         for tid, tm in economy_core.TITLES.items():
@@ -379,17 +581,18 @@ class TitleStudioView(core.SafeView):
         banner = f"\n\n> {self.status_msg}" if self.status_msg else ""
 
         embed = discord.Embed(
-            title=f"🏷️ {st['user_name']}님의 칭호 상점 & 배지 쇼케이스",
+            title=f"🏷️ {st['user_name']}님의 칭호 상점 · 프로필 테마 & 배지 쇼케이스",
             description=(
                 f"• **현재 장착 칭호:** {cur['emoji']} **`{cur['tag']}`**  ·  **보유 크리스탈:** **`{st['crystals']:,}💎`**\n"
+                f"• **적용된 카드 테마:** {theme_meta['emoji']} **`{theme_meta['name']}`** *(드롭다운 2열에서 변경 가능)*\n"
                 f"• **보유 배지 ({len(badges)}/{len(economy_core.BADGE_CATALOG)}):** {badge_line}"
                 f"{banner}\n\n"
                 + "\n".join(lines)
             )[:4096],
-            color=discord.Color.from_rgb(*cur.get("rgb", (56, 189, 248))),
+            color=discord.Color.from_rgb(*theme_meta.get("rgb", cur.get("rgb", (56, 189, 248)))),
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="장착 칭호는 프로필 카드와 랭킹에 즉시 반영됩니다.")
+        embed.set_footer(text="장착 칭호와 프로필 카드 테마는 PNG 프로필 카드와 프세카 커스텀 명함에 즉시 반영됩니다.")
         return embed
 
 

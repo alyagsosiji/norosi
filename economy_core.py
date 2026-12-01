@@ -180,6 +180,61 @@ TITLES: Dict[str, Dict[str, Any]] = {
 
 SUPPORTER_TITLE_IDS = ("supporter", "supporter_gold", "supporter_star")
 
+PROFILE_THEMES: Dict[str, Dict[str, Any]] = {
+    "default": {
+        "id": "default",
+        "name": "기본 스카이 네온",
+        "emoji": "✨",
+        "rgb": (56, 189, 248),
+        "supporter_only": False,
+        "banner_tag": "STANDARD SKY",
+        "desc": "기본 제공되는 스카이 블루 네온 프레임 테마",
+    },
+    "rosegold": {
+        "id": "rosegold",
+        "name": "로즈골드 프리미엄",
+        "emoji": "💖",
+        "rgb": (244, 114, 182),
+        "supporter_only": True,
+        "banner_tag": "SUPPORTER ROSEGOLD",
+        "desc": "후원자 전용 로즈골드 글래스 프레임 테마",
+    },
+    "aurora": {
+        "id": "aurora",
+        "name": "오로라 퍼플 네온",
+        "emoji": "🌌",
+        "rgb": (167, 139, 250),
+        "supporter_only": True,
+        "banner_tag": "AURORA VIOLET",
+        "desc": "후원자 전용 신비로운 오로라 바이올렛 네온 테마",
+    },
+    "sekai_holo": {
+        "id": "sekai_holo",
+        "name": "세카이 민트 홀로그램",
+        "emoji": "🌸",
+        "rgb": (45, 212, 191),
+        "supporter_only": True,
+        "banner_tag": "SEKAI HOLOGRAM",
+        "desc": "후원자 전용 세카이 버추얼 민트 홀로그램 테마",
+    },
+    "midnight_gold": {
+        "id": "midnight_gold",
+        "name": "미드나잇 로얄 골드",
+        "emoji": "🌙",
+        "rgb": (251, 191, 36),
+        "supporter_only": True,
+        "banner_tag": "MIDNIGHT ROYAL GOLD",
+        "desc": "후원자 전용 럭셔리 미드나잇 골드 프레임 테마",
+    },
+}
+
+SHOWCASE_MODES: Dict[str, Dict[str, Any]] = {
+    "sekai": {"id": "sekai", "name": "프세카 대표 오시·덱", "emoji": "🎤"},
+    "genshin": {"id": "genshin", "name": "원신 대표 ★5·성유물", "emoji": "🌠"},
+    "hsr": {"id": "hsr", "name": "스타레일 대표 ★5·유물", "emoji": "🚄"},
+    "fishing": {"id": "fishing", "name": "낚시 수족관 최고 대물", "emoji": "🎣"},
+}
+
 BADGE_CATALOG: List[Dict[str, Any]] = [
     {"id": "att_7", "emoji": "🔥", "name": "출석 개근(7일+)", "desc": "누적 또는 연속 출석 7일 달성", "target": 7},
     {"id": "sekai_star4", "emoji": "⭐", "name": "세카이 ★4 컬렉터", "desc": "프로세카 ★4 카드 1장 이상 보유", "target": 1},
@@ -487,9 +542,91 @@ def collect_user_unified_stats(
     else:
         tier_rank = "C"
 
+    # 5. 후원자 커스텀 테마 · 대표 쇼케이스 모드 · 일일 미션 패스 집계
+    is_sup_user = bool(prof.get("is_supporter", False)) or bool(prof.get("supporter_badge", False)) or any(
+        t in SUPPORTER_TITLE_IDS for t in owned_titles
+    )
+    raw_theme_id = str(prof.get("profile_theme") or ("rosegold" if is_sup_user else "default")).strip()
+    if raw_theme_id not in PROFILE_THEMES or (PROFILE_THEMES[raw_theme_id].get("supporter_only") and not is_sup_user):
+        raw_theme_id = "rosegold" if is_sup_user else "default"
+    theme_meta = dict(PROFILE_THEMES.get(raw_theme_id, PROFILE_THEMES["default"]))
+
+    showcase_mode = str(prof.get("showcase_mode") or "sekai").strip()
+    if showcase_mode not in SHOWCASE_MODES:
+        showcase_mode = "sekai"
+
+    # 대표 프로세카 카드 탐색 (커스텀 프로필 명함 & 쇼케이스용)
+    all_sekai_cards = [c for c in cards_map.values() if isinstance(c, dict)]
+    oshi_cards = [c for c in all_sekai_cards if oshi != "미설정" and c.get("char_name") == oshi]
+    sekai_rep_card: Optional[Dict[str, Any]] = None
+    if oshi_cards:
+        oshi_cards.sort(key=lambda x: (-_safe_int(x.get("star_num"), 1), -int(bool(x.get("is_limited"))), -_safe_int(x.get("count"), 1), -_safe_int(x.get("id"), 0)))
+        sekai_rep_card = oshi_cards[0]
+    elif deck_ids and deck_ids[0] in cards_map and isinstance(cards_map[deck_ids[0]], dict):
+        sekai_rep_card = cards_map[deck_ids[0]]
+    elif all_sekai_cards:
+        all_sekai_cards.sort(key=lambda x: (-_safe_int(x.get("star_num"), 1), -int(bool(x.get("is_limited"))), -_safe_int(x.get("id"), 0)))
+        sekai_rep_card = all_sekai_cards[0]
+
+    if showcase_mode == "genshin":
+        showcase_summary = (
+            f"🌠 원신 대표: 파티 `{', '.join(gen_party_names[:2]) or '미편성'}` · ★5 `{gen_5star}종` · 성유물 `{gen_best_art['name'] if gen_best_art else '미보유'}`"
+        )
+    elif showcase_mode == "hsr":
+        showcase_summary = (
+            f"🚄 스타레일 대표: 편대 `{', '.join(hsr_party_names[:2]) or '미편성'}` · ★5 `{hsr_5star}종` · 유물 `{hsr_best_rel['name'] if hsr_best_rel else '미보유'}`"
+        )
+    elif showcase_mode == "fishing":
+        showcase_summary = (
+            f"🎣 수족관 대표 대물: `{best_fish_name}` (`{best_fish_cm:.1f}cm`) · 어류도감 `{fish_dex_cnt}/{len(fishing_core.FISH_SPECIES_DB)}종`"
+        )
+    else:
+        rep_txt = (
+            f"{sekai_rep_card.get('rarity_label', '★4')} [{sekai_rep_card.get('prefix', '')}] {sekai_rep_card.get('char_name', '')}"
+            if sekai_rep_card else f"오시 {oshi}"
+        )
+        showcase_summary = f"🎤 프세카 대표: `{rep_txt}` · 5인 덱 `{deck_power:,}` · Rank.{sekai_player_rank}"
+
+    # 오늘의 일일 미션 통합 패스 (4대 일일 활동 체크)
+    today_str = core.get_today_str()
+    att_today_done = (str(att.get("last_date") or "") == today_str) or (str(g_att.get("last_date") or "") == today_str)
+    routine_rec = core.as_dict(prof.get("daily_routine"))
+    todo_today_done = (cur_todo_date == today_str and cur_done >= 1) or (str(routine_rec.get("last_claim_date") or "") == today_str) or (merged_todo_dates.get(today_str, 0) >= 1)
+    live_today_done = (str(live_stats.get("last_date") or "") == today_str and _safe_int(live_stats.get("daily_count"), 0) >= 1)
+    sekai_mission_done = live_today_done or (sekai_pulls >= 1 or gen_pulls >= 1 or hsr_pulls >= 1)
+    fish_life_mission_done = (fish_catches >= 1 or farm_lvl > 1 or total_cooked >= 1 or bool(eq_pet_id))
+
+    pass_store = core.as_dict(prof.get("daily_mission_pass"))
+    pass_claimed_today = (str(pass_store.get("last_claim_date") or "") == today_str)
+    pass_stamps = _safe_int(pass_store.get("total_stamps"), 0)
+    mission_items = [
+        {"key": "att", "label": "오늘의 출석체크 완료", "done": att_today_done, "hint": "/출석"},
+        {"key": "todo", "label": "오늘 목표(잔디) 또는 일일루틴 1개 달성", "done": todo_today_done, "hint": "/루틴"},
+        {"key": "sekai", "label": "프세카 라이브 또는 가챠 시뮬 활동", "done": sekai_mission_done, "hint": "/프세카뽑기"},
+        {"key": "life", "label": "낚시 출조 또는 농장·펫·요리 활동", "done": fish_life_mission_done, "hint": "/낚시"},
+    ]
+    done_cnt = sum(1 for m in mission_items if m["done"])
+    daily_mission_pass = {
+        "date": today_str,
+        "missions": mission_items,
+        "completed_count": done_cnt,
+        "total_count": 4,
+        "can_claim": (done_cnt >= 3 and not pass_claimed_today),
+        "claimed_today": pass_claimed_today,
+        "stamp_total": pass_stamps,
+        "reward_crystals": 200 if done_cnt >= 4 else 150,
+    }
+
     return {
         "user_id": u_key,
         "user_name": user_name or prof.get("attendance", {}).get("user_name") or f"User({u_key[:4]})",
+        "is_supporter": is_sup_user,
+        "profile_theme": raw_theme_id,
+        "profile_theme_meta": theme_meta,
+        "showcase_mode": showcase_mode,
+        "showcase_mode_meta": SHOWCASE_MODES[showcase_mode],
+        "showcase_summary": showcase_summary,
+        "daily_mission_pass": daily_mission_pass,
         "crystals": crystals,
         "fish_gold": fish_gold,
         "net_worth": net_worth,
@@ -522,6 +659,7 @@ def collect_user_unified_stats(
             "bonus_gauge": sekai_pity.get("bonus_gauge", 0),
             "rank_flags": sekai_rank_flags,
             "rank_flag_line": " · ".join(f"[{f['title']}]" for f in sekai_rank_flags[:2]) if sekai_rank_flags else "",
+            "rep_card": sekai_rep_card,
         },
         "genshin": {
             "total_pulls": gen_pulls,
@@ -571,6 +709,100 @@ def get_title_shop_state(guild_id: int | str, user_id: int | str, user_name: str
         if stats["newly_unlocked_titles"]:
             core.save_data(data)
         return stats
+
+
+def set_user_profile_theme(
+    guild_id: int | str,
+    user_id: int | str,
+    theme_id: str,
+    user_name: str = "",
+) -> Tuple[bool, str]:
+    """프로필 카드(PNG)의 커스텀 네온/프레임 테마를 변경합니다. (후원자 전용 테마는 후원자만 선택 가능)"""
+    t_meta = PROFILE_THEMES.get(str(theme_id or "").strip())
+    if not t_meta:
+        return False, "❌ 존재하지 않는 프로필 테마입니다."
+    with core._DATA_LOCK:
+        data = core.load_data()
+        u_key = str(user_id)
+        prof = core.ensure_user_profile(data, u_key, user_name)
+        owned = prof.get("owned_titles") if isinstance(prof.get("owned_titles"), list) else []
+        is_sup = bool(prof.get("is_supporter", False)) or bool(prof.get("supporter_badge", False)) or any(
+            t in SUPPORTER_TITLE_IDS for t in owned
+        )
+        if t_meta.get("supporter_only") and not is_sup:
+            return (
+                False,
+                f"💖 **{t_meta['emoji']} {t_meta['name']}** 테마는 후원자 전용 치장 혜택입니다! (`/후원` 안내를 확인해 주세요 · 밸런스 영향 0%)",
+            )
+        prof["profile_theme"] = t_meta["id"]
+        core.save_data(data)
+        return True, f"🎨 프로필 카드 테마가 **{t_meta['emoji']} `{t_meta['name']}`** (으)로 적용되었습니다!"
+
+
+def cycle_user_showcase_mode(
+    guild_id: int | str,
+    user_id: int | str,
+    target_mode: Optional[str] = None,
+    user_name: str = "",
+) -> Tuple[str, str]:
+    """프로필 카드의 크로스오버 대표 쇼케이스(프세카/원신/스타레일/낚시) 모드를 전환합니다."""
+    order = ["sekai", "genshin", "hsr", "fishing"]
+    with core._DATA_LOCK:
+        data = core.load_data()
+        prof = core.ensure_user_profile(data, str(user_id), user_name)
+        cur = str(prof.get("showcase_mode") or "sekai")
+        if target_mode and target_mode in SHOWCASE_MODES:
+            nxt = target_mode
+        else:
+            idx = order.index(cur) if cur in order else 0
+            nxt = order[(idx + 1) % len(order)]
+        prof["showcase_mode"] = nxt
+        core.save_data(data)
+        meta = SHOWCASE_MODES[nxt]
+        return nxt, f"🖼️ 프로필 대표 쇼케이스가 **{meta['emoji']} `{meta['name']}`** 모드로 전환되었습니다!"
+
+
+def claim_daily_mission_pass_reward(
+    guild_id: int | str,
+    user_id: int | str,
+    user_name: str = "",
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """오늘의 일일 미션 통합 패스 달성 보상(3개 달성 +150💎 / 4개 올클리어 +200💎 + 패스 스탬프)을 수령합니다."""
+    with core._DATA_LOCK:
+        data = core.load_data()
+        u_key = str(user_id)
+        prof = core.ensure_user_profile(data, u_key, user_name)
+        stats = collect_user_unified_stats(data, guild_id, user_id, user_name)
+        mp = stats["daily_mission_pass"]
+        today_str = mp["date"]
+        if mp["claimed_today"]:
+            return False, "✅ 오늘의 일일 미션 패스 보상은 이미 수령하셨습니다! (내일 00:00 KST 초기화)", stats
+        if mp["completed_count"] < 3:
+            return (
+                False,
+                f"⏳ 일일 미션 **4개 중 최소 3개 이상** 달성 시 패스 보상을 받을 수 있습니다! (현재 `{mp['completed_count']}/4` 완료)",
+                stats,
+            )
+        reward_cr = 200 if mp["completed_count"] >= 4 else 150
+        pass_store = core.ensure_dict_path(prof, "daily_mission_pass")
+        pass_store["last_claim_date"] = today_str
+        new_stamps = _safe_int(pass_store.get("total_stamps"), 0) + 1
+        pass_store["total_stamps"] = new_stamps
+
+        # 7스탬프 달성마다 시즌 완주 보너스 +300💎 추가!
+        milestone_bonus = 300 if (new_stamps % 7 == 0) else 0
+        total_cr_gain = reward_cr + milestone_bonus
+        prof["crystals"] = max(0, _safe_int(prof.get("crystals"), 0)) + total_cr_gain
+        core.save_data(data)
+
+        updated_stats = collect_user_unified_stats(data, guild_id, user_id, user_name)
+        bonus_note = f"\n🎊 **7일 패스 스탬프 완주 보너스 `+{milestone_bonus}💎`** 추가 지급!" if milestone_bonus else ""
+        msg = (
+            f"🎁 **오늘의 일일 미션 패스 보상 수령 완료!** (`{mp['completed_count']}/4` 미션 달성)\n"
+            f"• 지급 보상: **`+{reward_cr:,} 💎`**  ·  🎫 누적 패스 스탬프: **`{new_stamps}개`** *(7개마다 +300💎 보너스)*"
+            f"{bonus_note}"
+        )
+        return True, msg, updated_stats
 
 
 def buy_or_equip_title(
@@ -1073,7 +1305,12 @@ def render_unified_profile_card_png(
     img = None
     try:
         w, h = 1120, 780
-        t_rgb = stats.get("title", {}).get("rgb", (56, 189, 248))
+        theme_id = str(stats.get("profile_theme") or "default")
+        theme_meta = stats.get("profile_theme_meta") or PROFILE_THEMES.get(theme_id, PROFILE_THEMES["default"])
+        if theme_id != "default" and theme_meta.get("rgb"):
+            t_rgb = theme_meta["rgb"]
+        else:
+            t_rgb = stats.get("title", {}).get("rgb", (56, 189, 248))
         tr, tg, tb = int(t_rgb[0]), int(t_rgb[1]), int(t_rgb[2])
         img = _get_profile_base_canvas(w, h, (tr, tg, tb))
         draw = ImageDraw.Draw(img)
@@ -1360,10 +1597,13 @@ def render_unified_profile_card_png(
             # 패널 하단 미니 게이지 바
             _draw_progress_bar(draw, px + 18, py + ph - 20, pw - 36, 7, p_info.get("progress", 0.0), (cr, cg, cb))
 
-        # 7. 하단 푸터
+        # 7. 하단 푸터 (테마 배너 & 일일 미션 패스 진행률 표시)
         now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M KST")
+        mp = stats.get("daily_mission_pass") or {}
+        mp_txt = f"일일패스 {mp.get('completed_count', 0)}/4 (스탬프 {mp.get('stamp_total', 0)})"
+        theme_banner = str(theme_meta.get("banner_tag") or "STANDARD SKY")
         footer_left = core._sanitize_grid_text(
-            f"norosi Unified Profile Card  ·  RANK {tier_rank}  ·  업적 {ach_u}/{ach_t} ({ach_pct}%)"
+            f"norosi Profile [{theme_banner}]  ·  RANK {tier_rank}  ·  업적 {ach_u}/{ach_t} ({ach_pct}%)  ·  {mp_txt}"
         )
         footer_right = core._sanitize_grid_text(f"Issued at {now_str}")
         draw.text((40, h - 42), footer_left, font=f_sm, fill=(148, 163, 184, 225))
@@ -1384,6 +1624,203 @@ def render_unified_profile_card_png(
                 img.close()
             except Exception:
                 pass
+
+
+def render_proseka_custom_profile_png(
+    stats: Dict[str, Any],
+    rep_card: Optional[Dict[str, Any]] = None,
+    card_img_bytes: Optional[bytes] = None,
+) -> Optional[io.BytesIO]:
+    """
+    프로세카 '나만의 커스텀 프로필(커프)' 1040×560 고화질 PNG 합성기:
+    - 좌측: 대표 카드(오시 또는 덱 리더) 일러스트 액자 + 레어도/속성/카드명 오버레이
+    - 우측: 유저 닉네임 · 장착 칭호 · 오시 캐릭터 · 플레이어 랭크 · 캐랭 칭호 깃발 · 5인 덱 종합력 · 도감 수집률
+    """
+    if Image is None or ImageDraw is None:
+        return None
+    img = None
+    try:
+        w, h = 1040, 560
+        theme_id = str(stats.get("profile_theme") or "default")
+        theme_meta = stats.get("profile_theme_meta") or PROFILE_THEMES.get(theme_id, PROFILE_THEMES["default"])
+        t_rgb = theme_meta.get("rgb") if theme_id != "default" else stats.get("title", {}).get("rgb", (56, 189, 248))
+        tr, tg, tb = int(t_rgb[0]), int(t_rgb[1]), int(t_rgb[2])
+
+        img = Image.new("RGBA", (w, h), (11, 16, 30, 255))
+        draw = ImageDraw.Draw(img)
+        for y in range(h):
+            ratio = y / h
+            r = int(12 + tr * 0.14 * (1.0 - ratio) + 15 * ratio)
+            g = int(16 + tg * 0.15 * (1.0 - ratio) + 14 * ratio)
+            b = int(30 + tb * 0.22 * (1.0 - ratio) + 34 * ratio)
+            draw.line([(0, y), (w, y)], fill=(min(255, r), min(255, g), min(255, b), 255))
+
+        draw.rounded_rectangle([10, 10, w - 10, h - 10], radius=24, outline=(tr, tg, tb, 230), width=4)
+        draw.rounded_rectangle([20, 20, w - 20, h - 20], radius=18, outline=(255, 255, 255, 40), width=1)
+
+        f_title = core._get_grid_font(30, bold=True)
+        f_sec = core._get_grid_font(20, bold=True)
+        f_body = core._get_grid_font(17, bold=False)
+        f_sm_b = core._get_grid_font(15, bold=True)
+        f_xs = core._get_grid_font(13, bold=True)
+
+        # 좌측 대표 일러스트 액자 (460 x 476)
+        lx, ly, lw, lh = 32, 34, 460, 476
+        draw.rounded_rectangle([lx, ly, lx + lw, ly + lh], radius=18, fill=(18, 25, 46, 245), outline=(tr, tg, tb, 195), width=2)
+
+        sek = stats.get("sekai") or {}
+        card = rep_card or sek.get("rep_card")
+        card_pasted = False
+        if card_img_bytes:
+            try:
+                with Image.open(io.BytesIO(card_img_bytes)) as raw_c:
+                    c_rgba = raw_c.convert("RGBA")
+                    cw, ch = c_rgba.size
+                    target_ratio = (lw - 16) / (lh - 16)
+                    src_ratio = cw / max(1, ch)
+                    if src_ratio > target_ratio:
+                        new_w = int(ch * target_ratio)
+                        left = (cw - new_w) // 2
+                        c_crop = c_rgba.crop((left, 0, left + new_w, ch))
+                    else:
+                        new_h = int(cw / target_ratio)
+                        top = (ch - new_h) // 2
+                        c_crop = c_rgba.crop((0, top, cw, top + new_h))
+                    c_resized = c_crop.resize((lw - 16, lh - 16), Image.Resampling.LANCZOS)
+                mask = Image.new("L", (lw - 16, lh - 16), 0)
+                ImageDraw.Draw(mask).rounded_rectangle([0, 0, lw - 17, lh - 17], radius=14, fill=255)
+                img.paste(c_resized, (lx + 8, ly + 8), mask)
+                c_resized.close()
+                mask.close()
+                card_pasted = True
+            except Exception:
+                card_pasted = False
+
+        if not card_pasted:
+            draw.rounded_rectangle([lx + 12, ly + 12, lx + lw - 12, ly + lh - 12], radius=14, fill=(24, 34, 62, 255))
+            draw.text((lx + 90, ly + 215), core._sanitize_grid_text("PROJECT SEKAI CUSTOM PROFILE"), font=f_sm_b, fill=(148, 163, 184, 220))
+
+        # 좌측 하단 카드 정보 오버레이 바
+        draw.rounded_rectangle([lx + 12, ly + lh - 86, lx + lw - 12, ly + lh - 12], radius=12, fill=(10, 15, 28, 225), outline=(tr, tg, tb, 160), width=1)
+        if isinstance(card, dict):
+            c_top = _fit_text(draw, f"{card.get('rarity_label', '★4')} · {card.get('limit_label', '통상')} · {card.get('unit', '세카이')}", f_xs, lw - 44)
+            c_bot = _fit_text(draw, f"[{card.get('prefix', '스페셜')}] {card.get('char_name', '')}", f_sec, lw - 44)
+        else:
+            c_top = core._sanitize_grid_text("대표 오시 카드 미설정")
+            c_bot = _fit_text(draw, f"최애(오시): {sek.get('oshi', '미설정')}", f_sec, lw - 44)
+        draw.text((lx + 24, ly + lh - 76), c_top, font=f_xs, fill=(250, 204, 21, 255))
+        draw.text((lx + 24, ly + lh - 52), c_bot, font=f_sec, fill=(255, 255, 255, 255))
+
+        # 우측 커스텀 프로필 명함 보드 (512, 34 ~ 1008, 510)
+        rx, ry, rw, rh = 510, 34, 498, 476
+        draw.rounded_rectangle([rx, ry, rx + rw, ry + rh], radius=18, fill=(16, 23, 42, 240), outline=(tr, tg, tb, 175), width=2)
+
+        # 우측 상단: 헤더 태그 + 장착 칭호 + 플레이어 랭크
+        t_tag = core._sanitize_grid_text(stats.get("title", {}).get("tag", "[새싹 여행자]"))
+        tb_box = draw.textbbox((0, 0), t_tag, font=f_sm_b) if f_sm_b else (0, 0, 120, 16)
+        pw_pill = (tb_box[2] - tb_box[0]) + 22
+        draw.rounded_rectangle([rx + 22, ry + 20, rx + 22 + pw_pill, ry + 48], radius=10, fill=(tr, tg, tb, 240))
+        draw.text((rx + 33, ry + 25), t_tag, font=f_sm_b, fill=(12, 16, 28, 255))
+
+        pr_txt = core._sanitize_grid_text(f"PLAYER RANK.{sek.get('player_rank', 1)}")
+        pr_box = draw.textbbox((0, 0), pr_txt, font=f_xs) if f_xs else (0, 0, 110, 14)
+        pr_w = (pr_box[2] - pr_box[0]) + 20
+        draw.rounded_rectangle([rx + rw - pr_w - 22, ry + 20, rx + rw - 22, ry + 48], radius=10, fill=(24, 35, 64, 245), outline=(56, 189, 248, 200), width=1)
+        draw.text((rx + rw - pr_w - 12, ry + 26), pr_txt, font=f_xs, fill=(125, 211, 252, 255))
+
+        uname = _fit_text(draw, stats.get("user_name", "유저"), f_title, rw - 44)
+        draw.text((rx + 22, ry + 58), uname, font=f_title, fill=(255, 255, 255, 255))
+        draw.line([(rx + 22, ry + 104), (rx + rw - 22, ry + 104)], fill=(255, 255, 255, 35), width=1)
+
+        # 오시 & 캐랭 칭호 깃발 섹션
+        oshi_str = _fit_text(draw, f"★ 최애(오시): {sek.get('oshi', '미설정')}", f_sec, rw - 44)
+        draw.text((rx + 22, ry + 118), oshi_str, font=f_sec, fill=(244, 114, 182, 255))
+
+        flags = sek.get("rank_flags") or []
+        if flags:
+            flag_str = " · ".join(f"[{f.get('title', '')}] (R.{f.get('current_rank', f.get('tier_rank', 5))})" for f in flags[:2])
+        else:
+            flag_str = "캐릭터 랭크 칭호 깃발 미장착 (Rank 5+ 해금)"
+        draw.text((rx + 22, ry + 148), _fit_text(draw, f"깃발: {flag_str}", f_body, rw - 44), font=f_body, fill=(251, 207, 232, 240))
+
+        # 핵심 스탯 2x2 그리드 카드
+        stat_boxes = [
+            ("5인 유닛 덱 종합력", f"{sek.get('deck_power', 0):,}", (52, 211, 153)),
+            ("도감 수집률", f"{sek.get('collect_pct', 0):.1f}% ({sek.get('unique_cards', 0)}종)", (56, 189, 248)),
+            ("보유 ★4 / 생일 카드", f"★4 {sek.get('star4_count', 0)}장 · 생일 {sek.get('bday_count', 0)}장", (250, 204, 21)),
+            ("세카이 라이브 최고점", f"{sek.get('live_best_score', 0):,} pt", (167, 139, 250)),
+        ]
+        bw_c, bh_c = 218, 78
+        for idx, (st_lbl, st_val, st_rgb) in enumerate(stat_boxes):
+            col = idx % 2
+            row = idx // 2
+            bx_c = rx + 22 + col * (bw_c + 18)
+            by_c = ry + 188 + row * (bh_c + 14)
+            sr, sg, sb = st_rgb
+            draw.rounded_rectangle([bx_c, by_c, bx_c + bw_c, by_c + bh_c], radius=12, fill=(11, 17, 32, 242), outline=(sr, sg, sb, 175), width=1)
+            draw.text((bx_c + 14, by_c + 12), core._sanitize_grid_text(st_lbl), font=f_xs, fill=(148, 163, 184, 235))
+            draw.text((bx_c + 14, by_c + 36), _fit_text(draw, st_val, f_sec, bw_c - 24), font=f_sec, fill=(sr, sg, sb, 255))
+
+        # 하단 대표 쇼케이스 & 출석 스트립
+        draw.rounded_rectangle([rx + 22, ry + 382, rx + rw - 22, ry + 454], radius=12, fill=(12, 19, 36, 240), outline=(tr, tg, tb, 145), width=1)
+        sc_line = _fit_text(draw, str(stats.get("showcase_summary") or "").replace("`", ""), f_sm_b, rw - 68)
+        att_line = _fit_text(
+            draw,
+            f"출석 누적 {stats.get('att_total', 0):,}일 (연속 {stats.get('att_streak', 0):,}일)  ·  보유 {stats.get('crystals', 0):,} CR  ·  RANK {stats.get('tier_rank', 'B')}",
+            f_body,
+            rw - 68,
+        )
+        draw.text((rx + 34, ry + 394), sc_line, font=f_sm_b, fill=(224, 242, 254, 255))
+        draw.text((rx + 34, ry + 422), att_line, font=f_body, fill=(134, 239, 172, 245))
+
+        now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M KST")
+        draw.text((36, h - 22), core._sanitize_grid_text(f"norosi Project Sekai Custom Profile  ·  Theme: {theme_meta.get('name', 'Default')}  ·  {now_str}"), font=f_xs, fill=(148, 163, 184, 215))
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", compress_level=1)
+        buf.seek(0)
+        return buf
+    except Exception as e:
+        print(f"⚠️ [economy_core] 프세카 커스텀 프로필 PNG 생성 예외: {e}", flush=True)
+        return None
+    finally:
+        if img is not None:
+            try:
+                img.close()
+            except Exception:
+                pass
+
+
+async def build_proseka_custom_profile_bytes(
+    user: Any,
+    guild_id: int | str = 0,
+    rep_card_override: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Optional[io.BytesIO]]:
+    """유저의 프세카 대표 카드 이미지를 로드하여 커스텀 프로필 명함(PNG) 바이트 버퍼를 비동기로 생성합니다."""
+    import asyncio
+
+    uid = getattr(user, "id", 0)
+    uname = getattr(user, "display_name", None) or getattr(user, "name", "유저")
+
+    def _load_stats():
+        with core._DATA_LOCK:
+            data = core.load_data()
+            return collect_user_unified_stats(data, guild_id, uid, uname)
+
+    stats = await asyncio.to_thread(_load_stats)
+    card = rep_card_override or (stats.get("sekai") or {}).get("rep_card")
+    card_bytes = None
+    if isinstance(card, dict):
+        try:
+            mode = "after_training" if core.can_card_awaken(card) else "normal"
+            card_bytes, _ = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, card, mode)
+            if not card_bytes:
+                card_bytes, _ = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, card, "normal")
+        except Exception:
+            card_bytes = None
+
+    png_buf = await asyncio.to_thread(render_proseka_custom_profile_png, stats, card, card_bytes)
+    return stats, png_buf
 
 
 def evaluate_user_achievements(
