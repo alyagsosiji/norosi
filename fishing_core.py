@@ -1192,17 +1192,26 @@ def _dedup_species(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def _load_fish_species_db() -> Tuple[List[Dict[str, Any]], str]:
+    import gzip
+
     base_dir = os.path.dirname(os.path.abspath(__file__))
     candidates = [
+        os.path.join(base_dir, "fish_species_db.json.gz"),
         os.path.join(base_dir, "fish_species_db.json"),
+        os.path.join(base_dir, "public", "data", "fish_species_db.json.gz"),
         os.path.join(base_dir, "public", "data", "fish_species_db.json"),
+        os.path.join(base_dir, "public", "bot_files", "fish_species_db.json.gz"),
         os.path.join(base_dir, "public", "bot_files", "fish_species_db.json"),
     ]
     for path in candidates:
         if os.path.isfile(path):
             try:
-                with open(path, "r", encoding="utf-8") as f:
-                    raw = json.load(f)
+                if path.endswith(".gz"):
+                    with gzip.open(path, "rt", encoding="utf-8") as f:
+                        raw = json.load(f)
+                else:
+                    with open(path, "r", encoding="utf-8") as f:
+                        raw = json.load(f)
                 if isinstance(raw, list) and len(raw) >= 140:
                     normalized = _dedup_species([
                         _normalize_fish_entry(sp)
@@ -1217,8 +1226,8 @@ def _load_fish_species_db() -> Tuple[List[Dict[str, Any]], str]:
                 print(f"⚠️ [fishing_core] JSON 어종 DB 로드 실패({path}): {e}", flush=True)
     fallback = _dedup_species([_normalize_fish_entry(sp) for sp in _FALLBACK_ORIGINAL_140])
     print(
-        f"🚨 [fishing_core] fish_species_db.json을 찾지 못해 기본 {len(fallback)}종 폴백으로 동작합니다! "
-        f"(확인 경로: {base_dir}/fish_species_db.json)",
+        f"🚨 [fishing_core] fish_species_db.json(.gz)을 찾지 못해 기본 {len(fallback)}종 폴백으로 동작합니다! "
+        f"(확인 경로: {base_dir}/fish_species_db.json.gz)",
         flush=True,
     )
     return fallback, "fallback_140"

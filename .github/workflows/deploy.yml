@@ -22,6 +22,7 @@ jobs:
           .ci_venv/bin/pip install --quiet ruff discord.py pillow requests aiohttp
           .ci_venv/bin/ruff check --select E9,F63,F7,F82 .
           .ci_venv/bin/python scripts/ci_check.py
+          .ci_venv/bin/python -m unittest discover -s tests -v
 
   deploy:
     name: Deploy to Remote Host via SSH (수동 실행 전용 — 일반 반영은 봇에서 !업데이트)

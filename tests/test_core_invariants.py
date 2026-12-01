@@ -116,6 +116,49 @@ class TestCoreInvariants(unittest.TestCase):
         self.assertIn("weapon", genshin_core.GENSHIN_BANNER_CONFIGS)
         self.assertGreaterEqual(len(economy_core.BADGE_CATALOG), 13)
         self.assertIsInstance(fishing_core.FISHING_CAST_COOLDOWN, dict)
+        self.assertGreaterEqual(len(fishing_core.FISH_SPECIES_DB), 36000)
+        self.assertIn("json.gz", fishing_core.FISH_DB_SOURCE)
+
+    def test_reset_dday_and_music_data_isolated_per_guild(self):
+        mem_store = {
+            "ddays": {
+                "100::exam": {"guild_id": 100, "name": "exam"},
+                "200::trip": {"guild_id": 200, "name": "trip"},
+            },
+            "guild_settings": {
+                "100": {"dday_alert_channel_id": 1, "other_setting": True},
+                "200": {"dday_alert_channel_id": 2},
+            },
+            "guild_music_prefs": {"100": {"genre": "pop"}, "200": {"genre": "rock"}},
+            "music_schedules": [{"guild_id": 100, "time": "08:00"}, {"guild_id": 200, "time": "09:00"}],
+        }
+        orig_load, orig_save = core.load_data, core.save_data
+        try:
+            core.load_data = lambda: copy.deepcopy(mem_store)
+            core.save_data = lambda d: (mem_store.clear(), mem_store.update(copy.deepcopy(d)))
+            core.reset_dday_and_music_data(guild_id=100)
+            self.assertNotIn("100::exam", mem_store["ddays"])
+            self.assertIn("200::trip", mem_store["ddays"])
+            self.assertNotIn("dday_alert_channel_id", mem_store["guild_settings"]["100"])
+            self.assertTrue(mem_store["guild_settings"]["100"]["other_setting"])
+            self.assertEqual(mem_store["guild_settings"]["200"]["dday_alert_channel_id"], 2)
+            self.assertNotIn("100", mem_store["guild_music_prefs"])
+            self.assertIn("200", mem_store["guild_music_prefs"])
+            self.assertEqual(len(mem_store["music_schedules"]), 1)
+            self.assertEqual(mem_store["music_schedules"][0]["guild_id"], 200)
+        finally:
+            core.load_data, core.save_data = orig_load, orig_save
+
+    def test_user_update_notice_humanizes_changelog(self):
+        import version_info
+        import re
+
+        sample = version_info.VERSION_HISTORY[:2]
+        self.assertTrue(isinstance(sample[0].get("user_notes"), dict))
+        # Ensure user_notes never leak .py filenames
+        for section in sample[0]["user_notes"].values():
+            for line in section:
+                self.assertIsNone(re.search(r"\b\w+\.py\b", line), f"Raw .py filename in user_notes: {line}")
 
 
 if __name__ == "__main__":

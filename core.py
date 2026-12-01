@@ -5011,8 +5011,39 @@ def _load_local_file_safely():
     return None
 
 
+_LAST_LOCAL_BAK_TIME: float = 0.0
+_LOCAL_BAK_INTERVAL_SEC: float = 600.0
+
+
+def _rotate_local_data_backup() -> None:
+    """주기적(기본 10분)으로 직전 정상 로컬 DB를 .bak.1~.bak.3 로 롤링 백업합니다."""
+    global _LAST_LOCAL_BAK_TIME
+    now = time.time()
+    if (now - _LAST_LOCAL_BAK_TIME) < _LOCAL_BAK_INTERVAL_SEC:
+        return
+    if not os.path.isfile(DATA_FILE) or os.path.getsize(DATA_FILE) < 2:
+        return
+    try:
+        for idx in (3, 2):
+            src = f"{DATA_FILE}.bak.{idx - 1}"
+            dst = f"{DATA_FILE}.bak.{idx}"
+            if os.path.isfile(src):
+                os.replace(src, dst)
+        bak1 = f"{DATA_FILE}.bak.1"
+        with open(DATA_FILE, "rb") as rf, open(bak1, "wb") as wf:
+            wf.write(rf.read())
+        try:
+            os.chmod(bak1, 0o600)
+        except OSError:
+            pass
+        _LAST_LOCAL_BAK_TIME = now
+    except Exception:
+        pass
+
+
 def _save_local_file_safely(data: dict):
     try:
+        _rotate_local_data_backup()
         tmp_file = f"{DATA_FILE}.tmp"
         with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
@@ -5517,24 +5548,49 @@ def save_data(data):
             t.start()
 
 
-def reset_dday_and_music_data():
+def reset_dday_and_music_data(guild_id: int | str | None = None):
     """
     /데이터초기화 실행 시 D-Day 일정, 알림 채널, 음악 추천 설정 및 타이머만 안전하게 초기화합니다.
+    guild_id가 지정되면 해당 서버의 설정·D-Day·음악 스케줄만 격리 초기화하여 다른 서버 데이터에 영향을 주지 않습니다.
     유저의 출석 기록(guild_attendance, user_profiles), 크리스탈, 보유 캐릭터(gacha_users), 파트너 정보는 보존됩니다.
     """
     with _DATA_LOCK:
         data = load_data()
-        data["settings"] = copy.deepcopy(DEFAULT_CONFIG["settings"])
-        data["ddays"] = {}
-        data["music_prefs"] = copy.deepcopy(DEFAULT_CONFIG["music_prefs"])
-        data["music_schedules"] = []
+        if guild_id is not None and str(guild_id).strip():
+            gid_str = str(guild_id).strip()
+            gid_int = int(gid_str) if gid_str.isdigit() else -1
+            ddays = data.get("ddays")
+            if isinstance(ddays, dict):
+                for d_k, d_v in list(ddays.items()):
+                    if str(d_k).startswith(f"{gid_str}::") or (
+                        gid_int > 0 and isinstance(d_v, dict) and int(d_v.get("guild_id", 0) or 0) == gid_int
+                    ):
+                        ddays.pop(d_k, None)
+            gs = data.get("guild_settings")
+            if isinstance(gs, dict) and isinstance(gs.get(gid_str), dict):
+                for k_rm in ("dday_alert_channel_id", "default_category_id"):
+                    gs[gid_str].pop(k_rm, None)
+            gmp = data.get("guild_music_prefs")
+            if isinstance(gmp, dict):
+                gmp.pop(gid_str, None)
+            m_scheds = data.get("music_schedules")
+            if isinstance(m_scheds, list) and gid_int > 0:
+                data["music_schedules"] = [
+                    s for s in m_scheds
+                    if not (isinstance(s, dict) and int(s.get("guild_id", 0) or 0) == gid_int)
+                ]
+        else:
+            data["settings"] = copy.deepcopy(DEFAULT_CONFIG["settings"])
+            data["ddays"] = {}
+            data["music_prefs"] = copy.deepcopy(DEFAULT_CONFIG["music_prefs"])
+            data["music_schedules"] = []
         save_data(data)
         return data
 
 
-def reset_all_data():
+def reset_all_data(guild_id: int | str | None = None):
     """하위 호환용 래퍼: D-Day 및 음악 설정만 초기화하여 유저 출석·가챠 데이터 증발을 방지합니다."""
-    return reset_dday_and_music_data()
+    return reset_dday_and_music_data(guild_id=guild_id)
 
 
 def is_emoji_upscale_enabled(guild_id: int | str | None, data: dict | None = None) -> bool:

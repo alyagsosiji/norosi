@@ -3044,6 +3044,121 @@ async def version_changelog_command(ctx: commands.Context, target_commit: Option
     await ctx.send(embed=view.build_embed(), view=view)
 
 
+def _humanize_changelog_line(raw: str) -> str:
+    """기술적 파일명·함수명·기호를 제거해 일반 이용자가 이해하기 쉬운 한 줄 안내로 정리합니다."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    # 선두의 `file.py` (`symbol`): 접두어 제거
+    s = re.sub(
+        r"^(?:`[^`]+`(?:\s*\([^)]*\))?(?:\s*,\s*|\s*&\s*)?)+:\s*",
+        "",
+        s,
+    )
+    # 괄호 안의 코드 심볼 표기 (`_func`, `ClassName`) 제거
+    s = re.sub(r"\s*\(`[^`]+`\)", "", s)
+    # 백틱 제거 (일반 텍스트 가독성 향상)
+    s = s.replace("`", "")
+    # 연속 공백 정리
+    s = re.sub(r"\s{2,}", " ", s).strip(" ·-")
+    return s
+
+
+def build_user_update_notice_text(entries: list[dict], count: int = 1) -> str:
+    """version_info.py 항목을 일반 서버 이용자용 평문 업데이트 공지 메시지로 변환합니다."""
+    picked = entries[: max(1, min(5, int(count or 1)))]
+    if not picked:
+        return "📢 최근 업데이트 안내 내역이 없습니다."
+
+    latest = picked[0]
+    date_str = str(latest.get("date") or "").strip()
+    header = f"📢 **norosi 업데이트 안내** ({date_str})" if date_str else "📢 **norosi 업데이트 안내**"
+
+    user_added: list[str] = []
+    user_fixed: list[str] = []
+    user_changed: list[str] = []
+
+    for ent in picked:
+        u_notes = ent.get("user_notes")
+        if isinstance(u_notes, dict):
+            user_added.extend(str(x).strip() for x in (u_notes.get("added") or []) if str(x).strip())
+            user_fixed.extend(str(x).strip() for x in (u_notes.get("fixed") or []) if str(x).strip())
+            user_changed.extend(str(x).strip() for x in (u_notes.get("changed") or []) if str(x).strip())
+            continue
+        if isinstance(u_notes, list) and u_notes:
+            user_changed.extend(str(x).strip() for x in u_notes if str(x).strip())
+            continue
+
+        # user_notes가 없는 과거 항목은 기술 용어를 자동 정리해 변환
+        for x in (ent.get("added") or []):
+            h = _humanize_changelog_line(x)
+            if h:
+                user_added.append(h)
+        for x in (ent.get("fixed") or []):
+            h = _humanize_changelog_line(x)
+            if h:
+                user_fixed.append(h)
+        for x in (ent.get("changed") or []):
+            h = _humanize_changelog_line(x)
+            if h:
+                user_changed.append(h)
+
+    lines: list[str] = [
+        header,
+        "이용자분들께 더 편리하고 안정적인 서비스를 제공하기 위해 아래와 같이 업데이트되었습니다.",
+        "",
+    ]
+    if user_added:
+        lines.append("✨ **새로 추가된 기능**")
+        lines.extend(f"• {x}" for x in user_added)
+        lines.append("")
+    if user_fixed:
+        lines.append("🔧 **오류 수정 및 개선**")
+        lines.extend(f"• {x}" for x in user_fixed)
+        lines.append("")
+    if user_changed:
+        lines.append("📝 **변경 및 안내 사항**")
+        lines.extend(f"• {x}" for x in user_changed)
+        lines.append("")
+
+    if not (user_added or user_fixed or user_changed):
+        title_clean = _humanize_changelog_line(str(latest.get("title") or "시스템 안정화 및 개선"))
+        lines.append(f"• {title_clean}")
+        lines.append("")
+
+    lines.append("💡 모든 기능은 `/설정` 메뉴에서 바로 이용하실 수 있습니다. 이용 중 불편하신 점은 언제든 건의해 주세요!")
+    return "\n".join(lines).strip()
+
+
+@bot.command(name="업뎃공지", aliases=["업데이트공지"])
+async def update_notice_command(ctx: commands.Context, count: int = 1):
+    """[봇 주인 전용] 최근 업데이트 내역을 이용자 눈높이에 맞춘 공지 메시지로 전송합니다."""
+    if not await bot.is_bot_owner_user(ctx.author):
+        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        return
+    safe_count = max(1, min(5, int(count or 1)))
+    entries, _, _ = await asyncio.to_thread(_resolve_version_entries_sync)
+    notice_text = build_user_update_notice_text(entries, count=safe_count)
+    # 2000자 제한 안전 분할 전송 (임베드 없이 순수 공지 메시지만 출력)
+    if len(notice_text) <= 1980:
+        await ctx.send(notice_text)
+    else:
+        chunks: list[str] = []
+        buf = ""
+        for line in notice_text.splitlines():
+            cand = f"{buf}\n{line}" if buf else line
+            if len(cand) > 1950:
+                if buf:
+                    chunks.append(buf)
+                buf = line
+            else:
+                buf = cand
+        if buf:
+            chunks.append(buf)
+        for ch in chunks:
+            await ctx.send(ch)
+
+
 @bot.command(name="현재버전")
 async def current_version_command(ctx: commands.Context):
     """[봇 주인 전용] 현재 봇에 반영되어 실행 중인 Git 커밋과 GitHub 최신 커밋 목록을 비교합니다."""
