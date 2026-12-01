@@ -238,7 +238,7 @@ class FishingLocationSelect(discord.ui.Select):
                 lvl = int(u.get("level", 1) or 1)
                 pd_cnt = len(u.get("pokedex") or {}) if isinstance(u.get("pokedex"), dict) else 0
                 await interaction.followup.send(
-                    f"🔒 {spot['emoji']} **{spot['name']}**은(는) 아직 잠겨 있습니다!\n"
+                    f"🔒 {spot['emoji']} **{spot['name']}** 포인트는 아직 잠겨 있습니다!\n"
                     f"• **해금 조건:** `{spot['req_desc']}`\n"
                     f"• **현재 진행:** 낚시 `Lv.{lvl}` · 도감 `{pd_cnt}종`",
                     ephemeral=True,
@@ -4335,7 +4335,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             if not fishing_core.is_special_spot_unlocked(cur_sum["user"], spot_val):
                 sp = fishing_core.SPECIAL_SPOTS[spot_val]
                 await interaction.followup.send(
-                    f"🔒 {sp['emoji']} **{sp['name']}**은(는) 아직 해금되지 않았습니다! (조건: `{sp['req_desc']}`)",
+                    f"🔒 {sp['emoji']} **{sp['name']}** 포인트는 아직 해금되지 않았습니다! (조건: `{sp['req_desc']}`)",
                     ephemeral=True,
                 )
                 spot_val = None

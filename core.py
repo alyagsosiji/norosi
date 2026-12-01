@@ -635,32 +635,38 @@ async def safe_send_response(
 
 async def safe_edit_response(
     interaction: discord.Interaction,
-    embed=None,
-    content=None,
-    view=None,
-    attachments=None,
+    embed=discord.utils.MISSING,
+    content=discord.utils.MISSING,
+    view=discord.utils.MISSING,
+    attachments=discord.utils.MISSING,
     raise_on_error: bool = False,
+    *,
+    embeds=discord.utils.MISSING,
 ):
     """
     interaction 수신/지연(defer) 상태에 맞춰 response.edit_message 또는 edit_original_response / message.edit를
     안전하게 선택하여 실행합니다. 이미 승인된 경우(40060), 3초 인터랙션 토큰 만료(10062), 15분 웹훅 만료 시에도 대응합니다.
+    embed/embeds/content/view/attachments에 명시적으로 None(또는 [])을 전달하면 해당 요소를 실제로 제거/초기화합니다.
     """
+    _MISSING = discord.utils.MISSING
     kwargs = {}
-    if embed is not None:
+    if embeds is not _MISSING:
+        kwargs["embeds"] = embeds
+    elif embed is not _MISSING:
         kwargs["embed"] = embed
-    if content is not None:
+    if content is not _MISSING:
         kwargs["content"] = content
-    if view is not None:
+    if view is not _MISSING:
         kwargs["view"] = view
-    if attachments is not None:
+    if attachments is not _MISSING:
         kwargs["attachments"] = attachments
 
     msg = getattr(interaction, "message", None) if interaction else None
     is_eph_msg = bool(getattr(getattr(msg, "flags", None), "ephemeral", False))
 
-    # 동일 메시지에 다른 View 인스턴스로 교체하는 경우, 이전 View의 타임아웃 remove_view가
-    # 새 View의 동일 custom_id 엔트리를 덮어쓰거나 삭제하지 않도록 사전에 안전 정리합니다.
-    if view is not None and msg is not None and interaction is not None:
+    # 동일 메시지에 다른 View 인스턴스로 교체하거나 View를 제거(view=None)하는 경우,
+    # 이전 View의 타임아웃 remove_view가 새 View의 동일 custom_id 엔트리를 덮어쓰거나 삭제하지 않도록 사전에 안전 정리합니다.
+    if view is not _MISSING and msg is not None and interaction is not None:
         try:
             vs = getattr(getattr(interaction, "_state", None), "_view_store", None)
             if vs is not None:
@@ -670,13 +676,26 @@ async def safe_edit_response(
         except Exception:
             pass
 
+    def _rewind_attachments():
+        atts = kwargs.get("attachments")
+        if atts and isinstance(atts, (list, tuple)):
+            for f in atts:
+                fp = getattr(f, "fp", None)
+                if fp is not None and hasattr(fp, "seek"):
+                    try:
+                        fp.seek(0)
+                    except Exception:
+                        pass
+
     async def _fallback_msg_edit():
         if msg is not None and not is_eph_msg:
+            _rewind_attachments()
             try:
                 return await msg.edit(**kwargs)
             except Exception:
                 ch = getattr(interaction, "channel", None)
                 if ch is not None and hasattr(ch, "get_partial_message"):
+                    _rewind_attachments()
                     return await ch.get_partial_message(msg.id).edit(**kwargs)
                 raise
         raise RuntimeError("No non-ephemeral message to fallback edit")
@@ -2209,7 +2228,7 @@ def cycle_user_costume_color(guild_id: int, user_id: int, char_id: int) -> tuple
 
         v_info = ANOTHER_COLOR_VARIANTS[next_var]
         target_name = CHARACTER_MAP.get(char_id, {}).get("name", "캐릭터")
-        return True, f"🎨 **{target_name}**의 **[{cos['name']}]** 색상을 **{v_info['name']}**(으)로 변경했습니다!", v_info
+        return True, f"🎨 **{target_name}**의 **[{cos['name']}]** 색상을 **`{v_info['name']}`** 버전으로 변경했습니다!", v_info
 
 
 def _safe_card_int(val, default: int = 0) -> int:
@@ -2615,7 +2634,7 @@ def equip_user_costume(guild_id: int, user_id: int, char_id: int, costume_id: st
 
         unlocked = get_user_unlocked_costumes_for_char(guild_id, user_id, char_id)
         if not any(c["costume_id"] == costume["costume_id"] for c in unlocked):
-            return False, f"**{target_char['name']}**이(가) 아직 보유하지 않은 의상입니다.", None
+            return False, f"**{target_char['name']}** 캐릭터가 아직 보유하지 않은 의상입니다.", None
 
         equipped = ensure_dict_path(data, "gacha_users", g_key, u_key, "equipped_costumes")
         equipped[str(char_id)] = costume["costume_id"]
@@ -2624,7 +2643,7 @@ def equip_user_costume(guild_id: int, user_id: int, char_id: int, costume_id: st
         ensure_dict_path(prof, "equipped_costumes")[str(char_id)] = costume["costume_id"]
 
         save_data(data)
-        return True, f"✨ **{target_char['name']}**의 의상을 **[{costume['name']}]**(으)로 변경했습니다!", costume
+        return True, f"✨ **{target_char['name']}**의 의상을 **`{costume['name']}`** 의상으로 변경했습니다!", costume
 
 
 def purchase_and_equip_costume(guild_id: int, user_id: int, char_id: int, costume_id: str) -> tuple[bool, str, dict | None, int]:
@@ -2667,7 +2686,7 @@ def purchase_and_equip_costume(guild_id: int, user_id: int, char_id: int, costum
             char_purchased = []
             u_purchased[char_key] = char_purchased
         if costume_id in char_purchased or costume.get("origin_char_id") == char_id:
-            return False, f"**{target_char['name']}**은(는) 이미 이 의상을 보유하고 있습니다!", None, crystals
+            return False, f"**{target_char['name']}** 캐릭터는 이미 이 의상을 보유하고 있습니다!", None, crystals
 
         # 크리스탈 차감
         prof["crystals"] = crystals - COSTUME_PURCHASE_PRICE
@@ -9499,7 +9518,7 @@ def import_playlist_into_profile_sync(
         "updated_at": today_s,
     }
     pls.append(new_pl)
-    return new_pl, len(capped_tracks), f"새 플레이리스트 `{clean_emoji} {clean_name}`을(를) 생성하고 **{len(capped_tracks)}곡**을 담았습니다.{dup_text}"
+    return new_pl, len(capped_tracks), f"새 플레이리스트 `{clean_emoji} {clean_name}` 항목을 생성하고 **{len(capped_tracks)}곡**을 담았습니다.{dup_text}"
 
 
 async def user_playlist_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
@@ -10670,13 +10689,17 @@ OWNER_IMMUNE_CALLBACK_NAMES: frozenset[str] = frozenset({
     "_act_bot_host_status",
 })
 
-# ⚙️ 시스템 코어 네비게이션 콜백 (대시보드 탐색 및 기능 ON/OFF 제어판 자체는 항상 활성)
+# ⚙️ 시스템 코어 네비게이션 콜백 (대시보드 탐색 · 기능 ON/OFF 제어판 · 법적 안내/데이터 삭제는 항상 활성)
 SYSTEM_ALWAYS_ON_CALLBACK_NAMES: frozenset[str] = frozenset({
     "_act_admin_feature_toggle",
     "_act_open_help",
     "_act_feature_search",
     "_act_home_shortcuts",
     "_act_sponsor",
+    "_act_invite",
+    "_act_terms_privacy",
+    "_act_user_data_delete",
+    "_sub_reset_guild_all",
 })
 
 # 🔒 기본 OFF 서버 자동화 기능 키 6종 (관리자가 명시적으로 켜기 전까지 기본 OFF 유지)
@@ -11393,6 +11416,7 @@ GUILD_FEATURE_CATALOG: list[dict] = [
             "_act_admin_ticket_list",
             "_sub_ticket_member_modal",
             "_sub_ticket_close_current",
+            "_sub_ticket_delete_current",
         ],
     },
     {
@@ -12300,12 +12324,22 @@ def manage_supporter_perks(
         return get_user_supporter_status(uid_str, data=data)
 
 
-def set_user_supporter_status(user_id: int | str, user_name: str, is_supporter: bool) -> dict:
+def set_user_supporter_status(
+    user_id: int | str,
+    user_name: str | bool = "",
+    is_supporter: Optional[bool] = None,
+) -> dict:
     """후원자 전용 치장 혜택(💖 [봉화 후원자] 칭호 및 배지, 프로필 카드 로즈골드 테마)을 부여하거나 해제합니다. (재화/확률 보너스 일절 없음)"""
+    if isinstance(user_name, bool) and is_supporter is None:
+        eff_is_supporter = user_name
+        eff_user_name = ""
+    else:
+        eff_user_name = str(user_name or "")
+        eff_is_supporter = True if is_supporter is None else bool(is_supporter)
     return manage_supporter_perks(
         user_id=user_id,
-        user_name=user_name,
-        action="grant_all" if is_supporter else "revoke_all",
+        user_name=eff_user_name,
+        action="grant_all" if eff_is_supporter else "revoke_all",
         title_id="supporter",
     )
 

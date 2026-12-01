@@ -736,7 +736,7 @@ def set_user_profile_theme(
             )
         prof["profile_theme"] = t_meta["id"]
         core.save_data(data)
-        return True, f"🎨 프로필 카드 테마가 **{t_meta['emoji']} `{t_meta['name']}`** (으)로 적용되었습니다!"
+        return True, f"🎨 프로필 카드 테마를 **{t_meta['emoji']} `{t_meta['name']}`** 테마로 적용했습니다!"
 
 
 def cycle_user_showcase_mode(

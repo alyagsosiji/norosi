@@ -1629,7 +1629,7 @@ class NorosiBot(commands.Bot):
             except Exception:
                 pass
 
-        # 매주 월요일 자정(00:00 KST) 주간 로또 복권 자동 추첨 및 당첨 발표
+        # 매주 월요일 자정(00:00 KST) 주간 무료 행운 추첨 자동 추첨 및 당첨 발표
         if today.weekday() == 0:
             try:
                 import economy_core
@@ -1643,7 +1643,7 @@ class NorosiBot(commands.Bot):
                     win_lines = [
                         f"• **{w['best_rank']}등** <@{w['user_id']}> (`{w['user_name']}`) — **`+{w['total_prize']:,}💎`**"
                         for w in winners[:5]
-                    ] or ["• 이번 회차 당첨자가 없어 1등 잭팟이 다음 회차로 이월되었습니다!"]
+                    ] or ["• 이번 회차 당첨자가 없어 1등 상금이 다음 회차로 이월되었습니다!"]
                     lot_embed = discord.Embed(
                         title=f"🎟️ 제 {draw_rec['round']}회차 주간 무료 행운 추첨 결과!",
                         description=(
@@ -1675,7 +1675,7 @@ class NorosiBot(commands.Bot):
                         except Exception:
                             pass
             except Exception as lot_err:
-                print(f"⚠️ [주간 복권 자동 추첨 예외] {lot_err}", flush=True)
+                print(f"⚠️ [주간 무료 행운 추첨 자동 실행 예외] {lot_err}", flush=True)
 
         await self.update_all_dday_channels()
 
@@ -2393,7 +2393,7 @@ class SyncControlView(core.SafeView):
                 except Exception:
                     pass
             synced = await bot.tree.sync()
-            sync_ok = f"글로벌 `{len(synced)}개` (`/설정`, `/도움말`, `/후원`) 갱신 완료"
+            sync_ok = f"글로벌 `{len(synced)}개` (`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`) 갱신 완료"
         except Exception as e:
             sync_ok = f"동기화 오류: {e}"
 
@@ -3267,7 +3267,9 @@ async def on_guild_remove(guild: discord.Guild):
 async def grant_supporter_cmd(ctx: commands.Context, user_id: int):
     if not await bot.is_bot_owner_user(ctx.author):
         return
-    prof = await asyncio.to_thread(core.set_user_supporter_status, user_id, True)
+    target_u = bot.get_user(user_id)
+    target_name = getattr(target_u, "display_name", "") if target_u else ""
+    await asyncio.to_thread(core.set_user_supporter_status, user_id, target_name, True)
     await ctx.send(
         f"💖 **`{user_id}`** 유저에게 **`💖 [봉화 후원자]`** 전용 칭호 및 **`💖 봉화 후원자`** 프로필 배지(로즈골드 테마)를 부여하고 자동 장착했습니다!"
     )
@@ -3277,7 +3279,9 @@ async def grant_supporter_cmd(ctx: commands.Context, user_id: int):
 async def revoke_supporter_cmd(ctx: commands.Context, user_id: int):
     if not await bot.is_bot_owner_user(ctx.author):
         return
-    await asyncio.to_thread(core.set_user_supporter_status, user_id, False)
+    target_u = bot.get_user(user_id)
+    target_name = getattr(target_u, "display_name", "") if target_u else ""
+    await asyncio.to_thread(core.set_user_supporter_status, user_id, target_name, False)
     await ctx.send(f"ℹ️ **`{user_id}`** 유저의 후원자 치장 칭호 및 배지를 해제했습니다.")
 
 

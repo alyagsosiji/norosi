@@ -2045,7 +2045,13 @@ class HomeShortcutEditView(core.SafeView):
 
     def _rebuild_items(self):
         self.clear_items()
-        opts = [
+        split_idx = 15
+        group_a = HOME_SHORTCUT_CATALOG[:split_idx]
+        group_b = HOME_SHORTCUT_CATALOG[split_idx:split_idx + 25]
+        group_a_keys = {item["key"] for item in group_a}
+        group_b_keys = {item["key"] for item in group_b}
+
+        opts_a = [
             discord.SelectOption(
                 label=f"{item['label']}",
                 value=item["key"],
@@ -2053,24 +2059,47 @@ class HomeShortcutEditView(core.SafeView):
                 emoji=item["emoji"],
                 default=(item["key"] in self.selected_keys),
             )
-            for item in HOME_SHORTCUT_CATALOG[:25]
+            for item in group_a
         ]
-        sel = discord.ui.Select(
-            placeholder="⭐ 홈 단축바에 배치할 기능 1~5개를 선택하세요...",
-            min_values=1,
-            max_values=5,
-            options=opts,
+        sel_a = discord.ui.Select(
+            placeholder="⭐ 핵심 · 게임 · 생활 단축키 선택 (최대 5개 합산)...",
+            min_values=0,
+            max_values=min(5, len(opts_a)),
+            options=opts_a,
             row=0,
-            custom_id="norosi:HomeShortcutEditView:select",
+            custom_id="norosi:HomeShortcutEditView:select_a",
         )
-        sel.callback = self._on_select_changed
-        self.add_item(sel)
+        sel_a.callback = lambda inter: self._on_group_select_changed(inter, group_a_keys)
+        self.add_item(sel_a)
 
+        if group_b:
+            opts_b = [
+                discord.SelectOption(
+                    label=f"{item['label']}",
+                    value=item["key"],
+                    description=item["desc"][:100],
+                    emoji=item["emoji"],
+                    default=(item["key"] in self.selected_keys),
+                )
+                for item in group_b
+            ]
+            sel_b = discord.ui.Select(
+                placeholder="⭐ 편의 · 검색 · 업적 · 안내 단축키 선택 (최대 5개 합산)...",
+                min_values=0,
+                max_values=min(5, len(opts_b)),
+                options=opts_b,
+                row=1,
+                custom_id="norosi:HomeShortcutEditView:select_b",
+            )
+            sel_b.callback = lambda inter: self._on_group_select_changed(inter, group_b_keys)
+            self.add_item(sel_b)
+
+        btn_row = 2 if group_b else 1
         btn_save = discord.ui.Button(
             label="저장 & 적용",
             emoji="💾",
             style=discord.ButtonStyle.success,
-            row=1,
+            row=btn_row,
             custom_id="norosi:HomeShortcutEditView:save",
         )
         btn_save.callback = self._on_save_clicked
@@ -2080,7 +2109,7 @@ class HomeShortcutEditView(core.SafeView):
             label="기본값 복원",
             emoji="🔄",
             style=discord.ButtonStyle.secondary,
-            row=1,
+            row=btn_row,
             custom_id="norosi:HomeShortcutEditView:reset",
         )
         btn_reset.callback = self._on_reset_clicked
@@ -2090,7 +2119,7 @@ class HomeShortcutEditView(core.SafeView):
             label="단축바 숨기기",
             emoji="🗑️",
             style=discord.ButtonStyle.danger,
-            row=1,
+            row=btn_row,
             custom_id="norosi:HomeShortcutEditView:clear",
         )
         btn_clear.callback = self._on_clear_clicked
@@ -2100,7 +2129,7 @@ class HomeShortcutEditView(core.SafeView):
             label="설정 홈으로",
             emoji="🏠",
             style=discord.ButtonStyle.primary,
-            row=1,
+            row=btn_row,
             custom_id="norosi:HomeShortcutEditView:home",
         )
         btn_home.callback = self._on_go_home_clicked
@@ -2117,7 +2146,8 @@ class HomeShortcutEditView(core.SafeView):
         embed = discord.Embed(
             title="⭐ 나만의 /설정 홈 즐겨찾기 단축바 편집",
             description=(
-                "자주 쓰는 기능 **1~5개**를 `/설정` 홈 2번째 줄 단축 버튼으로 고정합니다.\n\n"
+                "자주 쓰는 기능 **1~5개**를 `/설정` 홈 2번째 줄 단축 버튼으로 고정합니다.\n"
+                "*(두 드롭다운 합산 최대 5개까지 선택 가능)*\n\n"
                 f"📌 **현재 선택 ({badge})**\n"
                 f"{preview_chips or '*(선택 없음)*'}"
             ),
@@ -2127,11 +2157,12 @@ class HomeShortcutEditView(core.SafeView):
         embed.set_footer(text="내 계정에 저장되어 모든 서버의 /설정 홈에 자동 적용됩니다.")
         return embed
 
-    async def _on_select_changed(self, interaction: discord.Interaction):
+    async def _on_group_select_changed(self, interaction: discord.Interaction, group_keys: set[str]):
         vals = (interaction.data or {}).get("values") or []
-        cleaned = [v for v in vals if v in HOME_SHORTCUT_KEYS][:5]
-        if cleaned:
-            self.selected_keys = cleaned
+        picked = [v for v in vals if v in group_keys]
+        other_kept = [k for k in self.selected_keys if k not in group_keys]
+        merged = (other_kept + picked)[-5:]
+        self.selected_keys = merged
         self._rebuild_items()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -4015,11 +4046,11 @@ class MasterDashboardView(core.SafeView):
                             "cb": self._act_sekai_inv,
                         },
                         {
-                            "label": "중복카드 일괄환전",
+                            "label": "중복카드 선택·일괄환전",
                             "emoji": "💎",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "2장 이상 중복 보유 카드(원본·잠금 제외)를 성급별 크리스탈로 환전",
+                            "desc": "2장 이상 중복 보유 카드(원본·잠금 제외) 중 원하는 카드만 다중 선택하거나 전체 일괄 환전",
                             "cb": self._act_sekai_dup_convert,
                         },
                         {
@@ -4787,7 +4818,7 @@ class MasterDashboardView(core.SafeView):
                     ("Firebase 연결점검 & 즉시동기화", "🔥", discord.ButtonStyle.success, self._sub_owner_firebase_sync),
                     ("슬래시 명령어 즉시 동기화 패널", "⚡", discord.ButtonStyle.secondary, self._sub_owner_sync_panel),
                     ("봇 프로필 배너 변경/초기화", "🖼️", discord.ButtonStyle.secondary, self._sub_owner_bot_banner),
-                    ("후원자 칭호·배지 관리 (/후원자-관리)", "💖", discord.ButtonStyle.primary, self._sub_owner_supporter_manage),
+                    ("후원자 칭호·배지 관리 (!후원자-관리)", "💖", discord.ButtonStyle.primary, self._sub_owner_supporter_manage),
                 ],
             },
             "pokedex_hub": {
@@ -5623,32 +5654,39 @@ class MasterDashboardView(core.SafeView):
             bot_ref = self.bot or interaction.client
             bot_user = getattr(bot_ref, "user", None) if bot_ref else None
             app_id = getattr(bot_ref, "application_id", None) or (getattr(bot_user, "id", None) if bot_user else None)
-            embed = stats.build_invite_embed(bot_user, app_id)
-            view = stats.InviteHubView(app_id)
+            embed = stats.build_invite_embed(bot_user, app_id=app_id)
+            view = stats.InviteHubView(bot_user or app_id)
             await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 봇 초대 안내 열기 실패: {e}", ephemeral=True)
 
     async def _act_terms_privacy(self, interaction: discord.Interaction):
         try:
-            view = stats.TermsPrivacyView(initial_tab="terms")
+            view = stats.TermsPrivacyView(tab="tos")
             await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 약관·개인정보 안내 열기 실패: {e}", ephemeral=True)
 
     async def _act_user_data_delete(self, interaction: discord.Interaction):
         try:
-            view = stats.UserDataDeleteView(interaction.user.id)
+            view = stats.UserDataDeleteView(interaction.user)
             await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 데이터 삭제 확인창 열기 실패: {e}", ephemeral=True)
 
     async def _sub_reset_guild_all(self, interaction: discord.Interaction):
         try:
-            if not interaction.guild:
+            if not interaction.guild or not isinstance(interaction.user, discord.Member):
                 await core.safe_send_response(interaction, "❌ 서버 채널에서만 실행할 수 있습니다.", ephemeral=True)
                 return
-            view = stats.GuildDataDeleteView(interaction.guild.id, interaction.guild.name, interaction.user.id)
+            if not interaction.user.guild_permissions.administrator:
+                await core.safe_send_response(
+                    interaction,
+                    "❌ 서버 데이터 전체 파기는 **서버 관리자(Administrator)** 만 실행할 수 있습니다.",
+                    ephemeral=True,
+                )
+                return
+            view = stats.GuildDataDeleteView(interaction.user, interaction.guild.id, interaction.guild.name)
             await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 서버 데이터 파기 확인창 열기 실패: {e}", ephemeral=True)
@@ -5723,7 +5761,7 @@ class MasterDashboardView(core.SafeView):
                 return
             entries = list(guild_rr.items())
             view = roles.ReactionRoleListView(interaction.guild.id, entries)
-            await interaction.followup.send(embed=view.build_embed(interaction.guild), view=view, ephemeral=True, wait=True)
+            await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
 
     async def _act_admin_announce(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="스마트 공지 발송"):
@@ -7044,10 +7082,9 @@ class MasterDashboardView(core.SafeView):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
+        import ticket_core
         from cogs import tickets as _tickets_mod
-        data = core.get_cached_data()
-        cfg = _tickets_mod._get_guild_ticket_cfg(data, interaction.guild.id)
-        rec = (cfg.get("tickets") or {}).get(str(interaction.channel_id))
+        rec = ticket_core.get_ticket(interaction.guild.id, interaction.channel_id)
         if not _tickets_mod._is_ticket_staff(interaction.user, interaction.guild.id, self.bot or interaction.client, rec):
             await core.safe_send_response(
                 interaction,
@@ -7479,7 +7516,7 @@ class Dashboard(commands.Cog, name="설정"):
     )
     @app_commands.describe(
         카테고리="바로 진입할 카테고리 선택 (미선택 시 4대 카테고리 홈 화면 열림)",
-        검색="찾고 싶은 기능 키워드 입력 시 원클릭 실행 버튼 표시 (예: 로그, 환전, 일일루틴, 라디오, 복권)",
+        검색="찾고 싶은 기능 키워드 입력 시 원클릭 실행 버튼 표시 (예: 로그, 환전, 일일루틴, 라디오, 주간추첨)",
     )
     @app_commands.choices(
         카테고리=[

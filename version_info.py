@@ -12,6 +12,23 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "전 기능·상호작용 종합 전수 점검: 치명 런타임 크래시 9건 수정 · safe_edit_response 초기화/embeds 복구 · 즐겨찾기 27종 전체 선택 및 문구 정합성 통일",
+        "fixed": [
+            "`core.py` (`safe_edit_response`): `embeds` 키워드 미지원으로 프로세카 가챠 결과·보관함의 `[🌸 특훈 전]`, `[✨ 특훈 후]`, `[🖼️ 전·후 동시]`, `[💫 3성일러 ON/OFF]`, `[🔓 카드 잠금]` 버튼 클릭 시 즉시 `TypeError` 크래시가 발생하던 버그 수정, 및 `discord.utils.MISSING` 센티널 도입으로 `view=None`/`embed=None`/`content=None` 전달 시 버튼·임베드·본문이 실제로 정상 제거되도록 전 코그 40+ 호출처 일괄 복구",
+            "`cogs/dashboard.py`, `cogs/stats.py`: `/설정`의 `[🤖 봇 초대]`, `[📜 약관·개인정보]`, `[🗑️ 데이터 삭제]`, `[🗑️ 서버 전체 데이터 영구 파기]`, `[👥 티켓 멤버 추가/제거]`, `[🎭 반응역할 목록(폴백)]` 클릭 시 발생하던 인자 불일치·미존재 속성/메서드(`build_embed`, `_get_guild_ticket_cfg`) 런타임 크래시 6건 전면 수정 및 서버 데이터 파기 관리자 권한 검증 강화",
+            "`cogs/economy.py` (`ProfileCardView.title_shop_btn`): `/프로필카드` 하단 `[🏷️ 칭호·배지 상점]` 버튼 클릭 시 잘못된 함수 시그니처 호출로 발생하던 `TypeError` 크래시 수정",
+            "`bot.py`, `core.py` (`!후원자등록`, `!후원자해제`, `set_user_supporter_status`): 필수 인자 누락으로 발생하던 `TypeError` 크래시 수정 및 하위 호환 안전 처리 추가",
+            "`cogs/dashboard.py` (`HomeShortcutEditView`): 즐겨찾기 단축바 카탈로그(27종)가 디스코드 드롭다운 25개 제한으로 잘려 `🔍 기능 검색`·`🏅 업적 뱃지`를 선택할 수 없던 문제를 2단 드롭다운(합산 최대 5개)으로 개편하여 27종 전체 선택 복구",
+            "`cogs/gacha.py` (`CardIllustToggleView`): 동일 행에 중복 배치돼 있던 마스터 랭크 버튼(`🏆 MR 돌파` / `🏆 마스터 랭크`) 1개로 통합 및 봇 재시작 후 `🖼️ 전·후 동시` 모드 복원 누락 수정",
+            "`cogs/stats.py` (`SupporterManageView`), `core.py` (`GUILD_FEATURE_CATALOG`, `SYSTEM_ALWAYS_ON_CALLBACK_NAMES`): `SupporterManageView.interaction_check`의 `super().interaction_check()` 누락 보완, `_sub_ticket_delete_current` 기능 토글 매핑 추가 및 법적 안내·데이터 삭제 콜백 항상 활성 보호",
+        ],
+        "changed": [
+            "`cogs/help.py`, `cogs/dashboard.py`, `cogs/economy.py`, `bot.py`, `README.md`, `core.py`, `fishing_core.py`, `cogs/fishing.py`, `cogs/music.py`: 서버 기능 ON/OFF 제어판 수치(`13개 모듈 / 77개 세부 기능`), 핵심 슬래시 7종 안내, `!후원자-관리` 진입 경로, `중복카드 선택·일괄환전` 표기, 잔존 `복권/잭팟` 문구(`주간 무료 행운 추첨`) 및 부자연스러운 조사(`을(를)`, `이(가)`, `은(는)`, `(으)로`) 전량 정비",
+        ],
+    },
+    {
+        "commit": "b45271e",
+        "date": "2026-12-01",
         "title": "티켓 권한 안내 문구 Discord Markdown 볼드 렌더링 오류 수정 및 GitHub Actions CI 통과 복구",
         "fixed": [
             "`cogs/tickets.py`, `cogs/dashboard.py`: CommonMark 볼드 닫힘 규칙(`BOLD_CLOSE_FLANK`) 위반으로 디스코드에서 `**` 기호가 그대로 노출되고 GitHub Actions CI(`scripts/ci_check.py`)가 실패하던 티켓 권한 안내 문구 13곳을 정상 렌더링되도록 수정",

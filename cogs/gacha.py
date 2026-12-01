@@ -4084,7 +4084,9 @@ class CardIllustToggleView(core.SafeView):
                 if isinstance(found, dict):
                     self.card = dict(found)
                     self.has_awakening = core.can_card_awaken(self.card)
-                    if self.has_awakening and "특훈 후 (After Training)" in search_blob:
+                    if self.has_awakening and "특훈 전·후 동시" in search_blob:
+                        self.current_mode = "dual"
+                    elif self.has_awakening and "특훈 후 (After Training)" in search_blob:
                         self.current_mode = "after_training"
                     else:
                         self.current_mode = "normal"
@@ -4270,19 +4272,7 @@ class CardIllustToggleView(core.SafeView):
         else:
             await core.safe_send_response(interaction, "❌ 가챠 모듈을 찾을 수 없습니다.", ephemeral=True)
 
-    @discord.ui.button(label="🏆 MR 돌파", style=discord.ButtonStyle.secondary, row=1)
-    async def open_mr_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.owner_id and interaction.user.id != self.owner_id:
-            await core.safe_send_response(interaction, "❌ 카드 소유자 본인만 마스터 랭크 돌파를 열 수 있습니다.", ephemeral=True)
-            return
-        if not self.card or "id" not in self.card:
-            await core.safe_send_response(interaction, "❌ 카드 정보를 찾을 수 없습니다.", ephemeral=True)
-            return
-        await core.safe_defer(interaction, ephemeral=True)
-        mr_view = MasterRankView(interaction.user, guild_id=self.guild_id or interaction.guild_id or 0, initial_card_id=str(self.card.get("id")))
-        await interaction.followup.send(embed=mr_view.build_embed(), view=mr_view, ephemeral=True)
-
-    @discord.ui.button(label="🏆 마스터 랭크", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="🏆 마스터 랭크 돌파", style=discord.ButtonStyle.primary, row=1)
     async def master_rank_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.owner_id and interaction.user.id != self.owner_id:
             await core.safe_send_response(interaction, "❌ 카드 소유자 본인만 마스터 랭크를 돌파할 수 있습니다.", ephemeral=True)

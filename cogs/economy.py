@@ -155,7 +155,7 @@ class ProfileCardView(core.SafeView):
             interaction.user.id,
             interaction.user.display_name,
         )
-        view = TitleStudioView(interaction.user, gid, stats)
+        view = TitleStudioView(interaction.user, gid, stats=stats)
         embed = view.build_embed()
         await interaction.followup.send(embed=embed, view=view)
 
@@ -753,7 +753,7 @@ class LotteryStudioView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         await asyncio.to_thread(economy_core.set_lottery_announce_channel, interaction.guild.id, interaction.channel_id)
         await interaction.followup.send(
-            f"✅ 매주 월요일 자정 복권 추첨 결과 발표 채널이 <#{interaction.channel_id}>로 설정되었습니다!",
+            f"✅ 매주 월요일 자정 주간 무료 행운 추첨 결과 발표 채널이 <#{interaction.channel_id}>로 설정되었습니다!",
             ephemeral=True,
         )
 
@@ -879,7 +879,7 @@ class ProfileCardStandaloneCog(commands.Cog):
         guild_id = interaction.guild_id or 0
         await _send_profile_card(interaction.followup.send, target, guild_id)
 
-class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 통합 프로필 카드 · 크리스탈 송금 · 칭호 상점 · 주간 복권 · 통합 자산 랭킹"):
+class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 통합 프로필 카드 · 크리스탈 송금 · 칭호 상점 · 주간 무료 추첨 · 통합 자산 랭킹"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 

@@ -5155,7 +5155,7 @@ class MusicCog(commands.Cog):
         is_dup = any(_track_matches(resolved, et) for et in existing_tracks)
         if is_dup and not 중복허용:
             await interaction.followup.send(
-                f"⚠️ `{resolved['title']}`은(는) 이미 `{target_pl['emoji']} {target_pl['name']}`에 등록되어 있습니다!\n"
+                f"⚠️ `{resolved['title']}` 곡은 이미 `{target_pl['emoji']} {target_pl['name']}`에 등록되어 있습니다!\n"
                 f"• `/설정` (`💿 플레이리스트 스튜디오`)에서 수록곡을 자유롭게 추가·관리할 수 있습니다.",
                 ephemeral=True
             )

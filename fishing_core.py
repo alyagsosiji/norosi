@@ -3073,7 +3073,7 @@ def enhance_fishing_gear(guild_id: int | str, user_id: int | str, slot: str) -> 
         meta = ENHANCE_SLOT_META[slot]
         cur_lv = _safe_int(u["gear_enhance"].get(slot), 0)
         if cur_lv >= ENHANCE_MAX_LEVEL:
-            return False, f"🏆 {meta['emoji']} **{meta['name']}**은(는) 이미 최고 강화 단계(`+{ENHANCE_MAX_LEVEL}`)에 도달했습니다!", {"level": cur_lv}
+            return False, f"🏆 {meta['emoji']} **{meta['name']}** 장비는 이미 최고 강화 단계(`+{ENHANCE_MAX_LEVEL}`)에 도달했습니다!", {"level": cur_lv}
 
         step = ENHANCE_TABLE[cur_lv]
         cost = int(step["cost"])
@@ -3690,7 +3690,7 @@ def purchase_shop_item(guild_id: int | str, user_id: int | str, category: str, i
                 core.save_data(data)
                 return True, "🍡 기본 곡물 떡밥으로 장착했습니다."
             if bait.get("craft_only"):
-                return False, f"🧪 **{bait['name']}**은(는) 상점 구매 불가 미끼입니다! `🧪 미끼제작` 탭에서 소형어를 분해해 제작하세요."
+                return False, f"🧪 **{bait['name']}** 미끼는 상점에서 구매할 수 없습니다! `🧪 미끼제작` 탭에서 소형어를 분해해 제작하세요."
             cost = int(bait["price_per_pack"])
             qty = int(bait["pack_qty"])
             if gold < cost:

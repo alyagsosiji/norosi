@@ -1321,6 +1321,8 @@ class SupporterManageView(core.SafeView):
         self.supporter_db_select.options = db_options[:25]
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
         if not await _is_stats_bot_owner(self.bot, interaction.user):
             await core.safe_send_response(
                 interaction,
@@ -1514,7 +1516,7 @@ class SupporterManageView(core.SafeView):
         t_meta = core.SUPPORTER_TIER_META.get(self.selected_title_id, core.SUPPORTER_TIER_META["supporter"])
         await self.refresh_message(
             interaction,
-            notice=f"🏷️ 부여할 등급·칭호 프리셋이 **`{t_meta['tier_label']}`** (`{t_meta['full_title']}`)(으)로 선택되었습니다.",
+            notice=f"🏷️ 부여할 등급·칭호 프리셋을 **`{t_meta['tier_label']}`** (`{t_meta['full_title']}`) 항목으로 선택했습니다.",
         )
 
     @discord.ui.button(label="💖 등급·칭호+배지 부여", style=discord.ButtonStyle.success, row=3)
@@ -1554,7 +1556,7 @@ class SupporterManageView(core.SafeView):
         dm_tag = " *(💌 안내 DM 발송 완료)*" if dm_ok else ""
         await self.refresh_message(
             interaction,
-            notice=f"🏷️ <@{self.target_user_id}> 님의 등급·칭호를 **`{st['tier_label']}`** (`{st['display_title']}`)(으)로 변경했습니다!{dm_tag}",
+            notice=f"🏷️ <@{self.target_user_id}> 님의 등급·칭호를 **`{st['tier_label']}`** (`{st['display_title']}`) 항목으로 변경했습니다!{dm_tag}",
         )
 
     @discord.ui.button(label="🎖️ 전용 배지 ON/OFF", style=discord.ButtonStyle.secondary, row=3)
@@ -1570,7 +1572,7 @@ class SupporterManageView(core.SafeView):
         state_str = f"ON (`{st['display_badge']}`)" if st["has_badge"] else "OFF (배지 숨김/회수)"
         await self.refresh_message(
             interaction,
-            notice=f"🎖️ <@{self.target_user_id}> 님의 후원자 전용 배지 상태를 **{state_str}**(으)로 변경했습니다.",
+            notice=f"🎖️ <@{self.target_user_id}> 님의 후원자 전용 배지 상태를 **{state_str}** 상태로 변경했습니다.",
         )
 
     @discord.ui.button(label="✍️ ID·만료일·커스텀", style=discord.ButtonStyle.primary, row=3)
@@ -1630,8 +1632,11 @@ class SupporterManageView(core.SafeView):
         )
 
 
-def build_invite_embed(bot_user: Optional[discord.abc.User] = None) -> discord.Embed:
-    bot_id = getattr(bot_user, "id", None)
+def build_invite_embed(
+    bot_user: Optional[discord.abc.User] = None,
+    app_id: Optional[int] = None,
+) -> discord.Embed:
+    bot_id = app_id or getattr(bot_user, "id", None)
     inv_url = core.get_bot_invite_url(bot_id)
     embed = discord.Embed(
         title="🤖 norosi (봉화) 봇 서버 초대 & 공식 서포트 안내",
@@ -1653,9 +1658,9 @@ def build_invite_embed(bot_user: Optional[discord.abc.User] = None) -> discord.E
 
 
 class InviteHubView(core.SafeView):
-    def __init__(self, bot_user: Optional[discord.abc.User] = None):
+    def __init__(self, bot_user: Optional[discord.abc.User | int] = None):
         super().__init__(timeout=300)
-        bot_id = getattr(bot_user, "id", None)
+        bot_id = bot_user if isinstance(bot_user, int) else getattr(bot_user, "id", None)
         self.add_item(
             discord.ui.Button(
                 label="내 서버에 norosi 봇 초대하기",
@@ -1803,6 +1808,22 @@ class UserDataDeleteView(core.SafeView):
         super().__init__(timeout=180)
         self.user = user
 
+    def build_embed(self) -> discord.Embed:
+        u_disp = getattr(self.user, "display_name", "이용자") if self.user else "이용자"
+        u_id = getattr(self.user, "id", "-") if self.user else "-"
+        return discord.Embed(
+            title="⚠️ 내 모든 개인 데이터 영구 파기 확인",
+            description=(
+                f"**{u_disp}** (`{u_id}`)님, 아래 **`[⚠️ 내 모든 데이터 영구 삭제 실행]`** 버튼을 누르시면 다음 데이터가 즉시 영구 파기되며 **복구할 수 없습니다.**\n\n"
+                "• 통합 프로필 · 출석 기록 · 크리스탈(CR) 및 골드(G)\n"
+                "• 프로세카 · 원신 · 스타레일 보관함 및 덱 데이터\n"
+                "• 낚시 가방 · 수족관 · 어류 도감 · 농장 · 동반 펫 · 타인의 삶 엔딩\n"
+                "• 생일 등록 정보 · 파트너 연결 · 개인 알림 예약"
+            ),
+            color=discord.Color.red(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
@@ -1854,6 +1875,19 @@ class GuildDataDeleteView(core.SafeView):
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.guild_name = guild_name
+
+    def build_embed(self) -> discord.Embed:
+        return discord.Embed(
+            title=f"⚠️ [{self.guild_name}] 서버 데이터 영구 파기 확인",
+            description=(
+                "아래 **`[⚠️ 이 서버의 모든 설정·통계 영구 삭제]`** 버튼을 누르시면 현재 서버의 모든 설정 데이터가 즉시 파기되며 **복구할 수 없습니다.**\n\n"
+                "• 감사 로그 설정 · 서버 채팅/음성 통계 · 서버 출석부\n"
+                "• 자동 고정 메시지 · 환영/작별 배너 · 1:1 문의 티켓 · 역할 지급 패널\n"
+                "• 서버 공동 농장 · 임시 음성방 · 예약 이벤트 · 카운트다운 · 기능 ON/OFF 설정"
+            ),
+            color=discord.Color.red(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -2856,20 +2890,8 @@ class StatsCog(commands.Cog):
 
     @app_commands.command(name="데이터삭제", description="🗑️ [개인정보 자기결정권] 봇에 저장된 내 모든 프로필·도감·포인트 데이터를 즉시 영구 삭제합니다.")
     async def delete_my_data_cmd(self, interaction: discord.Interaction):
-        embed = discord.Embed(
-            title="⚠️ 내 모든 개인 데이터 영구 파기 확인",
-            description=(
-                f"**{interaction.user.display_name}** (`{interaction.user.id}`)님, 아래 **`[⚠️ 내 모든 데이터 영구 삭제 실행]`** 버튼을 누르시면 다음 데이터가 즉시 영구 파기되며 **복구할 수 없습니다.**\n\n"
-                "• 통합 프로필 · 출석 기록 · 크리스탈(CR) 및 골드(G)\n"
-                "• 프로세카 · 원신 · 스타레일 보관함 및 덱 데이터\n"
-                "• 낚시 가방 · 수족관 · 어류 도감 · 농장 · 동반 펫 · 타인의 삶 엔딩\n"
-                "• 생일 등록 정보 · 파트너 연결 · 개인 알림 예약"
-            ),
-            color=discord.Color.red(),
-            timestamp=datetime.datetime.now(core.KST),
-        )
         view = UserDataDeleteView(interaction.user)
-        await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
+        await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
 
     @app_commands.command(name="서버데이터삭제", description="🗑️ [서버 관리자 전용] 현재 서버의 모든 설정·로그·통계·패널 데이터를 즉시 영구 삭제합니다.")
     @app_commands.default_permissions(administrator=True)
@@ -2877,19 +2899,8 @@ class StatsCog(commands.Cog):
         if not interaction.guild or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
             await core.safe_send_response(interaction, "❌ 이 명령어는 **서버 관리자(Administrator)** 만 실행할 수 있습니다.", ephemeral=True)
             return
-        embed = discord.Embed(
-            title=f"⚠️ [{interaction.guild.name}] 서버 데이터 영구 파기 확인",
-            description=(
-                "아래 **`[⚠️ 이 서버의 모든 설정·통계 영구 삭제]`** 버튼을 누르시면 현재 서버의 모든 설정 데이터가 즉시 파기되며 **복구할 수 없습니다.**\n\n"
-                "• 감사 로그 설정 · 서버 채팅/음성 통계 · 서버 출석부\n"
-                "• 자동 고정 메시지 · 환영/작별 배너 · 1:1 문의 티켓 · 역할 지급 패널\n"
-                "• 서버 공동 농장 · 임시 음성방 · 예약 이벤트 · 카운트다운 · 기능 ON/OFF 설정"
-            ),
-            color=discord.Color.red(),
-            timestamp=datetime.datetime.now(core.KST),
-        )
         view = GuildDataDeleteView(interaction.user, interaction.guild.id, interaction.guild.name)
-        await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
+        await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
 
     # ==========================================
     # 카테고리 5 - 4: /유저정보 (멤버 상세 프로필 조회기)
