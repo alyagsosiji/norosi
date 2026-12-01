@@ -12,6 +12,25 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "전반 구조·안정성·운영 개선: 데이터 삭제 누락 복구 · 낚시 대결·블랙리스트 UI 추가 · 오디오 진단 관리자 제한 · 메모리 캐시 상한 및 단위 테스트 구축",
+        "added": [
+            "`cogs/dashboard.py` (`FishingDuelTargetSelectView`, `_sub_fishing_duel`): `/설정` (`👤 개인 2p` ➔ `👜 낚시 가방 & 퀘스트`)에 **`⚔️ 1:1 대물 낚시 대결 (무료 친선)`** 버튼 및 상대 멤버 선택 UI를 추가하여 프루닝으로 도달 불가하던 낚시 대결 기능 복구",
+            "`cogs/dashboard.py` (`OwnerBlacklistManageView`, `OwnerBlacklistModal`, `_sub_owner_blacklist_manage`): `/설정` (`⚙️ 고급 4p` ➔ `💾 백업 & 동기화`)에 봇 주인 전용 **`🚫 유저·서버 차단 관리 (블랙리스트)`** 인터랙티브 제어판 추가",
+            "`cogs/routine.py` (`DailyRoutineHubView`): 중복 배치돼 있던 출석 버튼을 정리하고 **`🎟️ 주간 무료 추첨`** 바로가기 버튼 추가",
+            "`tests/test_core_invariants.py`: 프로세카 희귀도/미래시, 경제 통계, 유저·서버 영구 삭제, 배너 키 정합성을 검증하는 무네트워크 자동화 단위 테스트 구축",
+        ],
+        "fixed": [
+            "`core.py` (`delete_all_user_data`, `delete_all_guild_data`): `/데이터삭제` 시 길드별 중첩 저장되는 낚시(`fishing_users`)·생활(`life_users`)·타인의 삶(`other_life_users`) 및 레거시 `user_todos`가 삭제되지 않던 누락 수정, 및 `/서버데이터삭제` 시 `fishing_*`, `*_hall_of_fame`, `life_users`, `other_life_users`, `github_webhook_configs`까지 완전 파기되도록 보강",
+            "`core.py`, `.env.example`, `deploy/.env.example.txt`: Spotify 환경변수 `SPOTIPY_CLIENT_*` / `SPOTIFY_CLIENT_*` 양쪽 호환 지원 및 `FIREBASE_CREDENTIALS`, `YTDLP_COOKIES_FILE` 템플릿 보완",
+            "`fishing_core.py`, `economy_core.py`, `genshin_core.py`, `hsr_core.py`, `cogs/emoji_upscale.py`: 24/7 장기 운영 시 무한 증가하던 쿨타임·PIL 배경·아바타 상태 전역 캐시(`FISHING_CAST_COOLDOWN`, `_BOSS_ATTACK_LAST`, `_PROFILE_BG_CACHE`, `_GENSHIN_*_BG_CACHE`, `_HSR_*_BG_CACHE`, `_WEBHOOK_UPLOADED_AVATAR_STATE`)에 만료 정리 및 최대 크기 상한 적용",
+        ],
+        "changed": [
+            "`cogs/dashboard.py`, `core.py`, `cogs/help.py`, `README.md`: `440Hz 음성 오디오 진단`을 일반 유저 화면(`일반 2p`)에서 서버 관리자 전용(`⚙️ 고급 3p` ➔ `🌅 음악 스케줄러`)으로 이동·권한 검증 추가하고 `일반 2p`에 `🎛️ 내 임시음성방 리모컨` 배치, 미사용 데드 콜백(`_act_admin_role_list`, `_sub_owner_term_bind`) 및 불필요한 `package.json` 제거, `/도움말` 낚시 경로 및 `/설정` 이용 안내 현행화",
+        ],
+    },
+    {
+        "commit": "0cf568b",
+        "date": "2026-12-01",
         "title": "실제 데이터·구현과 안내·표기 불일치 전수 해결 (프로세카 가챠 ★5 오표기·미래시 17개 이벤트·생일 중복집계·스타레일 광추 워프 키 오류 등)",
         "fixed": [
             "`cogs/gacha.py` (`_build_gacha_result_payload`): 내부 정렬용 `star_num=5`를 그대로 출력해 모든 ★4 카드 푸터에 `★5`가 표시되던 치명 오표기를 `core.get_card_rarity_short_label(c)`로 수정하여 `★4` 및 `🎂 생일 한정`이 정확히 표시되도록 복구",

@@ -3464,12 +3464,12 @@ class MasterDashboardView(core.SafeView):
                             "cb": self._act_music_voice_hub,
                         },
                         {
-                            "label": "440Hz 오디오 진단",
-                            "emoji": "🔊",
+                            "label": "내 임시음성방 리모컨",
+                            "emoji": "🎛️",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_USER,
-                            "desc": "음성채널 DAVE E2EE 암호화 및 비프음 출력 자가진단",
-                            "cb": self._act_audio_test,
+                            "desc": "내가 방장인 임시음성방의 제목·인원·잠금·초대·강퇴 리모컨 호출",
+                            "cb": self._act_my_temp_voice_remote,
                         },
                     ],
                 },
@@ -4683,7 +4683,6 @@ class MasterDashboardView(core.SafeView):
                     ("1.5x 나이트코어", "🚀", discord.ButtonStyle.secondary, self._make_speed_cb(1.5)),
                     ("2.0x 초고속 배속", "🔥", discord.ButtonStyle.secondary, self._make_speed_cb(2.0)),
                     ("봇 헤드셋 토글", "🎧", discord.ButtonStyle.secondary, self._act_music_headset_toggle),
-                    ("440Hz 오디오 진단", "🔊", discord.ButtonStyle.secondary, self._act_audio_test),
                     ("내 임시음성방 리모컨", "🎛️", discord.ButtonStyle.primary, self._act_my_temp_voice_remote),
                 ],
             },
@@ -4738,13 +4737,14 @@ class MasterDashboardView(core.SafeView):
                 ],
             },
             "admin_music_sched": {
-                "title": "🌅 [서버 관리자] 모닝 음악추천 & 맞춤 시간 음악알람",
-                "desc": "오전 7시 정기 음악 추천 채널·장르·아티스트·플리링크를 지정하거나 맞춤 시각(HH:MM) 음악 알람을 관리합니다.",
+                "title": "🌅 [서버 관리자] 모닝 음악추천 · 맞춤 음악알람 · 오디오 진단",
+                "desc": "오전 7시 정기 음악 추천 채널·장르·아티스트·플리링크를 지정하고 맞춤 시각(HH:MM) 음악 알람 및 음성 오디오 자가진단을 실행합니다.",
                 "perm": PERM_ADMIN,
                 "buttons": [
                     ("현재 채널을 7시 모닝추천 지정", "🌅", discord.ButtonStyle.success, self._sub_music_set_morning_ch),
                     ("모닝음악 장르·아티스트·플리 설정", "🎛️", discord.ButtonStyle.primary, self._sub_music_prefs_modal),
                     ("맞춤 시각 음악알람 스케줄러", "⏰", discord.ButtonStyle.primary, self._sub_music_custom_sched),
+                    ("440Hz 음성 오디오 진단", "🔊", discord.ButtonStyle.secondary, self._act_audio_test),
                 ],
             },
             "admin_reset": {
@@ -4819,6 +4819,7 @@ class MasterDashboardView(core.SafeView):
                     ("슬래시 명령어 즉시 동기화 패널", "⚡", discord.ButtonStyle.secondary, self._sub_owner_sync_panel),
                     ("봇 프로필 배너 변경/초기화", "🖼️", discord.ButtonStyle.secondary, self._sub_owner_bot_banner),
                     ("후원자 칭호·배지 관리 (!후원자-관리)", "💖", discord.ButtonStyle.primary, self._sub_owner_supporter_manage),
+                    ("유저·서버 차단 관리 (블랙리스트)", "🚫", discord.ButtonStyle.danger, self._sub_owner_blacklist_manage),
                 ],
             },
             "pokedex_hub": {
@@ -4969,6 +4970,7 @@ class MasterDashboardView(core.SafeView):
                     ("일일 낚시 퀘스트 (3종)", "📜", discord.ButtonStyle.success, self._sub_fishing_quest),
                     ("내 낚시꾼 라이선스 프로필", "🪪", discord.ButtonStyle.secondary, self._sub_fishing_profile),
                     ("실시간 낚시 기상 & 조황 예보", "🌤️", discord.ButtonStyle.secondary, self._sub_fishing_env),
+                    ("1:1 대물 낚시 대결 (무료 친선)", "⚔️", discord.ButtonStyle.primary, self._sub_fishing_duel),
                     ("낚시 장비·미끼 상점", "🛒", discord.ButtonStyle.secondary, self._act_fishing_shop),
                 ],
             },
@@ -5552,6 +5554,8 @@ class MasterDashboardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 헤드셋 제어 오류: {e}", ephemeral=True)
 
     async def _act_audio_test(self, interaction: discord.Interaction):
+        if not await self.check_admin_permission(interaction, action_name="440Hz 음성 오디오 진단"):
+            return
         try:
             voice_state = interaction.user.voice if isinstance(interaction.user, discord.Member) else None
             if not voice_state or not voice_state.channel:
@@ -5746,23 +5750,6 @@ class MasterDashboardView(core.SafeView):
             return
         studio = roles.ReactionRoleStudioView(interaction.guild, interaction.user)
         await core.safe_send_response(interaction, embed=studio.build_dashboard_embed(), view=studio, ephemeral=True)
-
-    async def _act_admin_role_list(self, interaction: discord.Interaction):
-        if not await self.check_admin_permission(interaction, action_name="반응역할 전체 목록", require_roles_perm=True):
-            return
-        roles_cog = self._find_cog_with_attr("slash_list_reaction_roles")
-        if roles_cog:
-            await roles_cog.slash_list_reaction_roles.callback(roles_cog, interaction)
-        else:
-            await core.safe_defer(interaction, ephemeral=True)
-            data = await asyncio.to_thread(core.load_data)
-            guild_rr = core.get_guild_reaction_roles(data, interaction.guild.id)
-            if not guild_rr:
-                await interaction.followup.send("📭 현재 서버에 등록된 반응역할 패널이 없습니다.", ephemeral=True)
-                return
-            entries = list(guild_rr.items())
-            view = roles.ReactionRoleListView(interaction.guild.id, entries)
-            await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
 
     async def _act_admin_announce(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="스마트 공지 발송"):
@@ -6232,9 +6219,6 @@ class MasterDashboardView(core.SafeView):
     async def _sub_owner_term_bind_summary(self, interaction: discord.Interaction):
         await self._bind_owner_term_with_mode(interaction, "summary")
 
-    async def _sub_owner_term_bind(self, interaction: discord.Interaction):
-        await self._bind_owner_term_with_mode(interaction, "detailed")
-
     async def _sub_owner_term_unbind(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="터미널 로그 채널 해제"):
             return
@@ -6305,6 +6289,14 @@ class MasterDashboardView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         bot_ref = self.bot or interaction.client
         view = stats.SupporterManageView(bot_ref, interaction.user.id)
+        embed = await asyncio.to_thread(view.build_embed)
+        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+
+    async def _sub_owner_blacklist_manage(self, interaction: discord.Interaction):
+        if not await self.check_bot_owner_permission(interaction, action_name="유저·서버 차단(블랙리스트) 관리"):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        view = OwnerBlacklistManageView(self.bot or interaction.client, interaction.user.id)
         embed = await asyncio.to_thread(view.build_embed)
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
@@ -7423,6 +7415,18 @@ class MasterDashboardView(core.SafeView):
         else:
             await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
 
+    async def _sub_fishing_duel(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 1:1 대물 낚시 대결은 서버 채널에서만 신청할 수 있습니다.", ephemeral=True)
+            return
+        view = FishingDuelTargetSelectView(interaction.user, interaction.guild.id)
+        embed = discord.Embed(
+            title="⚔️ 1:1 대물 낚시 대결 — 상대 선택",
+            description="아래 드롭다운에서 대결할 서버 멤버를 선택하면 즉시 3라운드 무료 친선 낚시 대결을 시작합니다!",
+            color=discord.Color.from_rgb(56, 174, 248),
+        )
+        await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
+
     # ----------------------------------------------------
     # ☀️ 일일 루틴 · 주간 미션 · 환전소 · 쇼케이스 · 파트너 농장 · 즉석 미니 대전
     # ----------------------------------------------------
@@ -7564,6 +7568,156 @@ class Dashboard(commands.Cog, name="설정"):
         )
         msg = await interaction.followup.send(embed=view.build_current_embed(), view=view, wait=True)
         view.message = msg
+
+class FishingDuelTargetSelectView(core.SafeView):
+    """/설정에서 1:1 대물 낚시 대결 상대를 선택해 즉시 대결을 개시하는 뷰"""
+
+    def __init__(self, challenger: discord.abc.User, guild_id: int):
+        super().__init__(timeout=180)
+        self.challenger = challenger
+        self.guild_id = int(guild_id or 0)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if interaction.user.id != self.challenger.id:
+            await core.safe_send_response(interaction, "❌ 대결을 신청한 본인만 상대를 선택할 수 있습니다.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.select(
+        cls=discord.ui.UserSelect,
+        placeholder="⚔️ 1:1 낚시 대결할 서버 멤버를 선택하세요...",
+        min_values=1,
+        max_values=1,
+        row=0,
+    )
+    async def pick_opponent(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
+        target = select.values[0]
+        if target.id == interaction.user.id:
+            await core.safe_send_response(interaction, "❌ 자기 자신과는 1:1 낚시 대결을 진행할 수 없습니다!", ephemeral=True)
+            return
+        if getattr(target, "bot", False):
+            await core.safe_send_response(interaction, "❌ 봇에게는 낚시 대결을 신청할 수 없습니다!", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        duel_view = fishing.FishingDuelView(interaction.user, guild_id=self.guild_id, opponent=target, wager=0)
+        await interaction.followup.send(
+            content=f"⚔️ {target.mention}님에게 **1:1 대물 낚시 대결** 도전장이 도착했습니다!",
+            embed=duel_view.build_embed(),
+            view=duel_view,
+            wait=True,
+        )
+
+
+class OwnerBlacklistModal(core.SafeModal):
+    """봇 주인 전용 유저/서버 블랙리스트 추가·해제 입력 모달"""
+
+    target_id_input = discord.ui.TextInput(
+        label="대상 Discord ID (숫자)",
+        placeholder="예: 123456789012345678",
+        required=True,
+        max_length=30,
+    )
+    reason_input = discord.ui.TextInput(
+        label="차단 사유 (해제 시 비워두기)",
+        placeholder="예: 스팸 및 악용",
+        required=False,
+        max_length=120,
+    )
+
+    def __init__(self, parent_view: "OwnerBlacklistManageView", target_kind: str, block: bool):
+        kind_lbl = "유저" if target_kind == "user" else "서버"
+        act_lbl = "차단 등록" if block else "차단 해제"
+        super().__init__(title=f"🚫 {kind_lbl} {act_lbl}")
+        self.parent_view = parent_view
+        self.target_kind = target_kind
+        self.block = block
+
+    async def on_submit(self, interaction: discord.Interaction):
+        raw_id = (self.target_id_input.value or "").strip()
+        if not raw_id.isdigit():
+            await core.safe_send_response(interaction, "❌ 숫자 형태의 Discord ID만 입력해 주세요.", ephemeral=True)
+            return
+        reason = (self.reason_input.value or "").strip() or "운영 정책 위반"
+        if self.target_kind == "user":
+            await asyncio.to_thread(core.set_user_blacklist, raw_id, self.block, reason)
+            kind_lbl = "유저"
+        else:
+            await asyncio.to_thread(core.set_guild_blacklist, raw_id, self.block, reason)
+            kind_lbl = "서버"
+        act_txt = f"차단 등록 완료 (`{reason}`)" if self.block else "차단 해제 완료"
+        embed = await asyncio.to_thread(self.parent_view.build_embed)
+        await core.safe_send_response(
+            interaction,
+            content=f"✅ **{kind_lbl} `{raw_id}`** {act_txt}",
+            embed=embed,
+            view=self.parent_view,
+            ephemeral=True,
+        )
+
+
+class OwnerBlacklistManageView(core.SafeView):
+    """봇 주인 전용 유저·서버 블랙리스트 조회 및 차단/해제 제어판"""
+
+    def __init__(self, bot: Optional[commands.Bot], owner_id: int):
+        super().__init__(timeout=300)
+        self.bot = bot
+        self.owner_id = int(owner_id)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if interaction.user.id != self.owner_id:
+            await core.safe_send_response(interaction, "❌ 이 패널을 연 봇 주인만 조작할 수 있습니다.", ephemeral=True)
+            return False
+        return True
+
+    def build_embed(self) -> discord.Embed:
+        data = core.load_data()
+        bl = core.as_dict(data.get("blacklist"))
+        u_map = core.as_dict(bl.get("users"))
+        g_map = core.as_dict(bl.get("guilds"))
+        u_lines = [
+            f"• `{uid}` — {info.get('reason', '-') if isinstance(info, dict) else info}"
+            for uid, info in list(u_map.items())[:15]
+        ] or ["*(차단된 유저 없음)*"]
+        g_lines = [
+            f"• `{gid}` — {info.get('reason', '-') if isinstance(info, dict) else info}"
+            for gid, info in list(g_map.items())[:15]
+        ] or ["*(차단된 서버 없음)*"]
+        embed = discord.Embed(
+            title="🚫 [봇 주인 전용] 유저·서버 차단(블랙리스트) 관리",
+            description="봇 악용 유저 또는 서버 ID를 즉시 차단하거나 해제합니다.",
+            color=discord.Color.from_rgb(237, 66, 69),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        embed.add_field(name=f"👤 차단된 유저 ({len(u_map)}명)", value="\n".join(u_lines)[:1024], inline=False)
+        embed.add_field(name=f"🏰 차단된 서버 ({len(g_map)}곳)", value="\n".join(g_lines)[:1024], inline=False)
+        return embed
+
+    @discord.ui.button(label="👤 유저 차단", style=discord.ButtonStyle.danger, row=0)
+    async def btn_block_user(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(OwnerBlacklistModal(self, "user", True))
+
+    @discord.ui.button(label="✅ 유저 해제", style=discord.ButtonStyle.success, row=0)
+    async def btn_unblock_user(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(OwnerBlacklistModal(self, "user", False))
+
+    @discord.ui.button(label="🏰 서버 차단", style=discord.ButtonStyle.danger, row=1)
+    async def btn_block_guild(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(OwnerBlacklistModal(self, "guild", True))
+
+    @discord.ui.button(label="✅ 서버 해제", style=discord.ButtonStyle.success, row=1)
+    async def btn_unblock_guild(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(OwnerBlacklistModal(self, "guild", False))
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        embed = await asyncio.to_thread(self.build_embed)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(Dashboard(bot))

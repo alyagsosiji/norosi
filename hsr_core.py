@@ -1156,6 +1156,8 @@ def _get_hsr_base_canvas(width: int, height: int, seed_n: int):
 
     bg_draw.rectangle([0, 0, width, 4], fill=(248, 200, 92, 255))
     bg_draw.rectangle([0, height - 3, width, height], fill=(166, 108, 255, 210))
+    if len(_HSR_BG_CACHE) >= 32:
+        _HSR_BG_CACHE.pop(next(iter(_HSR_BG_CACHE)), None)
     _HSR_BG_CACHE[key] = canvas
     return canvas.copy()
 
@@ -1173,6 +1175,8 @@ def _get_hsr_card_base(card_w: int, card_h: int, rank: int, card_top: tuple, car
         cg = int(card_top[1] + (card_bot[1] - card_top[1]) * t)
         cb = int(card_top[2] + (card_bot[2] - card_top[2]) * t)
         cd.line([(0, cy), (card_w, cy)], fill=(cr, cg, cb, 255))
+    if len(_HSR_CARD_BG_CACHE) >= 32:
+        _HSR_CARD_BG_CACHE.pop(next(iter(_HSR_CARD_BG_CACHE)), None)
     _HSR_CARD_BG_CACHE[key] = card_im
     return card_im.copy()
 

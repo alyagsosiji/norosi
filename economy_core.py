@@ -1259,6 +1259,8 @@ def _get_profile_base_canvas(w: int, h: int, t_rgb: Tuple[int, int, int]):
     draw.rounded_rectangle([34, 32, w - 34, 226], radius=20, fill=(18, 25, 45, 238), outline=(tr, tg, tb, 155), width=2)
     draw.rounded_rectangle([36, 34, w - 36, 40], radius=4, fill=(tr, tg, tb, 190))
 
+    if len(_PROFILE_BG_CACHE) >= 32:
+        _PROFILE_BG_CACHE.pop(next(iter(_PROFILE_BG_CACHE)), None)
     _PROFILE_BG_CACHE[key] = img
     return img.copy()
 

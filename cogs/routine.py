@@ -140,24 +140,14 @@ class DailyRoutineHubView(core.SafeView):
         else:
             await interaction.followup.send(embed=embed, view=view, wait=True)
 
-    @discord.ui.button(label="📅 즉시 출석체크", style=discord.ButtonStyle.primary, row=0)
-    async def btn_quick_attend(self, interaction: discord.Interaction, button: discord.ui.Button):
+    @discord.ui.button(label="🎟️ 주간 무료 추첨", style=discord.ButtonStyle.success, row=0)
+    async def btn_weekly_lottery(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        g_name = interaction.guild.name if interaction.guild else "개인 메시지"
-        res = await asyncio.to_thread(
-            core.process_user_attendance,
-            self.guild_id,
-            g_name,
-            interaction.user.id,
-            interaction.user.display_name,
-        )
-        if isinstance(res, dict) and res.get("already_checked"):
-            self.status_msg = "✅ 오늘 출석체크는 이미 완료되어 있습니다!"
-        else:
-            added = res.get("gained_crystals", res.get("added_crystals", 0)) if isinstance(res, dict) else 0
-            self.status_msg = f"📅 오늘 출석체크 완료! (`+{added:,}💎` 획득)" if added else "📅 오늘 출석체크 완료!"
-        await self.reload()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        from cogs import economy
+        import economy_core
+        ov = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
+        v = economy.LotteryStudioView(interaction.user, overview=ov)
+        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="🌾 개인 농장", style=discord.ButtonStyle.secondary, row=0)
     async def btn_farm(self, interaction: discord.Interaction, button: discord.ui.Button):

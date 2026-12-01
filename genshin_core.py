@@ -1111,6 +1111,8 @@ def _get_genshin_base_canvas(canvas_w: int, canvas_h: int, seed_n: int):
         alpha = rng.randint(90, 220)
         col = (245, 212, 130, alpha) if rng.random() < 0.35 else (195, 220, 255, alpha)
         draw.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=col)
+    if len(_GENSHIN_BG_CACHE) >= 32:
+        _GENSHIN_BG_CACHE.pop(next(iter(_GENSHIN_BG_CACHE)), None)
     _GENSHIN_BG_CACHE[key] = canvas
     return canvas.copy()
 
@@ -1129,6 +1131,8 @@ def _get_genshin_tile_base(tile_w: int, tile_h: int, rank: int, bg_top: tuple, b
         gc = int(bg_bot[1] + (bg_top[1] - bg_bot[1]) * alpha_f)
         bc = int(bg_bot[2] + (bg_top[2] - bg_bot[2]) * alpha_f)
         tdraw.line([(6, ly), (tile_w - 7, ly)], fill=(rc, gc, bc, 245))
+    if len(_GENSHIN_TILE_BG_CACHE) >= 32:
+        _GENSHIN_TILE_BG_CACHE.pop(next(iter(_GENSHIN_TILE_BG_CACHE)), None)
     _GENSHIN_TILE_BG_CACHE[key] = tile
     return tile.copy()
 

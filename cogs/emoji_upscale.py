@@ -1396,6 +1396,8 @@ async def _sync_webhook_avatar_in_place(
                     pass
             edited_key = str(getattr(getattr(active_wh, "avatar", None), "key", "") or "")
             if wh_id and author_id is not None:
+                if len(_WEBHOOK_UPLOADED_AVATAR_STATE) >= 500:
+                    _WEBHOOK_UPLOADED_AVATAR_STATE.pop(next(iter(_WEBHOOK_UPLOADED_AVATAR_STATE)), None)
                 _WEBHOOK_UPLOADED_AVATAR_STATE[wh_id] = (int(author_id), avatar_sig, edited_key)
             return True
         except Exception:
@@ -1592,6 +1594,8 @@ async def _send_via_direct_upload(
                         pass
                 edited_key = str(getattr(getattr(active_wh, "avatar", None), "key", "") or "")
                 if wh_id and author_id is not None and avatar_sig:
+                    if len(_WEBHOOK_UPLOADED_AVATAR_STATE) >= 500:
+                        _WEBHOOK_UPLOADED_AVATAR_STATE.pop(next(iter(_WEBHOOK_UPLOADED_AVATAR_STATE)), None)
                     _WEBHOOK_UPLOADED_AVATAR_STATE[wh_id] = (int(author_id), avatar_sig, edited_key)
             except discord.NotFound:
                 if wh_id:

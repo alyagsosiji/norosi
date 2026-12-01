@@ -304,9 +304,9 @@ FIREBASE_CREDENTIALS = (
     or ""
 ).strip()
 
-# 🎵 Spotify API 키 설정 (.env)
-SPOTIPY_CLIENT_ID = os.getenv("SPOTIPY_CLIENT_ID", "").strip()
-SPOTIPY_CLIENT_SECRET = os.getenv("SPOTIPY_CLIENT_SECRET", "").strip()
+# 🎵 Spotify API 키 설정 (.env — SPOTIPY_* 우선, SPOTIFY_* 호환)
+SPOTIPY_CLIENT_ID = (os.getenv("SPOTIPY_CLIENT_ID") or os.getenv("SPOTIFY_CLIENT_ID") or "").strip()
+SPOTIPY_CLIENT_SECRET = (os.getenv("SPOTIPY_CLIENT_SECRET") or os.getenv("SPOTIFY_CLIENT_SECRET") or "").strip()
 
 _SECRET_REDACT_PATTERNS = [
     re.compile(r"([?&](?:auth|access_token)=)[^&\s'\"<>]+", re.IGNORECASE),
@@ -10676,7 +10676,6 @@ OWNER_IMMUNE_CALLBACK_NAMES: frozenset[str] = frozenset({
     "_act_owner_terminal_hub",
     "_sub_owner_term_bind_detailed",
     "_sub_owner_term_bind_summary",
-    "_sub_owner_term_bind",
     "_sub_owner_term_unbind",
     "_act_admin_github_webhook",
     "_sub_owner_github_unbind",
@@ -10686,6 +10685,8 @@ OWNER_IMMUNE_CALLBACK_NAMES: frozenset[str] = frozenset({
     "_sub_owner_firebase_sync",
     "_sub_owner_sync_panel",
     "_sub_owner_bot_banner",
+    "_sub_owner_supporter_manage",
+    "_sub_owner_blacklist_manage",
     "_act_bot_host_status",
 })
 
@@ -11182,6 +11183,7 @@ GUILD_FEATURE_CATALOG: list[dict] = [
             "_sub_fishing_quest",
             "_sub_fishing_profile",
             "_sub_fishing_env",
+            "_sub_fishing_duel",
         ],
     },
     {
@@ -11392,7 +11394,7 @@ GUILD_FEATURE_CATALOG: list[dict] = [
         "label": "역할버튼 빠른제작 & 반응역할",
         "emoji": "🎭",
         "default_on": True,
-        "callbacks": ["_act_admin_quick_role", "_act_admin_role_studio", "_act_admin_role_list"],
+        "callbacks": ["_act_admin_quick_role", "_act_admin_role_studio"],
     },
     {
         "key": "feat_admin_announce",
@@ -12369,11 +12371,7 @@ def delete_all_user_data(user_id: int | str) -> dict:
         # 1. 전역 user_id 키 테이블
         for top_key, label in (
             ("user_profiles", "통합 프로필·포인트·출석·루틴"),
-            ("fishing_users", "낚시 인벤토리·수족관·도감"),
-            ("life_users", "농장·동반 펫·요리"),
-            ("other_life_users", "타인의 삶 RPG·엔딩 도감"),
-            ("genshin_users", "원신 시뮬레이터 데이터"),
-            ("hsr_users", "스타레일 시뮬레이터 데이터"),
+            ("user_todos", "오늘 목표 기록"),
             ("proseka_accounts", "프로세카 연동 계정 정보"),
             ("birthdays", "생일 등록 정보"),
         ):
@@ -12382,11 +12380,14 @@ def delete_all_user_data(user_id: int | str) -> dict:
                 bucket.pop(uid_str, None)
                 removed_sections.append(label)
 
-        # 2. 길드별 중첩 user_id 테이블 (gacha_users, genshin_users, hsr_users, guild_attendance 등)
+        # 2. 전역 및 길드별 중첩 user_id 테이블 (gacha/genshin/hsr/fishing/life/other_life 등)
         for nested_key, nested_label in (
             ("gacha_users", "프로세카 카드 보관함·덱"),
             ("genshin_users", "원신 시뮬레이터 보관함"),
             ("hsr_users", "스타레일 시뮬레이터 보관함"),
+            ("fishing_users", "낚시 인벤토리·수족관·도감"),
+            ("life_users", "농장·동반 펫·요리"),
+            ("other_life_users", "타인의 삶 RPG·엔딩 도감"),
         ):
             removed_flag = False
             nested_all = data.get(nested_key)
@@ -12472,9 +12473,17 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
             ("guild_attendance", "서버 출석부 기록"),
             ("guild_farms", "서버 공동 농장"),
             ("gacha_users", "서버 프로세카 보관함"),
+            ("gacha_hall_of_fame", "서버 프로세카 명예의 전당"),
             ("genshin_users", "서버 원신 보관함"),
+            ("genshin_hall_of_fame", "서버 원신 명예의 전당"),
             ("hsr_users", "서버 스타레일 보관함"),
+            ("hsr_hall_of_fame", "서버 스타레일 명예의 전당"),
+            ("fishing_users", "서버 낚시 보관함·도감"),
             ("fishing_tournaments", "서버 낚시 대회 기록"),
+            ("fishing_boss_raids", "서버 낚시 보스 레이드"),
+            ("fishing_records", "서버 낚시 대어 기록"),
+            ("life_users", "서버 농장·펫·요리 기록"),
+            ("other_life_users", "서버 타인의 삶 기록"),
             ("reaction_roles", "역할 지급 패널"),
             ("sticky_messages", "자동 고정 메시지"),
             ("link_preview_configs", "디스코드 링크 미리보기 설정"),
@@ -12487,7 +12496,8 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
             ("welcome_configs", "환영·작별 배너 설정"),
             ("countdown_timers", "실시간 카운트다운 설정"),
             ("guild_feature_toggles", "서버 기능 ON/OFF 설정"),
-            ("github_webhooks", "GitHub 웹훅 연동 설정"),
+            ("github_webhook_configs", "GitHub 웹훅 연동 설정"),
+            ("github_webhooks", "GitHub 웹훅 연동 설정(레거시)"),
         ):
             bucket = data.get(top_key)
             if isinstance(bucket, dict):

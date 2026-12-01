@@ -57,6 +57,11 @@ def check_and_update_fishing_cooldown(user_id: int | str, guild_id: int | str = 
         if elapsed < cd_sec:
             rem = max(0.1, round(cd_sec - elapsed, 1))
             return False, rem
+        if len(FISHING_CAST_COOLDOWN) > 500:
+            cutoff = now - 60.0
+            for k_uid, ts in list(FISHING_CAST_COOLDOWN.items()):
+                if ts < cutoff:
+                    FISHING_CAST_COOLDOWN.pop(k_uid, None)
         FISHING_CAST_COOLDOWN[uid] = now
         return True, 0.0
 
@@ -3545,6 +3550,11 @@ def attack_fishing_boss(
         p_ent["damage"] = _safe_int(p_ent.get("damage"), 0) + actual_dmg
         p_ent["hits"] = _safe_int(p_ent.get("hits"), 0) + 1
 
+        if len(_BOSS_ATTACK_LAST) > 500:
+            cutoff_mono = now_mono - 120.0
+            for k_cd, ts_m in list(_BOSS_ATTACK_LAST.items()):
+                if ts_m < cutoff_mono:
+                    _BOSS_ATTACK_LAST.pop(k_cd, None)
         _BOSS_ATTACK_LAST[cd_key] = now_mono
 
         defeated_now = boss["hp"] <= 0

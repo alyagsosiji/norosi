@@ -1,0 +1,122 @@
+"""Zero-network unit tests for core invariants across norosi modules."""
+from __future__ import annotations
+
+import copy
+import pathlib
+import sys
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import core  # noqa: E402
+import economy_core  # noqa: E402
+import fishing_core  # noqa: E402
+import genshin_core  # noqa: E402
+import hsr_core  # noqa: E402
+
+
+class TestCoreInvariants(unittest.TestCase):
+    def test_proseka_rarity_short_labels_never_show_5star(self):
+        r4 = next(c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_4")
+        rb = next(c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_birthday")
+        r3 = next(c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_3")
+        self.assertEqual(core.get_card_rarity_short_label(r4), "★4")
+        self.assertEqual(core.get_card_rarity_short_label(rb), "🎀생일")
+        self.assertEqual(core.get_card_rarity_short_label(r3), "★3")
+
+    def test_builtin_forecast_events_normalized(self):
+        self.assertGreaterEqual(len(core.BUILTIN_FORECAST_EVENTS), 17)
+        valid_attrs = {"🌿퓨어", "🌸큐트", "🧡해피", "🌙미스테리어스", "❄️쿨"}
+        by_id = {ev["id"]: ev for ev in core.BUILTIN_FORECAST_EVENTS}
+        self.assertTrue(by_id[200]["is_fes"])
+        for ev in core.BUILTIN_FORECAST_EVENTS:
+            self.assertIn(ev["attribute"], valid_attrs)
+            self.assertNotIn("나이트코드에서", ev["unit"])
+            self.assertNotIn(" / ", ev["theme_song"])
+
+    def test_economy_unified_stats_separates_birthday_and_uses_deck_fallback(self):
+        r4 = next(c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_4")
+        rb = next(c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_birthday")
+        mock_data = {
+            "users": {"999": {"name": "tester", "crystals": 500}},
+            "gacha_users": {
+                "123": {
+                    "999": {
+                        "cards": {
+                            str(r4["id"]): dict(r4, count=1, level=1, master_rank=0),
+                            str(rb["id"]): dict(rb, count=1, level=1, master_rank=0),
+                        },
+                        "deck": [str(r4["id"]), str(rb["id"])],
+                    }
+                }
+            },
+        }
+        stats = economy_core.collect_user_unified_stats(mock_data, 123, 999, "tester")
+        self.assertEqual(stats["sekai"]["star4_count"], 1)
+        self.assertEqual(stats["sekai"]["bday_count"], 1)
+        self.assertGreater(stats["sekai"]["deck_power"], 0)
+
+    def test_delete_all_user_and_guild_data_cleans_nested_keys(self):
+        mem_store = {
+            "user_profiles": {"42": {"name": "u"}},
+            "user_todos": {"42": {"history": {}}},
+            "fishing_users": {"100": {"42": {"gold": 10}, "99": {"gold": 20}}},
+            "life_users": {"100": {"42": {"farm": {}}}},
+            "other_life_users": {"100": {"42": {"endings": []}}},
+            "gacha_users": {"100": {"42": {"cards": {}}}},
+            "gacha_hall_of_fame": {"100": {"top_records": []}},
+            "genshin_hall_of_fame": {"100": {"top_records": []}},
+            "hsr_hall_of_fame": {"100": {"top_records": []}},
+            "fishing_boss_raids": {"100": {"boss": {}}},
+            "fishing_records": {"100": {"max_cm": {}}},
+            "github_webhook_configs": {"100": {"channel_id": 1}},
+        }
+        orig_load = core.load_data
+        orig_save = core.save_data
+        try:
+            core.load_data = lambda: copy.deepcopy(mem_store)
+
+            def _fake_save(d):
+                mem_store.clear()
+                mem_store.update(copy.deepcopy(d))
+
+            core.save_data = _fake_save
+
+            u_res = core.delete_all_user_data("42")
+            self.assertNotIn("42", mem_store["user_profiles"])
+            self.assertNotIn("42", mem_store["user_todos"])
+            self.assertNotIn("42", mem_store["fishing_users"]["100"])
+            self.assertIn("99", mem_store["fishing_users"]["100"])
+            self.assertNotIn("42", mem_store["life_users"]["100"])
+            self.assertNotIn("42", mem_store["other_life_users"]["100"])
+            self.assertTrue(len(u_res["removed_sections"]) >= 5)
+
+            g_res = core.delete_all_guild_data("100")
+            for k in (
+                "fishing_users",
+                "life_users",
+                "other_life_users",
+                "gacha_hall_of_fame",
+                "genshin_hall_of_fame",
+                "hsr_hall_of_fame",
+                "fishing_boss_raids",
+                "fishing_records",
+                "github_webhook_configs",
+            ):
+                self.assertNotIn("100", mem_store[k], f"Guild 100 was not deleted from {k}")
+            self.assertTrue(len(g_res["removed_sections"]) >= 8)
+        finally:
+            core.load_data = orig_load
+            core.save_data = orig_save
+
+    def test_banner_keys_and_cache_bounds(self):
+        self.assertIn("lc", hsr_core.HSR_BANNER_CONFIGS)
+        self.assertIn("weapon", genshin_core.GENSHIN_BANNER_CONFIGS)
+        self.assertGreaterEqual(len(economy_core.BADGE_CATALOG), 13)
+        self.assertIsInstance(fishing_core.FISHING_CAST_COOLDOWN, dict)
+
+
+if __name__ == "__main__":
+    unittest.main()
