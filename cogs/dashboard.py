@@ -4668,16 +4668,17 @@ class MasterDashboardView(core.SafeView):
                 ],
             },
             "admin_ticket": {
-                "title": "🎫 [서버 관리자] 1:1 비공개 문의 티켓 제어판",
-                "desc": "서버의 1:1 문의 티켓 패널을 생성하거나 담당자 역할·카테고리·로그채널·방식을 설정하고 티켓 멤버를 관리합니다.",
+                "title": "🎫 [서버 관리자 · 담당자] 1:1 비공개 문의 티켓 제어판",
+                "desc": "서버의 1:1 문의 티켓 패널을 생성하거나 담당자 역할·카테고리·로그채널·방식을 설정합니다. (상담자는 [닫기]까지 가능 · 삭제/멤버관리는 담당자 전용)",
                 "perm": PERM_ADMIN,
                 "buttons": [
                     ("현재 채널에 티켓패널 생성", "📌", discord.ButtonStyle.success, self._sub_ticket_create_panel),
                     ("커스텀 제목/설명 패널 생성", "✏️", discord.ButtonStyle.primary, self._sub_ticket_custom_panel),
                     ("담당자·채널·방식 통합 설정", "⚙️", discord.ButtonStyle.primary, self._sub_ticket_role_config),
-                    ("서버 티켓 전체 목록", "📋", discord.ButtonStyle.secondary, self._act_admin_ticket_list),
-                    ("현재 티켓 멤버 추가/제거", "👥", discord.ButtonStyle.secondary, self._sub_ticket_member_modal),
-                    ("현재 티켓 채널 닫기", "🔒", discord.ButtonStyle.danger, self._sub_ticket_close_current),
+                    ("서버 티켓 전체 목록 (담당자)", "📋", discord.ButtonStyle.secondary, self._act_admin_ticket_list),
+                    ("현재 티켓 멤버 추가/제거 (담당자)", "👥", discord.ButtonStyle.secondary, self._sub_ticket_member_modal),
+                    ("현재 티켓 채널 닫기 (상담자/담당자)", "🔒", discord.ButtonStyle.danger, self._sub_ticket_close_current),
+                    ("현재 티켓 삭제 (담당자 전용)", "🗑️", discord.ButtonStyle.secondary, self._sub_ticket_delete_current),
                 ],
             },
             "admin_sticky": {
@@ -5775,8 +5776,6 @@ class MasterDashboardView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 티켓 모듈을 찾을 수 없습니다.", ephemeral=True)
 
     async def _act_admin_ticket_list(self, interaction: discord.Interaction):
-        if not await self.check_admin_permission(interaction, action_name="1:1 티켓 내역 조회"):
-            return
         ticket_cog = self._find_cog_with_attr("ticket_list_cmd")
         if ticket_cog:
             await ticket_cog.ticket_list_cmd.callback(ticket_cog, interaction)
@@ -7032,12 +7031,33 @@ class MasterDashboardView(core.SafeView):
         await interaction.response.send_modal(DashboardTicketCustomPanelModal(self.bot or interaction.client))
 
     async def _sub_ticket_member_modal(self, interaction: discord.Interaction):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        from cogs import tickets as _tickets_mod
+        data = core.get_cached_data()
+        cfg = _tickets_mod._get_guild_ticket_cfg(data, interaction.guild.id)
+        rec = (cfg.get("tickets") or {}).get(str(interaction.channel_id))
+        if not _tickets_mod._is_ticket_staff(interaction.user, interaction.guild.id, self.bot or interaction.client, rec):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 멤버 추가/제거는 **티켓 담당자(또는 관리자)**만 가능합니다.",
+                ephemeral=True,
+            )
+            return
         await interaction.response.send_modal(DashboardTicketMemberModal(self.bot or interaction.client))
 
     async def _sub_ticket_close_current(self, interaction: discord.Interaction):
         ticket_cog = self._find_cog_with_attr("ticket_close_cmd")
         if ticket_cog:
             await ticket_cog.ticket_close_cmd.callback(ticket_cog, interaction)
+        else:
+            await core.safe_send_response(interaction, "❌ 티켓 모듈을 찾을 수 없습니다.", ephemeral=True)
+
+    async def _sub_ticket_delete_current(self, interaction: discord.Interaction):
+        ticket_cog = self._find_cog_with_attr("ticket_delete_cmd")
+        if ticket_cog:
+            await ticket_cog.ticket_delete_cmd.callback(ticket_cog, interaction)
         else:
             await core.safe_send_response(interaction, "❌ 티켓 모듈을 찾을 수 없습니다.", ephemeral=True)
 

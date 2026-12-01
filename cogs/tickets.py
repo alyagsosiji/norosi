@@ -214,8 +214,11 @@ def _is_ticket_admin(member: Any, bot: Any) -> bool:
     return False
 
 
-def _is_ticket_staff(member: Any, guild_id: int, bot: Any) -> bool:
+def _is_ticket_staff(member: Any, guild_id: int, bot: Any, ticket_rec: Optional[Dict[str, Any]] = None) -> bool:
     if _is_ticket_admin(member, bot):
+        return True
+    uid = getattr(member, "id", 0)
+    if ticket_rec and uid and int(ticket_rec.get("claimed_by") or 0) == int(uid):
         return True
     cfg = ticket_core.get_ticket_config(guild_id)
     staff_rid = cfg.get("staff_role_id")
@@ -273,15 +276,16 @@ def _build_ticket_welcome_embed(rec: Dict[str, Any], cfg: Dict[str, Any]) -> dis
         description=(
             f"<@{rec.get('opener_id')}>님의 문의가 접수되었습니다. 담당 운영진({staff_txt})이 확인 후 답변해 드립니다.\n\n"
             f"• **상태:** {status_badge}\n"
-            f"• **개설자:** <@{rec.get('opener_id')}> (`{rec.get('opener_name', '-')}`)\n"
+            f"• **상담자(개설자):** <@{rec.get('opener_id')}> (`{rec.get('opener_name', '-')}`)\n"
             f"• **담당자:** {claimed_txt}\n"
-            f"• **개설 시각:** `{rec.get('created_at', '-')}`\n\n"
+            f"• **개설 시각:** `{rec.get('created_at', '-')}`\n"
+            f"• **권한 안내:** 상담자는 **`[🔒 티켓 닫기]`**까지 가능 · **티켓 삭제/재개/멤버관리/대화록은 담당자 전용**\n\n"
             f"**📝 문의 상세 내용**\n>>> {rec.get('details', '-')}"
         )[:4096],
         color=0x22C55E if status == "open" else 0x64748B,
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text=f"Ticket #{tno:04d} · 닫기 시 전체 대화 내역이 UTF-8 .txt 파일로 백업됩니다.")
+    embed.set_footer(text=f"Ticket #{tno:04d} · 상담자는 [🔒 티켓 닫기]까지 가능하며, 삭제 및 관리는 담당자만 가능합니다.")
     return embed
 
 
@@ -310,9 +314,9 @@ async def _perform_close_ticket(
 
     opener_id = int(rec_check.get("opener_id", 0) or 0)
     is_opener = getattr(actor, "id", 0) == opener_id
-    is_staff = _is_ticket_staff(actor, guild_id, None)
+    is_staff = _is_ticket_staff(actor, guild_id, None, rec_check)
     if not (is_opener or is_staff):
-        return False, "❌ 티켓 개설자 또는 담당 운영진만 티켓을 닫을 수 있습니다.", None, None
+        return False, "❌ 상담자(티켓 개설자) 또는 담당자만 티켓을 닫을 수 있습니다.", None, None
 
     msgs = await _collect_channel_messages(channel, limit=500)
     ok, msg, closed_rec = await asyncio.to_thread(
@@ -394,7 +398,8 @@ async def _perform_close_ticket(
         title=f"🔒 티켓 #{tno:04d} 상담 종료",
         description=(
             f"• **처리자:** {getattr(actor, 'mention', getattr(actor, 'display_name', '-'))}\n"
-            f"• **트랜스크립트:** `{filename}` ({len(msgs)}개 메시지 UTF-8 백업 완료)"
+            f"• **트랜스크립트:** `{filename}` ({len(msgs)}개 메시지 UTF-8 백업 완료)\n"
+            f"• **후속 안내:** 티켓 재개(`🔓 다시 열기`) 및 채널 영구 삭제(`🗑️ 티켓 삭제`)는 **담당자 전용**입니다."
         ),
         color=0xEF4444,
         timestamp=datetime.datetime.now(core.KST),
@@ -461,15 +466,21 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
                         await created_ch.add_user(interaction.user)
             else:
                 if hasattr(guild, "create_text_channel"):
+                    is_opener_staff = _is_ticket_staff(interaction.user, guild.id, interaction.client)
+                    opener_ow = discord.PermissionOverwrite(
+                        view_channel=True,
+                        send_messages=True,
+                        read_message_history=True,
+                        attach_files=True,
+                        embed_links=True,
+                    )
+                    if not is_opener_staff:
+                        opener_ow.manage_channels = False
+                        opener_ow.manage_roles = False
+                        opener_ow.manage_messages = False
                     overwrites: Dict[Any, discord.PermissionOverwrite] = {
                         guild.default_role: discord.PermissionOverwrite(view_channel=False),
-                        interaction.user: discord.PermissionOverwrite(
-                            view_channel=True,
-                            send_messages=True,
-                            read_message_history=True,
-                            attach_files=True,
-                            embed_links=True,
-                        ),
+                        interaction.user: opener_ow,
                     }
                     if getattr(guild, "me", None):
                         overwrites[guild.me] = discord.PermissionOverwrite(
@@ -540,7 +551,7 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
         )
 
 
-class TicketMemberModal(core.SafeModal, title="👥 티켓에 멤버 초대"):
+class TicketMemberModal(core.SafeModal, title="👥 티켓에 멤버 초대 (담당자 전용)"):
     member_input = discord.ui.TextInput(
         label="초대할 유저 ID 또는 @멘션",
         placeholder="예: 123456789012345678 또는 <@123456789012345678>",
@@ -559,9 +570,12 @@ class TicketMemberModal(core.SafeModal, title="👥 티켓에 멤버 초대"):
         if not rec:
             await core.safe_send_response(interaction, "❌ 이 채널은 등록된 티켓 채널이 아닙니다.", ephemeral=True)
             return
-        opener_id = int(rec.get("opener_id", 0) or 0)
-        if interaction.user.id != opener_id and not _is_ticket_staff(interaction.user, guild.id, interaction.client):
-            await core.safe_send_response(interaction, "❌ 티켓 개설자 또는 담당 운영진만 멤버를 초대할 수 있습니다.", ephemeral=True)
+        if not _is_ticket_staff(interaction.user, guild.id, interaction.client, rec):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 멤버 초대/관리는 **티켓 담당자**만 가능합니다.",
+                ephemeral=True,
+            )
             return
 
         digits = re.sub(r"\D", "", self.member_input.value or "")
@@ -585,7 +599,7 @@ class TicketMemberModal(core.SafeModal, title="👥 티켓에 멤버 초대"):
             if isinstance(channel, discord.Thread) and hasattr(channel, "add_user"):
                 await channel.add_user(member)
             elif hasattr(channel, "set_permissions"):
-                await channel.set_permissions(member, view_channel=True, send_messages=True, read_message_history=True, attach_files=True)
+                await channel.set_permissions(member, view_channel=True, send_messages=True, read_message_history=True, attach_files=True, manage_channels=False, manage_messages=False)
         except Exception:
             pass
 
@@ -632,8 +646,13 @@ class TicketControlView(core.SafeView):
         if not interaction.guild or not interaction.channel:
             await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client):
-            await core.safe_send_response(interaction, "❌ 담당자 역할 또는 서버 관리자만 티켓을 접수할 수 있습니다.", ephemeral=True)
+        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 접수는 **담당자**만 가능합니다.",
+                ephemeral=True,
+            )
             return
         await core.safe_defer(interaction)
         ok, msg, rec = await asyncio.to_thread(
@@ -649,7 +668,7 @@ class TicketControlView(core.SafeView):
         await interaction.followup.send(msg)
 
     @discord.ui.button(
-        label="👥 멤버 추가",
+        label="👥 멤버 추가 (담당자)",
         style=discord.ButtonStyle.secondary,
         custom_id="norosi:TicketControlView:btn_add_member",
         row=0,
@@ -658,13 +677,18 @@ class TicketControlView(core.SafeView):
         if not interaction.guild or not interaction.channel:
             await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client):
-            await core.safe_send_response(interaction, "❌ 운영진만 다른 멤버를 티켓에 초대할 수 있습니다.", ephemeral=True)
+        rec = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 멤버 추가/관리는 **티켓 담당자**만 가능합니다.",
+                ephemeral=True,
+            )
             return
         await interaction.response.send_modal(TicketMemberModal())
 
     @discord.ui.button(
-        label="🔒 티켓 닫기",
+        label="🔒 티켓 닫기 (상담자/담당자)",
         style=discord.ButtonStyle.danger,
         custom_id="norosi:TicketControlView:btn_close",
         row=0,
@@ -686,7 +710,7 @@ class TicketControlView(core.SafeView):
             await interaction.followup.send(msg)
 
     @discord.ui.button(
-        label="🔓 다시 열기",
+        label="🔓 다시 열기 (담당자)",
         style=discord.ButtonStyle.success,
         custom_id="norosi:TicketControlView:btn_reopen",
         row=1,
@@ -695,8 +719,13 @@ class TicketControlView(core.SafeView):
         if not interaction.guild or not interaction.channel:
             await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client):
-            await core.safe_send_response(interaction, "❌ 운영진만 닫힌 티켓을 다시 열 수 있습니다.", ephemeral=True)
+        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 닫힌 티켓을 다시 여는 기능은 **티켓 담당자**만 가능합니다.",
+                ephemeral=True,
+            )
             return
         await core.safe_defer(interaction)
         ok, msg, rec = await asyncio.to_thread(ticket_core.reopen_ticket, interaction.guild.id, interaction.channel.id)
@@ -716,7 +745,7 @@ class TicketControlView(core.SafeView):
         await interaction.followup.send(msg)
 
     @discord.ui.button(
-        label="📄 대화록 저장",
+        label="📄 대화록 저장 (담당자)",
         style=discord.ButtonStyle.primary,
         custom_id="norosi:TicketControlView:btn_export_txt",
         row=1,
@@ -729,9 +758,12 @@ class TicketControlView(core.SafeView):
         if not rec:
             await core.safe_send_response(interaction, "❌ 등록된 문의 티켓이 아닙니다.", ephemeral=True)
             return
-        opener_id = int(rec.get("opener_id", 0) or 0)
-        if interaction.user.id != opener_id and not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client):
-            await core.safe_send_response(interaction, "❌ 티켓 개설자 또는 담당 운영진만 대화록을 저장할 수 있습니다.", ephemeral=True)
+        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 수동 대화록 추출은 **티켓 담당자**만 가능합니다. (티켓 닫기 시 상담자에게도 DM 사본이 자동 전송됩니다)",
+                ephemeral=True,
+            )
             return
         await core.safe_defer(interaction, ephemeral=True)
         msgs = await _collect_channel_messages(interaction.channel, limit=500)
@@ -745,7 +777,7 @@ class TicketControlView(core.SafeView):
         )
 
     @discord.ui.button(
-        label="🗑️ 티켓 삭제",
+        label="🗑️ 티켓 삭제 (담당자)",
         style=discord.ButtonStyle.secondary,
         custom_id="norosi:TicketControlView:btn_delete",
         row=1,
@@ -754,8 +786,13 @@ class TicketControlView(core.SafeView):
         if not interaction.guild or not interaction.channel:
             await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client):
-            await core.safe_send_response(interaction, "❌ 운영진만 티켓 채널을 삭제할 수 있습니다.", ephemeral=True)
+        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 채널 영구 삭제는 **티켓 담당자**만 가능합니다.",
+                ephemeral=True,
+            )
             return
         await core.safe_defer(interaction, ephemeral=True)
         removed = await asyncio.to_thread(ticket_core.delete_ticket_record, interaction.guild.id, interaction.channel.id)
@@ -1031,7 +1068,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         view.message = msg
         await interaction.followup.send(f"✅ <#{target_ch.id}> 채널에 영구 티켓 패널을 생성했습니다!", ephemeral=True)
 
-    @app_commands.command(name="닫기", description="현재 티켓을 종료하고 UTF-8 .txt 대화 기록(트랜스크립트)을 저장합니다.")
+    @app_commands.command(name="닫기", description="[상담자/담당자] 현재 티켓을 종료하고 UTF-8 .txt 대화 기록(트랜스크립트)을 저장합니다.")
     async def ticket_close_cmd(self, interaction: discord.Interaction):
         if not interaction.guild or not interaction.channel:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -1049,14 +1086,74 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         else:
             await interaction.followup.send(msg)
 
-    @app_commands.command(name="멤버추가", description="[운영진] 현재 티켓 채널에 다른 서버 멤버를 초대합니다.")
+    @app_commands.command(name="삭제", description="[담당자 전용] 현재 문의 티켓 채널을 영구 삭제합니다.")
+    async def ticket_delete_cmd(self, interaction: discord.Interaction):
+        if not interaction.guild or not interaction.channel:
+            await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+        if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot, rec_cur):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 채널 영구 삭제는 **티켓 담당자**만 가능합니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        removed = await asyncio.to_thread(ticket_core.delete_ticket_record, interaction.guild.id, interaction.channel.id)
+        if not removed:
+            await interaction.followup.send("❌ 이 채널은 등록된 문의 티켓 채널이 아닙니다.", ephemeral=True)
+            return
+        await interaction.followup.send(f"🗑️ 티켓 `#{int(removed.get('ticket_no', 0)):04d}` 채널을 삭제합니다...", ephemeral=True)
+        if hasattr(interaction.channel, "delete"):
+            try:
+                await interaction.channel.delete(reason=f"티켓 삭제 ({interaction.user})")
+            except Exception:
+                pass
+
+    @app_commands.command(name="다시열기", description="[담당자 전용] 닫힌 문의 티켓을 다시 엽니다.")
+    async def ticket_reopen_cmd(self, interaction: discord.Interaction):
+        if not interaction.guild or not interaction.channel:
+            await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+        if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot, rec_cur):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 닫힌 티켓 재개는 **티켓 담당자**만 가능합니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction)
+        ok, msg, rec = await asyncio.to_thread(ticket_core.reopen_ticket, interaction.guild.id, interaction.channel.id)
+        if ok and rec:
+            try:
+                ch = interaction.channel
+                if isinstance(ch, discord.Thread):
+                    await ch.edit(archived=False, locked=False, reason="티켓 재개")
+                elif hasattr(ch, "set_permissions"):
+                    op_m = interaction.guild.get_member(int(rec.get("opener_id", 0) or 0))
+                    if op_m:
+                        await ch.set_permissions(op_m, view_channel=True, send_messages=True, read_message_history=True)
+                    if hasattr(ch, "edit"):
+                        await ch.edit(name=f"ticket-{int(rec.get('ticket_no', 0)):04d}", reason="티켓 재개")
+            except Exception:
+                pass
+        await interaction.followup.send(msg)
+
+    @app_commands.command(name="멤버추가", description="[담당자 전용] 현재 티켓 채널에 다른 서버 멤버를 초대합니다.")
     @app_commands.describe(멤버="티켓에 초대할 서버 멤버")
     async def ticket_add_member_cmd(self, interaction: discord.Interaction, 멤버: discord.Member):
         if not interaction.guild or not interaction.channel:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot):
-            await core.safe_send_response(interaction, "❌ 운영진만 티켓 멤버를 추가할 수 있습니다.", ephemeral=True)
+        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+        if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot, rec_cur):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 멤버 추가는 **티켓 담당자**만 가능합니다.",
+                ephemeral=True,
+            )
             return
         await core.safe_defer(interaction)
         ok, msg = await asyncio.to_thread(ticket_core.add_ticket_member, interaction.guild.id, interaction.channel.id, 멤버.id)
@@ -1065,19 +1162,24 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
                 if isinstance(interaction.channel, discord.Thread):
                     await interaction.channel.add_user(멤버)
                 elif hasattr(interaction.channel, "set_permissions"):
-                    await interaction.channel.set_permissions(멤버, view_channel=True, send_messages=True, read_message_history=True)
+                    await interaction.channel.set_permissions(멤버, view_channel=True, send_messages=True, read_message_history=True, manage_channels=False, manage_messages=False)
             except Exception:
                 pass
         await interaction.followup.send(msg)
 
-    @app_commands.command(name="멤버제거", description="[운영진] 현재 티켓 채널에서 추가된 멤버를 제외합니다.")
+    @app_commands.command(name="멤버제거", description="[담당자 전용] 현재 티켓 채널에서 추가된 멤버를 제외합니다.")
     @app_commands.describe(멤버="티켓에서 제외할 서버 멤버")
     async def ticket_remove_member_cmd(self, interaction: discord.Interaction, 멤버: discord.Member):
         if not interaction.guild or not interaction.channel:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot):
-            await core.safe_send_response(interaction, "❌ 운영진만 티켓 멤버를 제외할 수 있습니다.", ephemeral=True)
+        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+        if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot, rec_cur):
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(문의자)는 **[🔒 티켓 닫기]**까지만 가능하며, 티켓 멤버 제외는 **티켓 담당자**만 가능합니다.",
+                ephemeral=True,
+            )
             return
         await core.safe_defer(interaction)
         ok, msg = await asyncio.to_thread(ticket_core.remove_ticket_member, interaction.guild.id, interaction.channel.id, 멤버.id)
@@ -1091,7 +1193,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
                 pass
         await interaction.followup.send(msg)
 
-    @app_commands.command(name="목록", description="[운영진] 서버의 진행 중 / 종료된 문의 티켓 목록을 확인합니다.")
+    @app_commands.command(name="목록", description="[담당자 전용] 서버의 진행 중 / 종료된 문의 티켓 목록을 확인합니다.")
     @app_commands.describe(상태="조회할 티켓 상태 필터")
     @app_commands.choices(상태=[
         app_commands.Choice(name="전체 티켓", value="all"),
@@ -1103,7 +1205,11 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         if not _is_ticket_staff(interaction.user, interaction.guild.id, self.bot):
-            await core.safe_send_response(interaction, "❌ 운영진만 전체 티켓 목록을 열람할 수 있습니다.", ephemeral=True)
+            await core.safe_send_response(
+                interaction,
+                "❌ 상담자(일반 멤버)는 전체 티켓 목록을 열람할 수 없으며, **티켓 담당자**만 확인할 수 있습니다.",
+                ephemeral=True,
+            )
             return
         await core.safe_defer(interaction, ephemeral=True)
         flt = 상태.value if 상태 else "all"
