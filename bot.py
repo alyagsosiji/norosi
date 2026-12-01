@@ -3065,14 +3065,13 @@ def _humanize_changelog_line(raw: str) -> str:
 
 
 def build_user_update_notice_text(entries: list[dict], count: int = 1) -> str:
-    """version_info.py 항목을 일반 서버 이용자용 평문 업데이트 공지 메시지로 변환합니다."""
+    """version_info.py 항목을 디스코드 마크다운(##, ###, -, >, -#)이 적용된 이용자용 업데이트 공지 메시지로 변환합니다."""
     picked = entries[: max(1, min(5, int(count or 1)))]
     if not picked:
-        return "📢 최근 업데이트 안내 내역이 없습니다."
+        return "## 📢 norosi 업데이트 안내\n> 최근 업데이트 안내 내역이 없습니다."
 
     latest = picked[0]
     date_str = str(latest.get("date") or "").strip()
-    header = f"📢 **norosi 업데이트 안내** ({date_str})" if date_str else "📢 **norosi 업데이트 안내**"
 
     user_added: list[str] = []
     user_fixed: list[str] = []
@@ -3103,30 +3102,34 @@ def build_user_update_notice_text(entries: list[dict], count: int = 1) -> str:
             if h:
                 user_changed.append(h)
 
-    lines: list[str] = [
-        header,
-        "이용자분들께 더 편리하고 안정적인 서비스를 제공하기 위해 아래와 같이 업데이트되었습니다.",
+    lines: list[str] = ["## 📢 norosi 업데이트 안내"]
+    if date_str:
+        scope_txt = f"최근 {len(picked)}개 업데이트 통합 안내" if len(picked) > 1 else "최신 업데이트 안내"
+        lines.append(f"-# 📅 {date_str} · {scope_txt}")
+    lines.extend([
         "",
-    ]
+        "> 이용자분들께 더 편리하고 안정적인 서비스를 제공하기 위해 아래와 같이 업데이트되었습니다.",
+        "",
+    ])
     if user_added:
-        lines.append("✨ **새로 추가된 기능**")
-        lines.extend(f"• {x}" for x in user_added)
+        lines.append("### ✨ 새로 추가된 기능")
+        lines.extend(f"- {x}" for x in user_added)
         lines.append("")
     if user_fixed:
-        lines.append("🔧 **오류 수정 및 개선**")
-        lines.extend(f"• {x}" for x in user_fixed)
+        lines.append("### 🔧 오류 수정 및 개선")
+        lines.extend(f"- {x}" for x in user_fixed)
         lines.append("")
     if user_changed:
-        lines.append("📝 **변경 및 안내 사항**")
-        lines.extend(f"• {x}" for x in user_changed)
+        lines.append("### 📝 변경 및 안내 사항")
+        lines.extend(f"- {x}" for x in user_changed)
         lines.append("")
 
     if not (user_added or user_fixed or user_changed):
         title_clean = _humanize_changelog_line(str(latest.get("title") or "시스템 안정화 및 개선"))
-        lines.append(f"• {title_clean}")
+        lines.append(f"- {title_clean}")
         lines.append("")
 
-    lines.append("💡 모든 기능은 `/설정` 메뉴에서 바로 이용하실 수 있습니다. 이용 중 불편하신 점은 언제든 건의해 주세요!")
+    lines.append("-# 💡 모든 기능은 `/설정` 메뉴에서 바로 이용하실 수 있습니다. 이용 중 불편하신 점은 언제든 건의해 주세요!")
     return "\n".join(lines).strip()
 
 
