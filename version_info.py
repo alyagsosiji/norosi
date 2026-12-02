@@ -12,6 +12,19 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "!업뎃공지 수정 기능 추가 (봇 주인 전용 모달 편집·즉시 발송·인라인 저장·기본 문구 초기화)",
+        "user_notes": {
+            "added": [
+                "`!업뎃공지 수정` 명령어로 봇 주인이 공지 문구를 직접 편집·미리보기하고 바로 발송하거나 기본 문구로 초기화할 수 있게 되었어요.",
+            ],
+        },
+        "added": [
+            "`bot.py` (`UpdateNoticeEditModal`, `UpdateNoticeEditView`, `update_notice_command`): `!업뎃공지 수정`(모달 편집 + 즉시 발송), `!업뎃공지 수정 <내용>`(인라인 저장), `!업뎃공지 초기화` 지원 추가",
+        ],
+    },
+    {
+        "commit": "d40c851",
+        "date": "2026-12-01",
         "title": "상호작용 UX·안정성 고도화: 고위험 버튼 2단계 확인 · 연타 방지 락 · View/Modal 오류 마스킹 통일 · 프로필 조회 소유자 보호",
         "user_notes": {
             "added": [

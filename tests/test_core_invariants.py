@@ -287,6 +287,30 @@ class TestCoreInvariants(unittest.TestCase):
         masked = core.redact_secrets(f"token={fake_tok}")
         self.assertNotIn("AbCdEf", masked)
 
+    def test_custom_update_notice_edit_and_split(self):
+        import tempfile
+        import bot as bot_mod
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+                bot_mod._save_custom_update_notice_sync("## 커스텀 공지\n- 직접 수정함", "abc1234")
+                self.assertEqual(bot_mod._get_custom_update_notice_sync("abc1234"), "## 커스텀 공지\n- 직접 수정함")
+                # 새 커밋이 올라오면 이전 커스텀 초안은 자동 만료
+                self.assertEqual(bot_mod._get_custom_update_notice_sync("fff9999"), "")
+                bot_mod._clear_custom_update_notice_sync()
+                self.assertEqual(bot_mod._get_custom_update_notice_sync("abc1234"), "")
+        finally:
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+
+        chunks = bot_mod._split_notice_chunks("\n".join(f"- line {i}" for i in range(400)), limit=500)
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(len(c) <= 500 for c in chunks))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3278,14 +3278,199 @@ def build_user_update_notice_text(entries: list[dict], count: int | None = 1) ->
     return "\n".join(lines).strip()
 
 
+def _split_notice_chunks(notice_text: str, limit: int = 1950) -> list[str]:
+    """디스코드 2000자 제한을 넘지 않도록 줄 단위로 공지 메시지를 안전 분할합니다."""
+    if len(notice_text) <= limit:
+        return [notice_text]
+    chunks: list[str] = []
+    buf = ""
+    for line in notice_text.splitlines():
+        cand = f"{buf}\n{line}" if buf else line
+        if len(cand) > limit:
+            if buf:
+                chunks.append(buf)
+            while len(line) > limit:
+                chunks.append(line[:limit])
+                line = line[limit:]
+            buf = line
+        else:
+            buf = cand
+    if buf:
+        chunks.append(buf)
+    return chunks or [notice_text[:limit]]
+
+
+def _get_custom_update_notice_sync(head_sha: str) -> str:
+    d = core.load_data()
+    custom = core.as_dict(core.as_dict(d.get("settings")).get("custom_update_notice"))
+    saved_text = str(custom.get("text") or "").strip()
+    saved_sha = str(custom.get("commit") or "").strip()[:7].lower()
+    cur_sha = str(head_sha or "").strip()[:7].lower()
+    if not saved_text:
+        return ""
+    if saved_sha and cur_sha and cur_sha != "unknown" and saved_sha != cur_sha:
+        return ""
+    return saved_text
+
+
+def _save_custom_update_notice_sync(text: str, head_sha: str) -> None:
+    with core._DATA_LOCK:
+        d = core.load_data()
+        settings = core.ensure_dict_path(d, "settings")
+        settings["custom_update_notice"] = {
+            "text": str(text or "").strip(),
+            "commit": str(head_sha or "").strip()[:7],
+        }
+        core.save_data(d)
+
+
+def _clear_custom_update_notice_sync() -> None:
+    with core._DATA_LOCK:
+        d = core.load_data()
+        settings = core.ensure_dict_path(d, "settings")
+        if "custom_update_notice" in settings:
+            settings.pop("custom_update_notice", None)
+            core.save_data(d)
+
+
+def _record_last_notice_sha_sync(scope_key: str, latest_sha: str) -> None:
+    sha = str(latest_sha or "").strip()[:7]
+    if not sha or sha == "unknown":
+        return
+    with core._DATA_LOCK:
+        d = core.load_data()
+        notice_map = core.ensure_dict_path(d, "settings", "last_update_notice_commits")
+        notice_map[scope_key] = sha
+        core.save_data(d)
+
+
+class UpdateNoticeEditModal(core.SafeModal, title="✏️ 업데이트 공지 내용 수정"):
+    notice_input = discord.ui.TextInput(
+        label="공지 메시지 내용 (디스코드 마크다운 지원)",
+        placeholder="## 📢 norosi 업데이트 안내\n- 변경된 내용을 자유롭게 수정해 주세요.",
+        style=discord.TextStyle.paragraph,
+        required=True,
+        max_length=4000,
+    )
+
+    def __init__(self, parent_view: "UpdateNoticeEditView"):
+        super().__init__()
+        self.parent_view = parent_view
+        self.notice_input.default = (parent_view.current_text or "")[:4000]
+
+    async def on_submit(self, interaction: discord.Interaction):
+        new_text = str(self.notice_input.value or "").strip()
+        if not new_text:
+            await core.safe_send_response(interaction, "❌ 공지 내용은 비워둘 수 없습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        await asyncio.to_thread(_save_custom_update_notice_sync, new_text, self.parent_view.latest_sha)
+        self.parent_view.current_text = new_text
+        self.parent_view.is_custom = True
+        await core.safe_edit_response(
+            interaction,
+            content=self.parent_view.build_preview_content(),
+            view=self.parent_view,
+        )
+        await interaction.followup.send(
+            "✅ 수정한 공지 내용이 저장되었습니다! 아래 **`[📢 이 내용으로 바로 발송]`** 버튼을 누르거나 나중에 `!업뎃공지`를 입력해 발송할 수 있습니다.",
+            ephemeral=True,
+        )
+
+
+class UpdateNoticeEditView(core.SafeView):
+    """[봇 주인 전용] !업뎃공지 수정 편집·미리보기·발송 뷰"""
+
+    def __init__(
+        self,
+        owner_id: int = 0,
+        scope_key: str = "",
+        latest_sha: str = "",
+        default_text: str = "",
+        current_text: str = "",
+        is_custom: bool = False,
+    ):
+        super().__init__(timeout=300)
+        self.owner_id = int(owner_id or 0)
+        self.scope_key = scope_key
+        self.latest_sha = latest_sha
+        self.default_text = default_text
+        self.current_text = current_text or default_text
+        self.is_custom = bool(is_custom)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(interaction, "❌ **👑 봇 주인(소유자)** 만 공지 편집기를 사용할 수 있습니다.", ephemeral=True)
+            return False
+        return True
+
+    def build_preview_content(self) -> str:
+        badge = "✏️ **직접 수정된 커스텀 공지 저장됨**" if self.is_custom else "🤖 **자동 생성된 기본 공지**"
+        preview = self.current_text
+        if len(preview) > 1650:
+            preview = preview[:1640] + "\n… *(2,000자 초과 시 자동 분할 발송됩니다)*"
+        return (
+            f"🛠️ **업데이트 공지 편집 모드** ({badge})\n"
+            f"-# 수정 후 `[📢 이 내용으로 바로 발송]`을 누르거나 `!업뎃공지`를 입력하면 순수 공지 메시지만 출력됩니다.\n"
+            f"────────────────────\n"
+            f"{preview}"
+        )
+
+    @discord.ui.button(label="✏️ 공지 내용 수정", style=discord.ButtonStyle.primary, row=0)
+    async def btn_edit(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(UpdateNoticeEditModal(self))
+
+    @discord.ui.button(label="📢 이 내용으로 바로 발송", style=discord.ButtonStyle.success, row=0)
+    async def btn_publish(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        ch = interaction.channel
+        if not ch:
+            await interaction.followup.send("❌ 발송할 채널을 찾을 수 없습니다.", ephemeral=True)
+            return
+        for chunk in _split_notice_chunks(self.current_text):
+            await ch.send(chunk)
+        try:
+            await asyncio.to_thread(_record_last_notice_sha_sync, self.scope_key, self.latest_sha)
+        except Exception:
+            pass
+        if interaction.message:
+            try:
+                await interaction.message.delete()
+            except Exception:
+                pass
+        await interaction.followup.send("✅ 업데이트 공지를 발송했습니다!", ephemeral=True)
+
+    @discord.ui.button(label="🔄 기본 문구로 초기화", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_reset(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        await asyncio.to_thread(_clear_custom_update_notice_sync)
+        self.current_text = self.default_text
+        self.is_custom = False
+        await core.safe_edit_response(interaction, content=self.build_preview_content(), view=self)
+        await interaction.followup.send("🔄 기본 자동 생성 공지 문구로 초기화했습니다.", ephemeral=True)
+
+    @discord.ui.button(label="✖️ 닫기", style=discord.ButtonStyle.danger, row=0)
+    async def btn_close(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.message:
+            try:
+                await interaction.message.delete()
+                return
+            except Exception:
+                pass
+        await core.safe_edit_response(interaction, content="✅ 공지 편집 창을 닫았습니다.", view=None)
+
+
 @bot.command(name="업뎃공지", aliases=["업데이트공지"])
-async def update_notice_command(ctx: commands.Context, count: Optional[int] = None):
-    """[봇 주인 전용] 미공지 업데이트 내역을 이용자 눈높이에 맞춘 공지 메시지로 전송합니다."""
+async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
+    """[봇 주인 전용] 미공지 업데이트 내역을 공지하거나 `!업뎃공지 수정`으로 직접 편집합니다."""
     if not await bot.is_bot_owner_user(ctx.author):
         await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
 
     scope_key = f"guild:{ctx.guild.id}" if ctx.guild else f"dm:{ctx.channel.id}"
+    raw_arg = (arg or "").strip()
 
     def _read_last_notice_sha() -> str:
         d = core.load_data()
@@ -3294,47 +3479,80 @@ async def update_notice_command(ctx: commands.Context, count: Optional[int] = No
         return str(notice_map.get(scope_key) or "").strip()
 
     entries, head_sha, _ = await asyncio.to_thread(_resolve_version_entries_sync)
-    last_sha = await asyncio.to_thread(_read_last_notice_sha) if count is None else ""
-    selected = select_unannounced_update_entries(
-        entries,
-        last_announced_commit=last_sha,
-        explicit_count=count,
-    )
-    notice_text = build_user_update_notice_text(selected, count=None)
+    latest_sha = str((entries[0].get("commit") if entries else head_sha) or head_sha or "").strip()[:7]
+
+    # 1) !업뎃공지 초기화
+    if raw_arg.lower() in ("초기화", "리셋", "reset"):
+        await asyncio.to_thread(_clear_custom_update_notice_sync)
+        await ctx.send("🔄 커스텀 공지 내용을 초기화했습니다. 이제 `!업뎃공지` 입력 시 기본 자동 문구가 출력됩니다.", delete_after=8)
+        return
+
+    # 2) !업뎃공지 수정 [직접 입력할 내용]
+    m_edit = re.match(r"^(?:수정|편집|edit)(?:\s+([\s\S]+))?$", raw_arg, re.IGNORECASE)
+    if m_edit:
+        inline_text = (m_edit.group(1) or "").strip()
+        if inline_text:
+            await asyncio.to_thread(_save_custom_update_notice_sync, inline_text, latest_sha)
+            await ctx.send(
+                "✅ 커스텀 업데이트 공지 내용이 저장되었습니다!\n"
+                "-# `!업뎃공지`를 입력하면 수정한 내용으로 출력되며, `!업뎃공지 초기화`로 언제든 되돌릴 수 있습니다.",
+                delete_after=10,
+            )
+            return
+
+        last_sha = await asyncio.to_thread(_read_last_notice_sha)
+        selected = select_unannounced_update_entries(entries, last_announced_commit=last_sha, explicit_count=None)
+        default_text = build_user_update_notice_text(selected, count=None)
+        saved_custom = await asyncio.to_thread(_get_custom_update_notice_sync, latest_sha)
+        view = UpdateNoticeEditView(
+            owner_id=ctx.author.id,
+            scope_key=scope_key,
+            latest_sha=latest_sha,
+            default_text=default_text,
+            current_text=saved_custom or default_text,
+            is_custom=bool(saved_custom),
+        )
+        await ctx.send(view.build_preview_content(), view=view)
+        return
+
+    # 3) 일반 !업뎃공지 [개수]
+    explicit_count: Optional[int] = None
+    if raw_arg:
+        if raw_arg.isdigit():
+            explicit_count = max(1, min(10, int(raw_arg)))
+        else:
+            await ctx.send(
+                "❌ 사용법: `!업뎃공지` (미공지 자동 통합) · `!업뎃공지 3` (최근 3개) · `!업뎃공지 수정` (내용 직접 편집) · `!업뎃공지 초기화`",
+                delete_after=10,
+            )
+            return
+
+    custom_text = ""
+    if explicit_count is None:
+        custom_text = await asyncio.to_thread(_get_custom_update_notice_sync, latest_sha)
+
+    if custom_text:
+        notice_text = custom_text
+        used_sha = latest_sha
+    else:
+        last_sha = await asyncio.to_thread(_read_last_notice_sha) if explicit_count is None else ""
+        selected = select_unannounced_update_entries(
+            entries,
+            last_announced_commit=last_sha,
+            explicit_count=explicit_count,
+        )
+        notice_text = build_user_update_notice_text(selected, count=None)
+        used_sha = str((selected[0].get("commit") if selected else head_sha) or head_sha or "").strip()[:7]
 
     # 2000자 제한 안전 분할 전송 (임베드 없이 순수 공지 메시지만 출력)
-    if len(notice_text) <= 1980:
-        await ctx.send(notice_text)
-    else:
-        chunks: list[str] = []
-        buf = ""
-        for line in notice_text.splitlines():
-            cand = f"{buf}\n{line}" if buf else line
-            if len(cand) > 1950:
-                if buf:
-                    chunks.append(buf)
-                buf = line
-            else:
-                buf = cand
-        if buf:
-            chunks.append(buf)
-        for ch in chunks:
-            await ctx.send(ch)
+    for ch in _split_notice_chunks(notice_text):
+        await ctx.send(ch)
 
     # 공지 발송 성공 후 해당 서버/채널의 마지막 공지 커밋 SHA 기록
-    latest_sha = str((selected[0].get("commit") if selected else head_sha) or head_sha or "").strip()[:7]
-    if latest_sha and latest_sha != "unknown":
-        def _record_last_notice_sha() -> None:
-            with core._DATA_LOCK:
-                d = core.load_data()
-                notice_map = core.ensure_dict_path(d, "settings", "last_update_notice_commits")
-                notice_map[scope_key] = latest_sha
-                core.save_data(d)
-
-        try:
-            await asyncio.to_thread(_record_last_notice_sha)
-        except Exception:
-            pass
+    try:
+        await asyncio.to_thread(_record_last_notice_sha_sync, scope_key, used_sha)
+    except Exception:
+        pass
 
 
 @bot.command(name="현재버전")
