@@ -12,6 +12,29 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-02",
+        "title": "대규모 기능 업데이트: 3대 가챠 성적표 · 낚시 도감 완성 보상 · 타인의 삶 도전과제/시드 공유 · 파티 미니게임 4종 · 개인 알림 설정 · 프로필 카드 커스텀 · 반복 할 일 루틴 · 일괄 업뎃공지 & 운영 리포트",
+        "user_notes": {
+            "added": [
+                "프로필 카드에 **`📊 가챠 성적표`**(프로세카·원신·스타레일 누적 뽑기·실측 확률·평균 천장·운세 등급·최다 중복)와 **`🎨 카드 커스텀`**(배경 색상 프리셋/HEX 직접 입력 · 좌상단 대표 게임 우선순위 선택)을 추가했어요.",
+                "낚시 의뢰 화면에 **`🏆 도감 완성 보상`** 기능을 추가해 전체·호수·강·바다 도감 수집 단계마다 크리스탈·골드와 전용 시즌 칭호를 일괄 수령할 수 있어요.",
+                "타인의 삶에 친구와 같은 초기 조건으로 겨루는 **`🌱 시드 공유 시작`** 기능과 출신·진로 조합 **`🏅 시즌 도전과제`** 보상 수령 기능을 추가했어요.",
+                "채널 즉석 미니 대전 허브에 **`⭕ OX 퀴즈`**, **`⚾ 숫자 야구`**, **`🎭 라이어 게임`**, **`🎯 스피드 빙고`** 파티 게임 4종을 새로 추가했어요.",
+                "일일 루틴·알림 예약 화면에 **`🔔 개인 알림 설정`**(출석·농장·주간추첨·생일·리마인더 DM ON/OFF)을 추가하고, 오늘 목표 화면에 매일·평일·주말 자동 채우기 **`🔁 반복 루틴`** 기능을 추가했어요.",
+                "봇 주인 전용으로 서버별 공지 채널 지정(`!업뎃공지 채널`)·일괄 공지 발송(`!업뎃공지 일괄`)과 7일 사용량·경제·가챠 **`!운영리포트`** 명령어를 추가했어요.",
+            ],
+        },
+        "added": [
+            "`economy_core.py` / `cogs/economy.py`: `build_gacha_report_stats`, `GachaReportView`(3대 가챠 성적표), `set_profile_card_custom`, `ProfileCardCustomView`(배경 HEX·프리셋·대표 게임 우선순위)",
+            "`fishing_core.py` / `cogs/fishing.py`: `FISHING_POKEDEX_MILESTONES`, `claim_fishing_pokedex_milestones`, `FishingPokedexMilestoneView`(수역별·전체 도감 완성 보상 & 시즌 칭호)",
+            "`other_life_core.py` / `cogs/other_life.py`: `start_new_life(seed_code=...)` 결정적 시드 공유 모드(`OtherLifeSeedModal`) 및 `SEASON_CHALLENGES`(`OtherLifeSeasonChallengeView`)",
+            "`routine_core.py` / `cogs/routine.py`: 파티 미니게임 4종(`OXQuizView`, `NumberBaseballView`, `LiarGameView`, `BingoGameView`) 및 `MiniBattleHubView` 통합",
+            "`core.py` / `cogs/dday.py` / `cogs/routine.py`: `PERSONAL_NOTIFY_CATALOG`(`PersonalNotifySettingsView`) 및 `RECURRING_TODO_SCHEDULES`(`RecurringTodoManageView`, `ensure_user_todo_today` 자동 주입)",
+            "`core.py` / `bot.py`: 서버별 `!업뎃공지 채널`/`!업뎃공지 일괄`(`UpdateNoticeEditView.btn_bulk_send`) 및 7일 사용량·오류·경제/가챠 `!운영리포트`(`build_owner_ops_report`)",
+        ],
+    },
+    {
+        "commit": "4414c15",
+        "date": "2026-12-02",
         "title": "전 파일 버그·콘텐츠 오류 전수 수정: 반응역할 API 예외 방어 · 삭제된 슬래시 안내 문구 전면 교정 · 버튼/선택메뉴 중복 이모지 15종 제거 · 부팅 비동기 I/O 및 코드 품질 정비",
         "user_notes": {
             "fixed": [

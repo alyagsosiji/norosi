@@ -837,6 +837,7 @@ class NorosiBot(commands.Bot):
     async def on_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
         """슬래시 명령어 처리 중 예외 발생 시 디스코드 타임아웃('응답 안함')을 원천 차단하는 에러 핸들러"""
         cmd_name = interaction.command.name if interaction.command else '알 수 없음'
+        core.record_runtime_error()
         print(f"⚠️ [슬래시 커맨드 예외 포착] /{cmd_name}: {error}", flush=True)
 
         if isinstance(error, app_commands.MissingPermissions):
@@ -939,6 +940,21 @@ class NorosiBot(commands.Bot):
         컴포넌트(버튼, 드롭다운 메뉴) 상호작용 발생 시
         코드 반영이나 봇 재시작으로 인해 ViewStore에서 유실된 이전 버튼을 지능적으로 복구·실행합니다.
         """
+        try:
+            uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
+            if interaction.type == discord.InteractionType.application_command:
+                cmd_nm = getattr(getattr(interaction, "command", None), "name", "") or str((interaction.data or {}).get("name") or "")
+                if cmd_nm:
+                    core.record_feature_usage(f"/{cmd_nm}", uid)
+            elif interaction.type == discord.InteractionType.component:
+                cid = str((interaction.data or {}).get("custom_id") or "")
+                if cid.startswith("norosi:"):
+                    parts = cid.split(":")
+                    tag = f"{parts[1]}:{parts[2]}" if len(parts) >= 3 else cid[:40]
+                    core.record_feature_usage(tag, uid)
+        except Exception:
+            pass
+
         if interaction.type == discord.InteractionType.component:
             # 1. 이미 응답 완료되었거나 유효하지 않은 인터랙션 즉시 패스
             if interaction.response.is_done():
@@ -3613,6 +3629,34 @@ class UpdateNoticeEditView(core.SafeView):
         await core.safe_edit_response(interaction, content=self.build_preview_content(), view=self)
         await interaction.followup.send(f"🔄 `{self.get_selected_label()}` 공지를 기본 문구로 초기화했습니다.", ephemeral=True)
 
+    @discord.ui.button(label="🌐 지정 서버 일괄 발송", style=discord.ButtonStyle.primary, row=1)
+    async def btn_bulk_send(self, interaction: discord.Interaction, button: discord.ui.Button):
+        channels_map = await asyncio.to_thread(_get_all_update_notice_channels_sync)
+        if not channels_map:
+            await core.safe_send_response(
+                interaction,
+                "ℹ️ 아직 지정된 서버별 업데이트 공지 채널이 없습니다.\n각 서버에서 `!업뎃공지 채널 #채널명`으로 먼저 지정해 주세요.",
+                ephemeral=True,
+            )
+            return
+        if not await self.confirm_destructive_action(
+            interaction,
+            "bulk_send_update_notice",
+            f"⚠️ **지정된 `{len(channels_map)}개` 서버의 공지 채널로 `{self.get_selected_label()}` 공지를 한 번에 발송합니다!**\n"
+            "정말 일괄 발송하시려면 **15초 이내에 `[🌐 지정 서버 일괄 발송]` 버튼을 한 번 더** 눌러주세요.",
+        ):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        sent_ok, sent_fail = await _broadcast_update_notice_to_registered_guilds(
+            self.current_text,
+            self.latest_sha,
+            update_checkpoint=(self.selected_key in ("__merged__", self.latest_sha)),
+        )
+        await interaction.followup.send(
+            f"📢 **지정 서버 일괄 공지 발송 완료!** (성공 `{sent_ok}곳` · 실패 `{sent_fail}곳`)",
+            ephemeral=True,
+        )
+
     @discord.ui.button(label="✖️ 닫기", style=discord.ButtonStyle.danger, row=1)
     async def btn_close(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.message:
@@ -3622,6 +3666,104 @@ class UpdateNoticeEditView(core.SafeView):
             except Exception:
                 pass
         await core.safe_edit_response(interaction, content="✅ 공지 편집 창을 닫았습니다.", view=None)
+
+
+def _set_update_notice_channel_sync(guild_id: int, channel_id: Optional[int]) -> None:
+    with core._DATA_LOCK:
+        d = core.load_data()
+        ch_map = core.ensure_dict_path(d, "settings", "update_notice_channels")
+        g_key = str(guild_id)
+        if channel_id:
+            ch_map[g_key] = int(channel_id)
+        else:
+            ch_map.pop(g_key, None)
+        core.save_data(d)
+
+
+def _get_all_update_notice_channels_sync() -> dict[str, int]:
+    d = core.load_data()
+    raw = core.safe_get_dict(d, "settings", "update_notice_channels")
+    out: dict[str, int] = {}
+    for k, v in raw.items():
+        try:
+            cid = int(v)
+            if cid > 0:
+                out[str(k)] = cid
+        except Exception:
+            pass
+    return out
+
+
+async def _broadcast_update_notice_to_registered_guilds(
+    notice_text: str,
+    latest_sha: str,
+    *,
+    update_checkpoint: bool = True,
+) -> tuple[int, int]:
+    channels_map = await asyncio.to_thread(_get_all_update_notice_channels_sync)
+    sent_ok = 0
+    sent_fail = 0
+    chunks = _split_notice_chunks(notice_text)
+    for g_key, ch_id in channels_map.items():
+        try:
+            ch = await bot.resolve_channel(ch_id)
+            if not ch or not hasattr(ch, "send"):
+                sent_fail += 1
+                continue
+            for chunk in chunks:
+                await ch.send(chunk)
+            if update_checkpoint and latest_sha:
+                await asyncio.to_thread(_record_last_notice_sha_sync, f"guild:{g_key}", latest_sha)
+            sent_ok += 1
+        except Exception:
+            sent_fail += 1
+    return sent_ok, sent_fail
+
+
+def build_owner_ops_report_embed(report: dict) -> discord.Embed:
+    top_feats = report.get("top_features") or []
+    feat_lines = (
+        "\n".join(f"`{i}.` `{name}` — **{cnt:,}회**" for i, (name, cnt) in enumerate(top_feats, 1))
+        if top_feats
+        else "*(아직 집계된 상호작용 기록이 없습니다 — 가동 후 자동 누적됩니다)*"
+    )
+    top_guilds = report.get("top_guilds") or []
+    guild_lines = (
+        "\n".join(f"`{i}.` **{nm}** (`{mc:,}명` · 출석 유저 `{ac:,}명`)" for i, (nm, mc, ac) in enumerate(top_guilds, 1))
+        if top_guilds
+        else "*(서버 정보 없음)*"
+    )
+    embed = discord.Embed(
+        title="📈 [봇 주인 전용] 7일 사용량 · 경제 · 가챠 운영 리포트",
+        description=(
+            f"• **최근 7일 활성 유저:** **`{report['active_users_7d']:,}명`**  ·  "
+            f"**7일 오류 건수:** **`{report['errors_7d']:,}건`**  ·  "
+            f"**참여 서버:** **`{report['guild_count']:,}곳`**\n"
+            f"• **전체 등록 유저:** `{report['total_users']:,}명`  ·  "
+            f"**유통 크리스탈:** `💎 {report['total_crystals']:,}`  ·  "
+            f"**유통 낚시 골드:** `🪙 {report['total_fish_gold']:,}`\n"
+            f"• **3대 가챠 누적 뽑기:** 프로세카 `{report['sekai_pulls']:,}회`({report['sekai_players']}명) · "
+            f"원신 `{report['genshin_pulls']:,}회`({report['genshin_players']}명) · "
+            f"스타레일 `{report['hsr_pulls']:,}회`({report['hsr_players']}명)"
+        ),
+        color=0x38BDF8,
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    embed.add_field(name="🔥 최근 7일 인기 기능 TOP 10", value=feat_lines[:1024], inline=False)
+    embed.add_field(name="🏰 활성 서버 TOP 5", value=guild_lines[:1024], inline=False)
+    embed.set_footer(text="사용량·오류 카운터는 봇 재기동 이후 최근 7일 롤링 집계 기준입니다.")
+    return embed
+
+
+@bot.command(name="운영리포트", aliases=["사용량", "운영통계"])
+async def owner_ops_report_command(ctx: commands.Context):
+    """[봇 주인 전용] 최근 7일 인기 기능 TOP 10, 활성 유저, 오류 건수 및 경제·가챠 지표 리포트"""
+    if not await bot.is_bot_owner_user(ctx.author):
+        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        return
+    data = await asyncio.to_thread(core.load_data)
+    report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
+    await ctx.send(embed=build_owner_ops_report_embed(report))
 
 
 @bot.command(name="업뎃공지", aliases=["업데이트공지"])
@@ -3642,6 +3784,50 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
 
     entries, head_sha, _ = await asyncio.to_thread(_resolve_version_entries_sync)
     latest_sha = str((entries[0].get("commit") if entries else head_sha) or head_sha or "").strip()[:7].lower()
+
+    # 0) !업뎃공지 채널 [#채널|해제|목록]
+    m_ch = re.match(r"^(?:채널|channel)(?:\s+([\s\S]+))?$", raw_arg, re.IGNORECASE)
+    if m_ch:
+        sub = (m_ch.group(1) or "").strip()
+        if sub in ("목록", "list"):
+            ch_map = await asyncio.to_thread(_get_all_update_notice_channels_sync)
+            if not ch_map:
+                await ctx.send("ℹ️ 아직 지정된 서버별 업데이트 공지 채널이 없습니다.", delete_after=10)
+                return
+            lines = []
+            for gk, cid in ch_map.items():
+                g_obj = bot.get_guild(int(gk)) if gk.isdigit() else None
+                g_nm = g_obj.name if g_obj else f"서버({gk})"
+                lines.append(f"• **{g_nm}** ➔ <#{cid}>")
+            await ctx.send("📢 **지정된 서버별 업데이트 공지 채널 목록**\n" + "\n".join(lines))
+            return
+        if not ctx.guild:
+            await ctx.send("❌ 서버 채널에서만 공지 채널을 지정하거나 해제할 수 있습니다.", delete_after=8)
+            return
+        if sub in ("해제", "삭제", "끄기", "off", "clear"):
+            await asyncio.to_thread(_set_update_notice_channel_sync, ctx.guild.id, None)
+            await ctx.send(f"🗑️ **{ctx.guild.name}** 서버의 자동 업데이트 공지 채널 지정을 해제했습니다.", delete_after=8)
+            return
+        target_ch = ctx.message.channel_mentions[0] if ctx.message.channel_mentions else ctx.channel
+        await asyncio.to_thread(_set_update_notice_channel_sync, ctx.guild.id, target_ch.id)
+        await ctx.send(
+            f"✅ **{ctx.guild.name}** 서버의 업데이트 공지 채널을 {target_ch.mention} 으로 지정했습니다!\n"
+            "-# 앞으로 `!업뎃공지 일괄` 또는 `!업뎃공지 수정`의 `[🌐 지정 서버 일괄 발송]`으로 한 번에 공지할 수 있습니다.",
+            delete_after=12,
+        )
+        return
+
+    # 0-2) !업뎃공지 일괄 — 지정된 모든 서버 공지 채널로 미공지 업데이트 일괄 발송
+    if re.match(r"^(?:일괄|전체발송|broadcast)$", raw_arg, re.IGNORECASE):
+        ch_map = await asyncio.to_thread(_get_all_update_notice_channels_sync)
+        if not ch_map:
+            await ctx.send("ℹ️ 지정된 공지 채널이 없습니다. 먼저 각 서버에서 `!업뎃공지 채널 #채널명`으로 지정해 주세요.", delete_after=10)
+            return
+        custom_merged = await asyncio.to_thread(_get_version_custom_notice_sync, "__merged__", latest_sha)
+        notice_txt = custom_merged or build_user_update_notice_text(entries[:1], count=1)
+        sent_ok, sent_fail = await _broadcast_update_notice_to_registered_guilds(notice_txt, latest_sha, update_checkpoint=True)
+        await ctx.send(f"📢 **지정 서버 일괄 공지 발송 완료!** (성공 `{sent_ok}곳` · 실패 `{sent_fail}곳`)", delete_after=12)
+        return
 
     # 1) !업뎃공지 초기화 [커밋해시]
     m_reset = re.match(r"^(?:초기화|리셋|reset)(?:\s+(\S+))?$", raw_arg, re.IGNORECASE)

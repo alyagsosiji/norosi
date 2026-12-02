@@ -5067,3 +5067,127 @@ def finish_fishing_tournament(guild_id: int | str) -> Tuple[bool, str, Optional[
         core.save_data(data)
         return True, f"🏅 `{settled.get('title', '낚시 대회')}`가 종료되어 참가자 전원에게 시상 보상이 지급되었습니다!", copy.deepcopy(settled)
 
+
+# ==========================================
+# 10. 낚시 도감 완성 보상 & 시즌 칭호 마일스톤
+# ==========================================
+FISHING_POKEDEX_MILESTONES: List[Dict[str, Any]] = [
+    {"id": "all_10", "scope": "all", "target": 10, "crystals": 120, "gold": 1000, "title": "🎣 강태공 입문자", "label": "전체 도감 10종 수집"},
+    {"id": "all_30", "scope": "all", "target": 30, "crystals": 250, "gold": 2500, "title": "🐟 어종 탐험가", "label": "전체 도감 30종 수집"},
+    {"id": "all_75", "scope": "all", "target": 75, "crystals": 450, "gold": 5000, "title": "🌊 수역 정복자", "label": "전체 도감 75종 수집"},
+    {"id": "all_150", "scope": "all", "target": 150, "crystals": 800, "gold": 12000, "title": "👑 전설의 박물학자", "label": "전체 도감 150종 수집"},
+    {"id": "all_300", "scope": "all", "target": 300, "crystals": 1500, "gold": 25000, "title": "🌟 심해의 마스터", "label": "전체 도감 300종 수집"},
+    {"id": "lake_15", "scope": "lake", "target": 15, "crystals": 150, "gold": 1500, "title": "🏞️ 호수의 지배자", "label": "호수 도감 15종 수집"},
+    {"id": "lake_50", "scope": "lake", "target": 50, "crystals": 350, "gold": 4000, "title": "💎 에메랄드 호수왕", "label": "호수 도감 50종 수집"},
+    {"id": "river_15", "scope": "river", "target": 15, "crystals": 150, "gold": 1500, "title": "🌊 급류의 사냥꾼", "label": "강 도감 15종 수집"},
+    {"id": "river_50", "scope": "river", "target": 50, "crystals": 350, "gold": 4000, "title": "🐉 대하의 수호자", "label": "강 도감 50종 수집"},
+    {"id": "sea_15", "scope": "sea", "target": 15, "crystals": 150, "gold": 1500, "title": "⚓ 대양의 항해사", "label": "바다 도감 15종 수집"},
+    {"id": "sea_50", "scope": "sea", "target": 50, "crystals": 350, "gold": 4000, "title": "🔱 포세이돈의 후예", "label": "바다 도감 50종 수집"},
+]
+
+
+def _compute_pokedex_scope_counts(pokedex: Dict[str, Any]) -> Dict[str, int]:
+    counts = {"all": 0, "lake": 0, "river": 0, "sea": 0}
+    if not isinstance(pokedex, dict):
+        return counts
+    for sp_id in pokedex.keys():
+        sp = FISH_BY_ID.get(str(sp_id))
+        if not sp:
+            continue
+        counts["all"] += 1
+        hab = str(sp.get("habitat") or "")
+        if hab in counts:
+            counts[hab] += 1
+    return counts
+
+
+def get_fishing_pokedex_milestone_status(
+    guild_id: int | str,
+    user_id: int | str,
+    user_name: str = "낚시꾼",
+) -> Dict[str, Any]:
+    """유저의 낚시 도감 수역별/전체 완성 마일스톤 현황을 반환합니다."""
+    data = core.load_data()
+    u = ensure_fishing_user(data, guild_id, user_id, user_name)
+    dex = u.get("pokedex") if isinstance(u.get("pokedex"), dict) else {}
+    counts = _compute_pokedex_scope_counts(dex)
+    claimed_set = set(str(x) for x in (u.get("pokedex_milestones_claimed") or []))
+    rows: List[Dict[str, Any]] = []
+    claimable_cnt = 0
+    for m in FISHING_POKEDEX_MILESTONES:
+        cur = counts.get(m["scope"], 0)
+        done = cur >= m["target"]
+        claimed = m["id"] in claimed_set
+        can_claim = done and not claimed
+        if can_claim:
+            claimable_cnt += 1
+        rows.append({
+            **m,
+            "current": cur,
+            "done": done,
+            "claimed": claimed,
+            "claimable": can_claim,
+        })
+    return {
+        "counts": counts,
+        "milestones": rows,
+        "claimable_count": claimable_cnt,
+        "claimed_count": len(claimed_set),
+        "total_count": len(FISHING_POKEDEX_MILESTONES),
+    }
+
+
+def claim_fishing_pokedex_milestones(
+    guild_id: int | str,
+    user_id: int | str,
+    user_name: str = "낚시꾼",
+) -> Tuple[bool, str, List[Dict[str, Any]]]:
+    """달성한 낚시 도감 마일스톤 보상(크리스탈·골드·전용 칭호)을 일괄 수령합니다."""
+    with _FISHING_LOCK:
+        data = core.load_data()
+        u = ensure_fishing_user(data, guild_id, user_id, user_name)
+        prof = core.ensure_user_profile(data, str(user_id), user_name)
+        dex = u.get("pokedex") if isinstance(u.get("pokedex"), dict) else {}
+        counts = _compute_pokedex_scope_counts(dex)
+        claimed_list = list(u.get("pokedex_milestones_claimed") or [])
+        claimed_set = set(str(x) for x in claimed_list)
+
+        newly: List[Dict[str, Any]] = []
+        tot_c = 0
+        tot_g = 0
+        new_titles: List[str] = []
+        for m in FISHING_POKEDEX_MILESTONES:
+            if m["id"] in claimed_set:
+                continue
+            if counts.get(m["scope"], 0) >= m["target"]:
+                claimed_list.append(m["id"])
+                claimed_set.add(m["id"])
+                tot_c += int(m["crystals"])
+                tot_g += int(m["gold"])
+                if m.get("title"):
+                    new_titles.append(str(m["title"]))
+                newly.append(dict(m))
+
+        if not newly:
+            return False, "ℹ️ 현재 수령 가능한 도감 완성 보상이 없습니다. 새로운 어종을 더 모아보세요!", []
+
+        u["pokedex_milestones_claimed"] = claimed_list
+        u["gold"] = _safe_int(u.get("gold"), 0) + tot_g
+        u["total_gold_earned"] = _safe_int(u.get("total_gold_earned"), 0) + tot_g
+        prof["crystals"] = _safe_int(prof.get("crystals"), 0) + tot_c
+        earned_ft = list(u.get("pokedex_titles") or [])
+        for t in new_titles:
+            if t not in earned_ft:
+                earned_ft.append(t)
+        u["pokedex_titles"] = earned_ft
+        core.save_data(data)
+
+        title_note = f"\n• 🏷️ 획득 시즌 칭호: {', '.join(f'**`{t}`**' for t in new_titles[:4])}" if new_titles else ""
+        return (
+            True,
+            f"🎉 **낚시 도감 완성 보상 {len(newly)}건 일괄 수령 완료!**\n"
+            f"• 보상: 💎 **`+{tot_c:,}💎`** · 🪙 **`+{tot_g:,}🪙`**{title_note}",
+            newly,
+        )
+
+

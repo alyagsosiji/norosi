@@ -423,6 +423,84 @@ class TestCoreInvariants(unittest.TestCase):
 
         asyncio.run(_check())
 
+    def test_feature_pack_2_3_4_core_invariants(self):
+        import tempfile
+        import other_life_core as olc
+        import routine_core as rc
+        import bot as bot_mod
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+
+                # 1) 3대 가챠 성적표 & 프로필 카드 커스텀
+                ok_c, _ = economy_core.set_profile_card_custom(7001, bg_hex="#FF7EB6", primary_game="genshin", user_name="테스터")
+                self.assertTrue(ok_c)
+                bad_c, _ = economy_core.set_profile_card_custom(7001, bg_hex="NOTHEX")
+                self.assertFalse(bad_c)
+                d = core.load_data()
+                st = economy_core.collect_user_unified_stats(d, 100, 7001, "테스터")
+                self.assertEqual(st["custom_bg_hex"], "#FF7EB6")
+                self.assertEqual(st["primary_game"], "genshin")
+                rep = economy_core.build_gacha_report_stats(d, 100, 7001, "테스터")
+                self.assertEqual(rep["total_pulls"], 0)
+                self.assertIn("sekai", rep)
+
+                # 2) 낚시 도감 완성 보상
+                f_ms = fishing_core.get_fishing_pokedex_milestone_status(100, 7001, "테스터")
+                self.assertEqual(f_ms["total_count"], len(fishing_core.FISHING_POKEDEX_MILESTONES))
+                self.assertEqual(f_ms["claimable_count"], 0)
+
+                # 3) 타인의 삶 시드 공유 결정성 & 시즌 도전과제
+                ok1, _, u1 = olc.start_new_life(100, 7001, "A", seed_code="TESTSEED99")
+                ok2, _, u2 = olc.start_new_life(100, 7002, "B", seed_code="TESTSEED99")
+                self.assertTrue(ok1 and ok2)
+                self.assertEqual(u1["active_life"]["name"], u2["active_life"]["name"])
+                self.assertEqual(u1["active_life"]["origin_id"], u2["active_life"]["origin_id"])
+                self.assertEqual(u1["active_life"]["hometown"], u2["active_life"]["hometown"])
+                ch_st = olc.get_season_challenge_status(100, 7001, "A")
+                self.assertEqual(ch_st["total_count"], len(olc.SEASON_CHALLENGES))
+
+                # 4) 파티 미니게임 4종 (OX · 숫자야구 · 라이어 · 빙고)
+                ox_q = rc.pick_ox_question()
+                self.assertIn("question", ox_q)
+                cat, word = rc.pick_liar_round()
+                self.assertTrue(cat and word)
+                sec = rc.generate_baseball_secret(3)
+                self.assertEqual(len(sec), 3)
+                ok_b, _, s_cnt, _ = rc.evaluate_baseball_guess(sec, sec)
+                self.assertTrue(ok_b and s_cnt == 3)
+                brd = rc.generate_bingo_board(3)
+                self.assertEqual(rc.count_bingo_lines(brd, set(brd[:3]), 3), 1)
+
+                # 5) 통합 개인 알림 설정 & 반복 할 일 자동 주입
+                ok_n, state_after, prefs = core.toggle_user_personal_notify_pref(7001, "birthday", "테스터")
+                self.assertTrue(ok_n and state_after is False)
+                self.assertFalse(prefs["birthday"])
+                ok_rt, _, rec_list = core.add_user_recurring_todo(7001, "매일 물 2L 마시기", "daily", "테스터")
+                self.assertTrue(ok_rt and len(rec_list) == 1)
+                d2 = core.load_data()
+                tasks = d2["user_profiles"]["7001"]["todo"]["tasks"]
+                self.assertTrue(any(t.get("text") == "매일 물 2L 마시기" for t in tasks))
+
+                # 6) 서버별 공지 채널 & 봇주 운영 리포트
+                bot_mod._set_update_notice_channel_sync(100, 55555)
+                self.assertEqual(bot_mod._get_all_update_notice_channels_sync().get("100"), 55555)
+                bot_mod._set_update_notice_channel_sync(100, None)
+                self.assertNotIn("100", bot_mod._get_all_update_notice_channels_sync())
+                core.record_feature_usage("/설정", 7001)
+                core.record_runtime_error()
+                ops = core.build_owner_ops_report(d2, bot_guilds=[])
+                self.assertGreaterEqual(ops["active_users_7d"], 1)
+                self.assertGreaterEqual(ops["errors_7d"], 1)
+                self.assertTrue(any(k == "/설정" for k, _ in ops["top_features"]))
+        finally:
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+
 
 if __name__ == "__main__":
     unittest.main()

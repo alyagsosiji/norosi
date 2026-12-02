@@ -704,3 +704,118 @@ def settle_dice_duel(
         "payout_each": 0,
         "is_tie": len(winners) > 1,
     }
+
+
+# ==========================================
+# 7. 파티 미니게임 4종 (OX 퀴즈 · 숫자 야구 · 라이어 게임 · 빙고)
+# ==========================================
+OX_QUIZ_BANK: List[Tuple[str, bool, str]] = [
+    ("프로젝트 세카이에서 기본 가챠 최고 레어도는 ★4(4성)이다.", True, "★4와 생일 카드가 최상위 레어도입니다."),
+    ("원신의 티바트 대륙에서 몬드의 수호신은 바람의 신 바르바토스이다.", True, "벤티가 바로 바람의 신 바르바토스입니다."),
+    ("붕괴: 스타레일의 주인공이 탑승하는 우주 열차의 이름은 '은하 특급'이다.", False, "정식 명칭은 '은하열차(Astral Express)'입니다."),
+    ("대한민국의 표준시는 UTC+9(KST)이다.", True, "한국 표준시는 협정 세계시보다 9시간 빠릅니다."),
+    ("문어는 심장을 1개만 가지고 있다.", False, "문어는 심장이 무려 3개입니다."),
+    ("지구에서 가장 큰 대양은 대서양이다.", False, "가장 큰 대양은 태평양입니다."),
+    ("물은 섭씨 0도에서 얼고 1기압에서 섭씨 100도에 끓는다.", True, "표준 대기압 기준 어는점 0℃, 끓는점 100℃입니다."),
+    ("토마토는 식물학적으로 과일(열매)에 해당한다.", True, "씨앗을 품은 씨방에서 자라므로 식물학적으로는 과일입니다."),
+    ("달의 중력은 지구 중력의 약 6분의 1 수준이다.", True, "약 16.5%로 지구의 1/6 정도입니다."),
+    ("피아노의 표준 건반 수는 총 88개이다.", True, "흰 건반 52개 + 검은 건반 36개 = 88개입니다."),
+    ("금(Au)은 상온에서 액체 상태인 금속이다.", False, "상온에서 액체인 금속은 수은(Hg)입니다."),
+    ("빛은 소리보다 훨씬 빠르게 이동한다.", True, "빛은 초속 약 30만 km, 소리는 공기 중 초속 약 340m입니다."),
+    ("대한민국에서 가장 높은 산은 설악산이다.", False, "남한 최고봉은 한라산(1,947m), 한반도 전체는 백두산입니다."),
+    ("펭귄은 북극에만 서식한다.", False, "펭귄은 주로 남반구(남극·남미·호주 등)에 서식합니다."),
+    ("1년 중 낮의 길이가 가장 긴 절기는 하지이다.", True, "하지에 북반구의 낮 길이가 가장 깁니다."),
+    ("고래는 어류가 아니라 포유류이다.", True, "폐로 호흡하고 새끼를 낳아 젖을 먹이는 포유류입니다."),
+    ("비타민 C가 부족하면 괴혈병에 걸릴 수 있다.", True, "대항해시대 선원들이 신선한 과일 부족으로 겪던 질환입니다."),
+    ("프로세카의 유닛 '25시, 나이트 코드에서.'의 멤버 수는 4명이다.", True, "카나데·마후유·에나·미즈키 4인조입니다."),
+    ("해바라기는 실제로 태양을 따라 하루 종일 꽃머리를 돌린다.", True, "어린 해바라기는 굴광성으로 해를 따라 움직입니다."),
+    ("사하라 사막은 남아메리카 대륙에 위치해 있다.", False, "사하라 사막은 아프리카 북부에 있습니다."),
+    ("인간의 몸에서 가장 큰 장기는 피부이다.", True, "면적과 무게 기준으로 피부가 가장 큰 기관입니다."),
+    ("오존층은 지구의 대류권에 주로 분포한다.", False, "오존층은 성층권(고도 약 20~30km)에 분포합니다."),
+    ("아보카도는 씨가 1개 들어 있는 과일이다.", True, "가운데에 커다란 핵(씨)이 1개 들어 있습니다."),
+    ("체스에서 가장 자유롭게 이동할 수 있는 기물은 퀸(Queen)이다.", True, "가로·세로·대각선 모든 방향으로 원하는 칸만큼 이동합니다."),
+    ("바나나는 나무가 아니라 거대한 풀(초본 식물)에서 자란다.", True, "바나나 줄기는 목질이 아닌 잎집이 겹쳐진 헛줄기입니다."),
+    ("벌새는 뒤로 날 수 있는 유일한 새이다.", True, "날개 관절 구조 덕분에 후진 비행과 제자리 비행이 가능합니다."),
+    ("영하 40도는 섭씨(-40℃)와 화씨(-40℉)가 같은 온도이다.", True, "(-40 × 9/5) + 32 = -40으로 정확히 일치합니다."),
+    ("대한민국의 국화는 진달래이다.", False, "대한민국의 국화는 무궁화입니다."),
+    ("컴퓨터에서 1바이트(Byte)는 8비트(Bit)로 구성된다.", True, "1 Byte = 8 Bits입니다."),
+    ("지구 자전 방향은 동쪽에서 서쪽이다.", False, "지구는 서쪽에서 동쪽으로 자전하므로 해가 동쪽에서 뜹니다."),
+]
+
+LIAR_TOPIC_BANK: Dict[str, List[str]] = {
+    "🍔 음식": ["떡볶이", "김치찌개", "초밥", "치킨", "피자", "라면", "삼겹살", "파스타", "짜장면", "마라탕"],
+    "🐾 동물": ["고양이", "강아지", "펭귄", "판다", "돌고래", "호랑이", "부엉이", "토끼", "코끼리", "수달"],
+    "🎮 게임/취미": ["프로세카", "원신", "스타레일", "마인크래프트", "낚시", "노래방", "보드게임", "독서", "등산", "사진촬영"],
+    "🏫 장소": ["도서관", "놀이공원", "영화관", "카페", "편의점", "바닷가", "공항", "병원", "미술관", "지하철"],
+    "🎸 물건": ["스마트폰", "우산", "이어폰", "거울", "시계", "가위", "칫솔", "지갑", "키보드", "텀블러"],
+    "💼 직업": ["요리사", "소방관", "프로그래머", "가수", "의사", "탐정", "선생님", "파일럿", "바리스타", "작가"],
+}
+
+
+def pick_ox_question(used_indices: Optional[set] = None) -> Dict[str, Any]:
+    used = used_indices or set()
+    pool = [i for i in range(len(OX_QUIZ_BANK)) if i not in used]
+    if not pool:
+        pool = list(range(len(OX_QUIZ_BANK)))
+    idx = random.choice(pool)
+    q, ans, exp = OX_QUIZ_BANK[idx]
+    return {"idx": idx, "question": q, "answer": ans, "explain": exp}
+
+
+def pick_liar_round(category: Optional[str] = None) -> Tuple[str, str]:
+    cats = list(LIAR_TOPIC_BANK.keys())
+    cat = category if category in LIAR_TOPIC_BANK else random.choice(cats)
+    word = random.choice(LIAR_TOPIC_BANK[cat])
+    return cat, word
+
+
+def generate_baseball_secret(digits: int = 3) -> str:
+    d = max(3, min(4, int(digits)))
+    nums = random.sample("0123456789", d)
+    return "".join(nums)
+
+
+def evaluate_baseball_guess(secret: str, guess: str) -> Tuple[bool, str, int, int]:
+    """숫자 야구 추측 판정 -> (유효여부, 오류/결과메시지, 스트라이크, 볼)."""
+    clean = str(guess or "").strip()
+    d = len(secret)
+    if len(clean) != d or not clean.isdigit():
+        return False, f"❌ 중복 없는 `{d}자리` 숫자를 입력해 주세요! (예: `{'123' if d == 3 else '1234'}`)", 0, 0
+    if len(set(clean)) != d:
+        return False, "❌ 같은 숫자를 중복해서 사용할 수 없습니다!", 0, 0
+    strikes = sum(1 for a, b in zip(secret, clean) if a == b)
+    balls = sum(1 for ch in clean if ch in secret) - strikes
+    if strikes == d:
+        return True, f"⚾ **홈런! ({d}S)**", strikes, balls
+    if strikes == 0 and balls == 0:
+        return True, "💨 **아웃 (OUT)**", 0, 0
+    return True, f"**{strikes}S {balls}B**", strikes, balls
+
+
+def generate_bingo_board(size: int = 3) -> List[int]:
+    """3x3(1~9) 또는 4x4(1~16) 무작위 빙고판을 생성합니다."""
+    n = 3 if size <= 3 else 4
+    nums = list(range(1, n * n + 1))
+    random.shuffle(nums)
+    return nums
+
+
+def count_bingo_lines(board: List[int], called: set[int], size: int = 3) -> int:
+    """현재 호출된 숫자 집합 기준으로 완성된 빙고 줄(가로/세로/대각선) 개수를 계산합니다."""
+    n = 3 if size <= 3 else 4
+    if len(board) < n * n:
+        return 0
+    grid = [[board[r * n + c] in called for c in range(n)] for r in range(n)]
+    lines = 0
+    for r in range(n):
+        if all(grid[r]):
+            lines += 1
+    for c in range(n):
+        if all(grid[r][c] for r in range(n)):
+            lines += 1
+    if all(grid[i][i] for i in range(n)):
+        lines += 1
+    if all(grid[i][n - 1 - i] for i in range(n)):
+        lines += 1
+    return lines
+

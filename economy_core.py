@@ -619,12 +619,21 @@ def collect_user_unified_stats(
         "reward_crystals": 200 if done_cnt >= 4 else 150,
     }
 
+    custom_bg_hex = str(prof.get("profile_custom_bg_hex") or "").strip()
+    custom_bg_rgb = parse_hex_color(custom_bg_hex) if custom_bg_hex else None
+    primary_game = str(prof.get("profile_primary_game") or "sekai").strip().lower()
+    if primary_game not in ("sekai", "genshin", "hsr", "fishing", "other_life"):
+        primary_game = "sekai"
+
     return {
         "user_id": u_key,
         "user_name": user_name or prof.get("attendance", {}).get("user_name") or f"User({u_key[:4]})",
         "is_supporter": is_sup_user,
         "profile_theme": raw_theme_id,
         "profile_theme_meta": theme_meta,
+        "custom_bg_hex": custom_bg_hex,
+        "custom_bg_rgb": custom_bg_rgb,
+        "primary_game": primary_game,
         "showcase_mode": showcase_mode,
         "showcase_mode_meta": SHOWCASE_MODES[showcase_mode],
         "showcase_summary": showcase_summary,
@@ -1311,7 +1320,10 @@ def render_unified_profile_card_png(
         w, h = 1120, 780
         theme_id = str(stats.get("profile_theme") or "default")
         theme_meta = stats.get("profile_theme_meta") or PROFILE_THEMES.get(theme_id, PROFILE_THEMES["default"])
-        if theme_id != "default" and theme_meta.get("rgb"):
+        custom_rgb = stats.get("custom_bg_rgb")
+        if isinstance(custom_rgb, (list, tuple)) and len(custom_rgb) == 3:
+            t_rgb = custom_rgb
+        elif theme_id != "default" and theme_meta.get("rgb"):
             t_rgb = theme_meta["rgb"]
         else:
             t_rgb = stats.get("title", {}).get("rgb", (56, 189, 248))
@@ -1519,6 +1531,7 @@ def render_unified_profile_card_png(
 
         panels = [
             {
+                "key": "sekai",
                 "title": "프로세카 (Project SEKAI)",
                 "badge": f"Rank.{sek_rank} · 도감 {sek_pct}%",
                 "color": (56, 189, 248),
@@ -1531,6 +1544,7 @@ def render_unified_profile_card_png(
                 ],
             },
             {
+                "key": "genshin",
                 "title": "원신 (Genshin Impact)",
                 "badge": f"천장 {gen_pity_c}/90 ({gen_guar})",
                 "color": (250, 204, 21),
@@ -1543,6 +1557,7 @@ def render_unified_profile_card_png(
                 ],
             },
             {
+                "key": "hsr",
                 "title": "붕괴: 스타레일 (Star Rail)",
                 "badge": f"천장 {hsr_pity_c}/90 · 상시 {hsr_std}/300",
                 "color": (167, 139, 250),
@@ -1555,6 +1570,7 @@ def render_unified_profile_card_png(
                 ],
             },
             {
+                "key": "fishing",
                 "title": "낚시 & 생활 라이프",
                 "badge": f"낚시 Lv.{fl['level']} · 농장 Lv.{fl['farm_level']}",
                 "color": (52, 211, 153),
@@ -1567,6 +1583,29 @@ def render_unified_profile_card_png(
                 ],
             },
         ]
+        prim_g = str(stats.get("primary_game") or "sekai").strip().lower()
+        if prim_g == "other_life":
+            ol_cnt = _safe_int(stats.get("other_life_endings"), 0)
+            ol_panel = {
+                "key": "other_life",
+                "title": "★ 타인의 인생 (대표)",
+                "badge": f"엔딩 {ol_cnt}/1,000종",
+                "color": (244, 114, 182),
+                "progress": min(1.0, ol_cnt / 100.0),
+                "lines": [
+                    f"해금 엔딩 도감: {ol_cnt:,} / 1,000종",
+                    f"출석 누적: {stats.get('att_total', 0):,}일  |  연속: {stats.get('att_streak', 0):,}일",
+                    f"오늘목표 누적 완료: {stats.get('todo_total_done', 0):,}개",
+                    "18챕터 인과 분기 · 6대 출신 · 20개 전공 스토리 시뮬레이션",
+                ],
+            }
+            panels = [ol_panel] + panels[:3]
+        elif prim_g in ("genshin", "hsr", "fishing"):
+            hit = [p for p in panels if p["key"] == prim_g]
+            rest = [p for p in panels if p["key"] != prim_g]
+            if hit:
+                hit[0]["title"] = f"★ {hit[0]['title']}"
+                panels = hit + rest
 
         pw, ph = 516, 224
         positions = [(34, 244), (570, 244), (34, 486), (570, 486)]
@@ -1890,3 +1929,216 @@ async def build_unified_profile_card_bytes(
 
     png_buf = await asyncio.to_thread(render_unified_profile_card_png, stats, avatar_bytes)
     return stats, png_buf
+
+
+# ==========================================
+# 9. 프로필 카드 커스텀 (배경 색상 · 대표 게임 우선순위)
+# ==========================================
+PROFILE_CUSTOM_GRADIENTS: Dict[str, Dict[str, Any]] = {
+    "auto": {"label": "🎨 테마/칭호 자동 (기본)", "hex": ""},
+    "cyan": {"label": "💠 사이버 시안 (#38BDF8)", "hex": "#38BDF8"},
+    "sakura": {"label": "🌸 사쿠라 핑크 (#F472B6)", "hex": "#F472B6"},
+    "aurora": {"label": "🌌 오로라 퍼플 (#A78BFA)", "hex": "#A78BFA"},
+    "emerald": {"label": "🌿 에메랄드 민트 (#34D399)", "hex": "#34D399"},
+    "sunset": {"label": "🌅 선셋 코랄 (#FB7185)", "hex": "#FB7185"},
+    "gold": {"label": "👑 로얄 골드 (#FACC15)", "hex": "#FACC15"},
+    "crimson": {"label": "🔥 크림슨 루비 (#EF4444)", "hex": "#EF4444"},
+    "indigo": {"label": "🌙 미드나잇 인디고 (#6366F1)", "hex": "#6366F1"},
+}
+
+PROFILE_PRIMARY_GAMES: Dict[str, Dict[str, str]] = {
+    "sekai": {"label": "🎤 프로젝트 세카이 (기본)", "emoji": "🎤"},
+    "genshin": {"label": "🌠 원신 (Genshin Impact)", "emoji": "🌠"},
+    "hsr": {"label": "🚄 붕괴: 스타레일", "emoji": "🚄"},
+    "fishing": {"label": "🎣 낚시 & 생활 라이프", "emoji": "🎣"},
+    "other_life": {"label": "🌱 타인의 인생 (1,000종 엔딩)", "emoji": "🌱"},
+}
+
+
+def parse_hex_color(raw: str) -> Optional[Tuple[int, int, int]]:
+    """'#RRGGBB' 또는 'RRGGBB' 문자열을 (R, G, B) 튜플로 파싱합니다."""
+    s = str(raw or "").strip().lstrip("#")
+    if len(s) != 6:
+        return None
+    try:
+        return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+    except ValueError:
+        return None
+
+
+def set_profile_card_custom(
+    user_id: int | str,
+    *,
+    bg_hex: Optional[str] = None,
+    primary_game: Optional[str] = None,
+    user_name: str = "유저",
+) -> Tuple[bool, str]:
+    """유저 프로필 카드 PNG의 커스텀 배경 HEX 및 대표 게임 우선순위를 저장합니다."""
+    u_key = str(user_id)
+    if bg_hex is not None:
+        clean_hex = str(bg_hex).strip()
+        if clean_hex and parse_hex_color(clean_hex) is None:
+            return False, "❌ 색상 코드는 `#38BDF8`처럼 6자리 HEX 코드로 입력해 주세요. (비우면 자동 색상)"
+        norm_hex = f"#{clean_hex.lstrip('#').upper()}" if clean_hex else ""
+    else:
+        norm_hex = None
+
+    if primary_game is not None and primary_game not in PROFILE_PRIMARY_GAMES:
+        return False, "❌ 지원하지 않는 대표 게임 항목입니다."
+
+    with core._DATA_LOCK:
+        data = core.load_data()
+        prof = core.ensure_user_profile(data, u_key, user_name)
+        changed_parts: List[str] = []
+        if norm_hex is not None:
+            prof["profile_custom_bg_hex"] = norm_hex
+            changed_parts.append(f"배경 색상: **`{norm_hex or '자동'}`**")
+        if primary_game is not None:
+            prof["profile_primary_game"] = primary_game
+            changed_parts.append(f"대표 게임: **`{PROFILE_PRIMARY_GAMES[primary_game]['label']}`**")
+        core.save_data(data)
+
+    return True, "✅ 프로필 카드 커스텀 설정이 저장되었습니다! (" + " · ".join(changed_parts) + ")"
+
+
+# ==========================================
+# 10. 3대 가챠 통합 통계 리포트 (내 가챠 성적표)
+# ==========================================
+def _grade_luck(ratio: float, pulls: int) -> Tuple[str, str]:
+    """기대 확률 대비 실측 비율로 운세 등급(SS~D)을 판정합니다."""
+    if pulls < 10:
+        return "🌱 측정 대기", "10회 이상 뽑으면 운세 등급이 산출됩니다"
+    if ratio >= 1.65:
+        return "🌈 SS · 전설의 비틱", "기대 확률을 압도하는 기적의 손길!"
+    if ratio >= 1.25:
+        return "✨ S · 황금 손", "평균보다 훨씬 잘 뽑는 행운아!"
+    if ratio >= 0.90:
+        return "⭐ A · 준수한 평균", "확률 법칙에 충실한 안정적 결과"
+    if ratio >= 0.65:
+        return "🌥️ B · 살짝 아쉬움", "곧 반등의 찬스가 찾아올 차례!"
+    if ratio >= 0.40:
+        return "🌧️ C · 천장 단골", "천장 스택이 든든하게 쌓이고 있어요"
+    return "💀 D · 대폭사 생존자", "액땜 완료! 다음 픽업은 무조건 비틱!"
+
+
+def build_gacha_report_stats(
+    data: Dict[str, Any],
+    guild_id: int | str,
+    user_id: int | str,
+    user_name: str = "유저",
+) -> Dict[str, Any]:
+    """프로세카 · 원신 · 스타레일 3대 가챠 시뮬레이션 통합 통계 리포트를 집계합니다."""
+    g_key = str(guild_id or 0)
+    u_key = str(user_id)
+
+    # 1) 프로세카 (기준 ★4+생일 기대 확률 약 3.5%)
+    ug = core.safe_get_dict(data, "gacha_users", g_key, u_key)
+    sek_cards = [c for c in core.as_dict(ug.get("cards")).values() if isinstance(c, dict)]
+    sek_pulls = _safe_int(ug.get("total_pulls"), 0)
+    sek_top_copies = 0
+    sek_top_unique = 0
+    sek_most_dup = None
+    for c in sek_cards:
+        cnt = max(1, _safe_int(c.get("count"), 1))
+        if c.get("rarity_type") in ("rarity_4", "rarity_birthday"):
+            sek_top_unique += 1
+            sek_top_copies += cnt
+        if sek_most_dup is None or cnt > sek_most_dup[1]:
+            c_name = f"{c.get('char_name', '')} [{c.get('prefix', '')}]".strip() or str(c.get("id", "카드"))
+            sek_most_dup = (c_name, cnt)
+    sek_rate = (sek_top_copies / sek_pulls * 100.0) if sek_pulls > 0 else 0.0
+    sek_avg_pity = (sek_pulls / sek_top_copies) if sek_top_copies > 0 else 0.0
+    sek_grade, sek_comment = _grade_luck(sek_rate / 3.5, sek_pulls)
+
+    # 2) 원신 (기준 ★5 기대 확률 약 1.6% — 소프트 천장 포함)
+    gi_u = core.safe_get_dict(data, "genshin_users", g_key, u_key)
+    gi_items = [it for it in core.as_dict(gi_u.get("items")).values() if isinstance(it, dict)]
+    gi_pulls = _safe_int(gi_u.get("total_pulls"), 0)
+    gi_r5_copies = 0
+    gi_r5_unique = 0
+    gi_most_dup = None
+    for it in gi_items:
+        if it.get("kind") == "artifact":
+            continue
+        cnt = max(1, _safe_int(it.get("count"), 1))
+        if _safe_int(it.get("rank"), 0) == 5:
+            gi_r5_unique += 1
+            gi_r5_copies += cnt
+        if gi_most_dup is None or cnt > gi_most_dup[1]:
+            gi_most_dup = (str(it.get("name") or "아이템"), cnt)
+    gi_rate = (gi_r5_copies / gi_pulls * 100.0) if gi_pulls > 0 else 0.0
+    gi_avg_pity = (gi_pulls / gi_r5_copies) if gi_r5_copies > 0 else 0.0
+    gi_grade, gi_comment = _grade_luck(gi_rate / 1.6, gi_pulls)
+
+    # 3) 스타레일 (기준 ★5 기대 확률 약 1.6%)
+    hsr_u = core.safe_get_dict(data, "hsr_users", g_key, u_key)
+    hsr_items = [it for it in core.as_dict(hsr_u.get("items")).values() if isinstance(it, dict)]
+    hsr_pulls = _safe_int(hsr_u.get("total_pulls"), 0)
+    hsr_r5_copies = 0
+    hsr_r5_unique = 0
+    hsr_most_dup = None
+    for it in hsr_items:
+        if it.get("kind") == "relic":
+            continue
+        cnt = max(1, _safe_int(it.get("count"), 1))
+        if _safe_int(it.get("rank"), 0) == 5:
+            hsr_r5_unique += 1
+            hsr_r5_copies += cnt
+        if hsr_most_dup is None or cnt > hsr_most_dup[1]:
+            hsr_most_dup = (str(it.get("name") or "아이템"), cnt)
+    hsr_rate = (hsr_r5_copies / hsr_pulls * 100.0) if hsr_pulls > 0 else 0.0
+    hsr_avg_pity = (hsr_pulls / hsr_r5_copies) if hsr_r5_copies > 0 else 0.0
+    hsr_grade, hsr_comment = _grade_luck(hsr_rate / 1.6, hsr_pulls)
+
+    total_pulls = sek_pulls + gi_pulls + hsr_pulls
+    weighted_ratios = []
+    if sek_pulls >= 10:
+        weighted_ratios.append((sek_rate / 3.5) * sek_pulls)
+    if gi_pulls >= 10:
+        weighted_ratios.append((gi_rate / 1.6) * gi_pulls)
+    if hsr_pulls >= 10:
+        weighted_ratios.append((hsr_rate / 1.6) * hsr_pulls)
+    denom = sum(p for p in (sek_pulls, gi_pulls, hsr_pulls) if p >= 10)
+    overall_ratio = (sum(weighted_ratios) / denom) if denom > 0 else 0.0
+    overall_grade, overall_comment = _grade_luck(overall_ratio, total_pulls)
+
+    return {
+        "user_name": user_name,
+        "total_pulls": total_pulls,
+        "overall_grade": overall_grade,
+        "overall_comment": overall_comment,
+        "sekai": {
+            "pulls": sek_pulls,
+            "top_copies": sek_top_copies,
+            "top_unique": sek_top_unique,
+            "rate": sek_rate,
+            "avg_pity": sek_avg_pity,
+            "most_dup": sek_most_dup,
+            "grade": sek_grade,
+            "comment": sek_comment,
+            "pity_badges": _safe_int(core.as_dict(ug.get("pity")).get("badges"), 0),
+        },
+        "genshin": {
+            "pulls": gi_pulls,
+            "top_copies": gi_r5_copies,
+            "top_unique": gi_r5_unique,
+            "rate": gi_rate,
+            "avg_pity": gi_avg_pity,
+            "most_dup": gi_most_dup,
+            "grade": gi_grade,
+            "comment": gi_comment,
+            "pity_cur": _safe_int(core.as_dict(gi_u.get("pity")).get("char"), 0),
+        },
+        "hsr": {
+            "pulls": hsr_pulls,
+            "top_copies": hsr_r5_copies,
+            "top_unique": hsr_r5_unique,
+            "rate": hsr_rate,
+            "avg_pity": hsr_avg_pity,
+            "most_dup": hsr_most_dup,
+            "grade": hsr_grade,
+            "comment": hsr_comment,
+            "pity_cur": _safe_int(core.as_dict(hsr_u.get("pity")).get("char"), 0),
+        },
+    }
+

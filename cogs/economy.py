@@ -299,6 +299,287 @@ class ProfileCardView(core.SafeView):
             await core.safe_edit_response(interaction, embed=embed, view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
+    @discord.ui.button(
+        label="📊 가챠 성적표",
+        style=discord.ButtonStyle.secondary,
+        row=1,
+        custom_id="norosi:ProfileCardView:gacha_report",
+    )
+    async def gacha_report_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        target = self.user or interaction.user
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        data = await asyncio.to_thread(core.load_data)
+        report = economy_core.build_gacha_report_stats(data, gid, target.id, target.display_name)
+        rv = GachaReportView(target, gid, report=report)
+        await interaction.followup.send(embed=rv.build_embed(), view=rv, ephemeral=True)
+
+    @discord.ui.button(
+        label="🎨 카드 커스텀",
+        style=discord.ButtonStyle.secondary,
+        row=1,
+        custom_id="norosi:ProfileCardView:card_custom",
+    )
+    async def card_custom_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.user and interaction.user.id != self.user.id:
+            await core.safe_send_response(interaction, "❌ 본인의 프로필 카드만 커스텀할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        data = await asyncio.to_thread(core.load_data)
+        u_prof = core.safe_get_dict(data, "user_profiles", str(interaction.user.id))
+        cv = ProfileCardCustomView(
+            interaction.user,
+            gid,
+            cur_hex=str(u_prof.get("profile_custom_bg_hex") or ""),
+            cur_game=str(u_prof.get("profile_primary_game") or "sekai"),
+            parent_card_view=self,
+            parent_message=interaction.message,
+        )
+        await interaction.followup.send(embed=cv.build_embed(), view=cv, ephemeral=True)
+
+
+class GachaReportView(core.SafeView):
+    """프로세카 · 원신 · 스타레일 3대 가챠 통합 통계 리포트 (내 가챠 성적표)"""
+
+    def __init__(
+        self,
+        user: discord.abc.User,
+        guild_id: int = 0,
+        report: Optional[Dict[str, Any]] = None,
+        tab: str = "summary",
+    ):
+        super().__init__(timeout=300)
+        self.user = user
+        self.guild_id = int(guild_id or 0)
+        self.report = report or economy_core.build_gacha_report_stats(core.load_data(), self.guild_id, user.id, user.display_name)
+        self.tab = tab
+        self._sync_styles()
+
+    def _sync_styles(self):
+        for item in self.children:
+            if isinstance(item, discord.ui.Button) and getattr(item, "custom_id", ""):
+                key = item.custom_id.split(":")[-1]
+                item.style = discord.ButtonStyle.primary if key == self.tab else discord.ButtonStyle.secondary
+
+    def build_embed(self) -> discord.Embed:
+        r = self.report
+        if self.tab == "summary":
+            s, g, h = r["sekai"], r["genshin"], r["hsr"]
+            desc = (
+                f"• **종합 운세 등급:** **`{r['overall_grade']}`**\n"
+                f"  └ *{r['overall_comment']}*\n"
+                f"• **3대 가챠 누적 뽑기:** **`{r['total_pulls']:,}회`**\n\n"
+                f"🎤 **프로세카:** `{s['pulls']:,}회` · ★4/생일 `{s['top_copies']:,}장` (`{s['rate']:.2f}%`) · `{s['grade']}`\n"
+                f"🌠 **원신:** `{g['pulls']:,}회` · ★5 `{g['top_copies']:,}회` (`{g['rate']:.2f}%`) · `{g['grade']}`\n"
+                f"🚄 **스타레일:** `{h['pulls']:,}회` · ★5 `{h['top_copies']:,}회` (`{h['rate']:.2f}%`) · `{h['grade']}`"
+            )
+            color = 0x38BDF8
+            title = f"📊 {r['user_name']}님의 3대 가챠 통합 성적표"
+        else:
+            meta = {
+                "sekai": ("🎤 프로세카 가챠 성적표", "★4·생일", 0x38BDF8, f"가챠 배지 `{r['sekai']['pity_badges']:,}/200`"),
+                "genshin": ("🌠 원신 기원 성적표", "★5", 0xFACC15, f"캐릭터 천장 `{r['genshin']['pity_cur']}/90`"),
+                "hsr": ("🚄 스타레일 워프 성적표", "★5", 0xA78BFA, f"캐릭터 천장 `{r['hsr']['pity_cur']}/90`"),
+            }[self.tab]
+            g_st = r[self.tab]
+            dup_txt = f"**{g_st['most_dup'][0]}** (`{g_st['most_dup'][1]}장/회`)" if g_st.get("most_dup") else "기록 없음"
+            avg_txt = f"`{g_st['avg_pity']:.1f}회`당 1회" if g_st["avg_pity"] > 0 else "측정 대기"
+            desc = (
+                f"• **운세 등급:** **`{g_st['grade']}`** — *{g_st['comment']}*\n"
+                f"• **누적 뽑기:** **`{g_st['pulls']:,}회`**  ·  **{meta[1]} 획득:** **`{g_st['top_copies']:,}회`** *(고유 `{g_st['top_unique']:,}종`)*\n"
+                f"• **실측 출현율:** **`{g_st['rate']:.2f}%`**  ·  **평균 천장:** {avg_txt}\n"
+                f"• **현재 천장 현황:** {meta[3]}\n"
+                f"• **최다 중복 획득:** {dup_txt}"
+            )
+            color = meta[2]
+            title = f"{meta[0]} — {r['user_name']}"
+        return discord.Embed(title=title, description=desc, color=color, timestamp=datetime.datetime.now(core.KST))
+
+    @discord.ui.button(label="📊 종합", style=discord.ButtonStyle.primary, row=0, custom_id="norosi:GachaReport:summary")
+    async def btn_sum(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.tab = "summary"
+        self._sync_styles()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🎤 프로세카", style=discord.ButtonStyle.secondary, row=0, custom_id="norosi:GachaReport:sekai")
+    async def btn_sek(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.tab = "sekai"
+        self._sync_styles()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🌠 원신", style=discord.ButtonStyle.secondary, row=0, custom_id="norosi:GachaReport:genshin")
+    async def btn_gen(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.tab = "genshin"
+        self._sync_styles()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🚄 스타레일", style=discord.ButtonStyle.secondary, row=0, custom_id="norosi:GachaReport:hsr")
+    async def btn_hsr(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.tab = "hsr"
+        self._sync_styles()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+
+class ProfileCustomHexModal(core.SafeModal, title="🎨 프로필 카드 배경 HEX 색상 입력"):
+    hex_input = discord.ui.TextInput(
+        label="6자리 HEX 색상 코드 (비우면 자동 색상)",
+        placeholder="예: #FF7EB6 또는 38BDF8",
+        required=False,
+        max_length=10,
+    )
+
+    def __init__(self, custom_view: "ProfileCardCustomView"):
+        super().__init__()
+        self.custom_view = custom_view
+        if custom_view.cur_hex:
+            self.hex_input.default = custom_view.cur_hex[:10]
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction, ephemeral=True)
+        raw = str(self.hex_input.value or "").strip()
+        ok, msg = await asyncio.to_thread(
+            economy_core.set_profile_card_custom,
+            interaction.user.id,
+            bg_hex=raw,
+            user_name=interaction.user.display_name,
+        )
+        if not ok:
+            await interaction.followup.send(msg, ephemeral=True)
+            return
+        self.custom_view.cur_hex = f"#{raw.lstrip('#').upper()}" if raw else ""
+        self.custom_view._rebuild()
+        await core.safe_edit_response(interaction, embed=self.custom_view.build_embed(), view=self.custom_view)
+        await interaction.followup.send(msg + "\n💡 프로필 카드에서 `[🔄 카드 새로고침]`을 누르면 즉시 반영됩니다!", ephemeral=True)
+
+
+class ProfileCardCustomView(core.SafeView):
+    """프로필 카드 PNG 배경 색상(프리셋·HEX) 및 대표 게임 우선순위 커스텀 뷰"""
+
+    def __init__(
+        self,
+        user: discord.abc.User,
+        guild_id: int = 0,
+        cur_hex: str = "",
+        cur_game: str = "sekai",
+        parent_card_view: Optional[ProfileCardView] = None,
+        parent_message: Optional[discord.Message] = None,
+    ):
+        super().__init__(timeout=300)
+        self.user = user
+        self.guild_id = int(guild_id or 0)
+        self.cur_hex = cur_hex
+        self.cur_game = cur_game if cur_game in economy_core.PROFILE_PRIMARY_GAMES else "sekai"
+        self.parent_card_view = parent_card_view
+        self.parent_message = parent_message
+        self._rebuild()
+
+    def _rebuild(self):
+        self.clear_items()
+        grad_opts = [
+            discord.SelectOption(
+                label=meta["label"][:95],
+                value=k,
+                default=(meta["hex"].upper() == self.cur_hex.upper()),
+            )
+            for k, meta in economy_core.PROFILE_CUSTOM_GRADIENTS.items()
+        ]
+        sel_grad = discord.ui.Select(placeholder="🎨 배경 그라데이션 프리셋 선택...", options=grad_opts, row=0)
+
+        async def _on_grad(interaction: discord.Interaction):
+            await core.safe_defer(interaction, ephemeral=True)
+            chosen_key = sel_grad.values[0]
+            new_hex = economy_core.PROFILE_CUSTOM_GRADIENTS[chosen_key]["hex"]
+            ok, msg = await asyncio.to_thread(
+                economy_core.set_profile_card_custom,
+                interaction.user.id,
+                bg_hex=new_hex,
+                user_name=interaction.user.display_name,
+            )
+            if ok:
+                self.cur_hex = new_hex
+                self._rebuild()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await interaction.followup.send(msg, ephemeral=True)
+
+        sel_grad.callback = _on_grad
+        self.add_item(sel_grad)
+
+        game_opts = [
+            discord.SelectOption(
+                label=meta["label"][:95],
+                value=k,
+                default=(k == self.cur_game),
+            )
+            for k, meta in economy_core.PROFILE_PRIMARY_GAMES.items()
+        ]
+        sel_game = discord.ui.Select(placeholder="⭐ 프로필 카드 좌상단 대표 게임 선택...", options=game_opts, row=1)
+
+        async def _on_game(interaction: discord.Interaction):
+            await core.safe_defer(interaction, ephemeral=True)
+            chosen_g = sel_game.values[0]
+            ok, msg = await asyncio.to_thread(
+                economy_core.set_profile_card_custom,
+                interaction.user.id,
+                primary_game=chosen_g,
+                user_name=interaction.user.display_name,
+            )
+            if ok:
+                self.cur_game = chosen_g
+                self._rebuild()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await interaction.followup.send(msg, ephemeral=True)
+
+        sel_game.callback = _on_game
+        self.add_item(sel_game)
+
+        btn_hex = discord.ui.Button(label="✏️ 직접 HEX 색상 입력", style=discord.ButtonStyle.primary, row=2)
+
+        async def _on_hex(interaction: discord.Interaction):
+            await interaction.response.send_modal(ProfileCustomHexModal(self))
+
+        btn_hex.callback = _on_hex
+        self.add_item(btn_hex)
+
+        btn_reset = discord.ui.Button(label="🔄 기본값 초기화", style=discord.ButtonStyle.secondary, row=2)
+
+        async def _on_reset(interaction: discord.Interaction):
+            await core.safe_defer(interaction, ephemeral=True)
+            ok, msg = await asyncio.to_thread(
+                economy_core.set_profile_card_custom,
+                interaction.user.id,
+                bg_hex="",
+                primary_game="sekai",
+                user_name=interaction.user.display_name,
+            )
+            if ok:
+                self.cur_hex = ""
+                self.cur_game = "sekai"
+                self._rebuild()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await interaction.followup.send(msg, ephemeral=True)
+
+        btn_reset.callback = _on_reset
+        self.add_item(btn_reset)
+
+    def build_embed(self) -> discord.Embed:
+        rgb = economy_core.parse_hex_color(self.cur_hex) if self.cur_hex else (56, 189, 248)
+        g_lbl = economy_core.PROFILE_PRIMARY_GAMES.get(self.cur_game, {}).get("label", "프로세카")
+        return discord.Embed(
+            title="🎨 통합 프로필 카드 PNG 커스텀 설정",
+            description=(
+                f"• **배경 그라데이션 색상:** **`{self.cur_hex or '테마/칭호 자동'}`**\n"
+                f"• **좌상단 대표 게임 패널:** **`{g_lbl}`**\n\n"
+                "💡 변경 후 프로필 카드의 **`[🔄 카드 새로고침]`** 버튼을 누르면 즉시 새 PNG로 렌더링됩니다!"
+            ),
+            color=discord.Color.from_rgb(*(rgb or (56, 189, 248))),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
 
 async def _send_profile_card(
     target_send,

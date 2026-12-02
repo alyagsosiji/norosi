@@ -6130,9 +6130,30 @@ def ensure_user_todo_today(profile: dict) -> dict:
             history[old_date] = {"done": done_cnt, "total": len(tasks_list)}
         todo["date"] = today_str
         todo["tasks"] = []
+        todo["recurring_applied_date"] = ""
     else:
         done_cnt = sum(1 for t in tasks_list if isinstance(t, dict) and t.get("done"))
         history[today_str] = {"done": done_cnt, "total": len(tasks_list)}
+
+    rec_list = todo.get("recurring")
+    if isinstance(rec_list, list) and rec_list and todo.get("recurring_applied_date") != today_str:
+        wd = datetime.datetime.now(KST).weekday()
+        cur_tasks = todo.setdefault("tasks", [])
+        existing_texts = {str(t.get("text", "")).strip() for t in cur_tasks if isinstance(t, dict)}
+        for item in rec_list:
+            if not isinstance(item, dict):
+                continue
+            txt = str(item.get("text") or "").strip()
+            if not txt or txt in existing_texts:
+                continue
+            sched = str(item.get("schedule") or "daily")
+            if sched == "daily" or (sched == "weekday" and wd < 5) or (sched == "weekend" and wd >= 5):
+                if len(cur_tasks) < 25:
+                    cur_tasks.append({"text": txt, "done": False, "recurring": True})
+                    existing_texts.add(txt)
+        todo["recurring_applied_date"] = today_str
+        done_cnt = sum(1 for t in cur_tasks if isinstance(t, dict) and t.get("done"))
+        history[today_str] = {"done": done_cnt, "total": len(cur_tasks)}
 
     if len(history) > 35:
         for k in sorted(history.keys())[:-30]:
@@ -12701,5 +12722,221 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
         "removed_sections": removed_sections,
         "deleted_at": get_now_datetime_str(),
     }
+
+
+# ==========================================
+# 통합 개인 알림 설정 (DM ON/OFF)
+# ==========================================
+PERSONAL_NOTIFY_CATALOG: dict[str, dict[str, str]] = {
+    "attendance": {"label": "📅 출석체크 리마인드", "desc": "오늘 아직 출석하지 않았을 때 안내"},
+    "farm": {"label": "🌾 농장 수확 완료 알림", "desc": "재배 중인 작물 수확 가능 시 알림"},
+    "lottery": {"label": "🎟️ 주간 추첨 결과 알림", "desc": "주간 무료 추첨 당첨 시 DM 알림"},
+    "birthday": {"label": "🎂 생일 축하 DM 알림", "desc": "생일 당일 축하 메시지 및 보상 안내"},
+    "dday": {"label": "⏰ 리마인더 & 비밀 D-Day DM", "desc": "예약 리마인더 및 타임캡슐 D-Day DM 발송"},
+}
+
+
+def get_user_personal_notify_prefs(data: dict, user_id: int | str) -> dict[str, bool]:
+    """유저별 개인 알림(DM) ON/OFF 설정 딕셔너리를 반환합니다 (기본값 모두 True)."""
+    u_prof = safe_get_dict(data, "user_profiles", str(user_id))
+    saved = as_dict(u_prof.get("personal_notify"))
+    return {k: bool(saved.get(k, True)) for k in PERSONAL_NOTIFY_CATALOG}
+
+
+def is_user_personal_notify_enabled(data: dict, user_id: int | str, notify_key: str) -> bool:
+    if notify_key not in PERSONAL_NOTIFY_CATALOG:
+        return True
+    return get_user_personal_notify_prefs(data, user_id).get(notify_key, True)
+
+
+def toggle_user_personal_notify_pref(user_id: int | str, notify_key: str, user_name: str = "유저") -> tuple[bool, bool, dict[str, bool]]:
+    """특정 개인 알림 항목의 ON/OFF 상태를 토글하고 저장합니다."""
+    if notify_key not in PERSONAL_NOTIFY_CATALOG:
+        return False, True, {}
+    with _DATA_LOCK:
+        data = load_data()
+        prof = ensure_user_profile(data, str(user_id), user_name)
+        prefs = as_dict(prof.get("personal_notify"))
+        cur = bool(prefs.get(notify_key, True))
+        prefs[notify_key] = not cur
+        prof["personal_notify"] = prefs
+        save_data(data)
+        return True, prefs[notify_key], {k: bool(prefs.get(k, True)) for k in PERSONAL_NOTIFY_CATALOG}
+
+
+# ==========================================
+# 할 일 (오늘 목표) 반복 루틴 (매일 · 평일 · 주말)
+# ==========================================
+RECURRING_TODO_SCHEDULES: dict[str, str] = {
+    "daily": "매일 (월~일)",
+    "weekday": "평일 (월~금)",
+    "weekend": "주말 (토~일)",
+}
+
+
+def get_user_recurring_todos(data: dict, user_id: int | str) -> list[dict]:
+    prof = safe_get_dict(data, "user_profiles", str(user_id))
+    raw = as_dict(prof.get("todo")).get("recurring")
+    return [dict(x) for x in raw if isinstance(x, dict) and x.get("text")] if isinstance(raw, list) else []
+
+
+def add_user_recurring_todo(user_id: int | str, text: str, schedule: str = "daily", user_name: str = "유저") -> tuple[bool, str, list[dict]]:
+    clean = str(text or "").strip()[:80]
+    if not clean:
+        return False, "❌ 반복할 목표 내용을 입력해 주세요.", []
+    sched = schedule if schedule in RECURRING_TODO_SCHEDULES else "daily"
+    with _DATA_LOCK:
+        data = load_data()
+        prof = ensure_user_profile(data, str(user_id), user_name)
+        todo = ensure_dict_path(prof, "todo")
+        rec = todo.get("recurring")
+        if not isinstance(rec, list):
+            rec = []
+            todo["recurring"] = rec
+        if len(rec) >= 12:
+            return False, "⚠️ 반복 루틴은 최대 **12개**까지 등록할 수 있습니다.", list(rec)
+        if any(isinstance(x, dict) and x.get("text") == clean for x in rec):
+            return False, f"⚠️ `{clean}` 항목은 이미 반복 루틴에 등록되어 있습니다.", list(rec)
+        rec.append({"id": f"rt_{int(time.time())}_{len(rec)}", "text": clean, "schedule": sched})
+        todo["recurring_applied_date"] = ""
+        ensure_user_todo_today(prof)
+        save_data(data)
+        return True, f"✅ **`{clean}`** ({RECURRING_TODO_SCHEDULES[sched]}) 반복 루틴을 등록했습니다!", list(rec)
+
+
+def remove_user_recurring_todo(user_id: int | str, rec_id: str) -> tuple[bool, str, list[dict]]:
+    with _DATA_LOCK:
+        data = load_data()
+        prof = safe_get_dict(data, "user_profiles", str(user_id))
+        todo = as_dict(prof.get("todo"))
+        rec = todo.get("recurring")
+        if not isinstance(rec, list):
+            return False, "ℹ️ 삭제할 반복 루틴이 없습니다.", []
+        before = len(rec)
+        new_rec = [x for x in rec if not (isinstance(x, dict) and str(x.get("id")) == str(rec_id))]
+        todo["recurring"] = new_rec
+        if len(new_rec) == before:
+            return False, "❌ 해당 반복 루틴을 찾을 수 없습니다.", list(new_rec)
+        save_data(data)
+        return True, "🗑️ 반복 루틴을 삭제했습니다.", list(new_rec)
+
+
+def ensure_daily_recurring_todos(data: dict, user_id: int | str, today_str: Optional[str] = None) -> int:
+    """오늘 날짜(KST)에 해당하는 반복 루틴 항목을 오늘 할 일(tasks)에 자동 주입합니다."""
+    prof = ensure_user_profile(data, str(user_id), "유저")
+    todo = ensure_dict_path(prof, "todo")
+    before = len(todo.get("tasks") or [])
+    todo["recurring_applied_date"] = ""
+    ensure_user_todo_today(prof)
+    after = len(todo.get("tasks") or [])
+    return max(0, after - before)
+
+
+# ==========================================
+# 봇 주인 전용 7일 사용량 · 오류 · 경제/가챠 운영 리포트
+# ==========================================
+_OPS_USAGE_BUFFER: dict[str, dict[str, int]] = {}  # {YYYY-MM-DD: {feature_name: count}}
+_OPS_ERROR_BUFFER: dict[str, int] = {}             # {YYYY-MM-DD: error_count}
+_OPS_ACTIVE_USERS: dict[str, set[int]] = {}        # {YYYY-MM-DD: {uid, ...}}
+_OPS_LOCK = threading.Lock()
+
+
+def record_feature_usage(feature_name: str, user_id: int = 0) -> None:
+    """경량 인메모리 7일 롤링 기능 사용량 카운터를 갱신합니다."""
+    fname = str(feature_name or "").strip()[:60]
+    if not fname:
+        return
+    today = get_today_str()
+    with _OPS_LOCK:
+        day_map = _OPS_USAGE_BUFFER.setdefault(today, {})
+        day_map[fname] = day_map.get(fname, 0) + 1
+        if user_id:
+            _OPS_ACTIVE_USERS.setdefault(today, set()).add(int(user_id))
+        # 최근 10일 초과 키 정리
+        if len(_OPS_USAGE_BUFFER) > 10:
+            for old_k in sorted(_OPS_USAGE_BUFFER.keys())[:-10]:
+                _OPS_USAGE_BUFFER.pop(old_k, None)
+                _OPS_ACTIVE_USERS.pop(old_k, None)
+                _OPS_ERROR_BUFFER.pop(old_k, None)
+
+
+def record_runtime_error() -> None:
+    today = get_today_str()
+    with _OPS_LOCK:
+        _OPS_ERROR_BUFFER[today] = _OPS_ERROR_BUFFER.get(today, 0) + 1
+
+
+def build_owner_ops_report(data: dict, bot_guilds: Optional[list] = None) -> dict:
+    """최근 7일간 기능 사용량 TOP 10, 활성 유저, 오류 건수 및 가챠·경제 지표를 종합 집계합니다."""
+    now_dt = datetime.datetime.now(KST)
+    last7_days = [(now_dt - datetime.timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+
+    feature_totals: dict[str, int] = {}
+    active_uids: set[int] = set()
+    err_7d = 0
+    with _OPS_LOCK:
+        for d in last7_days:
+            for fk, cnt in _OPS_USAGE_BUFFER.get(d, {}).items():
+                feature_totals[fk] = feature_totals.get(fk, 0) + int(cnt)
+            active_uids.update(_OPS_ACTIVE_USERS.get(d, set()))
+            err_7d += int(_OPS_ERROR_BUFFER.get(d, 0))
+
+    top_features = sorted(feature_totals.items(), key=lambda x: -x[1])[:10]
+
+    # 경제 & 가챠 지표 집계
+    u_profs = as_dict(data.get("user_profiles"))
+    total_users = len(u_profs)
+    total_crystals = sum(int(v.get("crystals", 0) or 0) for v in u_profs.values() if isinstance(v, dict))
+
+    total_fish_gold = 0
+    for g_map in as_dict(data.get("fishing_users")).values():
+        if isinstance(g_map, dict):
+            for fu in g_map.values():
+                if isinstance(fu, dict):
+                    total_fish_gold += int(fu.get("gold", 0) or 0)
+
+    def _sum_pulls(bucket_name: str) -> tuple[int, int]:
+        pulls = 0
+        players = 0
+        for g_map in as_dict(data.get(bucket_name)).values():
+            if isinstance(g_map, dict):
+                for u_obj in g_map.values():
+                    if isinstance(u_obj, dict):
+                        p = int(u_obj.get("total_pulls", 0) or 0)
+                        if p > 0:
+                            pulls += p
+                            players += 1
+        return pulls, players
+
+    sek_pulls, sek_players = _sum_pulls("gacha_users")
+    gi_pulls, gi_players = _sum_pulls("genshin_users")
+    hsr_pulls, hsr_players = _sum_pulls("hsr_users")
+
+    guild_rows = []
+    if bot_guilds:
+        for g in bot_guilds:
+            g_id = str(getattr(g, "id", 0))
+            m_cnt = int(getattr(g, "member_count", 0) or 0)
+            g_att = len(as_dict(as_dict(data.get("guild_attendance")).get(g_id)))
+            guild_rows.append((str(getattr(g, "name", g_id))[:24], m_cnt, g_att))
+        guild_rows.sort(key=lambda r: (-r[2], -r[1]))
+
+    return {
+        "top_features": top_features,
+        "active_users_7d": len(active_uids),
+        "errors_7d": err_7d,
+        "total_users": total_users,
+        "total_crystals": total_crystals,
+        "total_fish_gold": total_fish_gold,
+        "sekai_pulls": sek_pulls,
+        "sekai_players": sek_players,
+        "genshin_pulls": gi_pulls,
+        "genshin_players": gi_players,
+        "hsr_pulls": hsr_pulls,
+        "hsr_players": hsr_players,
+        "top_guilds": guild_rows[:5],
+        "guild_count": len(bot_guilds) if bot_guilds is not None else 0,
+    }
+
 
 

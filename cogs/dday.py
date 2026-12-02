@@ -873,6 +873,17 @@ class TodoTrackerView(core.SafeView):
         self.update_select_options()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
+    @discord.ui.button(label="🔁 반복 루틴", style=discord.ButtonStyle.secondary, row=1)
+    async def recurring_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.user.id:
+            await core.safe_send_response(interaction, "❌ 본인의 반복 루틴만 관리할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        rec = core.get_user_recurring_todos(data, interaction.user.id)
+        rv = RecurringTodoManageView(interaction.user, rec, parent_todo_view=self, parent_message=interaction.message)
+        await interaction.followup.send(embed=rv.build_embed(), view=rv, ephemeral=True)
+
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_todo_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.user.id:
@@ -882,8 +893,162 @@ class TodoTrackerView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         u_key = str(self.user.id)
         self.profile = core.ensure_user_profile(data, u_key, self.user.display_name)
+        core.ensure_user_todo_today(self.profile)
         self.update_select_options()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+
+class RecurringTodoAddModal(core.SafeModal, title="🔁 반복 할 일 루틴 등록"):
+    task_input = discord.ui.TextInput(
+        label="반복할 목표 내용",
+        placeholder="예: 영단어 30개 암기, 물 2L 마시기, 스트레칭 10분",
+        required=True,
+        max_length=80,
+    )
+    schedule_input = discord.ui.TextInput(
+        label="반복 주기 (매일 / 평일 / 주말)",
+        placeholder="매일 (기본값) · 평일 · 주말 중 입력",
+        default="매일",
+        required=True,
+        max_length=10,
+    )
+
+    def __init__(self, manage_view: "RecurringTodoManageView"):
+        super().__init__()
+        self.manage_view = manage_view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction, ephemeral=True)
+        raw_sched = str(self.schedule_input.value or "매일").strip().lower()
+        if "평일" in raw_sched or "weekday" in raw_sched:
+            sched = "weekday"
+        elif "주말" in raw_sched or "weekend" in raw_sched:
+            sched = "weekend"
+        else:
+            sched = "daily"
+        ok, msg, new_rec = await asyncio.to_thread(
+            core.add_user_recurring_todo, interaction.user.id, str(self.task_input.value or ""), sched, interaction.user.display_name
+        )
+        if ok:
+            self.manage_view.recurring = new_rec
+            self.manage_view._rebuild()
+            await core.safe_edit_response(interaction, embed=self.manage_view.build_embed(), view=self.manage_view)
+        await interaction.followup.send(msg, ephemeral=True)
+
+
+class RecurringTodoManageView(core.SafeView):
+    """매일/평일/주말 자동 채우기 반복 할 일 관리 뷰"""
+
+    def __init__(
+        self,
+        user: discord.abc.User,
+        recurring: list[dict],
+        parent_todo_view: "TodoTrackerView | None" = None,
+        parent_message: discord.Message | None = None,
+    ):
+        super().__init__(timeout=300)
+        self.user = user
+        self.recurring = recurring
+        self.parent_todo_view = parent_todo_view
+        self.parent_message = parent_message
+        self._rebuild()
+
+    def _rebuild(self):
+        self.clear_items()
+        if self.recurring:
+            opts = [
+                discord.SelectOption(
+                    label=f"🗑️ {it['text'][:60]} ({core.RECURRING_TODO_SCHEDULES.get(it.get('schedule', 'daily'), '매일')})"[:95],
+                    value=str(it.get("id", "")),
+                )
+                for it in self.recurring[:25]
+            ]
+            sel = discord.ui.Select(placeholder="🗑️ 삭제할 반복 루틴 선택...", options=opts, row=0)
+
+            async def _on_del(interaction: discord.Interaction):
+                await core.safe_defer(interaction, ephemeral=True)
+                ok, msg, new_rec = await asyncio.to_thread(core.remove_user_recurring_todo, interaction.user.id, sel.values[0])
+                self.recurring = new_rec
+                self._rebuild()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                await interaction.followup.send(msg, ephemeral=True)
+
+            sel.callback = _on_del
+            self.add_item(sel)
+
+        btn_add = discord.ui.Button(label="➕ 반복 루틴 추가", style=discord.ButtonStyle.success, row=1)
+
+        async def _on_add(interaction: discord.Interaction):
+            await interaction.response.send_modal(RecurringTodoAddModal(self))
+
+        btn_add.callback = _on_add
+        self.add_item(btn_add)
+
+    def build_embed(self) -> discord.Embed:
+        if self.recurring:
+            lines = [
+                f"`{i}.` **{it['text']}** — `{core.RECURRING_TODO_SCHEDULES.get(it.get('schedule', 'daily'), '매일')}`"
+                for i, it in enumerate(self.recurring, 1)
+            ]
+            body = "\n".join(lines)
+        else:
+            body = "*(등록된 반복 루틴이 없습니다. 아래 `[➕ 반복 루틴 추가]`를 눌러보세요!)*"
+        return discord.Embed(
+            title=f"🔁 {self.user.display_name}님의 오늘 목표 반복 루틴 ({len(self.recurring)}/12)",
+            description=(
+                "매일 · 평일 · 주말마다 오늘의 목표 목록에 자동으로 채워집니다.\n\n"
+                f"{body}"
+            )[:4096],
+            color=0x10B981,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
+
+class PersonalNotifySettingsView(core.SafeView):
+    """출석 · 농장 · 주간추첨 · 생일 · 리마인더/디데이 통합 개인 알림(DM ON/OFF) 설정 뷰"""
+
+    def __init__(self, user: discord.abc.User, prefs: dict[str, bool] | None = None):
+        super().__init__(timeout=300)
+        self.user = user
+        self.prefs = prefs if prefs is not None else core.get_user_personal_notify_prefs(core.load_data(), user.id)
+        self._rebuild()
+
+    def _rebuild(self):
+        self.clear_items()
+        for idx, (k, meta) in enumerate(core.PERSONAL_NOTIFY_CATALOG.items()):
+            on = bool(self.prefs.get(k, True))
+            btn = discord.ui.Button(
+                label=f"{'🟢' if on else '⚪'} {meta['label'].split(' ', 1)[-1]}"[:40],
+                style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
+                row=0 if idx < 3 else 1,
+            )
+
+            async def _cb(interaction: discord.Interaction, key=k):
+                if interaction.user.id != self.user.id:
+                    await core.safe_send_response(interaction, "❌ 본인의 알림 설정만 변경할 수 있습니다.", ephemeral=True)
+                    return
+                await core.safe_defer(interaction, ephemeral=True)
+                _, _, updated = await asyncio.to_thread(
+                    core.toggle_user_personal_notify_pref, interaction.user.id, key, interaction.user.display_name
+                )
+                self.prefs = updated
+                self._rebuild()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+            btn.callback = _cb
+            self.add_item(btn)
+
+    def build_embed(self) -> discord.Embed:
+        lines = []
+        for k, meta in core.PERSONAL_NOTIFY_CATALOG.items():
+            on = bool(self.prefs.get(k, True))
+            lines.append(f"• {meta['label']} — **`{'🟢 ON' if on else '⚪ OFF'}`**\n  └ *{meta['desc']}*")
+        return discord.Embed(
+            title=f"🔔 {self.user.display_name}님의 통합 개인 알림 설정 (DM)",
+            description="원하는 알림만 골라 켜고 끌 수 있습니다. 버튼 클릭 시 즉시 저장됩니다.\n\n" + "\n".join(lines),
+            color=0x38BDF8,
+            timestamp=datetime.datetime.now(core.KST),
+        )
 
 
 # ==========================================
@@ -4553,6 +4718,14 @@ class ReminderHubView(core.SafeView):
     @discord.ui.button(label="➕ 새 알림 예약하기", style=discord.ButtonStyle.primary, row=1)
     async def add_reminder_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ReminderAddModal(self))
+
+    @discord.ui.button(label="🔔 개인 알림 설정", style=discord.ButtonStyle.secondary, row=1)
+    async def notify_prefs_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        prefs = core.get_user_personal_notify_prefs(data, interaction.user.id)
+        nv = PersonalNotifySettingsView(interaction.user, prefs=prefs)
+        await interaction.followup.send(embed=nv.build_embed(), view=nv, ephemeral=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_rem_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

@@ -1390,6 +1390,24 @@ class OtherLifeGameView(core.SafeView):
             )
             btn_rank.callback = self._on_open_ranking
             self.add_item(btn_rank)
+
+            btn_seed = discord.ui.Button(
+                label="🌱 시드 공유 시작",
+                style=discord.ButtonStyle.secondary,
+                row=3,
+                custom_id="norosi:OtherLifeGameView:open_seed_modal",
+            )
+            btn_seed.callback = self._on_open_seed_modal
+            self.add_item(btn_seed)
+
+            btn_ch = discord.ui.Button(
+                label="🏅 시즌 도전과제",
+                style=discord.ButtonStyle.secondary,
+                row=3,
+                custom_id="norosi:OtherLifeGameView:open_challenges",
+            )
+            btn_ch.callback = self._on_open_challenges
+            self.add_item(btn_ch)
             return
 
         # ── Finished Mode (엔딩 도달 화면) ──
@@ -1661,7 +1679,8 @@ class OtherLifeGameView(core.SafeView):
                 value=_fit_lines_block([f"> {line}" for line in tail_chronicle], max_chars=960),
                 inline=False,
             )
-            embed.set_footer(text=f"{uname}님의 타인의 인생 · '📖 전체 일대기'로 처음부터 끝까지 다시 읽을 수 있습니다")
+            seed_str = f" · 시드: {active.get('seed_code')}" if active.get("seed_code") else ""
+            embed.set_footer(text=f"{uname}님의 타인의 인생{seed_str} · '📖 전체 일대기'로 처음부터 끝까지 다시 읽을 수 있습니다")
             return embed
 
         # ── Active Play Embed ──
@@ -1900,6 +1919,17 @@ class OtherLifeGameView(core.SafeView):
         rv = OtherLifeRankingView(interaction.user, self.guild_id)
         await core.safe_edit_response(interaction, embed=rv.build_embed(), view=rv)
 
+    async def _on_open_seed_modal(self, interaction: discord.Interaction):
+        await interaction.response.send_modal(OtherLifeSeedModal(self))
+
+    async def _on_open_challenges(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction, ephemeral=True)
+        st = await asyncio.to_thread(
+            other_life_core.get_season_challenge_status, self.guild_id, interaction.user.id, interaction.user.display_name
+        )
+        cv = OtherLifeSeasonChallengeView(interaction.user, self.guild_id, status=st)
+        await interaction.followup.send(embed=cv.build_embed(), view=cv, ephemeral=True)
+
     async def _on_request_reset(self, interaction: discord.Interaction):
         active = self.user_state.get("active_life") or {}
         if int(active.get("beat", 1) or 1) <= 1 and not active.get("chronicle"):
@@ -1919,6 +1949,90 @@ class OtherLifeGameView(core.SafeView):
             color=0xEF4444,
         )
         await core.safe_edit_response(interaction, embed=embed, view=cv)
+
+
+class OtherLifeSeedModal(core.SafeModal, title="🌱 시드 공유 모드로 새 인생 시작"):
+    seed_input = discord.ui.TextInput(
+        label="공유 시드 코드 (친구와 같은 코드 입력 시 동일 조건 시작)",
+        placeholder="예: OL-123456 또는 NOROSI2026",
+        required=True,
+        max_length=20,
+    )
+
+    def __init__(self, game_view: "OtherLifeGameView"):
+        super().__init__()
+        self.game_view = game_view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        seed_val = str(self.seed_input.value or "").strip().upper()[:20]
+        if not seed_val:
+            await core.safe_send_response(interaction, "❌ 시드 코드를 입력해 주세요!", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        gv = self.game_view
+        ok, msg, updated_u = await asyncio.to_thread(
+            other_life_core.start_new_life,
+            gv.guild_id,
+            interaction.user.id,
+            interaction.user.display_name,
+            gv.selected_scale,
+            None,
+            seed_val,
+        )
+        if not ok:
+            await interaction.followup.send(msg, ephemeral=True)
+            return
+        gv.user_state = updated_u
+        gv.idle_logs = []
+        gv.status_msg = msg
+        gv.mode = "play"
+        gv._rebuild()
+        await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
+
+
+class OtherLifeSeasonChallengeView(core.SafeView):
+    """타인의 인생 시즌 도전과제 현황 및 크리스탈 보상 일괄 수령 뷰"""
+
+    def __init__(self, user: discord.abc.User, guild_id: int = 0, status: Optional[Dict[str, Any]] = None):
+        super().__init__(timeout=300)
+        self.user = user
+        self.guild_id = int(guild_id or 0)
+        self.status = status or other_life_core.get_season_challenge_status(self.guild_id, user.id, user.display_name)
+
+    def build_embed(self) -> discord.Embed:
+        st = self.status
+        lines = []
+        for ch in st["challenges"]:
+            if ch["claimed"]:
+                badge = "✅ 수령 완료"
+            elif ch["claimable"]:
+                badge = "🎁 **달성! 수령 가능**"
+            else:
+                badge = "⏳ 진행 중"
+            lines.append(f"• **{ch['title']}** — {badge}\n  └ {ch['desc']} (`+{ch['crystals']:,}💎`)")
+        return discord.Embed(
+            title=f"🏅 {self.user.display_name}님의 타인의 인생 시즌 도전과제 ({st['claimed_count']}/{st['total_count']})",
+            description=f"• **수령 가능 보상:** **`{st['claimable_count']}건`**\n\n" + "\n".join(lines),
+            color=0xF59E0B if st["claimable_count"] > 0 else 0x8B5CF6,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
+    @discord.ui.button(label="🎁 달성 도전과제 일괄 수령", style=discord.ButtonStyle.success, row=0)
+    async def btn_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 보상을 수령 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction, ephemeral=True)
+            _, msg, _ = await asyncio.to_thread(
+                other_life_core.claim_season_challenges, self.guild_id, interaction.user.id, interaction.user.display_name
+            )
+            self.status = await asyncio.to_thread(
+                other_life_core.get_season_challenge_status, self.guild_id, interaction.user.id, interaction.user.display_name
+            )
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await interaction.followup.send(msg, ephemeral=True)
 
 
 # ==========================================

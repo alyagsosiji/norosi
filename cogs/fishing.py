@@ -3453,6 +3453,69 @@ class FishingQuestView(core.SafeView):
         )
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
+    @discord.ui.button(label="🏆 도감 완성 보상", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_pokedex_milestones(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        gid = self.guild_id or (interaction.guild_id or 0)
+        st = await asyncio.to_thread(
+            fishing_core.get_fishing_pokedex_milestone_status, gid, interaction.user.id, interaction.user.display_name
+        )
+        mv = FishingPokedexMilestoneView(interaction.user, gid, status=st)
+        await interaction.followup.send(embed=mv.build_embed(), view=mv, ephemeral=True)
+
+
+class FishingPokedexMilestoneView(core.SafeView):
+    """낚시 도감 수역별·전체 수집 마일스톤 보상 & 시즌 칭호 수령 뷰"""
+
+    def __init__(self, user: discord.abc.User, guild_id: int = 0, status: Optional[Dict[str, Any]] = None):
+        super().__init__(timeout=300)
+        self.user = user
+        self.guild_id = int(guild_id or 0)
+        self.status = status or fishing_core.get_fishing_pokedex_milestone_status(self.guild_id, user.id, user.display_name)
+
+    def build_embed(self) -> discord.Embed:
+        st = self.status
+        c = st["counts"]
+        lines = []
+        for m in st["milestones"]:
+            if m["claimed"]:
+                badge = "✅ 수령 완료"
+            elif m["claimable"]:
+                badge = "🎁 **달성! 수령 가능**"
+            else:
+                badge = f"`{m['current']:,}/{m['target']:,}종`"
+            lines.append(
+                f"• **{m['label']}** — {badge}\n"
+                f"  └ 보상: `+{m['crystals']:,}💎` · `+{m['gold']:,}🪙` · 칭호 `{m['title']}`"
+            )
+        return discord.Embed(
+            title=f"🏆 {self.user.display_name}님의 낚시 도감 완성 보상 ({st['claimed_count']}/{st['total_count']})",
+            description=(
+                f"• **현재 수집:** 전체 `{c['all']:,}종` (🏞️ 호수 `{c['lake']:,}` · 🌊 강 `{c['river']:,}` · ⚓ 바다 `{c['sea']:,}`)\n"
+                f"• **수령 가능:** **`{st['claimable_count']}건`**\n\n"
+                + "\n".join(lines)
+            )[:4096],
+            color=0xF59E0B if st["claimable_count"] > 0 else 0x0EA5E9,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
+    @discord.ui.button(label="🎁 달성 보상 일괄 수령", style=discord.ButtonStyle.success, row=0)
+    async def btn_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 도감 보상을 수령 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction, ephemeral=True)
+            _, msg, _ = await asyncio.to_thread(
+                fishing_core.claim_fishing_pokedex_milestones, self.guild_id, interaction.user.id, interaction.user.display_name
+            )
+            self.status = await asyncio.to_thread(
+                fishing_core.get_fishing_pokedex_milestone_status, self.guild_id, interaction.user.id, interaction.user.display_name
+            )
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await interaction.followup.send(msg, ephemeral=True)
+
 
 # ==========================================
 # 8. 주말 낚시 대회 & 계절 한정 어종 토너먼트 View (#8)

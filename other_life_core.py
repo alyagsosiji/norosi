@@ -414,6 +414,7 @@ def start_new_life(
     user_name: str = "",
     time_scale: Optional[str] = None,
     origin_id: Optional[str] = None,
+    seed_code: Optional[str] = None,
 ) -> Tuple[bool, str, Dict[str, Any]]:
     with _OTHER_LIFE_LOCK:
         data = core.load_data()
@@ -422,22 +423,31 @@ def start_new_life(
         scale_id = time_scale if time_scale in TIME_SCALES else u["preferred_scale"]
         u["preferred_scale"] = scale_id
 
-        chosen_origin = origin_id if origin_id in ORIGINS else random.choice(list(ORIGINS.keys()))
+        clean_seed = str(seed_code or "").strip().upper()[:20]
+        if clean_seed:
+            rng = random.Random(f"norosi_ol_seed:{clean_seed}")
+            effective_seed = clean_seed
+        else:
+            effective_seed = f"OL-{random.randint(100000, 999999)}"
+            rng = random.Random(f"norosi_ol_seed:{effective_seed}")
+
+        chosen_origin = origin_id if origin_id in ORIGINS else rng.choice(list(ORIGINS.keys()))
         orig = ORIGINS[chosen_origin]
 
-        full_name = random.choice(SURNAMES) + random.choice(FIRST_NAMES)
+        full_name = rng.choice(SURNAMES) + rng.choice(FIRST_NAMES)
         comp_choices = [c for c in COMPANION_POOL if not full_name.endswith(c)]
-        companion = random.choice(comp_choices)
+        companion = rng.choice(comp_choices)
         adult_choices = [a for a in ADULT_PARTNER_POOL if a != companion and not full_name.endswith(a)]
-        adult_partner = random.choice(adult_choices)
-        mentor = f"{random.choice(MENTOR_SURNAMES)} 선생"
-        hometown = random.choice(HOMETOWNS)
+        adult_partner = rng.choice(adult_choices)
+        mentor = f"{rng.choice(MENTOR_SURNAMES)} 선생"
+        hometown = rng.choice(HOMETOWNS)
         ht = ol_narratives.get_hometown_meta(hometown)
         ro_sfx = ol_narratives.p_ro(full_name)
 
         now_f = datetime.datetime.now(core.KST).timestamp()
         life = {
             "life_uid": f"{int(now_f)}_{random.randint(100, 999)}",
+            "seed_code": effective_seed,
             "name": full_name,
             "hometown": hometown,
             "origin_id": chosen_origin,
@@ -478,7 +488,8 @@ def start_new_life(
         }
         u["active_life"] = life
         core.save_data(data)
-        return True, f"📖 새로운 타인의 인생 '**{full_name}**'의 이야기가 시작되었습니다!", copy.deepcopy(u)
+        seed_note = f" (시드: `{effective_seed}`)" if clean_seed else ""
+        return True, f"📖 새로운 타인의 인생 '**{full_name}**'의 이야기가 시작되었습니다!{seed_note}", copy.deepcopy(u)
 
 
 def get_other_life_state(
@@ -801,3 +812,139 @@ def get_other_life_ranking(guild_id: int | str, limit: int = 10) -> List[Dict[st
         })
     rows.sort(key=lambda r: (r["endings_cnt"], r["best_score"], r["lives_completed"]), reverse=True)
     return rows[:limit]
+
+
+# ==========================================
+# 9. 시즌 도전과제 (출신 · 진로 · 엔딩 챌린지)
+# ==========================================
+SEASON_CHALLENGES: List[Dict[str, Any]] = [
+    {
+        "id": "sc_orphan_ent",
+        "title": "🏢 해송원의 자수성가",
+        "desc": "보육원 출신으로 사업·개척가 진로 엔딩 달성",
+        "origin_id": "orphanage",
+        "career": "entrepreneur",
+        "crystals": 250,
+    },
+    {
+        "id": "sc_noodle_art",
+        "title": "🎨 국수집의 예술혼",
+        "desc": "시장 국수집 출신으로 예술·창작가 진로 엔딩 달성",
+        "origin_id": "noodle_shop",
+        "career": "artist",
+        "crystals": 250,
+    },
+    {
+        "id": "sc_scholar_guard",
+        "title": "⚖️ 서재에서 법정으로",
+        "desc": "한옥 서재 집안 출신으로 수호·정의 진로 엔딩 달성",
+        "origin_id": "scholar_home",
+        "career": "guardian",
+        "crystals": 250,
+    },
+    {
+        "id": "sc_lives_3",
+        "title": "📚 세 번의 인생",
+        "desc": "타인의 인생 완주 누적 3회 달성",
+        "min_lives": 3,
+        "crystals": 200,
+    },
+    {
+        "id": "sc_endings_10",
+        "title": "🌌 멀티버스 수집가",
+        "desc": "서로 다른 엔딩 10종 이상 해금",
+        "min_endings": 10,
+        "crystals": 350,
+    },
+    {
+        "id": "sc_score_750",
+        "title": "👑 전설의 전기(750점+)",
+        "desc": "최고 인생 점수 750점 이상 달성",
+        "min_score": 750,
+        "crystals": 300,
+    },
+]
+
+
+def _check_challenge_done(u: Dict[str, Any], ch: Dict[str, Any]) -> bool:
+    if "min_lives" in ch:
+        return _safe_int(u.get("lives_completed"), 0) >= int(ch["min_lives"])
+    if "min_endings" in ch:
+        unlocked = u.get("unlocked_endings") or {}
+        cnt = len(unlocked) if isinstance(unlocked, (dict, list)) else 0
+        return cnt >= int(ch["min_endings"])
+    if "min_score" in ch:
+        return _safe_int(u.get("best_score"), 0) >= int(ch["min_score"])
+    req_o = ch.get("origin_id")
+    req_c = ch.get("career")
+    for h in (u.get("history") or []):
+        if not isinstance(h, dict):
+            continue
+        if (not req_o or h.get("origin_id") == req_o) and (not req_c or h.get("career") == req_c):
+            return True
+    # Also check unlocked_endings keys which follow `grp_x__<origin>__<career>__...`
+    unlocked = u.get("unlocked_endings") or {}
+    keys = unlocked.keys() if isinstance(unlocked, dict) else (unlocked if isinstance(unlocked, list) else [])
+    for ek in keys:
+        ed = ENDINGS.get(str(ek))
+        if isinstance(ed, dict):
+            if (not req_o or ed.get("origin_id") == req_o) and (not req_c or ed.get("career") == req_c):
+                return True
+    return False
+
+
+def get_season_challenge_status(
+    guild_id: int | str,
+    user_id: int | str,
+    user_name: str = "",
+) -> Dict[str, Any]:
+    """타인의 인생 시즌 도전과제 달성 및 수령 현황을 반환합니다."""
+    data = core.load_data()
+    u = ensure_other_life_user(data, guild_id, user_id, user_name)
+    claimed_set = set(str(x) for x in (u.get("season_challenges_claimed") or []))
+    rows: List[Dict[str, Any]] = []
+    claimable_cnt = 0
+    for ch in SEASON_CHALLENGES:
+        done = _check_challenge_done(u, ch)
+        claimed = ch["id"] in claimed_set
+        can_claim = done and not claimed
+        if can_claim:
+            claimable_cnt += 1
+        rows.append({**ch, "done": done, "claimed": claimed, "claimable": can_claim})
+    return {
+        "challenges": rows,
+        "claimable_count": claimable_cnt,
+        "claimed_count": len(claimed_set),
+        "total_count": len(SEASON_CHALLENGES),
+    }
+
+
+def claim_season_challenges(
+    guild_id: int | str,
+    user_id: int | str,
+    user_name: str = "",
+) -> Tuple[bool, str, int]:
+    """달성한 시즌 도전과제 크리스탈 보상을 일괄 수령합니다."""
+    with _OTHER_LIFE_LOCK:
+        data = core.load_data()
+        u = ensure_other_life_user(data, guild_id, user_id, user_name)
+        prof = core.ensure_user_profile(data, str(user_id), user_name or "유저")
+        claimed = list(u.get("season_challenges_claimed") or [])
+        claimed_set = set(str(x) for x in claimed)
+        gained = 0
+        newly = 0
+        for ch in SEASON_CHALLENGES:
+            if ch["id"] in claimed_set:
+                continue
+            if _check_challenge_done(u, ch):
+                claimed.append(ch["id"])
+                claimed_set.add(ch["id"])
+                gained += int(ch["crystals"])
+                newly += 1
+        if newly == 0:
+            return False, "ℹ️ 현재 수령 가능한 시즌 도전과제 보상이 없습니다!", 0
+        u["season_challenges_claimed"] = claimed
+        prof["crystals"] = _safe_int(prof.get("crystals"), 0) + gained
+        core.save_data(data)
+        return True, f"🎉 **시즌 도전과제 {newly}건 보상 수령 완료!** ➔ 💎 **`+{gained:,}💎`** 지급!", gained
+
