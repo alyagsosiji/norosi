@@ -5408,7 +5408,7 @@ class MusicCog(commands.Cog):
         track_info, error = await core.get_recommended_music(prefs)
 
         if error or not track_info:
-            await interaction.followup.send(f"❌ **음악 추천 실패:** {error}")
+            await interaction.followup.send(f"❌ **음악 추천 실패:** {error}", ephemeral=True)
             return
 
         embed, view = self.bot.build_music_embed_and_view(track_info, prefs, is_morning=False)
@@ -5438,7 +5438,7 @@ class MusicCog(commands.Cog):
         if not voice_state or not voice_state.channel:
             await core.safe_send_response(
                 interaction,
-                "❌ 먼저 오디오를 테스트할 **음성채널**에 입장하신 뒤 `/설정` (`🔊 오디오 진단 테스트`)을 실행해 주세요!",
+                "❌ 먼저 오디오를 테스트할 **음성채널**에 입장하신 뒤 `/설정` (`🛠️ 관리자` ➔ `🔊 오디오 진단 테스트`)을 실행해 주세요!",
                 ephemeral=True
             )
             return
@@ -5466,7 +5466,7 @@ class MusicCog(commands.Cog):
         await player.set_deafen(False)
         ok, msg = await player.ensure_connected(voice_state.channel, self_deaf=False)
         if not ok:
-            await interaction.followup.send(f"❌ **음성채널 연결 실패:** {msg}")
+            await interaction.followup.send(f"❌ **음성채널 연결 실패:** {msg}", ephemeral=True)
             return
 
         vc = player.voice_client

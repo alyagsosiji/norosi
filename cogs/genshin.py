@@ -81,7 +81,7 @@ def _build_genshin_intro_embed(result: dict) -> discord.Embed:
         color=color,
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text="3.5초 후 기원 결과판과 일러스트가 공개됩니다!")
+    embed.set_footer(text="잠시 후 기원 결과판과 일러스트가 공개됩니다...")
     return embed
 
 

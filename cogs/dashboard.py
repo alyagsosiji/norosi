@@ -2839,6 +2839,7 @@ class GuildFeatureToggleView(core.SafeView):
     def _make_feature_toggle_cb(self, feat_key: str) -> Callable[[discord.Interaction], Awaitable[None]]:
         async def _cb(interaction: discord.Interaction):
             if not interaction.guild:
+                await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
                 return
             cur_on = core.is_guild_feature_enabled(interaction.guild.id, feat_key, self.data)
             next_on = not cur_on
@@ -2852,6 +2853,7 @@ class GuildFeatureToggleView(core.SafeView):
 
     async def _on_module_all_on(self, interaction: discord.Interaction):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         cur_mod = self._current_module()
         new_data = await asyncio.to_thread(
@@ -2863,6 +2865,7 @@ class GuildFeatureToggleView(core.SafeView):
 
     async def _on_module_all_off(self, interaction: discord.Interaction):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         cur_mod = self._current_module()
         new_data = await asyncio.to_thread(
@@ -2874,6 +2877,7 @@ class GuildFeatureToggleView(core.SafeView):
 
     async def _on_reset_defaults(self, interaction: discord.Interaction):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         new_data = await asyncio.to_thread(
             core.reset_guild_feature_toggles_to_default, interaction.guild.id

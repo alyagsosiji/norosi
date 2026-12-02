@@ -3508,6 +3508,7 @@ class UpdateNoticeEditView(core.SafeView):
         is_custom: bool = False,
         merged_is_custom: bool = False,
         custom_version_keys: Optional[set[str]] = None,
+        channel_label: str = "",
     ):
         super().__init__(timeout=300)
         self.owner_id = int(owner_id or 0)
@@ -3521,6 +3522,7 @@ class UpdateNoticeEditView(core.SafeView):
         self.is_custom = bool(is_custom)
         self.merged_is_custom = bool(merged_is_custom)
         self.custom_version_keys: set[str] = set(custom_version_keys or set())
+        self.channel_label = str(channel_label or "").strip()
 
         self.version_select = UpdateNoticeVersionSelect(self)
         self.add_item(self.version_select)
@@ -3556,11 +3558,12 @@ class UpdateNoticeEditView(core.SafeView):
 
     def build_preview_content(self) -> str:
         badge = "✏️ **직접 수정본 저장됨**" if self.is_custom else "🤖 **자동 생성 기본 문구**"
+        ch_part = f" · 발송 채널: `{self.channel_label}`" if self.channel_label else ""
         preview = self.current_text
-        if len(preview) > 1620:
-            preview = preview[:1610] + "\n… *(2,000자 초과 시 자동 분할 발송됩니다)*"
+        if len(preview) > 1600:
+            preview = preview[:1590] + "\n… *(2,000자 초과 시 자동 분할 발송됩니다)*"
         return (
-            f"🛠️ **업데이트 공지 편집 모드** · 대상: **`{self.get_selected_label()}`** ({badge})\n"
+            f"🛠️ **업데이트 공지 편집 모드** · 대상: **`{self.get_selected_label()}`** ({badge}){ch_part}\n"
             f"-# 드롭다운에서 버전을 바꿔 개별 수정·발송할 수 있습니다. 발송 시 순수 공지 메시지만 출력됩니다.\n"
             f"────────────────────\n"
             f"{preview}"
@@ -3691,6 +3694,7 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
             default_text = build_user_update_notice_text([ent], count=1) if ent else merged_default_text
             saved_custom = await asyncio.to_thread(_get_version_custom_notice_sync, selected_key, latest_sha)
 
+        ch_lbl = f"#{ctx.channel.name}" if hasattr(ctx.channel, "name") and ctx.channel.name else "DM"
         view = UpdateNoticeEditView(
             owner_id=ctx.author.id,
             scope_key=scope_key,
@@ -3703,6 +3707,7 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
             is_custom=bool(saved_custom),
             merged_is_custom=bool(merged_saved),
             custom_version_keys=custom_keys,
+            channel_label=ch_lbl,
         )
         await ctx.send(view.build_preview_content(), view=view)
         return

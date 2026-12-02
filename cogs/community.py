@@ -2371,6 +2371,7 @@ class TempVoiceSetupView(core.SafeView):
     @discord.ui.button(label="기능 ON/OFF", style=discord.ButtonStyle.secondary, emoji="⚡", row=0)
     async def toggle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         gen_ids = self.cfg.get("generator_channel_ids") or ([self.cfg["generator_channel_id"]] if self.cfg.get("generator_channel_id") else [])
         if not self.cfg.get("enabled") and (not self.cfg.get("category_id") or not gen_ids):
@@ -2402,6 +2403,7 @@ class TempVoiceSetupView(core.SafeView):
     @discord.ui.button(label="빈 임시방 정리", style=discord.ButtonStyle.secondary, emoji="🧹", row=3)
     async def cleanup_empty_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         guild = interaction.guild
@@ -2440,8 +2442,23 @@ class TempVoiceSetupView(core.SafeView):
 
     @discord.ui.button(label="자동생성 채널 목록 초기화", style=discord.ButtonStyle.danger, emoji="🗑️", row=3)
     async def clear_generators_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild or not _is_strict_server_admin(interaction.user):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
+        if not _is_strict_server_admin(interaction.user):
+            await core.safe_send_response(interaction, "❌ 서버 **관리자(Administrator)** 권한이 필요합니다.", ephemeral=True)
+            return
+        now_m = time.monotonic()
+        if now_m > float(getattr(self, "_confirm_clear_gen_until", 0.0) or 0.0):
+            self._confirm_clear_gen_until = now_m + 15.0
+            await core.safe_send_response(
+                interaction,
+                "⚠️ **등록된 모든 임시음성방 자동생성 채널 목록이 초기화되고 기능이 꺼집니다!**\n"
+                "정말 초기화하시려면 **15초 이내에 `[🗑️ 자동생성 채널 목록 초기화]` 버튼을 한 번 더** 눌러주세요.",
+                ephemeral=True,
+            )
+            return
+        self._confirm_clear_gen_until = 0.0
         await core.safe_defer(interaction)
         guild_id = interaction.guild.id
 
@@ -3465,6 +3482,7 @@ class WelcomeConfigView(core.SafeView):
     @discord.ui.button(label="환영 알림 ON/OFF", style=discord.ButtonStyle.success, emoji="👋", row=0)
     async def toggle_welcome_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         if not self.cfg.get("welcome_enabled") and not self.cfg.get("welcome_channel_id"):
             await core.safe_send_response(interaction, "⚠️ 먼저 아래 **1️⃣ 환영 카드가 발송될 텍스트 채널**을 선택해 주세요!", ephemeral=True)
@@ -3487,6 +3505,7 @@ class WelcomeConfigView(core.SafeView):
     @discord.ui.button(label="작별 알림 ON/OFF", style=discord.ButtonStyle.primary, emoji="🚪", row=0)
     async def toggle_goodbye_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         if not self.cfg.get("goodbye_enabled") and not (self.cfg.get("goodbye_channel_id") or self.cfg.get("welcome_channel_id")):
             await core.safe_send_response(interaction, "⚠️ 먼저 아래 **2️⃣ 작별 카드가 발송될 텍스트 채널**을 선택해 주세요!", ephemeral=True)
@@ -3509,6 +3528,7 @@ class WelcomeConfigView(core.SafeView):
     @discord.ui.button(label="이미지 배너 ON/OFF", style=discord.ButtonStyle.secondary, emoji="🖼️", row=0)
     async def toggle_banner_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         guild_id = interaction.guild.id
@@ -3536,6 +3556,7 @@ class WelcomeConfigView(core.SafeView):
     @discord.ui.button(label="환영 미리보기", style=discord.ButtonStyle.secondary, emoji="🧪", row=4)
     async def preview_test_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
         guild = interaction.guild
@@ -3573,6 +3594,7 @@ class WelcomeConfigView(core.SafeView):
     @discord.ui.button(label="작별 미리보기", style=discord.ButtonStyle.secondary, emoji="🚪", row=4)
     async def preview_goodbye_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
         guild = interaction.guild
@@ -3611,6 +3633,7 @@ class WelcomeConfigView(core.SafeView):
     @discord.ui.button(label="작별=환영채널 통일", style=discord.ButtonStyle.secondary, emoji="🔗", row=4)
     async def sync_channel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         w_ch = self.cfg.get("welcome_channel_id")
         if not w_ch:
@@ -3635,6 +3658,7 @@ class WelcomeConfigView(core.SafeView):
     @discord.ui.button(label="자동 역할 해제", style=discord.ButtonStyle.danger, emoji="🗑️", row=4)
     async def clear_role_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         guild_id = interaction.guild.id
@@ -3753,6 +3777,7 @@ class CountdownCardView(core.SafeView):
     )
     async def subscribe_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
         guild_id = interaction.guild.id
@@ -3792,6 +3817,7 @@ class CountdownCardView(core.SafeView):
     )
     async def subscribers_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
         guild_id = interaction.guild.id
@@ -4255,6 +4281,7 @@ class CountdownStudioView(core.SafeView):
     @discord.ui.button(label="진행 중 타이머 전체 취소", style=discord.ButtonStyle.danger, emoji="🛑", row=3)
     async def cancel_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         now_m = time.monotonic()
         if now_m > float(getattr(self, "_confirm_cancel_all_until", 0.0) or 0.0):
@@ -4302,6 +4329,7 @@ class CountdownStudioView(core.SafeView):
     @discord.ui.button(label="새로고침", style=discord.ButtonStyle.secondary, emoji="🔄", row=3)
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)

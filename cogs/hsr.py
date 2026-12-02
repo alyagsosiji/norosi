@@ -76,7 +76,7 @@ def _build_hsr_intro_embed(result: dict) -> discord.Embed:
         color=color,
         timestamp=datetime.datetime.now(core.KST),
     )
-    emb.set_footer(text="3.5초 후 워프 결과판과 일러스트가 공개됩니다!")
+    emb.set_footer(text="잠시 후 워프 결과판과 일러스트가 공개됩니다...")
     return emb
 
 
