@@ -12,6 +12,20 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "!업뎃공지 버전별 선택·수정·개별 발송 지원 추가",
+        "user_notes": {
+            "added": [
+                "`!업뎃공지 수정` 화면에서 드롭다운으로 원하는 버전을 골라 버전별로 공지 문구를 수정하거나 바로 발송할 수 있게 되었어요.",
+                "`!업뎃공지 <커밋해시>` / `!업뎃공지 수정 <커밋해시>`로 특정 버전의 공지만 바로 불러오거나 편집할 수 있어요.",
+            ],
+        },
+        "added": [
+            "`bot.py` (`UpdateNoticeVersionSelect`, `_save_version_custom_notice_sync`, `update_notice_command`): 버전별 커스텀 공지 저장·초기화·드롭다운 선택 및 개별 버전 발송 지원",
+        ],
+    },
+    {
+        "commit": "f00ac32",
+        "date": "2026-12-01",
         "title": "!업뎃공지 수정 기능 추가 (봇 주인 전용 모달 편집·즉시 발송·인라인 저장·기본 문구 초기화)",
         "user_notes": {
             "added": [

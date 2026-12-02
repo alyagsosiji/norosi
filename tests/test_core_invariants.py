@@ -303,9 +303,20 @@ class TestCoreInvariants(unittest.TestCase):
                 self.assertEqual(bot_mod._get_custom_update_notice_sync("fff9999"), "")
                 bot_mod._clear_custom_update_notice_sync()
                 self.assertEqual(bot_mod._get_custom_update_notice_sync("abc1234"), "")
+
+                # 버전별 개별 저장/조회/초기화 검증
+                bot_mod._save_version_custom_notice_sync("d40c851", "## d40c851 전용 공지", "fff9999")
+                self.assertEqual(bot_mod._get_version_custom_notice_sync("d40c851", "fff9999"), "## d40c851 전용 공지")
+                self.assertIn("d40c851", bot_mod._get_all_version_custom_keys_sync())
+                bot_mod._clear_version_custom_notice_sync("d40c851")
+                self.assertEqual(bot_mod._get_version_custom_notice_sync("d40c851", "fff9999"), "")
         finally:
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
+
+        found = bot_mod._find_version_entry_by_sha([{"commit": "d40c851", "title": "t"}], "d40c")
+        self.assertIsNotNone(found)
+        self.assertEqual(found["commit"], "d40c851")
 
         chunks = bot_mod._split_notice_chunks("\n".join(f"- line {i}" for i in range(400)), limit=500)
         self.assertGreater(len(chunks), 1)

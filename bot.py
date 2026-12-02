@@ -3333,6 +3333,58 @@ def _clear_custom_update_notice_sync() -> None:
             core.save_data(d)
 
 
+def _find_version_entry_by_sha(entries: list[dict], token: str) -> Optional[dict]:
+    """4~40자리 16진수 커밋 해시 접두사로 버전 항목을 찾습니다."""
+    t = str(token or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{4,40}", t):
+        return None
+    for ent in entries:
+        sha = str(ent.get("commit") or "").strip().lower()
+        if sha and (sha.startswith(t) or t.startswith(sha)):
+            return ent
+    return None
+
+
+def _get_version_custom_notice_sync(version_key: str, head_sha: str = "") -> str:
+    vk = str(version_key or "__merged__").strip().lower()
+    if vk == "__merged__":
+        return _get_custom_update_notice_sync(head_sha)
+    d = core.load_data()
+    by_ver = core.as_dict(core.as_dict(d.get("settings")).get("custom_update_notices_by_version"))
+    return str(by_ver.get(vk[:7]) or "").strip()
+
+
+def _get_all_version_custom_keys_sync() -> set[str]:
+    d = core.load_data()
+    by_ver = core.as_dict(core.as_dict(d.get("settings")).get("custom_update_notices_by_version"))
+    return {str(k).strip().lower()[:7] for k, v in by_ver.items() if str(v or "").strip()}
+
+
+def _save_version_custom_notice_sync(version_key: str, text: str, head_sha: str = "") -> None:
+    vk = str(version_key or "__merged__").strip().lower()
+    if vk == "__merged__":
+        _save_custom_update_notice_sync(text, head_sha)
+        return
+    with core._DATA_LOCK:
+        d = core.load_data()
+        by_ver = core.ensure_dict_path(d, "settings", "custom_update_notices_by_version")
+        by_ver[vk[:7]] = str(text or "").strip()
+        core.save_data(d)
+
+
+def _clear_version_custom_notice_sync(version_key: str) -> None:
+    vk = str(version_key or "__merged__").strip().lower()
+    if vk == "__merged__":
+        _clear_custom_update_notice_sync()
+        return
+    with core._DATA_LOCK:
+        d = core.load_data()
+        by_ver = core.as_dict(core.as_dict(d.get("settings")).get("custom_update_notices_by_version"))
+        if vk[:7] in by_ver:
+            by_ver.pop(vk[:7], None)
+            core.save_data(d)
+
+
 def _record_last_notice_sha_sync(scope_key: str, latest_sha: str) -> None:
     sha = str(latest_sha or "").strip()[:7]
     if not sha or sha == "unknown":
@@ -3342,6 +3394,62 @@ def _record_last_notice_sha_sync(scope_key: str, latest_sha: str) -> None:
         notice_map = core.ensure_dict_path(d, "settings", "last_update_notice_commits")
         notice_map[scope_key] = sha
         core.save_data(d)
+
+
+class UpdateNoticeVersionSelect(discord.ui.Select):
+    """[봇 주인 전용] 편집·발송할 업데이트 버전을 선택하는 드롭다운"""
+
+    def __init__(self, parent_view: "UpdateNoticeEditView"):
+        self.parent_view = parent_view
+        super().__init__(
+            placeholder="📌 공지할 버전을 선택하세요 (미공지 통합 또는 개별 버전)...",
+            min_values=1,
+            max_values=1,
+            options=self._build_options(),
+            row=0,
+            custom_id="norosi:UpdateNoticeEditView:version_select",
+        )
+
+    def _build_options(self) -> list[discord.SelectOption]:
+        pv = self.parent_view
+        opts: list[discord.SelectOption] = [
+            discord.SelectOption(
+                label="🔥 미공지 전체 통합 (자동)",
+                value="__merged__",
+                description=("✏️ 수정본 저장됨" if pv.merged_is_custom else "🤖 마지막 공지 이후 누적 업데이트 자동 통합")[:95],
+                default=(pv.selected_key == "__merged__"),
+            )
+        ]
+        seen_vals = {"__merged__"}
+        for ent in pv.entries[:24]:
+            sha = str(ent.get("commit") or "").strip()[:7].lower()
+            if not sha or sha in seen_vals:
+                continue
+            seen_vals.add(sha)
+            dt = str(ent.get("date") or "").strip()
+            title = str(ent.get("title") or "업데이트").strip()
+            lbl = f"[{dt}] {sha} · {title}"[:95] if dt else f"{sha} · {title}"[:95]
+            desc = "✏️ 직접 수정본 저장됨" if sha in pv.custom_version_keys else "🤖 자동 생성 공지"
+            opts.append(
+                discord.SelectOption(
+                    label=lbl,
+                    value=sha,
+                    description=desc[:95],
+                    default=(pv.selected_key == sha),
+                )
+            )
+        return opts[:25]
+
+    def sync_options(self) -> None:
+        self.options = self._build_options()
+
+    async def callback(self, interaction: discord.Interaction):
+        pv = self.parent_view
+        picked_key = str(self.values[0] or "__merged__").strip().lower()
+        await core.safe_defer(interaction)
+        await pv.select_version(picked_key)
+        self.sync_options()
+        await core.safe_edit_response(interaction, content=pv.build_preview_content(), view=pv)
 
 
 class UpdateNoticeEditModal(core.SafeModal, title="✏️ 업데이트 공지 내용 수정"):
@@ -3364,39 +3472,58 @@ class UpdateNoticeEditModal(core.SafeModal, title="✏️ 업데이트 공지 �
             await core.safe_send_response(interaction, "❌ 공지 내용은 비워둘 수 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
-        await asyncio.to_thread(_save_custom_update_notice_sync, new_text, self.parent_view.latest_sha)
-        self.parent_view.current_text = new_text
-        self.parent_view.is_custom = True
+        pv = self.parent_view
+        await asyncio.to_thread(_save_version_custom_notice_sync, pv.selected_key, new_text, pv.latest_sha)
+        pv.current_text = new_text
+        pv.is_custom = True
+        if pv.selected_key == "__merged__":
+            pv.merged_is_custom = True
+        else:
+            pv.custom_version_keys.add(pv.selected_key)
+        pv.version_select.sync_options()
         await core.safe_edit_response(
             interaction,
-            content=self.parent_view.build_preview_content(),
-            view=self.parent_view,
+            content=pv.build_preview_content(),
+            view=pv,
         )
         await interaction.followup.send(
-            "✅ 수정한 공지 내용이 저장되었습니다! 아래 **`[📢 이 내용으로 바로 발송]`** 버튼을 누르거나 나중에 `!업뎃공지`를 입력해 발송할 수 있습니다.",
+            f"✅ `{pv.get_selected_label()}` 공지 내용이 저장되었습니다! 아래 **`[📢 이 내용으로 바로 발송]`** 버튼을 누르거나 `!업뎃공지`로 발송할 수 있습니다.",
             ephemeral=True,
         )
 
 
 class UpdateNoticeEditView(core.SafeView):
-    """[봇 주인 전용] !업뎃공지 수정 편집·미리보기·발송 뷰"""
+    """[봇 주인 전용] 버전별 !업뎃공지 선택·편집·미리보기·발송 뷰"""
 
     def __init__(
         self,
         owner_id: int = 0,
         scope_key: str = "",
         latest_sha: str = "",
+        entries: Optional[list[dict]] = None,
+        merged_default_text: str = "",
+        selected_key: str = "__merged__",
         default_text: str = "",
         current_text: str = "",
         is_custom: bool = False,
+        merged_is_custom: bool = False,
+        custom_version_keys: Optional[set[str]] = None,
     ):
         super().__init__(timeout=300)
         self.owner_id = int(owner_id or 0)
         self.scope_key = scope_key
-        self.latest_sha = latest_sha
-        self.default_text = default_text
-        self.current_text = current_text or default_text
+        self.latest_sha = str(latest_sha or "").strip()[:7].lower()
+        self.entries = list(entries or [])
+        self.merged_default_text = merged_default_text or default_text
+        self.selected_key = str(selected_key or "__merged__").strip().lower()
+        self.default_text = default_text or self.merged_default_text
+        self.current_text = current_text or self.default_text
         self.is_custom = bool(is_custom)
+        self.merged_is_custom = bool(merged_is_custom)
+        self.custom_version_keys: set[str] = set(custom_version_keys or set())
+
+        self.version_select = UpdateNoticeVersionSelect(self)
+        self.add_item(self.version_select)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -3406,23 +3533,44 @@ class UpdateNoticeEditView(core.SafeView):
             return False
         return True
 
+    def get_selected_label(self) -> str:
+        if self.selected_key == "__merged__":
+            return "미공지 전체 통합"
+        ent = _find_version_entry_by_sha(self.entries, self.selected_key)
+        if ent:
+            dt = str(ent.get("date") or "").strip()
+            return f"{self.selected_key} ({dt})" if dt else self.selected_key
+        return self.selected_key
+
+    async def select_version(self, target_key: str) -> None:
+        tk = str(target_key or "__merged__").strip().lower()
+        self.selected_key = tk
+        if tk == "__merged__":
+            self.default_text = self.merged_default_text
+        else:
+            ent = _find_version_entry_by_sha(self.entries, tk)
+            self.default_text = build_user_update_notice_text([ent], count=1) if ent else self.merged_default_text
+        saved = await asyncio.to_thread(_get_version_custom_notice_sync, tk, self.latest_sha)
+        self.is_custom = bool(saved)
+        self.current_text = saved or self.default_text
+
     def build_preview_content(self) -> str:
-        badge = "✏️ **직접 수정된 커스텀 공지 저장됨**" if self.is_custom else "🤖 **자동 생성된 기본 공지**"
+        badge = "✏️ **직접 수정본 저장됨**" if self.is_custom else "🤖 **자동 생성 기본 문구**"
         preview = self.current_text
-        if len(preview) > 1650:
-            preview = preview[:1640] + "\n… *(2,000자 초과 시 자동 분할 발송됩니다)*"
+        if len(preview) > 1620:
+            preview = preview[:1610] + "\n… *(2,000자 초과 시 자동 분할 발송됩니다)*"
         return (
-            f"🛠️ **업데이트 공지 편집 모드** ({badge})\n"
-            f"-# 수정 후 `[📢 이 내용으로 바로 발송]`을 누르거나 `!업뎃공지`를 입력하면 순수 공지 메시지만 출력됩니다.\n"
+            f"🛠️ **업데이트 공지 편집 모드** · 대상: **`{self.get_selected_label()}`** ({badge})\n"
+            f"-# 드롭다운에서 버전을 바꿔 개별 수정·발송할 수 있습니다. 발송 시 순수 공지 메시지만 출력됩니다.\n"
             f"────────────────────\n"
             f"{preview}"
         )
 
-    @discord.ui.button(label="✏️ 공지 내용 수정", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="✏️ 공지 내용 수정", style=discord.ButtonStyle.primary, row=1)
     async def btn_edit(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(UpdateNoticeEditModal(self))
 
-    @discord.ui.button(label="📢 이 내용으로 바로 발송", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="📢 이 내용으로 바로 발송", style=discord.ButtonStyle.success, row=1)
     async def btn_publish(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         ch = interaction.channel
@@ -3431,27 +3579,34 @@ class UpdateNoticeEditView(core.SafeView):
             return
         for chunk in _split_notice_chunks(self.current_text):
             await ch.send(chunk)
-        try:
-            await asyncio.to_thread(_record_last_notice_sha_sync, self.scope_key, self.latest_sha)
-        except Exception:
-            pass
+        # 미공지 통합 또는 최신 커밋 발송 시에만 기준점 갱신 (과거 버전 재발송 시 기준점 역행 방지)
+        if self.selected_key in ("__merged__", self.latest_sha):
+            try:
+                await asyncio.to_thread(_record_last_notice_sha_sync, self.scope_key, self.latest_sha)
+            except Exception:
+                pass
         if interaction.message:
             try:
                 await interaction.message.delete()
             except Exception:
                 pass
-        await interaction.followup.send("✅ 업데이트 공지를 발송했습니다!", ephemeral=True)
+        await interaction.followup.send(f"✅ `{self.get_selected_label()}` 업데이트 공지를 발송했습니다!", ephemeral=True)
 
-    @discord.ui.button(label="🔄 기본 문구로 초기화", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🔄 기본 문구로 초기화", style=discord.ButtonStyle.secondary, row=1)
     async def btn_reset(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        await asyncio.to_thread(_clear_custom_update_notice_sync)
+        await asyncio.to_thread(_clear_version_custom_notice_sync, self.selected_key)
         self.current_text = self.default_text
         self.is_custom = False
+        if self.selected_key == "__merged__":
+            self.merged_is_custom = False
+        else:
+            self.custom_version_keys.discard(self.selected_key)
+        self.version_select.sync_options()
         await core.safe_edit_response(interaction, content=self.build_preview_content(), view=self)
-        await interaction.followup.send("🔄 기본 자동 생성 공지 문구로 초기화했습니다.", ephemeral=True)
+        await interaction.followup.send(f"🔄 `{self.get_selected_label()}` 공지를 기본 문구로 초기화했습니다.", ephemeral=True)
 
-    @discord.ui.button(label="✖️ 닫기", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="✖️ 닫기", style=discord.ButtonStyle.danger, row=1)
     async def btn_close(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.message:
             try:
@@ -3464,7 +3619,7 @@ class UpdateNoticeEditView(core.SafeView):
 
 @bot.command(name="업뎃공지", aliases=["업데이트공지"])
 async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
-    """[봇 주인 전용] 미공지 업데이트 내역을 공지하거나 `!업뎃공지 수정`으로 직접 편집합니다."""
+    """[봇 주인 전용] 미공지 통합 또는 버전별 업데이트 공지를 발송하거나 `!업뎃공지 수정`으로 편집합니다."""
     if not await bot.is_bot_owner_user(ctx.author):
         await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
@@ -3479,57 +3634,106 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
         return str(notice_map.get(scope_key) or "").strip()
 
     entries, head_sha, _ = await asyncio.to_thread(_resolve_version_entries_sync)
-    latest_sha = str((entries[0].get("commit") if entries else head_sha) or head_sha or "").strip()[:7]
+    latest_sha = str((entries[0].get("commit") if entries else head_sha) or head_sha or "").strip()[:7].lower()
 
-    # 1) !업뎃공지 초기화
-    if raw_arg.lower() in ("초기화", "리셋", "reset"):
-        await asyncio.to_thread(_clear_custom_update_notice_sync)
-        await ctx.send("🔄 커스텀 공지 내용을 초기화했습니다. 이제 `!업뎃공지` 입력 시 기본 자동 문구가 출력됩니다.", delete_after=8)
+    # 1) !업뎃공지 초기화 [커밋해시]
+    m_reset = re.match(r"^(?:초기화|리셋|reset)(?:\s+(\S+))?$", raw_arg, re.IGNORECASE)
+    if m_reset:
+        ver_tok = (m_reset.group(1) or "").strip()
+        if ver_tok:
+            ent = _find_version_entry_by_sha(entries, ver_tok)
+            target_k = str(ent.get("commit") or ver_tok).strip()[:7].lower() if ent else ver_tok[:7].lower()
+            await asyncio.to_thread(_clear_version_custom_notice_sync, target_k)
+            await ctx.send(f"🔄 버전 `{target_k}` 커스텀 공지를 기본 문구로 초기화했습니다.", delete_after=8)
+        else:
+            await asyncio.to_thread(_clear_version_custom_notice_sync, "__merged__")
+            await ctx.send("🔄 기본 통합 공지 커스텀 내용을 초기화했습니다.", delete_after=8)
         return
 
-    # 2) !업뎃공지 수정 [직접 입력할 내용]
+    # 2) !업뎃공지 수정 [커밋해시] [직접 입력할 내용]
     m_edit = re.match(r"^(?:수정|편집|edit)(?:\s+([\s\S]+))?$", raw_arg, re.IGNORECASE)
     if m_edit:
-        inline_text = (m_edit.group(1) or "").strip()
+        rest = (m_edit.group(1) or "").strip()
+        selected_key = "__merged__"
+        inline_text = ""
+
+        if rest:
+            first_tok, _, tail = rest.partition(" ")
+            matched_ent = _find_version_entry_by_sha(entries, first_tok)
+            if matched_ent:
+                selected_key = str(matched_ent.get("commit") or "").strip()[:7].lower()
+                inline_text = tail.strip()
+            else:
+                inline_text = rest
+
         if inline_text:
-            await asyncio.to_thread(_save_custom_update_notice_sync, inline_text, latest_sha)
+            await asyncio.to_thread(_save_version_custom_notice_sync, selected_key, inline_text, latest_sha)
+            label_txt = f"버전 `{selected_key}`" if selected_key != "__merged__" else "통합"
+            cmd_hint = f"!업뎃공지 {selected_key}" if selected_key != "__merged__" else "!업뎃공지"
             await ctx.send(
-                "✅ 커스텀 업데이트 공지 내용이 저장되었습니다!\n"
-                "-# `!업뎃공지`를 입력하면 수정한 내용으로 출력되며, `!업뎃공지 초기화`로 언제든 되돌릴 수 있습니다.",
+                f"✅ {label_txt} 커스텀 업데이트 공지 내용이 저장되었습니다!\n"
+                f"-# `{cmd_hint}` 입력 시 수정한 내용으로 출력되며, `!업뎃공지 초기화`로 되돌릴 수 있습니다.",
                 delete_after=10,
             )
             return
 
         last_sha = await asyncio.to_thread(_read_last_notice_sha)
-        selected = select_unannounced_update_entries(entries, last_announced_commit=last_sha, explicit_count=None)
-        default_text = build_user_update_notice_text(selected, count=None)
-        saved_custom = await asyncio.to_thread(_get_custom_update_notice_sync, latest_sha)
+        merged_entries = select_unannounced_update_entries(entries, last_announced_commit=last_sha, explicit_count=None)
+        merged_default_text = build_user_update_notice_text(merged_entries, count=None)
+        merged_saved = await asyncio.to_thread(_get_version_custom_notice_sync, "__merged__", latest_sha)
+        custom_keys = await asyncio.to_thread(_get_all_version_custom_keys_sync)
+
+        if selected_key == "__merged__":
+            default_text = merged_default_text
+            saved_custom = merged_saved
+        else:
+            ent = _find_version_entry_by_sha(entries, selected_key)
+            default_text = build_user_update_notice_text([ent], count=1) if ent else merged_default_text
+            saved_custom = await asyncio.to_thread(_get_version_custom_notice_sync, selected_key, latest_sha)
+
         view = UpdateNoticeEditView(
             owner_id=ctx.author.id,
             scope_key=scope_key,
             latest_sha=latest_sha,
+            entries=entries,
+            merged_default_text=merged_default_text,
+            selected_key=selected_key,
             default_text=default_text,
             current_text=saved_custom or default_text,
             is_custom=bool(saved_custom),
+            merged_is_custom=bool(merged_saved),
+            custom_version_keys=custom_keys,
         )
         await ctx.send(view.build_preview_content(), view=view)
         return
 
-    # 3) 일반 !업뎃공지 [개수]
-    explicit_count: Optional[int] = None
-    if raw_arg:
-        if raw_arg.isdigit():
-            explicit_count = max(1, min(10, int(raw_arg)))
-        else:
-            await ctx.send(
-                "❌ 사용법: `!업뎃공지` (미공지 자동 통합) · `!업뎃공지 3` (최근 3개) · `!업뎃공지 수정` (내용 직접 편집) · `!업뎃공지 초기화`",
-                delete_after=10,
-            )
+    # 3) 특정 버전 직접 발송: !업뎃공지 <커밋해시>
+    if raw_arg and not raw_arg.isdigit():
+        matched_ent = _find_version_entry_by_sha(entries, raw_arg)
+        if matched_ent:
+            ver_sha = str(matched_ent.get("commit") or "").strip()[:7].lower()
+            custom_ver_txt = await asyncio.to_thread(_get_version_custom_notice_sync, ver_sha, latest_sha)
+            notice_text = custom_ver_txt or build_user_update_notice_text([matched_ent], count=1)
+            for ch in _split_notice_chunks(notice_text):
+                await ctx.send(ch)
+            if ver_sha == latest_sha:
+                try:
+                    await asyncio.to_thread(_record_last_notice_sha_sync, scope_key, latest_sha)
+                except Exception:
+                    pass
             return
+        await ctx.send(
+            "❌ 사용법: `!업뎃공지` (미공지 통합) · `!업뎃공지 <커밋해시>` (특정 버전) · `!업뎃공지 3` (최근 3개) · `!업뎃공지 수정 [커밋해시]` · `!업뎃공지 초기화 [커밋해시]`",
+            delete_after=10,
+        )
+        return
+
+    # 4) 일반 !업뎃공지 [개수]
+    explicit_count: Optional[int] = max(1, min(10, int(raw_arg))) if raw_arg.isdigit() else None
 
     custom_text = ""
     if explicit_count is None:
-        custom_text = await asyncio.to_thread(_get_custom_update_notice_sync, latest_sha)
+        custom_text = await asyncio.to_thread(_get_version_custom_notice_sync, "__merged__", latest_sha)
 
     if custom_text:
         notice_text = custom_text
@@ -3542,7 +3746,7 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
             explicit_count=explicit_count,
         )
         notice_text = build_user_update_notice_text(selected, count=None)
-        used_sha = str((selected[0].get("commit") if selected else head_sha) or head_sha or "").strip()[:7]
+        used_sha = str((selected[0].get("commit") if selected else head_sha) or head_sha or "").strip()[:7].lower()
 
     # 2000자 제한 안전 분할 전송 (임베드 없이 순수 공지 메시지만 출력)
     for ch in _split_notice_chunks(notice_text):
