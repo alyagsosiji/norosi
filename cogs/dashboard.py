@@ -1732,7 +1732,7 @@ HOME_SHORTCUT_CATALOG: List[Dict[str, Any]] = [
     {"key": "invite", "label": "봇 초대", "emoji": "🤖", "style": discord.ButtonStyle.primary, "desc": "외부 서버 봇 초대 링크 & 공식 서포트 서버", "cb_name": "_act_invite"},
     {"key": "terms", "label": "약관·개인정보", "emoji": "📜", "style": discord.ButtonStyle.secondary, "desc": "이용약관 · 개인정보 처리방침 · 면책 고지", "cb_name": "_act_terms_privacy"},
     {"key": "data_delete", "label": "데이터 삭제", "emoji": "🗑️", "style": discord.ButtonStyle.danger, "desc": "내 개인 데이터 즉시 영구 삭제 (/데이터삭제)", "cb_name": "_act_user_data_delete"},
-    {"key": "search", "label": "기능 검색", "emoji": "🔍", "style": discord.ButtonStyle.primary, "desc": "키워드로 130+ 기능 즉시 검색 & 실행", "cb_name": "_act_feature_search"},
+    {"key": "search", "label": "기능 검색", "emoji": "🔍", "style": discord.ButtonStyle.primary, "desc": "키워드로 90+ 기능 즉시 검색 & 실행", "cb_name": "_act_feature_search"},
     {"key": "achievements", "label": "업적 뱃지", "emoji": "🏅", "style": discord.ButtonStyle.primary, "desc": "크로스 기능 13종 업적·뱃지 달성 현황", "cb_name": "_act_achievements"},
 ]
 HOME_SHORTCUT_MAP: Dict[str, Dict[str, Any]] = {item["key"]: item for item in HOME_SHORTCUT_CATALOG}
@@ -1891,7 +1891,33 @@ class DashboardSearchResultView(core.SafeView):
             btn.callback = _on_click
             self.add_item(btn)
 
-        nav_row = 2 if len(self.matches) > 5 else (1 if self.matches else 0)
+        if not self.matches:
+            for kw_lbl, kw_val, kw_em in (
+                ("출석", "출석", "📅"),
+                ("낚시", "낚시", "🎣"),
+                ("프로세카", "프로세카", "🎰"),
+                ("티켓", "티켓", "🎫"),
+                ("날씨", "날씨", "🌤️"),
+            ):
+                q_btn = discord.ui.Button(
+                    label=kw_lbl,
+                    emoji=kw_em,
+                    style=discord.ButtonStyle.secondary,
+                    row=0,
+                )
+
+                async def _on_quick_kw(inter: discord.Interaction, _kw=kw_val):
+                    pv = await self._ensure_parent_view(inter)
+                    new_matches = search_dashboard_features(pv, _kw)
+                    self.keyword = _kw
+                    self.matches = new_matches[:10]
+                    self._rebuild_items()
+                    await core.safe_edit_response(inter, embed=self.build_embed(), view=self)
+
+                q_btn.callback = _on_quick_kw
+                self.add_item(q_btn)
+
+        nav_row = 2 if len(self.matches) > 5 else 1
         again_btn = discord.ui.Button(
             label="🔍 다시 검색",
             style=discord.ButtonStyle.primary,
@@ -4324,7 +4350,7 @@ class MasterDashboardView(core.SafeView):
                 custom_id="norosi:Settings:quick_jump_select",
                 row=2,
                 options=[
-                    discord.SelectOption(label="🔍 통합 기능 검색 (키워드 점프)", value="feature_search", description="키워드로 130+ 기능 즉시 실행"),
+                    discord.SelectOption(label="🔍 통합 기능 검색 (키워드 점프)", value="feature_search", description="키워드로 90+ 기능 즉시 실행"),
                     discord.SelectOption(label="🎛️ [관리자] 서버 기능 ON/OFF 제어판", value="admin_feature_toggle", description="모듈·세부 기능 ON/OFF (기본OFF 제외 전체ON)"),
                     discord.SelectOption(label="⭐ 홈 즐겨찾기 단축바 편집", value="home_shortcuts", description="홈 버튼 5개 커스텀"),
                     discord.SelectOption(label="🏅 내 업적 & 뱃지 (13종)", value="achievements", description="크로스 기능 업적 달성 현황"),

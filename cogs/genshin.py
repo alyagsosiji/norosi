@@ -610,6 +610,27 @@ class GenshinFatePathView(core.SafeView):
         )
 
 
+class GenshinInventorySearchModal(core.SafeModal, title="🔍 원신 보관함 이름 검색"):
+    keyword_input = discord.ui.TextInput(
+        label="캐릭터·무기·성유물 이름 (비우면 전체 보기)",
+        placeholder="예: 푸리나, 라이덴, 화박연...",
+        required=False,
+        max_length=40,
+    )
+
+    def __init__(self, parent_view: "GenshinInventoryView"):
+        super().__init__()
+        self.parent_view = parent_view
+        if parent_view.search_keyword:
+            self.keyword_input.default = parent_view.search_keyword[:40]
+
+    async def on_submit(self, interaction: discord.Interaction):
+        self.parent_view.search_keyword = str(self.keyword_input.value or "").strip()
+        self.parent_view.page = 0
+        self.parent_view._build()
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
+
+
 class GenshinInventoryView(core.SafeView):
     def __init__(
         self,
@@ -617,12 +638,14 @@ class GenshinInventoryView(core.SafeView):
         user: discord.User | None = None,
         filter_mode: str = "all",
         page: int = 0,
+        search_keyword: str = "",
     ):
         super().__init__(timeout=300)
         self.guild_id = guild_id
         self.user = user
         self.filter_mode = filter_mode
         self.page = page
+        self.search_keyword = str(search_keyword or "").strip()
         self._per_page = 10
         self._build()
 
@@ -649,6 +672,9 @@ class GenshinInventoryView(core.SafeView):
             items = [it for it in items if int(it.get("rank", 3)) <= 3]
         elif self.filter_mode == "locked":
             items = [it for it in items if it.get("locked")]
+        if self.search_keyword:
+            kw_low = self.search_keyword.lower()
+            items = [it for it in items if kw_low in str(it.get("name") or "").lower()]
         kind_ord = {"char": 0, "weapon": 1, "artifact": 2}
         items.sort(key=lambda x: (-int(x.get("rank", 3)), kind_ord.get(x.get("kind"), 9), -int(x.get("level", 1)), -int(x.get("count", 1)), x.get("name", "")))
         return u_data, items
@@ -730,6 +756,25 @@ class GenshinInventoryView(core.SafeView):
         b_next.callback = self._on_next
         self.add_item(b_next)
 
+        b_search = discord.ui.Button(
+            label=f"🔍 검색: {self.search_keyword[:12]}" if self.search_keyword else "🔍 이름 검색",
+            style=discord.ButtonStyle.primary if self.search_keyword else discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:GenshinInventoryView:search",
+        )
+        b_search.callback = self._on_search
+        self.add_item(b_search)
+
+        if self.search_keyword:
+            b_clear = discord.ui.Button(
+                label="✖️ 검색 해제",
+                style=discord.ButtonStyle.danger,
+                row=2,
+                custom_id="norosi:GenshinInventoryView:clear_search",
+            )
+            b_clear.callback = self._on_clear_search
+            self.add_item(b_clear)
+
         core.sync_page_number_buttons(
             self,
             current_page=self.page,
@@ -741,6 +786,19 @@ class GenshinInventoryView(core.SafeView):
             active_style=discord.ButtonStyle.primary,
             custom_id_prefix="norosi:GenshinInv:p",
         )
+
+    async def _on_search(self, interaction: discord.Interaction):
+        if not await self._guard(interaction):
+            return
+        await interaction.response.send_modal(GenshinInventorySearchModal(self))
+
+    async def _on_clear_search(self, interaction: discord.Interaction):
+        if not await self._guard(interaction):
+            return
+        self.search_keyword = ""
+        self.page = 0
+        self._build()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_page_num_selected(self, interaction: discord.Interaction, target_page: int):
         if not await self._guard(interaction):

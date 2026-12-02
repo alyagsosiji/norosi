@@ -8830,7 +8830,8 @@ class MySekaiHubView(core.SafeView):
                 if cur_crystals < cost:
                     return (
                         False,
-                        f"❌ **{t_info['name']}** 테마 구매에 필요한 크리스탈이 부족합니다! (필요: `{cost:,}💎` / 보유: `{cur_crystals:,}💎`)",
+                        f"❌ **{t_info['name']}** 테마 구매에 필요한 크리스탈이 부족합니다! (필요: `{cost:,}💎` / 보유: `{cur_crystals:,}💎`)\n"
+                        "-# 💡 출석체크 · 오늘의 목표 · 낚시 · 주간 무료 추첨으로 크리스탈을 무료로 모을 수 있어요!",
                         data,
                     )
 
@@ -8898,7 +8899,8 @@ class MySekaiHubView(core.SafeView):
                 if cur_crystals < cost:
                     return (
                         False,
-                        f"❌ **{f_info['name']}** 구매에 필요한 크리스탈이 부족합니다! (필요: `{cost:,}💎` / 보유: `{cur_crystals:,}💎`)",
+                        f"❌ **{f_info['name']}** 구매에 필요한 크리스탈이 부족합니다! (필요: `{cost:,}💎` / 보유: `{cur_crystals:,}💎`)\n"
+                        "-# 💡 출석체크 · 오늘의 목표 · 낚시 · 주간 무료 추첨으로 크리스탈을 무료로 모을 수 있어요!",
                         data,
                     )
 

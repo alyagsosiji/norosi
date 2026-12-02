@@ -345,6 +345,22 @@ class AttendanceQuickActionView(core.SafeView):
         view = CardPokedexView(interaction.user, stats, guild_id=guild_id)
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
+    @discord.ui.button(label="🎟️ 주간추첨", style=discord.ButtonStyle.primary, row=1)
+    async def open_weekly_lottery(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        import cogs.economy as econ_cog
+        gid = interaction.guild_id or 0
+        view = econ_cog.WeeklyLotteryView(interaction.user, gid)
+        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+
+    @discord.ui.button(label="🌾 내 농장", style=discord.ButtonStyle.success, row=1)
+    async def open_my_farm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        import cogs.life as life_cog
+        gid = interaction.guild_id or 0
+        view = life_cog.FarmView(interaction.user, gid)
+        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+
     @discord.ui.button(label="⚙️ /설정", style=discord.ButtonStyle.secondary, row=1)
     async def open_quick_menu(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
