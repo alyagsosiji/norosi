@@ -112,17 +112,22 @@ class DailyRoutineHubView(core.SafeView):
 
     @discord.ui.button(label="🎁 일괄 수령", style=discord.ButtonStyle.success, row=0)
     async def btn_bulk_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, logs = await asyncio.to_thread(
-            routine_core.bulk_claim_daily_rewards,
-            self.guild_id,
-            interaction.user.id,
-            interaction.user.display_name,
-        )
-        self.status_msg = " / ".join(logs[:2]) if ok else logs[0]
-        await self.reload()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        await interaction.followup.send("\n".join(logs), ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 일괄 수령을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, logs = await asyncio.to_thread(
+                routine_core.bulk_claim_daily_rewards,
+                self.guild_id,
+                interaction.user.id,
+                interaction.user.display_name,
+            )
+            self.status_msg = " / ".join(logs[:2]) if ok else logs[0]
+            await self.reload()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await interaction.followup.send("\n".join(logs), ephemeral=True)
 
     @discord.ui.button(label="📅 출석체크", style=discord.ButtonStyle.primary, row=0)
     async def btn_attend(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -146,7 +151,7 @@ class DailyRoutineHubView(core.SafeView):
         from cogs import economy
         import economy_core
         ov = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
-        v = economy.LotteryStudioView(interaction.user, overview=ov)
+        v = economy.LotteryStudioView(interaction.user, self.guild_id, overview=ov)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="🌾 개인 농장", style=discord.ButtonStyle.secondary, row=0)
@@ -254,27 +259,37 @@ class CurrencyExchangeView(core.SafeView):
 
     @discord.ui.button(label="🪙 500골드 ➔ 💎 100", style=discord.ButtonStyle.success, row=0)
     async def btn_g2c(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            routine_core.exchange_currency, self.guild_id, interaction.user.id, "gold_to_crystal", interaction.user.display_name
-        )
-        self.status_msg = msg
-        await self.reload()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 환전 요청을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg = await asyncio.to_thread(
+                routine_core.exchange_currency, self.guild_id, interaction.user.id, "gold_to_crystal", interaction.user.display_name
+            )
+            self.status_msg = msg
+            await self.reload()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="💎 100 ➔ 🪙 450골드", style=discord.ButtonStyle.primary, row=0)
     async def btn_c2g(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            routine_core.exchange_currency, self.guild_id, interaction.user.id, "crystal_to_gold", interaction.user.display_name
-        )
-        self.status_msg = msg
-        await self.reload()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 환전 요청을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg = await asyncio.to_thread(
+                routine_core.exchange_currency, self.guild_id, interaction.user.id, "crystal_to_gold", interaction.user.display_name
+            )
+            self.status_msg = msg
+            await self.reload()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -360,14 +375,19 @@ class WeeklyMissionView(core.SafeView):
 
     @discord.ui.button(label="🎁 완료 미션 일괄 수령", style=discord.ButtonStyle.success, row=0)
     async def btn_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            routine_core.claim_weekly_missions, self.guild_id, interaction.user.id, interaction.user.display_name
-        )
-        self.status_msg = "🎉 주간 미션 보상을 수령했습니다!" if ok else msg
-        await self.reload()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        await interaction.followup.send(msg, ephemeral=not ok)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 주간 미션 보상을 수령 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg = await asyncio.to_thread(
+                routine_core.claim_weekly_missions, self.guild_id, interaction.user.id, interaction.user.display_name
+            )
+            self.status_msg = "🎉 주간 미션 보상을 수령했습니다!" if ok else msg
+            await self.reload()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await interaction.followup.send(msg, ephemeral=not ok)
 
     @discord.ui.button(label="☀️ 일일 루틴으로", style=discord.ButtonStyle.primary, row=0)
     async def btn_daily(self, interaction: discord.Interaction, button: discord.ui.Button):

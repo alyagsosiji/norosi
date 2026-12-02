@@ -1770,22 +1770,27 @@ class OtherLifeGameView(core.SafeView):
 
     # ── Button Callbacks ──
     async def _on_start_life(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        orig_arg = None if self.selected_origin == "random" else self.selected_origin
-        ok, msg, updated_u = await asyncio.to_thread(
-            other_life_core.start_new_life,
-            self.guild_id,
-            interaction.user.id,
-            interaction.user.display_name,
-            self.selected_scale,
-            orig_arg,
-        )
-        self.user_state = updated_u
-        self.idle_logs = []
-        self.mode = "play"
-        self.status_msg = msg
-        self._rebuild()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            orig_arg = None if self.selected_origin == "random" else self.selected_origin
+            ok, msg, updated_u = await asyncio.to_thread(
+                other_life_core.start_new_life,
+                self.guild_id,
+                interaction.user.id,
+                interaction.user.display_name,
+                self.selected_scale,
+                orig_arg,
+            )
+            self.user_state = updated_u
+            self.idle_logs = []
+            self.mode = "play"
+            self.status_msg = msg
+            self._rebuild()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_resume_life(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
@@ -1803,19 +1808,24 @@ class OtherLifeGameView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_quick_new_life(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg, updated_u = await asyncio.to_thread(
-            other_life_core.start_new_life,
-            self.guild_id,
-            interaction.user.id,
-            interaction.user.display_name,
-        )
-        self.user_state = updated_u
-        self.idle_logs = []
-        self.mode = "play"
-        self.status_msg = msg
-        self._rebuild()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg, updated_u = await asyncio.to_thread(
+                other_life_core.start_new_life,
+                self.guild_id,
+                interaction.user.id,
+                interaction.user.display_name,
+            )
+            self.user_state = updated_u
+            self.idle_logs = []
+            self.mode = "play"
+            self.status_msg = msg
+            self._rebuild()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_goto_setup(self, interaction: discord.Interaction):
         self.mode = "setup"
@@ -1824,20 +1834,25 @@ class OtherLifeGameView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_quiet_year(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg, updated_u = await asyncio.to_thread(
-            other_life_core.spend_quiet_year,
-            self.guild_id,
-            interaction.user.id,
-            interaction.user.display_name,
-        )
-        self.user_state = updated_u
-        self.idle_logs = []
-        self.status_msg = msg
-        self._rebuild()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg, updated_u = await asyncio.to_thread(
+                other_life_core.spend_quiet_year,
+                self.guild_id,
+                interaction.user.id,
+                interaction.user.display_name,
+            )
+            self.user_state = updated_u
+            self.idle_logs = []
+            self.status_msg = msg
+            self._rebuild()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
     async def _on_refresh_time(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)

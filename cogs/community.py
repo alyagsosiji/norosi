@@ -703,6 +703,13 @@ class StickyDetailConfigView(core.SafeView):
     async def btn_remove(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._ensure_context(interaction):
             return
+        if not await self.confirm_destructive_action(
+            interaction,
+            "remove_sticky",
+            "⚠️ **이 채널의 자동 고정 메시지가 해제되고 기존 고정 메시지가 삭제됩니다!**\n"
+            "정말 해제하시려면 **15초 이내에 `[🗑️ 고정 해제]` 버튼을 한 번 더** 눌러주세요.",
+        ):
+            return
         await core.safe_defer(interaction, ephemeral=True)
         guild_id = self.guild.id
         channel_id = self.channel.id
@@ -3660,6 +3667,13 @@ class WelcomeConfigView(core.SafeView):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
+        if not await self.confirm_destructive_action(
+            interaction,
+            "clear_welcome_roles",
+            "⚠️ **신규 멤버 입장 시 자동 부여되는 역할 설정이 모두 해제됩니다!**\n"
+            "정말 해제하시려면 **15초 이내에 `[🗑️ 자동 역할 해제]` 버튼을 한 번 더** 눌러주세요.",
+        ):
+            return
         await core.safe_defer(interaction)
         guild_id = interaction.guild.id
 
@@ -3891,6 +3905,13 @@ class CountdownCardView(core.SafeView):
     async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild or not _is_guild_admin(interaction.user):
             await core.safe_send_response(interaction, "❌ 카운트다운 취소는 **서버 관리자**만 가능합니다.", ephemeral=True)
+            return
+        if not await self.confirm_destructive_action(
+            interaction,
+            "cancel_countdown",
+            "⚠️ **진행 중인 이 카운트다운 타이머를 취소합니다!**\n"
+            "정말 취소하시려면 **15초 이내에 `[🛑 타이머 취소 (관리자)]` 버튼을 한 번 더** 눌러주세요.",
+        ):
             return
         await core.safe_defer(interaction, ephemeral=True)
         guild_id = interaction.guild.id

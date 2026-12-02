@@ -4563,7 +4563,14 @@ class ReminderHubView(core.SafeView):
 
     @discord.ui.button(label="🗑️ 내 예약 전체 비우기", style=discord.ButtonStyle.danger, row=1)
     async def clear_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction, ephemeral=True)
+        if not await self.confirm_destructive_action(
+            interaction,
+            "clear_all_reminders",
+            "⚠️ **대기 중인 내 모든 개인 예약 알림이 한 번에 삭제됩니다!**\n"
+            "정말 비우시려면 **15초 이내에 `[🗑️ 내 예약 전체 비우기]` 버튼을 한 번 더** 눌러주세요.",
+        ):
+            return
+        await core.safe_defer(interaction)
         uid = interaction.user.id
 
         def _clear_mine() -> tuple[int, dict]:

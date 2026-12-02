@@ -3317,6 +3317,13 @@ class PlaylistSearchResultView(core.SafeView):
         if interaction.user.id != self.studio_view.owner.id:
             await core.safe_send_response(interaction, "❌ 플레이리스트 소유자 본인만 곡을 삭제할 수 있습니다.", ephemeral=True)
             return
+        if not await self.confirm_destructive_action(
+            interaction,
+            "delete_all_matches",
+            f"⚠️ **검색된 곡 `{len(self.matches)}곡`이 플레이리스트에서 한꺼번에 삭제됩니다!**\n"
+            "정말 삭제하시려면 **15초 이내에 `[🗑️ 검색된 곡 모두 삭제]` 버튼을 한 번 더** 눌러주세요.",
+        ):
+            return
         await core.safe_defer(interaction, ephemeral=True)
         data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
         removed = _remove_tracks_by_selection(target_pl["tracks"], [(i, _track_key(t)) for i, t in self.matches])
@@ -4324,6 +4331,7 @@ class PlaylistStudioView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 플레이리스트 소유자 본인만 이용할 수 있습니다.", ephemeral=True)
             return
         self.message = interaction.message
+        await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
         self.data = data
         liked_raw = core.safe_get_dict(data, "user_profiles", str(self.owner.id)).get("liked_music")
@@ -4364,6 +4372,16 @@ class PlaylistStudioView(core.SafeView):
     async def delete_pl_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.owner.id:
             await core.safe_send_response(interaction, "❌ 플레이리스트 소유자 본인만 삭제할 수 있습니다.", ephemeral=True)
+            return
+        cur_preview = self.get_current_playlist()
+        pl_name = str(cur_preview.get("name") or "플레이리스트")
+        pl_cnt = len(cur_preview.get("tracks") or [])
+        if not await self.confirm_destructive_action(
+            interaction,
+            f"delete_pl:{self.current_pl_id}",
+            f"⚠️ **`{pl_name}` 플레이리스트(총 `{pl_cnt}곡`)를 삭제합니다!**\n"
+            "정말 삭제하시려면 **15초 이내에 `[🗑️ 삭제]` 버튼을 한 번 더** 눌러주세요.",
+        ):
             return
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)

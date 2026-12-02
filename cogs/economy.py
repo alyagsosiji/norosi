@@ -717,29 +717,39 @@ class LotteryStudioView(core.SafeView):
 
     @discord.ui.button(label="🎲 무료 1장 응모", style=discord.ButtonStyle.success, row=0)
     async def btn_auto_1(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, msg, _ = await asyncio.to_thread(
-            economy_core.buy_lottery_tickets, interaction.user.id, interaction.user.display_name, 1, None
-        )
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 추첨 응모를 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
             return
-        self.status_msg = msg
-        self.overview = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg, _ = await asyncio.to_thread(
+                economy_core.buy_lottery_tickets, interaction.user.id, interaction.user.display_name, 1, None
+            )
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
+                return
+            self.status_msg = msg
+            self.overview = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🎲 무료 5장 일괄 응모", style=discord.ButtonStyle.primary, row=0)
     async def btn_auto_5(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, msg, _ = await asyncio.to_thread(
-            economy_core.buy_lottery_tickets, interaction.user.id, interaction.user.display_name, 5, None
-        )
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 추첨 응모를 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
             return
-        self.status_msg = msg
-        self.overview = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg, _ = await asyncio.to_thread(
+                economy_core.buy_lottery_tickets, interaction.user.id, interaction.user.display_name, 5, None
+            )
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
+                return
+            self.status_msg = msg
+            self.overview = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🔢 수동 번호 응모", style=discord.ButtonStyle.secondary, row=0)
     async def btn_manual(self, interaction: discord.Interaction, button: discord.ui.Button):

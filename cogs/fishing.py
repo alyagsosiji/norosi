@@ -3772,6 +3772,13 @@ class FishingTournamentView(core.SafeView):
             )
             return
 
+        if not await self.confirm_destructive_action(
+            interaction,
+            "settle_tournament",
+            "⚠️ **진행 중인 서버 낚시 대회를 지금 즉시 조기 마감하고 시상합니다!**\n"
+            "정말 종료하시려면 **15초 이내에 `[🏅 대회 종료 및 시상]` 버튼을 한 번 더** 눌러주세요.",
+        ):
+            return
         await core.safe_defer(interaction)
         ok, msg, settled = await asyncio.to_thread(fishing_core.finish_fishing_tournament, self.guild_id)
         await self.reload()

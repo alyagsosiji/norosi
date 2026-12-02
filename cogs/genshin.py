@@ -1071,14 +1071,44 @@ class GenshinItemDetailView(core.SafeView):
         await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
 
 
+class GenshinPokedexSearchModal(core.SafeModal, title="🔍 원신 도감 이름 검색"):
+    keyword_input = discord.ui.TextInput(
+        label="캐릭터·무기·성유물 이름 (비우면 전체 보기)",
+        placeholder="예: 푸리나, 라이덴, 절연, 화박연...",
+        required=False,
+        max_length=40,
+    )
+
+    def __init__(self, parent_view: "GenshinPokedexView"):
+        super().__init__()
+        self.parent_view = parent_view
+        if parent_view.search_keyword:
+            self.keyword_input.default = parent_view.search_keyword[:40]
+
+    async def on_submit(self, interaction: discord.Interaction):
+        self.parent_view.search_keyword = str(self.keyword_input.value or "").strip()
+        self.parent_view.page = 0
+        self.parent_view._build()
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
+
+
 class GenshinPokedexView(core.SafeView):
-    def __init__(self, guild_id: int = 0, user: discord.User | None = None, tab: str = "owned", kind_filter: str = "all", page: int = 0):
+    def __init__(
+        self,
+        guild_id: int = 0,
+        user: discord.User | None = None,
+        tab: str = "owned",
+        kind_filter: str = "all",
+        page: int = 0,
+        search_keyword: str = "",
+    ):
         super().__init__(timeout=300)
         self.guild_id = guild_id
         self.user = user
         self.tab = tab
         self.kind_filter = kind_filter
         self.page = page
+        self.search_keyword = str(search_keyword or "").strip()
         self._per_page = 12
         self._build()
 
@@ -1098,6 +1128,15 @@ class GenshinPokedexView(core.SafeView):
             raw = [it for it in raw if int(it.get("rank", 4)) == 4]
         elif self.kind_filter == "r3":
             raw = [it for it in raw if int(it.get("rank", 3)) <= 3]
+        if self.search_keyword:
+            kw = self.search_keyword.lower()
+            raw = [
+                it for it in raw
+                if kw in str(it.get("name", "")).lower()
+                or kw in str(it.get("element_name", "")).lower()
+                or kw in str(it.get("weapon_type_name", "")).lower()
+                or kw in str(it.get("bonus_2p", "")).lower()
+            ]
         kind_ord = {"char": 0, "weapon": 1, "artifact": 2}
         raw.sort(key=lambda x: (-int(x.get("rank", 3)), kind_ord.get(x.get("kind"), 9), x.get("name", "")))
         return stats, raw
@@ -1123,6 +1162,36 @@ class GenshinPokedexView(core.SafeView):
 
             b.callback = _cb
             self.add_item(b)
+
+        b_search = discord.ui.Button(
+            label="🔍 도감 검색" if not self.search_keyword else f"🔍 '{self.search_keyword[:8]}'",
+            style=discord.ButtonStyle.primary if self.search_keyword else discord.ButtonStyle.secondary,
+            row=0,
+        )
+
+        async def _on_search(interaction: discord.Interaction):
+            if self.user and interaction.user.id != self.user.id:
+                return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 검색할 수 있습니다.", ephemeral=True)
+            self.user = self.user or interaction.user
+            self.guild_id = self.guild_id or (interaction.guild_id or 0)
+            await interaction.response.send_modal(GenshinPokedexSearchModal(self))
+
+        b_search.callback = _on_search
+        self.add_item(b_search)
+
+        if self.search_keyword:
+            b_clear = discord.ui.Button(label="✖️ 검색 해제", style=discord.ButtonStyle.danger, row=0)
+
+            async def _on_clear(interaction: discord.Interaction):
+                if self.user and interaction.user.id != self.user.id:
+                    return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 조작할 수 있습니다.", ephemeral=True)
+                self.search_keyword = ""
+                self.page = 0
+                self._build()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+            b_clear.callback = _on_clear
+            self.add_item(b_clear)
 
         for lbl, kf in [("전체", "all"), ("캐릭터", "char"), ("무기", "weapon"), ("성유물", "artifact"), ("★5만", "r5")]:
             b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary, row=1)
@@ -1197,13 +1266,19 @@ class GenshinPokedexView(core.SafeView):
             else:
                 r_txt = f" `R{it['refinement']}`" if "refinement" in it else ""
                 lines.append(f"• {it['rarity_label']} **{it['name']}**{r_txt} ({it.get('weapon_type_emoji', '')}{it.get('weapon_type_name', '')} · `{it.get('pool_type', '')}`)")
-        list_body = "\n".join(lines) if lines else "*(표시할 항목이 없습니다)*"
+        if lines:
+            list_body = "\n".join(lines)
+        elif self.search_keyword:
+            list_body = f"*(검색어 `{self.search_keyword}`에 일치하는 도감 항목이 없습니다 — 상단 `✖️ 검색 해제`를 눌러 전체로 돌아갈 수 있어요)*"
+        else:
+            list_body = "*(표시할 항목이 없습니다)*"
         owner_n = self.user.display_name if self.user else "여행자"
         w3_own, w3_tot = stats.get("w3", (0, 0))
         w21_own, w21_tot = stats.get("w21", (0, 0))
         a5_own, a5_tot = stats.get("a5", (0, 0))
         a4_own, a4_tot = stats.get("a4", (0, 0))
         a3_own, a3_tot = stats.get("a3", (0, 0))
+        search_line = f"• **🔍 검색 필터:** `{self.search_keyword}` ({len(items):,}건 일치)\n" if self.search_keyword else ""
         return discord.Embed(
             title=f"📖 {owner_n}님의 원신 티바트 도감 (공식 DB 전체 동기화)",
             description=(
@@ -1211,7 +1286,8 @@ class GenshinPokedexView(core.SafeView):
                 f"  {stats['bar']}\n"
                 f"• **캐릭터 (5★·4★):** ★5 `{stats['c5'][0]}/{stats['c5'][1]}` · ★4 `{stats['c4'][0]}/{stats['c4'][1]}`\n"
                 f"• **무기 (5★~1★):** ★5 `{stats['w5'][0]}/{stats['w5'][1]}` · ★4 `{stats['w4'][0]}/{stats['w4'][1]}` · ★3 `{w3_own}/{w3_tot}` · ★2~1 `{w21_own}/{w21_tot}`\n"
-                f"• **성유물 세트 (5★~3★):** ★5 `{a5_own}/{a5_tot}` · ★4 `{a4_own}/{a4_tot}` · ★3 `{a3_own}/{a3_tot}`\n\n"
+                f"• **성유물 세트 (5★~3★):** ★5 `{a5_own}/{a5_tot}` · ★4 `{a4_own}/{a4_tot}` · ★3 `{a3_own}/{a3_tot}`\n"
+                f"{search_line}\n"
                 f"{list_body}"
             )[:4050],
             color=discord.Color.from_rgb(244, 198, 92),
@@ -1649,6 +1725,7 @@ class GenshinGuildResetConfirmView(core.SafeView):
             return await core.safe_send_response(interaction, "❌ 서버 관리자만 초기화할 수 있습니다.", ephemeral=True)
         if self.caller and interaction.user.id != self.caller.id:
             return await core.safe_send_response(interaction, "❌ 요청한 관리자만 확정할 수 있습니다.", ephemeral=True)
+        await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
         g_key = str(self.guild_id or interaction.guild_id or 0)
         core.ensure_dict_path(data, "genshin_users").pop(g_key, None)

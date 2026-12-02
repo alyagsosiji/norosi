@@ -1031,14 +1031,44 @@ class HSRItemDetailView(core.SafeView):
         await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
 
 
+class HSRPokedexSearchModal(core.SafeModal, title="🔍 스타레일 도감 이름 검색"):
+    keyword_input = discord.ui.TextInput(
+        label="캐릭터·광추·유물 이름 (비우면 전체 보기)",
+        placeholder="예: 카스토리스, 반디, 아케론, 메신저...",
+        required=False,
+        max_length=40,
+    )
+
+    def __init__(self, parent_view: "HSRPokedexView"):
+        super().__init__()
+        self.parent_view = parent_view
+        if parent_view.search_keyword:
+            self.keyword_input.default = parent_view.search_keyword[:40]
+
+    async def on_submit(self, interaction: discord.Interaction):
+        self.parent_view.search_keyword = str(self.keyword_input.value or "").strip()
+        self.parent_view.page = 0
+        self.parent_view._build()
+        await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
+
+
 class HSRPokedexView(core.SafeView):
-    def __init__(self, guild_id: int = 0, user: discord.User | None = None, tab: str = "owned", kind_filter: str = "all", page: int = 0):
+    def __init__(
+        self,
+        guild_id: int = 0,
+        user: discord.User | None = None,
+        tab: str = "owned",
+        kind_filter: str = "all",
+        page: int = 0,
+        search_keyword: str = "",
+    ):
         super().__init__(timeout=300)
         self.guild_id = guild_id
         self.user = user
         self.tab = tab
         self.kind_filter = kind_filter
         self.page = page
+        self.search_keyword = str(search_keyword or "").strip()
         self._per_page = 12
         self._build()
 
@@ -1058,6 +1088,14 @@ class HSRPokedexView(core.SafeView):
             raw = [it for it in raw if int(it.get("rank", 4)) == 4]
         elif self.kind_filter == "r3":
             raw = [it for it in raw if int(it.get("rank", 3)) <= 3]
+        if self.search_keyword:
+            kw = self.search_keyword.lower()
+            raw = [
+                it for it in raw
+                if kw in str(it.get("name", "")).lower()
+                or kw in str(it.get("path_name", "")).lower()
+                or kw in str(it.get("bonus_2p", "")).lower()
+            ]
         kind_ord = {"char": 0, "lc": 1, "relic": 2}
         raw.sort(key=lambda x: (-int(x.get("rank", 3)), kind_ord.get(x.get("kind"), 9), x.get("name", "")))
         return stats, raw
@@ -1083,6 +1121,36 @@ class HSRPokedexView(core.SafeView):
 
             b.callback = _cb
             self.add_item(b)
+
+        b_search = discord.ui.Button(
+            label="🔍 도감 검색" if not self.search_keyword else f"🔍 '{self.search_keyword[:8]}'",
+            style=discord.ButtonStyle.primary if self.search_keyword else discord.ButtonStyle.secondary,
+            row=0,
+        )
+
+        async def _on_search(interaction: discord.Interaction):
+            if self.user and interaction.user.id != self.user.id:
+                return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 검색할 수 있습니다.", ephemeral=True)
+            self.user = self.user or interaction.user
+            self.guild_id = self.guild_id or (interaction.guild_id or 0)
+            await interaction.response.send_modal(HSRPokedexSearchModal(self))
+
+        b_search.callback = _on_search
+        self.add_item(b_search)
+
+        if self.search_keyword:
+            b_clear = discord.ui.Button(label="✖️ 검색 해제", style=discord.ButtonStyle.danger, row=0)
+
+            async def _on_clear(interaction: discord.Interaction):
+                if self.user and interaction.user.id != self.user.id:
+                    return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 조작할 수 있습니다.", ephemeral=True)
+                self.search_keyword = ""
+                self.page = 0
+                self._build()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+            b_clear.callback = _on_clear
+            self.add_item(b_clear)
 
         for lbl, kf in [("전체", "all"), ("캐릭터", "char"), ("광추", "lc"), ("유물", "relic"), ("★5만", "r5")]:
             b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary, row=1)
@@ -1157,10 +1225,16 @@ class HSRPokedexView(core.SafeView):
             else:
                 s_txt = f" `S{it['superimposition']}`" if "superimposition" in it else ""
                 lines.append(f"• {it['rarity_label']} **{it['name']}**{s_txt} ({it.get('path_emoji', '')}{it.get('path_name', '')} · `{it.get('pool_type', '')}`)")
-        list_body = "\n".join(lines) if lines else "*(표시할 항목이 없습니다)*"
+        if lines:
+            list_body = "\n".join(lines)
+        elif self.search_keyword:
+            list_body = f"*(검색어 `{self.search_keyword}`에 일치하는 도감 항목이 없습니다 — 상단 `✖️ 검색 해제`를 눌러 전체로 돌아갈 수 있어요)*"
+        else:
+            list_body = "*(표시할 항목이 없습니다)*"
         owner_n = self.user.display_name if self.user else "개척자"
         l3_own, l3_tot = stats.get("l3", (0, 0))
         r5_own, r5_tot = stats.get("r5", (0, 0))
+        search_line = f"• **🔍 검색 필터:** `{self.search_keyword}` ({len(items):,}건 일치)\n" if self.search_keyword else ""
         return discord.Embed(
             title=f"📖 {owner_n}님의 스타레일 은하 아카이브 (공식 DB 전체 동기화)",
             description=(
@@ -1168,7 +1242,8 @@ class HSRPokedexView(core.SafeView):
                 f"  {stats['bar']}\n"
                 f"• **캐릭터 (5★·4★):** ★5 `{stats['c5'][0]}/{stats['c5'][1]}` · ★4 `{stats['c4'][0]}/{stats['c4'][1]}`\n"
                 f"• **광추 (5★·4★·3★):** ★5 `{stats['l5'][0]}/{stats['l5'][1]}` · ★4 `{stats['l4'][0]}/{stats['l4'][1]}` · ★3 `{l3_own}/{l3_tot}`\n"
-                f"• **유물 & 장신구 세트:** 전체 `{r5_own}/{r5_tot}세트` (터널 유물 40 · 차원 장신구 24 · ★5~★3 드랍)\n\n"
+                f"• **유물 & 장신구 세트:** 전체 `{r5_own}/{r5_tot}세트` (터널 유물 40 · 차원 장신구 24 · ★5~★3 드랍)\n"
+                f"{search_line}\n"
                 f"{list_body}"
             )[:4050],
             color=discord.Color.from_rgb(174, 114, 255),
@@ -1698,6 +1773,7 @@ class HSRGuildResetConfirmView(core.SafeView):
             return await core.safe_send_response(interaction, "❌ 서버 관리자만 초기화할 수 있습니다.", ephemeral=True)
         if self.caller and interaction.user.id != self.caller.id:
             return await core.safe_send_response(interaction, "❌ 요청한 관리자만 확정할 수 있습니다.", ephemeral=True)
+        await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
         g_key = str(self.guild_id or interaction.guild_id or 0)
         core.ensure_dict_path(data, "hsr_users").pop(g_key, None)

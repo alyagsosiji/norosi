@@ -1465,12 +1465,20 @@ class GithubWebhookView(core.SafeView):
                 ephemeral=True,
             )
             return
+        if not await self.confirm_destructive_action(
+            interaction,
+            "disable_github_webhook",
+            "⚠️ **이 서버의 GitHub 웹훅 알림 연동이 해제됩니다!**\n"
+            "정말 해제하시려면 **15초 이내에 `[🛑 연동 해제]` 버튼을 한 번 더** 눌러주세요.",
+        ):
+            return
+        await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
         core.remove_github_webhook_config(data, interaction.guild_id)
         await asyncio.to_thread(core.save_data, data)
         for item in self.children:
             item.disabled = True
-        await core.safe_send_response(interaction, "🛑 **이 서버의 GitHub 웹훅 알림 연동이 해제되었습니다.**", view=self)
+        await core.safe_edit_response(interaction, content="🛑 **이 서버의 GitHub 웹훅 알림 연동이 해제되었습니다.**", view=self)
 
 
 GithubWebhookGuideView = GithubWebhookView

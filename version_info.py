@@ -12,6 +12,34 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-02",
+        "title": "전 기능 UX·안정성 대거 보강: 고위험 버튼 10종 2단계 확인 · 재화/게임 연타 방지 락 확대 · 응답 민감정보 자동 마스킹 · 원신/스타레일 도감 검색 · 조기 응답 처리 강화",
+        "user_notes": {
+            "added": [
+                "실수로 누르기 쉬운 **플레이리스트 삭제/검색 결과 일괄 삭제**, **리마인더 전체 삭제**, **낚시 대회 즉시 정산**, **고정메시지 해제**, **입장 자동역할 해제**, **카운트다운 취소**, **모집 취소**, **서포터 전체 회수**, **깃허브 알림 끄기** 버튼에 15초 2단계 확인 절차를 추가했어요.",
+                "원신 · 스타레일 도감 화면에도 **`🔍 도감 검색`** 버튼을 추가해 캐릭터·무기·광추·성유물/유물을 이름으로 바로 찾을 수 있어요.",
+            ],
+            "fixed": [
+                "환전소·주간 추첨·일일 루틴 일괄 수령·주간 미션 수령·개인 농장·공동 농장·펫 돌보기·타인의 삶 버튼에 연타 방지 잠금을 확대해 빠르게 눌러도 중복 처리되지 않아요.",
+                "일일 루틴에서 주간 추첨을 열 때 서버 정보가 누락되던 문제를 수정하고, 리마인더 전체 삭제·서포터 관리·가챠 설정·음악 보관함 불러오기 등 시간이 걸리는 버튼에서 3초 만료 오류가 나지 않도록 응답 처리를 보강했어요.",
+                "프로세카 카드 보관함에서 필터 결과가 없을 때 전체 보기로 되돌리는 안내 문구를 추가하고, 봇 도움말·초대 카드의 안내 문구를 최신 기능 구성에 맞게 다듬었어요.",
+                "봇의 모든 안내·오류 응답에서 토큰이나 민감 정보가 실수로 노출되지 않도록 자동 가림 처리를 강화했어요.",
+            ],
+        },
+        "added": [
+            "`core.py` (`SafeView.confirm_destructive_action`, `SafeView.get_action_lock`): 공용 15초 2단계 확인 및 연타 방지 락 헬퍼 도입",
+            "`cogs/music.py` / `cogs/dday.py` / `cogs/fishing.py` / `cogs/logger.py` / `cogs/community.py` / `cogs/stats.py`: 파괴적 버튼 10종에 2단계 확인 절차 일괄 적용",
+            "`cogs/genshin.py` (`GenshinPokedexSearchModal`), `cogs/hsr.py` (`HSRPokedexSearchModal`): 원신·스타레일 도감 키워드 이름 검색 및 검색 해제 버튼 추가",
+        ],
+        "fixed": [
+            "`core.py` (`safe_send_response`, `safe_edit_response`): 모든 문자열 응답 본문에 `redact_secrets` 자동 마스킹 적용",
+            "`cogs/routine.py` / `cogs/life.py` / `cogs/economy.py` / `cogs/other_life.py`: 일괄 수령·환전·추첨·농장·공동농장·펫·타인의 삶 버튼 `get_action_lock` 연타 방지 확대 및 `LotteryStudioView` `guild_id` 전달 누락 수정",
+            "`cogs/dday.py` / `cogs/logger.py` / `cogs/stats.py` / `cogs/gacha.py` / `cogs/genshin.py` / `cogs/hsr.py` / `cogs/music.py`: `to_thread` 전 조기 `safe_defer` 보강 및 보관함 0건 필터 복귀 안내 추가",
+            "`cogs/help.py` / `cogs/stats.py`: `130+ 기능` -> `90+ 기능`, `4대 팬 시뮬레이터` -> `3대 가챠 · 타인의 인생 시뮬레이터` 안내 문구 현행화",
+        ],
+    },
+    {
+        "commit": "e91c550",
+        "date": "2026-12-02",
         "title": "이용자 편의성 업그레이드: 출석 후 일일 루틴 바로가기 · 원신/스타레일 보관함 이름 검색 · 기능 검색 인기 키워드 버튼 · 크리스탈 획득 안내 통일",
         "user_notes": {
             "added": [

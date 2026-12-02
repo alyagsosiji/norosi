@@ -322,6 +322,59 @@ class TestCoreInvariants(unittest.TestCase):
         self.assertGreater(len(chunks), 1)
         self.assertTrue(all(len(c) <= 500 for c in chunks))
 
+    def test_safeview_confirm_lock_and_response_redaction(self):
+        import asyncio
+        from types import SimpleNamespace
+        import cogs.genshin as genshin_cog
+        import cogs.hsr as hsr_cog
+
+        self.assertTrue(hasattr(genshin_cog, "GenshinPokedexSearchModal"))
+        self.assertTrue(hasattr(hsr_cog, "HSRPokedexSearchModal"))
+
+        sent_messages: list[tuple[str, bool]] = []
+
+        class _FakeResponse:
+            def is_done(self):
+                return False
+
+            async def send_message(self, content="", ephemeral=False, **_kwargs):
+                sent_messages.append((str(content), bool(ephemeral)))
+                return None
+
+        fake_inter = SimpleNamespace(
+            user=SimpleNamespace(id=12345),
+            response=_FakeResponse(),
+            followup=SimpleNamespace(send=lambda *a, **kw: None),
+        )
+
+        async def _run():
+            view = core.SafeView(timeout=60)
+            lock1 = view.get_action_lock()
+            lock2 = view.get_action_lock()
+            self.assertIs(lock1, lock2)
+            self.assertIsInstance(lock1, asyncio.Lock)
+
+            # 1차 클릭 -> 경고 후 False
+            ok1 = await view.confirm_destructive_action(fake_inter, "del_test", "⚠️ 정말 삭제할까요?")
+            self.assertFalse(ok1)
+            self.assertEqual(len(sent_messages), 1)
+            self.assertTrue(sent_messages[0][1])
+
+            # 2차 클릭(15초 이내) -> True
+            ok2 = await view.confirm_destructive_action(fake_inter, "del_test", "⚠️ 정말 삭제할까요?")
+            self.assertTrue(ok2)
+
+            # 2차 통과 후 다시 클릭 -> 재확인 필요(False)
+            ok3 = await view.confirm_destructive_action(fake_inter, "del_test", "⚠️ 정말 삭제할까요?")
+            self.assertFalse(ok3)
+
+            # safe_send_response 자동 마스킹 검증
+            fake_tok = ".".join(["N" * 24, "XyZaBc", "z" * 28])
+            await core.safe_send_response(fake_inter, f"secret={fake_tok}", ephemeral=True)
+            self.assertNotIn("XyZaBc", sent_messages[-1][0])
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

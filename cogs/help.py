@@ -1594,7 +1594,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "통합 기능 검색",
         "perm": "user",
         "settings_path": "🏠 홈 빠른 실행 > 🔍 통합 기능 검색 (키워드 점프)",
-        "desc": "키워드 입력 한 번으로 /설정 내 130+ 기능 중 일치 항목을 찾아 버튼으로 즉시 실행",
+        "desc": "키워드 입력 한 번으로 /설정 내 90+ 기능 중 일치 항목을 찾아 버튼으로 즉시 실행",
         "params": "키워드: [디데이/낚시/라디오/티켓 등]",
         "example": "/설정 홈 드롭다운 > 🔍 통합 기능 검색",
         "source": "cogs/dashboard.py",

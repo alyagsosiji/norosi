@@ -601,7 +601,7 @@ async def safe_send_response(
     if embed is not None:
         kwargs["embed"] = embed
     if content is not None:
-        kwargs["content"] = content
+        kwargs["content"] = redact_secrets(content) if isinstance(content, str) else content
     if file is not None:
         kwargs["file"] = file
     if files is not None:
@@ -697,7 +697,7 @@ async def safe_edit_response(
     elif embed is not _MISSING:
         kwargs["embed"] = embed
     if content is not _MISSING:
-        kwargs["content"] = content
+        kwargs["content"] = redact_secrets(content) if isinstance(content, str) else content
     if view is not _MISSING:
         kwargs["view"] = view
     if attachments is not _MISSING:
@@ -960,6 +960,38 @@ class SafeView(discord.ui.View):
                 ephemeral=True,
             )
             return False
+        return True
+
+    def get_action_lock(self) -> asyncio.Lock:
+        """뷰 단위 연타(더블클릭) 중복 실행을 방지하기 위한 asyncio.Lock을 반환합니다."""
+        lock = getattr(self, "_action_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._action_lock = lock
+        return lock
+
+    async def confirm_destructive_action(
+        self,
+        interaction: discord.Interaction,
+        action_key: str,
+        warning_text: str,
+        window_sec: float = 15.0,
+    ) -> bool:
+        """고위험 버튼의 오클릭을 막기 위해 지정 시간 내 2단계 재클릭 확인을 수행합니다."""
+        now_m = time.monotonic()
+        arm_map = getattr(self, "_destructive_confirm_arms", None)
+        if not isinstance(arm_map, dict):
+            arm_map = {}
+            self._destructive_confirm_arms = arm_map
+        uid = getattr(getattr(interaction, "user", None), "id", 0)
+        key = (str(action_key), int(uid or 0))
+        if now_m > float(arm_map.get(key, 0.0) or 0.0):
+            if len(arm_map) > 100:
+                arm_map.clear()
+            arm_map[key] = now_m + float(window_sec)
+            await safe_send_response(interaction, warning_text, ephemeral=True)
+            return False
+        arm_map.pop(key, None)
         return True
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item):

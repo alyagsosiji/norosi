@@ -1536,6 +1536,7 @@ class GachaPullAgainView(core.SafeView):
             return
         if not self.user:
             self.user = interaction.user
+        await core.safe_defer(interaction)
         self.skip_anim = not self.skip_anim
         await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, 'pjsk_skip_anim', self.skip_anim)
         self._refresh_components()
@@ -1752,6 +1753,7 @@ class GachaPullAgainView(core.SafeView):
             return
         if not self.user:
             self.user = interaction.user
+        await core.safe_defer(interaction)
         self.show_3star_illust = not self.show_3star_illust
         await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, 'pjsk_show_3star_illust_v2', self.show_3star_illust)
         self._refresh_components()
@@ -5317,9 +5319,15 @@ class MyInventoryView(core.SafeView):
 
         if not page_items:
             if self.selected_char_id is not None or self.selected_unit != "ALL":
-                empty_msg = f"`{unit_label}` · `{char_label}` 조건에 해당하는 보유 카드가 없습니다."
+                empty_msg = (
+                    f"`{unit_label}` · `{char_label}` 조건에 해당하는 보유 카드가 없습니다.\n"
+                    "-# 💡 하단 유닛/캐릭터 필터를 **`전체`** 필터로 되돌리면 전체 보유 카드를 다시 볼 수 있어요!"
+                )
             elif self.search_keyword:
-                empty_msg = f"`{self.search_keyword}` 검색 조건에 맞는 보유 카드가 없습니다."
+                empty_msg = (
+                    f"`{self.search_keyword}` 검색 조건에 맞는 보유 카드가 없습니다.\n"
+                    "-# 💡 검색어를 비우거나 더 짧은 키워드로 다시 조회해 보세요!"
+                )
             else:
                 empty_msg = "`/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)에서 첫 카드를 뽑아보세요!"
             embed.add_field(name="📭 조회된 카드 없음", value=empty_msg, inline=False)
@@ -5380,6 +5388,7 @@ class MyInventoryView(core.SafeView):
         if interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인의 보관함에서만 중복 카드를 변환할 수 있습니다.", ephemeral=True)
             return
+        await core.safe_defer(interaction, ephemeral=True)
         gid = self.guild_id or (interaction.guild_id or 0)
         preview = await asyncio.to_thread(core.preview_duplicate_cards, gid, self.user.id)
         view = DuplicateConvertConfirmView(

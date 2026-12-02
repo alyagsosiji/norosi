@@ -269,78 +269,73 @@ class FarmView(core.SafeView):
         embed.set_footer(text="수확 작물은 즉시 판매하거나 요리 탭에서 버프 재료로 사용할 수 있습니다.")
         return embed
 
+    async def _run_farm_action(self, interaction: discord.Interaction, runner):
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 농장 작업을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg = await runner()
+            self.status_msg = msg
+            await self.refresh()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
+
     async def _on_quick_manage(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        h_ok, h_msg, _ = await asyncio.to_thread(life_core.harvest_plots, self.guild_id, interaction.user.id, interaction.user.display_name)
-        w_ok, w_msg = await asyncio.to_thread(life_core.water_farm_plot, self.guild_id, interaction.user.id, None, interaction.user.display_name)
-        parts = []
-        if h_ok:
-            parts.append(h_msg)
-        if w_ok:
-            parts.append(w_msg)
-        self.status_msg = " / ".join(parts) if parts else "ℹ️ 수확하거나 물을 줄 작물이 아직 없습니다."
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        async def _act():
+            h_ok, h_msg, _ = await asyncio.to_thread(life_core.harvest_plots, self.guild_id, interaction.user.id, interaction.user.display_name)
+            w_ok, w_msg = await asyncio.to_thread(life_core.water_farm_plot, self.guild_id, interaction.user.id, None, interaction.user.display_name)
+            parts = []
+            if h_ok:
+                parts.append(h_msg)
+            if w_ok:
+                parts.append(w_msg)
+            return True, (" / ".join(parts) if parts else "ℹ️ 수확하거나 물을 줄 작물이 아직 없습니다.")
+        await self._run_farm_action(interaction, _act)
 
     async def _on_water(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(life_core.water_farm_plot, self.guild_id, interaction.user.id, None, interaction.user.display_name)
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        await self._run_farm_action(
+            interaction,
+            lambda: asyncio.to_thread(life_core.water_farm_plot, self.guild_id, interaction.user.id, None, interaction.user.display_name),
+        )
 
     async def _on_fertilize(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(life_core.fertilize_plot, self.guild_id, interaction.user.id, None, interaction.user.display_name)
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        await self._run_farm_action(
+            interaction,
+            lambda: asyncio.to_thread(life_core.fertilize_plot, self.guild_id, interaction.user.id, None, interaction.user.display_name),
+        )
 
     async def _on_harvest(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg, _ = await asyncio.to_thread(life_core.harvest_plots, self.guild_id, interaction.user.id, interaction.user.display_name)
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        async def _act():
+            ok, msg, _ = await asyncio.to_thread(life_core.harvest_plots, self.guild_id, interaction.user.id, interaction.user.display_name)
+            return ok, msg
+        await self._run_farm_action(interaction, _act)
 
     async def _on_sell(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(life_core.sell_crops, self.guild_id, interaction.user.id, "all", interaction.user.display_name)
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        await self._run_farm_action(
+            interaction,
+            lambda: asyncio.to_thread(life_core.sell_crops, self.guild_id, interaction.user.id, "all", interaction.user.display_name),
+        )
 
     async def _on_expand(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(life_core.expand_farm_plots, self.guild_id, interaction.user.id, interaction.user.display_name)
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        await self._run_farm_action(
+            interaction,
+            lambda: asyncio.to_thread(life_core.expand_farm_plots, self.guild_id, interaction.user.id, interaction.user.display_name),
+        )
 
     async def _on_auto_replant(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            life_core.auto_buy_and_plant_empty_plots,
-            self.guild_id,
-            interaction.user.id,
-            None,
-            interaction.user.display_name,
+        await self._run_farm_action(
+            interaction,
+            lambda: asyncio.to_thread(
+                life_core.auto_buy_and_plant_empty_plots,
+                self.guild_id,
+                interaction.user.id,
+                None,
+                interaction.user.display_name,
+            ),
         )
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
 
     async def _on_refresh(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
@@ -418,53 +413,43 @@ class CommunityFarmView(core.SafeView):
         embed.set_footer(text="물주기(1일 3회 무료 +25🪙/+5💎) · 기부 시 펫 간식 지급")
         return embed
 
+    async def _run_community_action(self, interaction: discord.Interaction, fn, *args):
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 공동 농장 작업을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg = await asyncio.to_thread(fn, *args)
+            self.status_msg = msg
+            await self.refresh()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
+
     @discord.ui.button(label="💧 물주기 (+25🪙·+5💎)", style=discord.ButtonStyle.success, row=0)
     async def btn_water(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            life_core.contribute_community_farm, self.guild_id, interaction.user.id, "water", interaction.user.display_name
+        await self._run_community_action(
+            interaction, life_core.contribute_community_farm, self.guild_id, interaction.user.id, "water", interaction.user.display_name
         )
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="🪙 500골드 기부 (+🦴1)", style=discord.ButtonStyle.primary, row=0)
     async def btn_gold(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            life_core.contribute_community_farm, self.guild_id, interaction.user.id, "gold_donate", interaction.user.display_name
+        await self._run_community_action(
+            interaction, life_core.contribute_community_farm, self.guild_id, interaction.user.id, "gold_donate", interaction.user.display_name
         )
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="💎 50크리스탈 기부 (+🦴2)", style=discord.ButtonStyle.primary, row=0)
     async def btn_crystal(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            life_core.contribute_community_farm, self.guild_id, interaction.user.id, "crystal_donate", interaction.user.display_name
+        await self._run_community_action(
+            interaction, life_core.contribute_community_farm, self.guild_id, interaction.user.id, "crystal_donate", interaction.user.display_name
         )
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="🎁 일일 수확 배당금 수령", style=discord.ButtonStyle.secondary, row=1)
     async def btn_daily(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            life_core.claim_community_farm_daily, self.guild_id, interaction.user.id, interaction.user.display_name
+        await self._run_community_action(
+            interaction, life_core.claim_community_farm_daily, self.guild_id, interaction.user.id, interaction.user.display_name
         )
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -610,52 +595,44 @@ class PetCareView(core.SafeView):
         embed.set_footer(text="동반 펫 버프는 낚시 출조 쿨타임·희귀 확률·판매가와 일일 출석 보너스에 실시간 적용됩니다.")
         return embed
 
+    async def _run_pet_action(self, interaction: discord.Interaction, fn, *args):
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 펫 돌보기 작업을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg = await asyncio.to_thread(fn, *args)
+            self.status_msg = msg
+            await self.refresh()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
+
     async def _on_quick_care(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            life_core.quick_care_pet, self.guild_id, interaction.user.id, interaction.user.display_name
+        await self._run_pet_action(
+            interaction, life_core.quick_care_pet, self.guild_id, interaction.user.id, interaction.user.display_name
         )
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
 
     async def _on_feed_food(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(life_core.feed_pet, self.guild_id, interaction.user.id, None, "pet_food", interaction.user.display_name)
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        await self._run_pet_action(
+            interaction, life_core.feed_pet, self.guild_id, interaction.user.id, None, "pet_food", interaction.user.display_name
+        )
 
     async def _on_feed_fish(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(life_core.feed_pet, self.guild_id, interaction.user.id, None, "fish", interaction.user.display_name)
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        await self._run_pet_action(
+            interaction, life_core.feed_pet, self.guild_id, interaction.user.id, None, "fish", interaction.user.display_name
+        )
 
     async def _on_play(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(life_core.play_pet, self.guild_id, interaction.user.id, None, interaction.user.display_name)
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        await self._run_pet_action(
+            interaction, life_core.play_pet, self.guild_id, interaction.user.id, None, interaction.user.display_name
+        )
 
     async def _on_buy_food(self, interaction: discord.Interaction):
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(life_core.buy_pet_food, self.guild_id, interaction.user.id, 5, interaction.user.display_name)
-        self.status_msg = msg
-        await self.refresh()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        await self._run_pet_action(
+            interaction, life_core.buy_pet_food, self.guild_id, interaction.user.id, 5, interaction.user.display_name
+        )
 
     async def _on_refresh(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)

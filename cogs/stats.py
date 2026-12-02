@@ -737,6 +737,13 @@ class RecruitLobbyView(core.SafeView):
             if self.host and interaction.user.id != self.host.id and not is_admin:
                 await core.safe_send_response(interaction, content="❌ 방장 또는 서버 관리자만 취소할 수 있습니다.", ephemeral=True)
                 return
+            if not await self.confirm_destructive_action(
+                interaction,
+                "cancel_recruit",
+                "⚠️ **진행 중인 파티 모집을 취소합니다!**\n"
+                "정말 취소하시려면 **15초 이내에 `[✖️ 모집 취소]` 버튼을 한 번 더** 눌러주세요.",
+            ):
+                return
 
             self.status = "cancelled"
             self._sync_buttons()
@@ -1536,6 +1543,7 @@ class SupporterManageView(core.SafeView):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
             return
+        await core.safe_defer(interaction)
         st = await asyncio.to_thread(
             core.manage_supporter_perks,
             self.target_user_id,
@@ -1556,6 +1564,7 @@ class SupporterManageView(core.SafeView):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
             return
+        await core.safe_defer(interaction)
         st = await asyncio.to_thread(
             core.manage_supporter_perks,
             self.target_user_id,
@@ -1576,6 +1585,7 @@ class SupporterManageView(core.SafeView):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
             return
+        await core.safe_defer(interaction)
         st = await asyncio.to_thread(
             core.manage_supporter_perks,
             self.target_user_id,
@@ -1618,6 +1628,7 @@ class SupporterManageView(core.SafeView):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
             return
+        await core.safe_defer(interaction)
         await asyncio.to_thread(
             core.manage_supporter_perks,
             self.target_user_id,
@@ -1633,6 +1644,14 @@ class SupporterManageView(core.SafeView):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
             return
+        if not await self.confirm_destructive_action(
+            interaction,
+            f"revoke_supporter:{self.target_user_id}",
+            f"⚠️ **<@{self.target_user_id}> 님의 모든 후원자 칭호·배지 및 자격을 회수합니다!**\n"
+            "정말 회수하시려면 **15초 이내에 `[🚫 자격 전체회수]` 버튼을 한 번 더** 눌러주세요.",
+        ):
+            return
+        await core.safe_defer(interaction)
         await asyncio.to_thread(
             core.manage_supporter_perks,
             self.target_user_id,
@@ -1653,7 +1672,7 @@ def build_invite_embed(
     embed = discord.Embed(
         title="🤖 norosi (봉화) 봇 서버 초대 & 공식 서포트 안내",
         description=(
-            "어떤 디스코드 서버에서든 **norosi**를 초대해 서버 관리·커뮤니티 자동화·4대 팬 시뮬레이터·낚시/농장 라이프를 무료로 이용하실 수 있습니다.\n\n"
+            "어떤 디스코드 서버에서든 **norosi**를 초대해 서버 관리·커뮤니티 자동화·3대 가챠 · 타인의 인생 시뮬레이터·낚시/농장 라이프를 무료로 이용하실 수 있습니다.\n\n"
             "• **🚀 빠른 시작:** 서버 초대 후 채팅창에 **`/설정`** 또는 **`/도움말`** 입력\n"
             "• **🛡️ 안전한 기본 설정:** 감사 로그·고정 메시지·환영 배너·레이드 방어 등 서버 자동화 기능은 초대 시 **기본 OFF** 상태이므로 기존 서버 채널을 어지럽히지 않습니다.\n"
             "• **🎛️ 모듈별 ON/OFF:** 서버 관리자는 `/설정` ➔ `⚙️ 고급 1p` ➔ `🎛️ 서버 기능 ON/OFF`에서 원하는 기능만 켜거나 끌 수 있습니다.\n"
