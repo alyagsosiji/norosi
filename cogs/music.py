@@ -1132,6 +1132,20 @@ def get_voice_player(bot: commands.Bot, guild: discord.Guild) -> "GuildVoicePlay
     return _VOICE_PLAYERS[gid]
 
 
+def cleanup_guild_voice_player(guild_id: int) -> None:
+    """서버 퇴장 시 메모리에 남아 있는 GuildVoicePlaylistPlayer 인스턴스를 정리합니다."""
+    player = _VOICE_PLAYERS.pop(int(guild_id), None)
+    if player is not None:
+        player._stop_requested = True
+        player.stay_247 = False
+        sleep_t = getattr(player, "_sleep_task", None)
+        if sleep_t is not None and not sleep_t.done():
+            try:
+                sleep_t.cancel()
+            except Exception:
+                pass
+
+
 class GuildVoicePlaylistPlayer:
     """
     서버(Guild)별 음성채널 플레이리스트 자동재생 상태 및 FFmpeg 스트리밍 컨트롤러.
@@ -4499,33 +4513,36 @@ class MusicCog(commands.Cog):
             if now_ts < player._next_retry_at:
                 continue
 
-            vc = guild.voice_client
-            if not vc or not vc.is_connected():
-                ok, reason = await player.restore_from_247_config(cfg)
-                if ok:
-                    print(
-                        f"✅ [24/7 자동복구] guild={guild.name}({gid}) pl={player.playlist_name} idx={player.current_index + 1}/{len(player.tracks)}",
-                        flush=True,
-                    )
-                elif reason.startswith("permanent:"):
-                    print(f"⚠️ [24/7 자동해제] guild={guild.name}({gid}) reason={reason}", flush=True)
-                    player.stay_247 = False
-                    await asyncio.to_thread(core.clear_voice_247_config, gid)
-                else:
-                    player._reconnect_failures = min(player._reconnect_failures + 1, 6)
-                    backoff = min(300.0, 45.0 * (2 ** (player._reconnect_failures - 1)))
-                    player._next_retry_at = time.time() + backoff
-                    print(f"⚠️ [24/7 재접속 지연] guild={guild.name}({gid}) reason={reason} retry_in={int(backoff)}s", flush=True)
-            elif not vc.is_playing() and not vc.is_paused() and not player.is_paused_flag:
-                if player.tracks and (now_ts - player._last_play_attempt_at) >= 20.0:
-                    try:
-                        async with player._skip_lock:
-                            if not player._stop_requested and not vc.is_playing() and not vc.is_paused() and not player.is_paused_flag:
-                                await player._play_current_index(initial=False)
-                    except Exception as e:
-                        print(f"⚠️ [24/7 이어재생 워치독 예외] guild={gid}: {e}", flush=True)
-                elif not player.tracks:
-                    await player.restore_from_247_config(cfg)
+            try:
+                vc = guild.voice_client
+                if not vc or not vc.is_connected():
+                    ok, reason = await player.restore_from_247_config(cfg)
+                    if ok:
+                        print(
+                            f"✅ [24/7 자동복구] guild={guild.name}({gid}) pl={player.playlist_name} idx={player.current_index + 1}/{len(player.tracks)}",
+                            flush=True,
+                        )
+                    elif reason.startswith("permanent:"):
+                        print(f"⚠️ [24/7 자동해제] guild={guild.name}({gid}) reason={reason}", flush=True)
+                        player.stay_247 = False
+                        await asyncio.to_thread(core.clear_voice_247_config, gid)
+                    else:
+                        player._reconnect_failures = min(player._reconnect_failures + 1, 6)
+                        backoff = min(300.0, 45.0 * (2 ** (player._reconnect_failures - 1)))
+                        player._next_retry_at = time.time() + backoff
+                        print(f"⚠️ [24/7 재접속 지연] guild={guild.name}({gid}) reason={reason} retry_in={int(backoff)}s", flush=True)
+                elif not vc.is_playing() and not vc.is_paused() and not player.is_paused_flag:
+                    if player.tracks and (now_ts - player._last_play_attempt_at) >= 20.0:
+                        try:
+                            async with player._skip_lock:
+                                if not player._stop_requested and not vc.is_playing() and not vc.is_paused() and not player.is_paused_flag:
+                                    await player._play_current_index(initial=False)
+                        except Exception as e:
+                            print(f"⚠️ [24/7 이어재생 워치독 예외] guild={gid}: {e}", flush=True)
+                    elif not player.tracks:
+                        await player.restore_from_247_config(cfg)
+            except Exception as e:
+                print(f"⚠️ [24/7 워치독 서버 처리 예외] guild={gid}: {e}", flush=True)
 
         self._startup_247_restored = True
 
@@ -4533,6 +4550,10 @@ class MusicCog(commands.Cog):
     async def _before_voice_247_watchdog(self):
         await self.bot.wait_until_ready()
         await asyncio.sleep(5)
+
+    @_voice_247_watchdog.error
+    async def _on_voice_247_watchdog_error(self, error: BaseException):
+        print(f"⚠️ [24/7 워치독 루프 예외 포착 — 다음 주기 계속 실행]: {error}", flush=True)
 
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):

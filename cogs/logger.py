@@ -2153,6 +2153,15 @@ class LoggerCog(commands.Cog):
 
         # 1-A. Voice Join
         if before.channel is None and after.channel is not None:
+            if len(self._voice_join_times) >= 2000 and v_key not in self._voice_join_times:
+                cutoff = now_kst - datetime.timedelta(hours=48)
+                stale = [k for k, dt in self._voice_join_times.items() if dt < cutoff]
+                for k in stale:
+                    self._voice_join_times.pop(k, None)
+                if len(self._voice_join_times) >= 2000:
+                    oldest_k = next(iter(self._voice_join_times), None)
+                    if oldest_k is not None:
+                        self._voice_join_times.pop(oldest_k, None)
             self._voice_join_times[v_key] = now_kst
             ch = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_join")
             if ch:

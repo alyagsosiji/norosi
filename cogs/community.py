@@ -6181,6 +6181,12 @@ class CommunityCog(commands.Cog):
                 cd_key = (guild_id, member.id)
                 if now_m - self._temp_voice_user_cd.get(cd_key, 0.0) < 4.0:
                     return
+                if len(self._temp_voice_user_cd) >= 2000 and cd_key not in self._temp_voice_user_cd:
+                    stale_cd = [k for k, ts in self._temp_voice_user_cd.items() if (now_m - ts) > 300.0]
+                    for k in stale_cd[:500]:
+                        self._temp_voice_user_cd.pop(k, None)
+                    if len(self._temp_voice_user_cd) >= 2000:
+                        self._temp_voice_user_cd.pop(next(iter(self._temp_voice_user_cd)), None)
                 self._temp_voice_user_cd[cd_key] = now_m
 
                 if not guild.me or not guild.me.guild_permissions.manage_channels:

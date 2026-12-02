@@ -2044,6 +2044,12 @@ class StatsCog(commands.Cog):
         self._msg_save_counter = 0
         self._stats_flush_lock = asyncio.Lock()
 
+    async def cog_unload(self):
+        try:
+            await self._flush_msg_stats()
+        except Exception:
+            pass
+
     async def _flush_msg_stats(self):
         if not self._msg_buffer:
             return
@@ -2519,6 +2525,13 @@ class StatsCog(commands.Cog):
             inline=False,
         )
 
+        sched_block = self._build_scheduler_and_backup_diagnostics()
+        embed.add_field(
+            name="🩺 자동 알림 스케줄러 & 로컬 DB 백업 진단",
+            value=sched_block,
+            inline=False,
+        )
+
         guild_block, log_block = self._build_guild_and_log_diagnostics(detailed=True)
         embed.add_field(
             name=f"🏰 접속 서버 목록 ({guilds_cnt:,}개 서버 · 인원순)",
@@ -2541,6 +2554,51 @@ class StatsCog(commands.Cog):
             return _bot_mod.get_local_head_short_sha()
         except Exception:
             return "unknown"
+
+    def _build_scheduler_and_backup_diagnostics(self) -> str:
+        """백그라운드 자동 알림 스케줄러 가동 여부와 로컬 DB 롤링 백업(.bak) 상태를 요약합니다."""
+        loop_checks: list[tuple[str, object]] = [
+            ("자정 디데이", getattr(self.bot, "midnight_tasks", None)),
+            ("아침 음악", getattr(self.bot, "morning_music_alert", None)),
+            ("예약 알림", getattr(self.bot, "custom_music_schedules_loop", None)),
+            ("아침 문구", getattr(self.bot, "morning_text_alert", None)),
+        ]
+        comm_cog = self.bot.get_cog("CommunityCog")
+        if comm_cog is not None:
+            loop_checks.append(("카운트다운", getattr(comm_cog, "countdown_timer_loop", None)))
+            loop_checks.append(("이벤트 알림", getattr(comm_cog, "event_reminder_loop", None)))
+        music_cog = self.bot.get_cog("MusicCog") or self.bot.get_cog("음악")
+        if music_cog is not None:
+            loop_checks.append(("24/7 음악", getattr(music_cog, "_voice_247_watchdog", None)))
+
+        running_cnt = 0
+        stopped_names: list[str] = []
+        for label, lp in loop_checks:
+            is_run = bool(lp is not None and hasattr(lp, "is_running") and lp.is_running())
+            if is_run:
+                running_cnt += 1
+            else:
+                stopped_names.append(label)
+        sched_line = (
+            f"• **스케줄러:** `정상 가동 {running_cnt}/{len(loop_checks)}종`"
+            if not stopped_names
+            else f"• **스케줄러:** `가동 {running_cnt}/{len(loop_checks)}종` ⚠️ 중단: `{', '.join(stopped_names)}`"
+        )
+
+        # 로컬 DB 및 최근 롤링 백업(.bak.1~.3) 상태 점검
+        bak_files = [f"{core.DATA_FILE}.bak.{i}" for i in (1, 2, 3) if os.path.isfile(f"{core.DATA_FILE}.bak.{i}")]
+        if bak_files:
+            newest = bak_files[0]
+            try:
+                st = os.stat(newest)
+                ts_str = datetime.datetime.fromtimestamp(st.st_mtime, tz=core.KST).strftime("%m/%d %H:%M")
+                kb = st.st_size / 1024.0
+                bak_line = f"• **로컬 백업:** `{len(bak_files)}세대 보유` · 최신 `{ts_str} KST` (`{kb:.1f} KB`)"
+            except Exception:
+                bak_line = f"• **로컬 백업:** `{len(bak_files)}세대 보유`"
+        else:
+            bak_line = "• **로컬 백업:** `대기 중 (다음 자동 저장 시 생성)`"
+        return f"{sched_line}\n{bak_line}"
 
     def _build_guild_and_log_diagnostics(self, detailed: bool = True) -> tuple[str, str]:
         """접속 중인 서버 목록(이름·ID·인원·채널·음성·감사/터미널 로그 연동 상태)과 최근 시스템 로그 텍스트를 생성합니다."""

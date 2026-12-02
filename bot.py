@@ -841,7 +841,8 @@ class NorosiBot(commands.Bot):
         elif isinstance(error, app_commands.CommandOnCooldown):
             err_msg = f"⏳ **쿨다운 중:** {error.retry_after:.1f}초 후에 다시 시도해 주세요."
         else:
-            err_msg = f"⚠️ `/{cmd_name}` 명령어 처리 중 일시적인 예외가 발생했습니다: `{error}`"
+            safe_err = core.redact_secrets(str(error))[:180]
+            err_msg = f"⚠️ `/{cmd_name}` 명령어 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.\n-# 사유: `{safe_err}`"
 
         try:
             await core.safe_send_response(interaction, err_msg, ephemeral=True)
@@ -1401,12 +1402,45 @@ class NorosiBot(commands.Bot):
         except Exception as e:
             print(f"⚠️ [동기화 오류] 백그라운드 명령어 동기화 예외: {e}", flush=True)
 
-    async def close(self):
-        """봇 종료(SIGTERM/SIGINT/systemctl restart 등) 시 미저장 백그라운드 데이터를 디스크·Firebase에 안전 플러시합니다."""
+    async def prepare_for_shutdown_or_restart(self, close_web: bool = True):
+        """종료·재시작 직전에 통계 버퍼·스터디 음소거·공용 HTTP/웹서버·DB 저장을 안전하게 정리합니다."""
+        try:
+            stats_cog = self.get_cog("StatsCog")
+            if stats_cog is not None and hasattr(stats_cog, "_flush_msg_stats"):
+                await stats_cog._flush_msg_stats()
+        except Exception as e:
+            print(f"⚠️ 종료 전 통계 버퍼 플러시 오류: {e}", flush=True)
+
+        try:
+            import cogs.dday as _dday_mod
+            if hasattr(_dday_mod, "cleanup_active_study_sessions"):
+                await _dday_mod.cleanup_active_study_sessions(self)
+        except Exception as e:
+            print(f"⚠️ 종료 전 스터디 음소거 해제 오류: {e}", flush=True)
+
+        try:
+            import sns_embed_core as _sns_mod
+            if hasattr(_sns_mod, "close_http_session"):
+                await _sns_mod.close_http_session()
+        except Exception:
+            pass
+
+        if close_web and getattr(self, "_web_runner", None) is not None:
+            try:
+                await self._web_runner.cleanup()
+                self._web_runner = None
+                self._web_started = False
+            except Exception as e:
+                print(f"⚠️ 종료 전 웹 서버 정리 오류: {e}", flush=True)
+
         try:
             await asyncio.to_thread(core.flush_pending_saves)
         except Exception as e:
             print(f"⚠️ 종료 전 데이터 플러시 오류: {e}", flush=True)
+
+    async def close(self):
+        """봇 종료(SIGTERM/SIGINT/systemctl restart 등) 시 모든 리소스와 미저장 데이터를 안전 정리합니다."""
+        await self.prepare_for_shutdown_or_restart(close_web=True)
         await super().close()
 
     async def on_ready(self):
@@ -1475,8 +1509,13 @@ class NorosiBot(commands.Bot):
                         last_renames[channel.id] = time.monotonic()
                     except discord.Forbidden:
                         ch_guild_id = getattr(getattr(channel, "guild", None), "id", None) or info.get("guild_id")
-                        guild_alert_id = core.get_guild_setting(data, ch_guild_id, "dday_alert_channel_id")
-                        target_alert = await self.resolve_channel(guild_alert_id) if guild_alert_id else alert_channel
+                        guild_alert_id = core.get_guild_setting(
+                            data,
+                            ch_guild_id,
+                            "dday_alert_channel_id",
+                            fallback_global=(ch_guild_id is None),
+                        )
+                        target_alert = await self.resolve_channel(guild_alert_id) if guild_alert_id else (alert_channel if ch_guild_id is None else None)
                         if target_alert:
                             try:
                                 await target_alert.send(
@@ -1692,6 +1731,10 @@ class NorosiBot(commands.Bot):
     async def before_midnight_tasks(self):
         await self.wait_until_ready()
 
+    @midnight_tasks.error
+    async def on_midnight_tasks_error(self, error: BaseException):
+        print(f"⚠️ [자정 스케줄러 예외 포착 — 다음 주기 계속 실행]: {error}", flush=True)
+
     @tasks.loop(time=datetime.time(hour=7, minute=0, tzinfo=core.KST))
     async def morning_music_alert(self):
         data = await asyncio.to_thread(core.load_data)
@@ -1735,6 +1778,10 @@ class NorosiBot(commands.Bot):
     @morning_music_alert.before_loop
     async def before_morning_music_alert(self):
         await self.wait_until_ready()
+
+    @morning_music_alert.error
+    async def on_morning_music_alert_error(self, error: BaseException):
+        print(f"⚠️ [아침 음악 알림 루프 예외 포착 — 다음 주기 계속 실행]: {error}", flush=True)
 
     @tasks.loop(seconds=30)
     async def custom_music_schedules_loop(self):
@@ -1847,6 +1894,10 @@ class NorosiBot(commands.Bot):
     @custom_music_schedules_loop.before_loop
     async def before_custom_music_loop(self):
         await self.wait_until_ready()
+
+    @custom_music_schedules_loop.error
+    async def on_custom_music_schedules_error(self, error: BaseException):
+        print(f"⚠️ [예약 알림 스케줄러 예외 포착 — 다음 주기 계속 실행]: {error}", flush=True)
 
     @tasks.loop(time=datetime.time(hour=9, minute=0, tzinfo=core.KST))
     async def morning_text_alert(self):
@@ -2029,6 +2080,10 @@ class NorosiBot(commands.Bot):
     @morning_text_alert.before_loop
     async def before_morning_text_alert(self):
         await self.wait_until_ready()
+
+    @morning_text_alert.error
+    async def on_morning_text_alert_error(self, error: BaseException):
+        print(f"⚠️ [아침 문구/디데이 알림 루프 예외 포착 — 다음 주기 계속 실행]: {error}", flush=True)
 
 
 bot = NorosiBot()
@@ -2660,7 +2715,29 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
         return err_emb, False
 
     changed_files: list[str] = pull_info["changed_files"]
-    bot_py_touched = ("bot.py" in changed_files) or ("requirements.txt" in changed_files)
+    reqs_touched = "requirements.txt" in changed_files
+    bot_py_touched = ("bot.py" in changed_files) or reqs_touched
+    pip_status_line = ""
+    if reqs_touched:
+        def _pip_install_sync() -> tuple[int, str]:
+            try:
+                p = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "-q", "-r", "requirements.txt"],
+                    cwd=repo_dir,
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+                out = ((p.stdout or "") + ("\n" + p.stderr if p.stderr else "")).strip()
+                return p.returncode, out
+            except Exception as exc:
+                return 1, str(exc)
+
+        pip_rc, pip_out = await asyncio.to_thread(_pip_install_sync)
+        if pip_rc == 0:
+            pip_status_line = "• **패키지 동기화:** `requirements.txt` 자동 설치 완료 ✅"
+        else:
+            pip_status_line = f"• **패키지 동기화 경고:** `{core.redact_secrets(pip_out)[:160]}`"
 
     reloaded_cores: list[str] = []
     for mod_name in (
@@ -2747,6 +2824,8 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
     ]
     if reloaded_cores:
         desc_lines.append(f"• **갱신된 코어:** {', '.join(f'`{m}`' for m in reloaded_cores)}")
+    if pip_status_line:
+        desc_lines.append(pip_status_line)
     if commits:
         commit_fmt = _format_commit_lines_highlighted(commits, repo_url=pull_info.get("repo_url", ""), limit=15)
         desc_lines.append(f"\n**📝 이번에 반영된 GitHub 커밋 내역**\n{commit_fmt}")
@@ -2794,7 +2873,7 @@ class OwnerVersionUpdateView(core.SafeView):
         self._sync_buttons()
         await core.safe_edit_response(interaction, embed=embed, view=self)
         if need_restart:
-            await asyncio.to_thread(core.flush_pending_saves)
+            await bot.prepare_for_shutdown_or_restart(close_web=True)
             await asyncio.sleep(1.5)
             os.execv(sys.executable, [sys.executable] + sys.argv)
 
@@ -2814,7 +2893,7 @@ class OwnerVersionUpdateView(core.SafeView):
             if hasattr(child, "disabled"):
                 child.disabled = True
         await core.safe_edit_response(interaction, embed=embed, view=self)
-        await asyncio.to_thread(core.flush_pending_saves)
+        await bot.prepare_for_shutdown_or_restart(close_web=True)
         await asyncio.sleep(1.2)
         os.execv(sys.executable, [sys.executable] + sys.argv)
 
@@ -3198,7 +3277,7 @@ async def apply_github_updates_command(ctx: commands.Context, *args):
                 child.disabled = True
     await status_msg.edit(content=None, embed=embed, view=view)
     if need_restart:
-        await asyncio.to_thread(core.flush_pending_saves)
+        await bot.prepare_for_shutdown_or_restart(close_web=True)
         await asyncio.sleep(1.5)
         os.execv(sys.executable, [sys.executable] + sys.argv)
 
@@ -3355,10 +3434,16 @@ async def on_guild_join(guild: discord.Guild):
 @bot.event
 async def on_guild_remove(guild: discord.Guild):
     try:
-        # 1. 서버 퇴장 시 보이스 연결 정리
+        # 1. 서버 퇴장 시 보이스 연결 및 플레이어 메모리 정리
         vc = guild.voice_client
         if vc:
             await vc.disconnect(force=True)
+        try:
+            import cogs.music as _music_mod
+            if hasattr(_music_mod, "cleanup_guild_voice_player"):
+                _music_mod.cleanup_guild_voice_player(guild.id)
+        except Exception:
+            pass
         # 2. 퇴장한 서버의 백그라운드 알림/로그/24시간 상주 채널 자동 비활성화
         gid_str = str(guild.id)
 
@@ -3466,9 +3551,16 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError):
     if isinstance(error, commands.NotOwner):
         await ctx.send("❌ 이 명령어는 봇 소유자 전용입니다.", delete_after=5)
         return
+    if isinstance(error, commands.CommandOnCooldown):
+        await ctx.send(f"⏳ **쿨다운 중:** {error.retry_after:.1f}초 후에 다시 시도해 주세요.", delete_after=6)
+        return
+    if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
+        await ctx.send("❌ 입력 형식이 올바르지 않습니다. 명령어 인자를 다시 확인해 주세요.", delete_after=7)
+        return
     print(f"⚠️ [일반 명령어 오류] !{ctx.command.name if ctx.command else '알수없음'}: {error}", flush=True)
     try:
-        await ctx.send(f"⚠️ 명령어 처리 중 오류 발생: `{error}`", delete_after=10)
+        safe_err = core.redact_secrets(str(error))[:180]
+        await ctx.send(f"⚠️ 명령어 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`", delete_after=10)
     except Exception:
         pass
 

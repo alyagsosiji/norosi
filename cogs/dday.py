@@ -2798,9 +2798,67 @@ class ResetConfirmView(core.SafeView):
 # ==========================================
 # D-Day / 빠른 메뉴 / 서버별 출석 / 은하수 잔디 / 파트너 / 집중모드 / 도움말 Cog
 # ==========================================
+async def cleanup_active_study_sessions(bot: commands.Bot | None = None) -> int:
+    """봇 종료·리로드 시 진행 중인 뽀모도로/하드코어 스터디 태스크를 중단하고 음소거된 멤버를 자동 복구합니다."""
+    restored_cnt = 0
+    for store in (core.ACTIVE_POMODORO_TASKS, core.ACTIVE_HARDCORE_STUDY_TASKS):
+        for key in list(store.keys()):
+            info = store.pop(key, None)
+            if not isinstance(info, dict):
+                continue
+            task = info.get("task")
+            if task is not None and not task.done():
+                try:
+                    task.cancel()
+                except Exception:
+                    pass
+            vc = info.get("voice_channel")
+            muted_ids = set(info.get("muted_member_ids") or [])
+            if vc is not None and muted_ids:
+                guild = getattr(vc, "guild", None)
+                for mid in muted_ids:
+                    member = guild.get_member(mid) if guild else None
+                    if member and member.voice and getattr(member.voice, "mute", False):
+                        try:
+                            await member.edit(mute=False, reason="봇 재시작/종료로 인한 스터디 음소거 자동 해제")
+                            restored_cnt += 1
+                        except Exception:
+                            pass
+    return restored_cnt
+
+
 class DDayCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+
+    async def cog_unload(self):
+        try:
+            await cleanup_active_study_sessions(self.bot)
+        except Exception:
+            pass
+
+    @commands.Cog.listener()
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
+        ch_id = getattr(channel, "id", None)
+        if not ch_id:
+            return
+
+        def _cleanup_deleted_dday_channel():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                ddays = core.as_dict(d.get("ddays"))
+                changed = False
+                for info in ddays.values():
+                    if isinstance(info, dict) and info.get("channel_id") == ch_id:
+                        info["channel_id"] = None
+                        changed = True
+                if changed:
+                    core.save_data(d)
+
+        try:
+            await asyncio.to_thread(_cleanup_deleted_dday_channel)
+        except Exception:
+            pass
 
     async def _create_or_update_dday(
         self,

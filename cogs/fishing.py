@@ -49,13 +49,23 @@ _ACTIVE_CASTS: Dict[Tuple[int, int], _CastSession] = {}
 
 def _get_or_create_cast_session(guild_id: int, user_id: int) -> _CastSession:
     key = (int(guild_id or 0), int(user_id))
+    now_m = time.monotonic()
+    if len(_ACTIVE_CASTS) >= 2000 and key not in _ACTIVE_CASTS:
+        stale_keys = [
+            k for k, s in _ACTIVE_CASTS.items()
+            if s.phase == "idle" or (now_m - s.updated_at) > 300.0
+        ]
+        for k in stale_keys[:500]:
+            s_old = _ACTIVE_CASTS.pop(k, None)
+            if s_old is not None:
+                _cancel_session_tasks(s_old)
     sess = _ACTIVE_CASTS.get(key)
     if sess is None:
         sess = _CastSession(guild_id=key[0], user_id=key[1])
         _ACTIVE_CASTS[key] = sess
     else:
         # 25초 이상 방치된 유령 세션은 자동 초기화 (먹통 방지)
-        if sess.phase in ("waiting_bite", "biting") and (time.monotonic() - sess.updated_at) > 25.0:
+        if sess.phase in ("waiting_bite", "biting") and (now_m - sess.updated_at) > 25.0:
             _cancel_session_tasks(sess)
             sess.phase = "idle"
     return sess
@@ -4310,6 +4320,12 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         super().__init__()
+
+    async def cog_unload(self):
+        for sess in list(_ACTIVE_CASTS.values()):
+            _cancel_session_tasks(sess)
+            sess.phase = "idle"
+        _ACTIVE_CASTS.clear()
 
     async def _open_cast_hub(
         self,

@@ -2223,6 +2223,13 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
         if self._http_session and not self._http_session.closed:
             await self._http_session.close()
         self._http_session = None
+        global _CDN_SHARED_SESSION
+        if _CDN_SHARED_SESSION is not None and not _CDN_SHARED_SESSION.closed:
+            try:
+                await _CDN_SHARED_SESSION.close()
+            except Exception:
+                pass
+        _CDN_SHARED_SESSION = None
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._http_session is None or self._http_session.closed:

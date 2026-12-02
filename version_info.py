@@ -12,6 +12,35 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "전 기능 품질·안정성 종합 업그레이드: 스케줄러 예외 방어 · 종료/재시작 안전 정리 · 스터디 음소거 자동 해제 · 공용 HTTP 세션 · /봇상태 진단 보강",
+        "user_notes": {
+            "added": [
+                "`/봇상태` 진단 화면에서 자동 알림 스케줄러 가동 현황과 로컬 DB 자동 백업 상태를 한눈에 확인할 수 있게 되었어요.",
+            ],
+            "fixed": [
+                "자정 디데이·아침 음악·예약 알림·24/7 음악 워치독에 예외 방어를 적용해 일시적인 오류로 알림이 멈추지 않도록 강화했어요.",
+                "봇이 업데이트나 재시작될 때 최근 서버 활동 통계가 유실되지 않고, 진행 중이던 뽀모도로·하드코어 스터디 참가자의 음성 음소거도 자동으로 해제되도록 개선했어요.",
+                "삭제된 디데이 전광판 채널이 자동 정리되고, 디데이 권한 오류가 다른 서버 알림 채널로 잘못 전송되지 않도록 분리했어요.",
+                "명령어 입력 오류 안내를 더 이해하기 쉬운 한국어로 정리하고, SNS 링크 미리보기·이모지 확대·장기 메모리 관리를 최적화했어요.",
+            ],
+        },
+        "added": [
+            "`cogs/stats.py` (`_build_scheduler_and_backup_diagnostics`): `/봇상태`에 백그라운드 스케줄러 7종 가동 여부 및 로컬 DB `.bak` 백업 진단 추가",
+            "`bot.py` (`execute_github_update`): `!업데이트` 시 `requirements.txt` 변경 감지되면 `pip install -r requirements.txt` 자동 실행",
+            "`cogs/dday.py` (`cleanup_active_study_sessions`, `on_guild_channel_delete`): 종료·리로드 시 스터디 음소거 자동 복구 및 삭제된 디데이 채널 자동 정리",
+            "`cogs/music.py` (`cleanup_guild_voice_player`): 서버 퇴장 시 `_VOICE_PLAYERS` 메모리 정리",
+        ],
+        "fixed": [
+            "`bot.py` / `cogs/music.py`: `midnight_tasks`, `morning_music_alert`, `custom_music_schedules_loop`, `morning_text_alert`, `_voice_247_watchdog`에 `.error` 핸들러 및 예외 방어 추가",
+            "`bot.py` (`prepare_for_shutdown_or_restart`): 종료·재시작 직전 통계 버퍼 플러시·스터디 음소거 복구·SNS HTTP 세션 종료·내장 웹 서버 `cleanup()`·DB 저장 일괄 실행",
+            "`bot.py` (`update_all_dday_channels`, `on_app_command_error`, `on_command_error`): 디데이 권한 오류 서버별 격리 및 오류 메시지 한국어화·민감정보 마스킹",
+            "`sns_embed_core.py` / `cogs/emoji_upscale.py`: SNS 미리보기 공용 `aiohttp.ClientSession` 재사용 및 이모지 확대 `_CDN_SHARED_SESSION` 언로드 정리",
+            "`cogs/stats.py` / `cogs/fishing.py` / `cogs/community.py` / `cogs/logger.py` / `.gitignore`: `cog_unload` 통계·낚시 태스크 정리, 장기 캐시 상한 추가, `.bak.*`/`.tmp` 무시 등록",
+        ],
+    },
+    {
+        "commit": "df81739",
+        "date": "2026-12-01",
         "title": "운영 안정성 보강: DB 손상 자동 백업 복구 · 안전 종료 데이터 플러시 · 빈 음성채널 유휴 퇴장 · yt-dlp 타임아웃 · 이모지 공유 세션 재사용",
         "user_notes": {
             "fixed": [

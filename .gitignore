@@ -10,6 +10,8 @@ ENV/
 .env
 .env.local
 ddays_data.json
+ddays_data.json.bak.*
+ddays_data.json.tmp
 *.log
 .DS_Store
 .idea/

@@ -178,6 +178,38 @@ class TestCoreInvariants(unittest.TestCase):
         finally:
             core.DATA_FILE = orig_data_file
 
+    def test_sns_shared_session_and_music_player_cleanup(self):
+        import asyncio
+        import sns_embed_core
+        import cogs.music as music_cog_mod
+
+        # Verify close_http_session safely handles None/closed state
+        asyncio.run(sns_embed_core.close_http_session())
+        self.assertIsNone(sns_embed_core._SHARED_SNS_SESSION)
+
+        # Verify cleanup_guild_voice_player removes dummy player cleanly
+        class _DummyPlayer:
+            _stop_requested = False
+            stay_247 = True
+            _sleep_task = None
+
+        music_cog_mod._VOICE_PLAYERS[999888777] = _DummyPlayer()
+        music_cog_mod.cleanup_guild_voice_player(999888777)
+        self.assertNotIn(999888777, music_cog_mod._VOICE_PLAYERS)
+
+    def test_fishing_cast_session_bound(self):
+        import cogs.fishing as fishing_mod
+
+        orig = dict(fishing_mod._ACTIVE_CASTS)
+        try:
+            fishing_mod._ACTIVE_CASTS.clear()
+            for uid in range(2005):
+                fishing_mod._get_or_create_cast_session(1, uid)
+            self.assertLessEqual(len(fishing_mod._ACTIVE_CASTS), 2000)
+        finally:
+            fishing_mod._ACTIVE_CASTS.clear()
+            fishing_mod._ACTIVE_CASTS.update(orig)
+
 
 if __name__ == "__main__":
     unittest.main()

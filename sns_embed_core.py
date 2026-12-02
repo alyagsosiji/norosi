@@ -78,10 +78,33 @@ class _OGMetaParser(HTMLParser):
         return re.sub(r"\s+", " ", "".join(self._title_parts)).strip()
 
 
+_SHARED_SNS_SESSION: Optional[aiohttp.ClientSession] = None
+
+
 def _make_http_session() -> aiohttp.ClientSession:
     """IPv6 타임아웃 지연을 방지하기 위해 IPv4 전용 TCPConnector 세션을 생성합니다."""
-    connector = aiohttp.TCPConnector(family=socket.AF_INET, ttl_dns_cache=300)
+    connector = aiohttp.TCPConnector(family=socket.AF_INET, ttl_dns_cache=300, limit_per_host=24)
     return aiohttp.ClientSession(connector=connector)
+
+
+async def _get_http_session() -> aiohttp.ClientSession:
+    """SNS 미리보기 요청 간 TCP/TLS 연결을 재사용할 공용 aiohttp.ClientSession을 반환합니다."""
+    global _SHARED_SNS_SESSION
+    if _SHARED_SNS_SESSION is None or _SHARED_SNS_SESSION.closed:
+        _SHARED_SNS_SESSION = _make_http_session()
+    return _SHARED_SNS_SESSION
+
+
+async def close_http_session() -> None:
+    """봇 종료 시 공용 SNS 미리보기 HTTP 세션을 안전하게 닫습니다."""
+    global _SHARED_SNS_SESSION
+    sess = _SHARED_SNS_SESSION
+    _SHARED_SNS_SESSION = None
+    if sess is not None and not sess.closed:
+        try:
+            await sess.close()
+        except Exception:
+            pass
 
 
 def _sanitize_discord_url(url: str) -> str:
@@ -831,28 +854,28 @@ async def _extract_generic_og(session: aiohttp.ClientSession, url: str, platform
 async def fetch_sns_post_data(url: str, platform: Optional[str] = None) -> Optional[SnsPostData]:
     """지원 SNS/웹 링크에서 작성자·통계·본문·미디어 정보를 추출합니다."""
     plat = platform or detect_sns_platform(url) or "web"
-    async with _make_http_session() as session:
-        extractors = {
-            "x": _extract_x,
-            "instagram": _extract_instagram,
-            "tiktok": _extract_tiktok,
-            "bluesky": _extract_bluesky,
-            "pixiv": _extract_pixiv,
-            "reddit": _extract_reddit,
-            "threads": _extract_threads,
-            "youtube": _extract_youtube,
-        }
-        fn = extractors.get(plat)
-        data = None
-        if fn:
-            try:
-                data = await fn(session, url)
-            except Exception as e:
-                print(f"⚠️ [sns_embed] {plat} extract failed: {e}", flush=True)
-                data = None
-        if data is None and plat in ("facebook", "pinterest", "threads", "web"):
-            data = await _extract_generic_og(session, url, plat)
-        return data
+    session = await _get_http_session()
+    extractors = {
+        "x": _extract_x,
+        "instagram": _extract_instagram,
+        "tiktok": _extract_tiktok,
+        "bluesky": _extract_bluesky,
+        "pixiv": _extract_pixiv,
+        "reddit": _extract_reddit,
+        "threads": _extract_threads,
+        "youtube": _extract_youtube,
+    }
+    fn = extractors.get(plat)
+    data = None
+    if fn:
+        try:
+            data = await fn(session, url)
+        except Exception as e:
+            print(f"⚠️ [sns_embed] {plat} extract failed: {e}", flush=True)
+            data = None
+    if data is None and plat in ("facebook", "pinterest", "threads", "web"):
+        data = await _extract_generic_og(session, url, plat)
+    return data
 
 
 def _format_stats_line(post: SnsPostData) -> str:
@@ -887,45 +910,45 @@ async def build_sns_components_v2_payload(
     files: list[discord.File] = []
     gallery_items: list[discord.MediaGalleryItem] = []
 
-    async with _make_http_session() as session:
-        # 1) 동영상 우선 다운로드 (9.5MB 이하 시 카드 내 인라인 재생!)
-        video_attached = False
-        if post.video_url:
-            v_bytes = await _download_media_bytes(
-                session,
-                post.video_url,
-                MAX_VIDEO_BYTES,
-                headers=post.video_headers or None,
-                timeout_sec=12.0,
-            )
-            if v_bytes:
-                files.append(discord.File(io.BytesIO(v_bytes), filename="sns_video.mp4"))
-                gallery_items.append(discord.MediaGalleryItem("attachment://sns_video.mp4"))
-                video_attached = True
-            elif post.platform in ("x", "tiktok", "reddit", "threads"):
-                # 9.5MB 초과 대용량 영상은 프록시 스트리밍 임베드(fxtwitter/vxtiktok 등)가 더 매끄럽게 재생됨
-                return None, []
+    session = await _get_http_session()
+    # 1) 동영상 우선 다운로드 (9.5MB 이하 시 카드 내 인라인 재생!)
+    video_attached = False
+    if post.video_url:
+        v_bytes = await _download_media_bytes(
+            session,
+            post.video_url,
+            MAX_VIDEO_BYTES,
+            headers=post.video_headers or None,
+            timeout_sec=12.0,
+        )
+        if v_bytes:
+            files.append(discord.File(io.BytesIO(v_bytes), filename="sns_video.mp4"))
+            gallery_items.append(discord.MediaGalleryItem("attachment://sns_video.mp4"))
+            video_attached = True
+        elif post.platform in ("x", "tiktok", "reddit", "threads"):
+            # 9.5MB 초과 대용량 영상은 프록시 스트리밍 임베드(fxtwitter/vxtiktok 등)가 더 매끄럽게 재생됨
+            return None, []
 
-        # 2) 이미지 갤러리 (영상 미첨부 시 또는 다중 이미지 게시물)
-        if not video_attached and post.image_urls:
-            for idx, img_url in enumerate(post.image_urls[:4]):
-                safe_img = _sanitize_discord_url(img_url)
-                if not safe_img:
+    # 2) 이미지 갤러리 (영상 미첨부 시 또는 다중 이미지 게시물)
+    if not video_attached and post.image_urls:
+        for idx, img_url in enumerate(post.image_urls[:4]):
+            safe_img = _sanitize_discord_url(img_url)
+            if not safe_img:
+                continue
+            if post.download_images:
+                i_bytes = await _download_media_bytes(
+                    session,
+                    safe_img,
+                    MAX_IMAGE_BYTES,
+                    headers=post.image_headers or None,
+                    timeout_sec=8.0,
+                )
+                if i_bytes:
+                    fname = f"sns_img_{idx}.jpg"
+                    files.append(discord.File(io.BytesIO(i_bytes), filename=fname))
+                    gallery_items.append(discord.MediaGalleryItem(f"attachment://{fname}"))
                     continue
-                if post.download_images:
-                    i_bytes = await _download_media_bytes(
-                        session,
-                        safe_img,
-                        MAX_IMAGE_BYTES,
-                        headers=post.image_headers or None,
-                        timeout_sec=8.0,
-                    )
-                    if i_bytes:
-                        fname = f"sns_img_{idx}.jpg"
-                        files.append(discord.File(io.BytesIO(i_bytes), filename=fname))
-                        gallery_items.append(discord.MediaGalleryItem(f"attachment://{fname}"))
-                        continue
-                gallery_items.append(discord.MediaGalleryItem(safe_img))
+            gallery_items.append(discord.MediaGalleryItem(safe_img))
 
     layout = discord.ui.LayoutView(timeout=None)
 
