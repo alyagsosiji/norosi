@@ -554,7 +554,7 @@ async def safe_defer(interaction: discord.Interaction, ephemeral: bool = False, 
                 # 컴포넌트 인터랙션(버튼/드롭다운)은 이후 safe_edit_response의 message.edit 폴백으로
                 # 화면 갱신이 정상 처리되므로 경고 로그 스팸 없이 만료 플래그만 기록합니다.
                 try:
-                    setattr(interaction, "_norosi_expired_10062", True)
+                    interaction._norosi_expired_10062 = True
                 except Exception:
                     pass
                 return False
@@ -645,7 +645,7 @@ async def safe_send_response(
         err_code = getattr(e, "code", None)
         if err_code == 10062:
             try:
-                setattr(interaction, "_norosi_expired_10062", True)
+                interaction._norosi_expired_10062 = True
             except Exception:
                 pass
             if not ephemeral:
@@ -759,7 +759,7 @@ async def safe_edit_response(
         err_code = getattr(e, "code", None)
         if err_code == 10062:
             try:
-                setattr(interaction, "_norosi_expired_10062", True)
+                interaction._norosi_expired_10062 = True
             except Exception:
                 pass
         if isinstance(e, discord.HTTPException) and err_code != 40060:
@@ -9182,7 +9182,7 @@ def resolve_playlist_track_sync(raw_query_or_url: str, artist_hint: str = "", pr
                 info = ydl.extract_info(target_q, download=False)
                 entry = None
                 if isinstance(info, dict):
-                    if "entries" in info and info["entries"]:
+                    if info.get("entries"):
                         entry = info["entries"][0]
                     elif info.get("title"):
                         entry = info

@@ -375,6 +375,54 @@ class TestCoreInvariants(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_ui_no_duplicate_emojis_and_roles_safe_fetch(self):
+        import ast
+        import asyncio
+        from types import SimpleNamespace
+        import cogs.roles as roles_cog
+
+        # 1) 모든 .py 파일의 버튼/SelectOption에 label 선두 이모지 + emoji= 중복 지정이 없는지 회귀 검증
+        dup_hits = []
+        for py_path in sorted(ROOT.rglob("*.py")):
+            if ".git" in py_path.parts or "__pycache__" in py_path.parts:
+                continue
+            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    fn = node.func.attr if isinstance(node.func, ast.Attribute) else (node.func.id if isinstance(node.func, ast.Name) else "")
+                    if fn in ("button", "Button", "SelectOption"):
+                        kws = {kw.arg: kw.value for kw in node.keywords if kw.arg}
+                        lbl = kws.get("label")
+                        emo = kws.get("emoji")
+                        if (
+                            isinstance(lbl, ast.Constant)
+                            and isinstance(lbl.value, str)
+                            and isinstance(emo, ast.Constant)
+                            and isinstance(emo.value, str)
+                            and emo.value
+                            and lbl.value.startswith(emo.value)
+                        ):
+                            dup_hits.append(f"{py_path.relative_to(ROOT)}:{node.lineno}")
+        self.assertEqual(dup_hits, [], f"Duplicate button/select emojis found: {dup_hits}")
+
+        # 2) 일일 미션 패스 힌트가 삭제된 슬래시 대신 /설정 안내를 사용하는지 검증
+        st = economy_core.collect_user_unified_stats({}, 1, 2, "tester")
+        for m in st["daily_mission_pass"]["missions"]:
+            self.assertIn("/설정", m["hint"])
+
+        # 3) roles._safe_get_bot_member가 fetch_member 예외 시 크래시 없이 None을 반환하는지 검증
+        class _FailGuild:
+            me = None
+
+            async def fetch_member(self, _uid):
+                raise RuntimeError("transient network error")
+
+        async def _check():
+            res = await roles_cog._safe_get_bot_member(_FailGuild(), SimpleNamespace(id=123))
+            self.assertIsNone(res)
+
+        asyncio.run(_check())
+
 
 if __name__ == "__main__":
     unittest.main()

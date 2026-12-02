@@ -2674,7 +2674,7 @@ class OwnerSelectTicketGrantView(core.SafeView):
                 top_lines.append(f"*…외 `{len(holders) - 8:,}명`*")
             embed.add_field(name="📋 현재 티켓 보유자", value="\n".join(top_lines)[:1024], inline=False)
 
-        embed.set_footer(text="대상 선택 후 +1 / +3 / +5 / 직접입력 / -1 회수 • 사용처: /셀렉트리스트")
+        embed.set_footer(text="대상 선택 후 +1 / +3 / +5 / 직접입력 / -1 회수 • 사용처: /설정 (🎮 미니게임 1p ➔ 🔮 가챠등록·천장·셀렉트)")
         return embed
 
     async def _quick_adjust(self, interaction: discord.Interaction, delta: int):
@@ -6211,7 +6211,7 @@ class EventInfoView(core.SafeView):
         self.bot_instance = bot_instance
         self.user = user
 
-    @discord.ui.button(label="📅 한섭 이벤트 미래시 달력 보기", style=discord.ButtonStyle.primary, emoji="📅", row=0)
+    @discord.ui.button(label="📅 한섭 이벤트 미래시 달력 보기", style=discord.ButtonStyle.primary, row=0)
     async def open_forecast(self, interaction: discord.Interaction, button: discord.ui.Button):
         now = datetime.datetime.now(core.KST)
         view = EventForecastView(interaction.user, now.year, now.month)
@@ -8599,7 +8599,7 @@ class GachaCog(commands.Cog):
         embed.add_field(name="🎟️ 처리 결과", value=msg, inline=True)
         if (사유 or "").strip():
             embed.add_field(name="📝 사유", value=f"> {사유.strip()[:100]}", inline=False)
-        embed.set_footer(text="받은 티켓은 /셀렉트리스트 또는 /설정 ➔ 특수뽑기에서 즉시 사용할 수 있습니다")
+        embed.set_footer(text="받은 티켓은 /설정 (🎮 미니게임 1p ➔ 🔮 가챠등록·천장·셀렉트)에서 즉시 사용할 수 있습니다")
         await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="캐릭터랭크", description="프로세카 26인 캐릭터 랭크(캐랭)와 칭호 깃발을 확인·장착하고 랭크업 보상(💎)을 수령합니다.")

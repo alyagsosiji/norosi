@@ -657,7 +657,7 @@ class FishingCastView(core.SafeView):
             ),
             inline=False,
         )
-        embed.set_footer(text=f"투척 쿨타임: {cd_note} • /낚시 시세 · /낚시 레이드 · /낚시 공방 · /낚시 대결")
+        embed.set_footer(text=f"투척 쿨타임: {cd_note} • 시세·레이드·공방·대결은 /설정 (🎮 미니게임 3p)에서 이용 가능")
         return embed
 
     def build_catch_embed(self, res: Dict[str, Any]) -> discord.Embed:

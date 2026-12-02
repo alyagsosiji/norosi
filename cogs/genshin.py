@@ -58,7 +58,7 @@ def _build_genshin_intro_embed(result: dict) -> discord.Embed:
         else:
             w_desc = (det.get("description") or "").strip()
             snippet = (w_desc[:95] + "…") if len(w_desc) > 95 else w_desc
-            quote_block = f"\n\n⚔️ *전설의 무기가 공명합니다...*" + (f"\n💬 \"{snippet}\"" if snippet else "")
+            quote_block = "\n\n⚔️ *전설의 무기가 공명합니다...*" + (f"\n💬 \"{snippet}\"" if snippet else "")
         tier_txt = "🌠 **★★★★★ 최고 등급 출현 확정!!**"
     elif r4:
         orb = "🔵 파란 유성 ➔ 🟣 **보라빛 유성 강림!!**"
@@ -956,7 +956,7 @@ class GenshinItemDetailView(core.SafeView):
 
         if it and it.get("kind") == "char":
             b_lv = discord.ui.Button(
-                label=f"⬆️ 레벨업 (+10Lv · 영웅의경험 2권)" if int(it.get("level", 1)) < 90 else "✅ Lv.90 MAX",
+                label="⬆️ 레벨업 (+10Lv · 영웅의경험 2권)" if int(it.get("level", 1)) < 90 else "✅ Lv.90 MAX",
                 style=discord.ButtonStyle.success,
                 disabled=(int(it.get("level", 1)) >= 90),
                 row=0,

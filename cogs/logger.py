@@ -176,7 +176,7 @@ CHANNEL_TYPE_KR = {
     discord.ChannelType.news_thread: "공지 스레드",
 }
 if hasattr(discord.ChannelType, "media"):
-    CHANNEL_TYPE_KR[getattr(discord.ChannelType, "media")] = "미디어 채널"
+    CHANNEL_TYPE_KR[discord.ChannelType.media] = "미디어 채널"
 
 
 def normalize_guild_log_cfg(raw_cfg: dict | None) -> dict:

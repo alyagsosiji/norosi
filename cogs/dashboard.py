@@ -1635,7 +1635,7 @@ class SekaiDeckManageView(core.SafeView):
             return False
         return True
 
-    @discord.ui.button(label="⚡ 최고 종합력 5인 자동 편성", style=discord.ButtonStyle.success, emoji="⚡", row=0)
+    @discord.ui.button(label="⚡ 최고 종합력 5인 자동 편성", style=discord.ButtonStyle.success, row=0)
     async def auto_deck_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
@@ -2476,6 +2476,7 @@ class FeatureDisabledQuickAdminView(core.SafeView):
     async def _on_enable_only(self, interaction: discord.Interaction):
         if not await self._check_admin(interaction):
             return
+        await core.safe_defer(interaction, ephemeral=True)
         new_data = await asyncio.to_thread(
             core.set_guild_feature_enabled, interaction.guild.id, self.feat_key, True
         )

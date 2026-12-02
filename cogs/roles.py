@@ -55,6 +55,21 @@ def _check_caller_role_hierarchy(
     return True, "OK"
 
 
+async def _safe_get_bot_member(guild: Optional[discord.Guild], bot_user: Optional[discord.abc.User]) -> Optional[discord.Member]:
+    """길드 내 봇 멤버 객체를 캐시 우선으로 조회하며, API fetch 실패 시 예외 대신 None을 반환합니다."""
+    if not guild:
+        return None
+    if guild.me is not None:
+        return guild.me
+    uid = getattr(bot_user, "id", None)
+    if not uid:
+        return None
+    try:
+        return await guild.fetch_member(uid)
+    except Exception:
+        return None
+
+
 def _build_reaction_role_embed(
     title: str,
     description: str,
@@ -158,7 +173,10 @@ class PersistentRoleButton(discord.ui.Button):
             return
 
         # 봇 권한 검사
-        bot_member = guild.me or await guild.fetch_member(interaction.client.user.id)
+        bot_member = await _safe_get_bot_member(guild, interaction.client.user)
+        if not bot_member:
+            await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
+            return
         can_assign, reason = core.check_role_assignable(bot_member, role)
         if not can_assign:
             await core.safe_send_response(interaction, reason, ephemeral=True)
@@ -363,7 +381,10 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
             await core.safe_send_response(interaction, hier_reason, ephemeral=True)
             return
 
-        bot_member = guild.me or await guild.fetch_member(interaction.client.user.id)
+        bot_member = await _safe_get_bot_member(guild, interaction.client.user)
+        if not bot_member:
+            await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
+            return
         can_assign, reason = core.check_role_assignable(bot_member, target_role)
         if not can_assign:
             await core.safe_send_response(interaction, reason, ephemeral=True)
@@ -500,7 +521,10 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 역할 버튼 패널 생�
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        bot_member = guild.me or await guild.fetch_member(interaction.client.user.id)
+        bot_member = await _safe_get_bot_member(guild, interaction.client.user)
+        if not bot_member:
+            await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
+            return
         can_assign, reason = core.check_role_assignable(bot_member, target_role)
         if not can_assign:
             await core.safe_send_response(interaction, reason, ephemeral=True)
@@ -682,7 +706,10 @@ class ReactionRoleBuilderView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
 
         # 봇 권한 검증 (채널 메시지 작성 및 리액션 권한)
-        bot_member = guild.me or await guild.fetch_member(interaction.client.user.id)
+        bot_member = await _safe_get_bot_member(guild, interaction.client.user)
+        if not bot_member:
+            await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
+            return
         ch_perms = self.target_channel.permissions_for(bot_member)
         if not ch_perms.send_messages or not ch_perms.add_reactions or not ch_perms.embed_links:
             await core.safe_edit_response(interaction, content=f"🚨 봇에게 {self.target_channel.mention} 채널에서 **'메시지 보내기'**, **'반응 추가하기'**, **'링크 첨부(임베드)'** 권한이 부족합니다."
@@ -800,9 +827,14 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        channel = guild.get_channel(channel_id) or await guild.fetch_channel(channel_id)
+        channel = guild.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await guild.fetch_channel(channel_id)
+            except Exception:
+                channel = None
         if not isinstance(channel, discord.TextChannel):
-            await core.safe_send_response(interaction, "❌ 텍스트 채널의 메시지만 지정할 수 있습니다.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 이 서버의 텍스트 채널 메시지만 지정할 수 있습니다. 링크와 채널 권한을 확인해 주세요.", ephemeral=True)
             return
 
         try:
@@ -835,7 +867,10 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
             await core.safe_send_response(interaction, hier_reason, ephemeral=True)
             return
 
-        bot_member = guild.me or await guild.fetch_member(interaction.client.user.id)
+        bot_member = await _safe_get_bot_member(guild, interaction.client.user)
+        if not bot_member:
+            await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
+            return
         can_assign, reason = core.check_role_assignable(bot_member, target_role)
         if not can_assign:
             await core.safe_send_response(interaction, reason, ephemeral=True)
@@ -1130,19 +1165,19 @@ class ReactionRoleStudioView(core.SafeView):
         embed.set_footer(text="서버 관리자 및 역할 관리 권한자 전용")
         return embed
 
-    @discord.ui.button(label="🚀 사진 스타일 버튼 패널", style=discord.ButtonStyle.primary, emoji="🚀", row=0)
+    @discord.ui.button(label="🚀 사진 스타일 버튼 패널", style=discord.ButtonStyle.primary, row=0)
     async def quick_button_panel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(QuickRoleButtonModal())
 
-    @discord.ui.button(label="➕ 새 패널 발행", style=discord.ButtonStyle.success, emoji="➕", row=0)
+    @discord.ui.button(label="➕ 새 패널 발행", style=discord.ButtonStyle.success, row=0)
     async def create_panel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ReactionRolePanelModal(self))
 
-    @discord.ui.button(label="🔗 기존 메시지에 연결", style=discord.ButtonStyle.secondary, emoji="🔗", row=0)
+    @discord.ui.button(label="🔗 기존 메시지에 연결", style=discord.ButtonStyle.secondary, row=0)
     async def attach_existing_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(AttachExistingMessageModal(self))
 
-    @discord.ui.button(label="📋 등록 목록 & 관리", style=discord.ButtonStyle.secondary, emoji="📋", row=1)
+    @discord.ui.button(label="📋 등록 목록 & 관리", style=discord.ButtonStyle.secondary, row=1)
     async def list_panels_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
@@ -1151,10 +1186,13 @@ class ReactionRoleStudioView(core.SafeView):
         list_view = ReactionRoleListView(self.guild.id, entries)
         await core.safe_send_response(interaction, embed=list_view.build_embed(), view=list_view, ephemeral=True)
 
-    @discord.ui.button(label="🛡️ 봇 권한 상태 점검", style=discord.ButtonStyle.secondary, emoji="🛡️", row=1)
+    @discord.ui.button(label="🛡️ 봇 권한 상태 점검", style=discord.ButtonStyle.secondary, row=1)
     async def check_perms_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        bot_member = self.guild.me or await self.guild.fetch_member(interaction.client.user.id)
+        bot_member = await _safe_get_bot_member(self.guild, interaction.client.user)
+        if not bot_member:
+            await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
+            return
         has_manage_roles = bot_member.guild_permissions.manage_roles
         top_role = bot_member.top_role
 
@@ -1173,7 +1211,7 @@ class ReactionRoleStudioView(core.SafeView):
         )
         await core.safe_send_response(interaction, embed=embed, ephemeral=True)
 
-    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, emoji="🔄", row=1)
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_edit_response(interaction, embed=self.build_dashboard_embed(), view=self)
 
@@ -1312,7 +1350,10 @@ class Roles(commands.Cog, name="역할"):
             await core.safe_edit_response(interaction, content="❌ 텍스트 채널에서만 패널을 발행할 수 있습니다.")
             return
 
-        bot_member = guild.me or await guild.fetch_member(interaction.client.user.id)
+        bot_member = await _safe_get_bot_member(guild, interaction.client.user)
+        if not bot_member:
+            await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
+            return
 
         items = [
             (역할, 버튼이름, 버튼이모지, 버튼색상),
@@ -1466,7 +1507,10 @@ class Roles(commands.Cog, name="역할"):
 
         await core.safe_defer(interaction, ephemeral=True)
 
-        bot_member = guild.me or await guild.fetch_member(interaction.client.user.id)
+        bot_member = await _safe_get_bot_member(guild, interaction.client.user)
+        if not bot_member:
+            await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
+            return
         pairs = [
             (역할1, 이모지1, 버튼이름1),
             (역할2, 이모지2, 버튼이름2),
@@ -1671,7 +1715,9 @@ class Roles(commands.Cog, name="역할"):
                 return
 
         # 봇 권한 서열 검사
-        bot_member = guild.me or await guild.fetch_member(self.bot.user.id)
+        bot_member = await _safe_get_bot_member(guild, self.bot.user)
+        if not bot_member:
+            return
         can_assign, _ = core.check_role_assignable(bot_member, target_role)
         if not can_assign:
             return

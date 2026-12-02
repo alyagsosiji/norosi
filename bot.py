@@ -554,27 +554,32 @@ class NorosiBot(commands.Bot):
 
         print("🔌 [2/4] Cogs 확장 모듈 등록 중 (전체 18종 Cogs · 핵심 슬래시 통합)...", flush=True)
         # 서버 배포 파일 뒤바뀜(예: fishing_core.py에 cogs/fishing.py 덮어쓰기, cogs/gacha.py에 cogs/hsr.py 덮어쓰기) 사전 진단
-        try:
-            base_dir = os.path.dirname(os.path.abspath(__file__))
-            integrity_checks = [
-                ("fishing_core.py", "FISH_BY_HABITAT", "class FishingCog", "cogs/fishing.py가 fishing_core.py로 잘못 저장되었습니다"),
-                (os.path.join("cogs", "gacha.py"), "class GachaCog", "class HSRCog", "cogs/hsr.py가 cogs/gacha.py로 잘못 저장되었습니다"),
-                ("genshin_core.py", "genshin_artifact_autocomplete", None, "서버의 genshin_core.py가 구버전입니다 (최신 genshin_core.py로 교체 필요)"),
-                ("hsr_core.py", "hsr_relic_autocomplete", None, "서버의 hsr_core.py가 구버전입니다 (최신 hsr_core.py로 교체 필요)"),
-            ]
-            for rel_path, must_have, must_not_have, hint in integrity_checks:
-                full_path = os.path.join(base_dir, rel_path)
-                if os.path.isfile(full_path):
-                    with open(full_path, "r", encoding="utf-8", errors="ignore") as fp:
-                        txt = fp.read()
-                    if (must_not_have and must_not_have in txt) or (must_have and must_have not in txt):
-                        print(
-                            f"🚨 [파일 불일치 감지] '{rel_path}' 내용이 올바르지 않습니다 ({hint}). "
-                            f"최신 '{rel_path}' 원본 파일로 서버 파일을 교체해 주세요!",
-                            flush=True,
-                        )
-        except Exception:
-            pass
+        def _run_file_integrity_checks() -> list[str]:
+            warnings_out: list[str] = []
+            try:
+                base_dir = os.path.dirname(os.path.abspath(__file__))
+                integrity_checks = [
+                    ("fishing_core.py", "FISH_BY_HABITAT", "class FishingCog", "cogs/fishing.py가 fishing_core.py로 잘못 저장되었습니다"),
+                    (os.path.join("cogs", "gacha.py"), "class GachaCog", "class HSRCog", "cogs/hsr.py가 cogs/gacha.py로 잘못 저장되었습니다"),
+                    ("genshin_core.py", "genshin_artifact_autocomplete", None, "서버의 genshin_core.py가 구버전입니다 (최신 genshin_core.py로 교체 필요)"),
+                    ("hsr_core.py", "hsr_relic_autocomplete", None, "서버의 hsr_core.py가 구버전입니다 (최신 hsr_core.py로 교체 필요)"),
+                ]
+                for rel_path, must_have, must_not_have, hint in integrity_checks:
+                    full_path = os.path.join(base_dir, rel_path)
+                    if os.path.isfile(full_path):
+                        with open(full_path, "r", encoding="utf-8", errors="ignore") as fp:
+                            txt = fp.read()
+                        if (must_not_have and must_not_have in txt) or (must_have and must_have not in txt):
+                            warnings_out.append(
+                                f"🚨 [파일 불일치 감지] '{rel_path}' 내용이 올바르지 않습니다 ({hint}). "
+                                f"최신 '{rel_path}' 원본 파일로 서버 파일을 교체해 주세요!"
+                            )
+            except Exception:
+                pass
+            return warnings_out
+
+        for warn_line in await asyncio.to_thread(_run_file_integrity_checks):
+            print(warn_line, flush=True)
 
         ext_list = [
             "cogs.gacha",
@@ -2269,8 +2274,7 @@ async def set_bot_banner_slash(
                 description=(
                     (f"✅ **현재 배너가 설정되어 있습니다.**\n[원본 이미지 열기]({current_banner})" if current_banner else "ℹ️ **현재 설정된 봇 배너가 없습니다.**")
                     + "\n\n**변경 방법 (봇주 전용):**\n"
-                    "• `/봇배너 이미지:<파일첨부>` 또는 `/봇배너 이미지url:<주소>`\n"
-                    "• 배너 제거: `/봇배너 초기화:True`"
+                    "• `/설정` (`⚙️ 고급 4p` ➔ `🤖 [봇주인] 봇 상태 진단` / `배너 설정`)에서 이미지 URL을 입력하거나 `초기화`를 입력해 배너를 변경·제거할 수 있습니다."
                 ),
                 color=discord.Color.from_rgb(0, 204, 221),
                 timestamp=datetime.datetime.now(core.KST)
@@ -2339,7 +2343,7 @@ class SyncControlView(core.SafeView):
         await core.safe_send_response(interaction, "❌ 이 조작은 **봇주**(Bot Owner)만 가능합니다.", ephemeral=True)
         return False
 
-    @discord.ui.button(label="⚡ 현재 서버에 즉시 반영 (0초 반영)", style=discord.ButtonStyle.success, emoji="⚡", row=0)
+    @discord.ui.button(label="⚡ 현재 서버에 즉시 반영 (0초 반영)", style=discord.ButtonStyle.success, row=0)
     async def instant_sync_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_permission(interaction):
             return
@@ -2372,7 +2376,7 @@ class SyncControlView(core.SafeView):
         except Exception as e:
             await interaction.followup.send(f"⚠️ 즉시 동기화 오류: `{e}`", ephemeral=True)
 
-    @discord.ui.button(label="🌐 글로벌 전역 동기화", style=discord.ButtonStyle.primary, emoji="🌐", row=0)
+    @discord.ui.button(label="🌐 글로벌 전역 동기화", style=discord.ButtonStyle.primary, row=0)
     async def global_sync_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_permission(interaction):
             return
@@ -2396,7 +2400,7 @@ class SyncControlView(core.SafeView):
         except Exception as e:
             await interaction.followup.send(f"⚠️ 글로벌 동기화 오류: `{e}`", ephemeral=True)
 
-    @discord.ui.button(label="🧹 중복 정리 & 글로벌 단일화", style=discord.ButtonStyle.secondary, emoji="🧹", row=1)
+    @discord.ui.button(label="🧹 중복 정리 & 글로벌 단일화", style=discord.ButtonStyle.secondary, row=1)
     async def clean_sync_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_permission(interaction):
             return
@@ -2433,7 +2437,7 @@ class SyncControlView(core.SafeView):
         except Exception as e:
             await interaction.followup.send(f"⚠️ 동기화 처리 중 오류: `{e}`", ephemeral=True)
 
-    @discord.ui.button(label="🔄 모듈 핫 리로드 & 동기화", style=discord.ButtonStyle.danger, emoji="🔄", row=1)
+    @discord.ui.button(label="🔄 모듈 핫 리로드 & 동기화", style=discord.ButtonStyle.danger, row=1)
     async def reload_sync_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_permission(interaction):
             return

@@ -12,6 +12,25 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-02",
+        "title": "전 파일 버그·콘텐츠 오류 전수 수정: 반응역할 API 예외 방어 · 삭제된 슬래시 안내 문구 전면 교정 · 버튼/선택메뉴 중복 이모지 15종 제거 · 부팅 비동기 I/O 및 코드 품질 정비",
+        "user_notes": {
+            "fixed": [
+                "반응역할 기존 메시지 연결 시 다른 서버 링크나 삭제된 채널을 입력해도 오류로 멈추지 않고 친절하게 안내하도록 수정하고, 봇 권한 조회 과정의 일시적 네트워크 오류 방어를 보강했어요.",
+                "일일 미션 패스, 낚시 출조 화면, 셀렉트 티켓, 후원자 안내, 초대·약관, 티켓 도움말 등 곳곳에 남아 있던 예전 슬래시 명령어 안내를 현재 `/설정` 메뉴 경로와 실제 명령어에 맞게 전부 교정했어요.",
+                "역할 스튜디오, 동기화 패널, 덱 자동 편성, 미래시 달력, 타인의 삶 선택 메뉴 등 15곳에서 이모지가 두 번 겹쳐 보이던 화면 표시 오류를 깔끔하게 수정했어요.",
+                "비활성화된 기능을 즉시 켜기(`ON`) 버튼으로 켤 때 3초 시간 초과가 나지 않도록 응답 처리를 보강하고, 봇 시작 시 파일 점검이 메인 작업을 막지 않도록 개선했어요.",
+            ],
+        },
+        "fixed": [
+            "`cogs/roles.py` (`_safe_get_bot_member`, `AttachExistingMessageModal`): `fetch_channel` / `fetch_member` 미처리 예외 10곳 안전 방어 및 `ReactionRoleStudioView` 중복 이모지 버튼 6종 수정",
+            "`bot.py` / `economy_core.py` / `cogs/fishing.py` / `cogs/gacha.py` / `cogs/stats.py` / `cogs/help.py` / `README.md`: 제거된 구 슬래시 명령어 안내 문구(`/봇배너`, `/출석`, `/루틴`, `/프세카뽑기`, `/낚시`, `/셀렉트리스트`, `/경제`, `/프로필카드`, `/건의`, `/후원자-관리`, `/티켓`, `/프로세카등록`, `/봇상태`) 및 문서 파일명(`fish_species_db.json.gz`) 전면 현행화",
+            "`bot.py` / `cogs/dashboard.py` / `cogs/gacha.py` / `cogs/other_life.py`: 버튼·드롭다운 중복 이모지(`label`+`emoji` 동시 지정) 9종 추가 수정 및 `DisabledFeaturePromptView._on_enable_only` 조기 `safe_defer` 적용",
+            "`bot.py` / `core.py` / `economy_core.py` / `cogs/logger.py` / `cogs/dday.py` / `cogs/genshin.py` / `other_life_narratives.py`: `setup_hook` 파일 점검 `asyncio.to_thread` 오프로드 및 `ruff` 정적 경고(`F841`, `B009`, `B010`, `RUF019`, `F541` 75건) 전면 해소",
+        ],
+    },
+    {
+        "commit": "0b8782f",
+        "date": "2026-12-02",
         "title": "전 기능 UX·안정성 대거 보강: 고위험 버튼 10종 2단계 확인 · 재화/게임 연타 방지 락 확대 · 응답 민감정보 자동 마스킹 · 원신/스타레일 도감 검색 · 조기 응답 처리 강화",
         "user_notes": {
             "added": [

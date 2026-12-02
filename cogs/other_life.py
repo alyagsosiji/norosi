@@ -95,7 +95,7 @@ def _next_tick_text(life: Dict[str, Any]) -> str:
     last_f = float(life.get("last_tick_at") or now_f)
     rem = max(0, int(sec_per_year - max(0.0, now_f - last_f)))
     if rem == 0:
-        return f"⏳ 다음 일상(+1세) 반영 대기 중 (`🔄 세월 확인` 클릭)"
+        return "⏳ 다음 일상(+1세) 반영 대기 중 (`🔄 세월 확인` 클릭)"
     if rem >= 60:
         m, s = divmod(rem, 60)
         return f"⏳ 다음 +1세까지 `{m}분 {s:02d}초` *(상한 {ceiling}세 · 즉시 진행 가능)*"
@@ -118,7 +118,7 @@ class OtherLifeOriginSelect(discord.ui.Select):
         self.parent_view = parent_view
         opts = [
             discord.SelectOption(
-                label="🎲 운명에 맡기기 (무작위 출신)",
+                label="운명에 맡기기 (무작위 출신)",
                 value="random",
                 description="6가지 출신 배경 중 하나가 랜덤하게 배정됩니다",
                 emoji="🎲",
@@ -458,7 +458,7 @@ class OtherLifeCollectionOriginSelect(discord.ui.Select):
         self.parent_view = parent_view
         opts = [
             discord.SelectOption(
-                label="🧬 출신 배경: 전체 보기",
+                label="출신 배경: 전체 보기",
                 value="all",
                 emoji="🧬",
                 default=(current == "all"),
@@ -474,7 +474,7 @@ class OtherLifeCollectionOriginSelect(discord.ui.Select):
                 default=(current == oid),
             ))
         opts.append(discord.SelectOption(
-            label="🌠 신화 (출신 초월 4종)",
+            label="신화 (출신 초월 4종)",
             value="myth",
             emoji="🌠",
             default=(current == "myth"),

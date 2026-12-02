@@ -3906,7 +3906,7 @@ class DDayCog(commands.Cog):
                         muted_member_ids.clear()
 
                     if voice_client and voice_client.is_connected() and 음성안내:
-                        tts_break_text = f"딩동댕! 50분 집중 시간이 끝났습니다. 음소거가 해제되었으니 10분간 편안하게 휴식을 취하세요."
+                        tts_break_text = "딩동댕! 50분 집중 시간이 끝났습니다. 음소거가 해제되었으니 10분간 편안하게 휴식을 취하세요."
                         await core.play_tts_voice_alert(voice_client, tts_break_text)
 
                     break_prefs = {"platform": "all", "genre": "lofi chill piano study", "artist": None, "playlist_url": None}

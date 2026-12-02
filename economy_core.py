@@ -602,10 +602,10 @@ def collect_user_unified_stats(
     pass_claimed_today = (str(pass_store.get("last_claim_date") or "") == today_str)
     pass_stamps = _safe_int(pass_store.get("total_stamps"), 0)
     mission_items = [
-        {"key": "att", "label": "오늘의 출석체크 완료", "done": att_today_done, "hint": "/출석"},
-        {"key": "todo", "label": "오늘 목표(잔디) 또는 일일루틴 1개 달성", "done": todo_today_done, "hint": "/루틴"},
-        {"key": "sekai", "label": "프세카 라이브 또는 가챠 시뮬 활동", "done": sekai_mission_done, "hint": "/프세카뽑기"},
-        {"key": "life", "label": "낚시 출조 또는 농장·펫·요리 활동", "done": fish_life_mission_done, "hint": "/낚시"},
+        {"key": "att", "label": "오늘의 출석체크 완료", "done": att_today_done, "hint": "/설정 ➔ 📅 오늘 출석체크"},
+        {"key": "todo", "label": "오늘 목표(잔디) 또는 일일루틴 1개 달성", "done": todo_today_done, "hint": "/설정 ➔ ☀️ 오늘의 일일 루틴"},
+        {"key": "sekai", "label": "프세카 라이브 또는 가챠 시뮬 활동", "done": sekai_mission_done, "hint": "/설정 ➔ 🌈 프로세카 10회 뽑기"},
+        {"key": "life", "label": "낚시 출조 또는 농장·펫·요리 활동", "done": fish_life_mission_done, "hint": "/설정 ➔ 🎣 낚시 출조"},
     ]
     done_cnt = sum(1 for m in mission_items if m["done"])
     daily_mission_pass = {
@@ -1030,7 +1030,7 @@ def buy_lottery_tickets(
 
     with core._DATA_LOCK:
         data = core.load_data()
-        prof = core.ensure_user_profile(data, u_key, user_name)
+        core.ensure_user_profile(data, u_key, user_name)
         lot = _ensure_lottery_state(data)
         tickets = lot.setdefault("tickets", [])
         cur_user_cnt = sum(1 for t in tickets if isinstance(t, dict) and str(t.get("user_id")) == u_key)
