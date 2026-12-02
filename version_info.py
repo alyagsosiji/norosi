@@ -12,6 +12,22 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "!업뎃공지 미공지 이력 자동 누적 기능 추가 (이전 공지 흔적이 없거나 여러 업데이트가 쌓인 경우 통합 안내)",
+        "user_notes": {
+            "added": [
+                "`!업뎃공지` 실행 시 해당 서버에 이전 공지 기록이 없거나 여러 업데이트가 쌓여 있으면, 놓친 이전 변경 사항까지 한 번에 묶어서 안내하도록 개선했어요.",
+            ],
+        },
+        "added": [
+            "`bot.py` (`select_unannounced_update_entries`, `update_notice_command`): 서버별 마지막 공지 커밋 SHA를 기록해, 공지 이력이 없거나 미공지 업데이트가 누적된 경우 이전 변경 사항을 자동으로 통합 출력",
+        ],
+        "fixed": [
+            "`bot.py` (`build_user_update_notice_text`): 여러 업데이트 통합 안내 시 중복 항목 자동 제거",
+        ],
+    },
+    {
+        "commit": "b811462",
+        "date": "2026-12-01",
         "title": "성능·품질 마감 업그레이드: 공용 HTTP 커넥션 풀링 · 3초 타임아웃 방어 · 메모리/린트 정리 · 핵심 기능 단위 테스트 확장",
         "user_notes": {
             "fixed": [

@@ -252,6 +252,31 @@ class TestCoreInvariants(unittest.TestCase):
         endings = other_life_endings.ENDINGS
         self.assertGreaterEqual(len(endings), 1000)
 
+    def test_select_unannounced_update_entries(self):
+        import bot as bot_mod
+
+        entries = [
+            {"commit": "aaa1111", "user_notes": {"fixed": ["최신 수정"]}},
+            {"commit": "bbb2222", "user_notes": {"added": ["이전 추가"]}},
+            {"commit": "ccc3333", "user_notes": {"changed": ["더 이전 변경"]}},
+            {"commit": "ddd4444", "fixed": ["과거 기록"]},
+        ]
+        # 1) 공지 이력이 전혀 없으면 user_notes가 있는 최근 연속 항목 모두 포함
+        first_pick = bot_mod.select_unannounced_update_entries(entries, last_announced_commit="")
+        self.assertEqual([e["commit"] for e in first_pick], ["aaa1111", "bbb2222", "ccc3333"])
+
+        # 2) ccc3333까지 공지했다면 그 이후 쌓인 aaa1111, bbb2222 2건 포함
+        delta_pick = bot_mod.select_unannounced_update_entries(entries, last_announced_commit="ccc3333")
+        self.assertEqual([e["commit"] for e in delta_pick], ["aaa1111", "bbb2222"])
+
+        # 3) 이미 최신(aaa1111)까지 공지했다면 최신 1건 반환
+        repeat_pick = bot_mod.select_unannounced_update_entries(entries, last_announced_commit="aaa1111")
+        self.assertEqual([e["commit"] for e in repeat_pick], ["aaa1111"])
+
+        # 4) 숫자를 직접 지정하면 해당 개수 반환
+        explicit_pick = bot_mod.select_unannounced_update_entries(entries, last_announced_commit="aaa1111", explicit_count=2)
+        self.assertEqual([e["commit"] for e in explicit_pick], ["aaa1111", "bbb2222"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3151,9 +3151,60 @@ def _humanize_changelog_line(raw: str) -> str:
     return s
 
 
-def build_user_update_notice_text(entries: list[dict], count: int = 1) -> str:
+def select_unannounced_update_entries(
+    entries: list[dict],
+    last_announced_commit: str = "",
+    explicit_count: int | None = None,
+    max_entries: int = 8,
+) -> list[dict]:
+    """
+    업데이트 공지 대상 항목을 자동 선별합니다.
+    - explicit_count가 지정되면 해당 개수만큼 반환합니다.
+    - 이전 공지 이력(last_announced_commit)이 있으면 그 이후에 쌓인 미공지 업데이트를 모두 포함합니다.
+    - 공지 이력이 전혀 없으면(첫 공지) 최신 user_notes가 기재된 연속 항목(없으면 최근 5건)을 함께 포함합니다.
+    """
+    if not entries:
+        return []
+    cap = max(1, min(10, int(max_entries or 8)))
+    if explicit_count is not None:
+        return entries[: max(1, min(10, int(explicit_count)))]
+
+    last_sha = str(last_announced_commit or "").strip()[:7].lower()
+    if last_sha:
+        unannounced: list[dict] = []
+        found_marker = False
+        for ent in entries:
+            c_sha = str(ent.get("commit") or "").strip()[:7].lower()
+            if c_sha and c_sha == last_sha:
+                found_marker = True
+                break
+            unannounced.append(ent)
+            if len(unannounced) >= cap:
+                break
+        if unannounced:
+            return unannounced
+        if found_marker:
+            # 이미 최신 커밋까지 공지 완료된 상태에서 재실행 시 최신 1건 출력
+            return entries[:1]
+
+    # 공지 이력이 없거나 이전 커밋을 찾을 수 없는 경우: user_notes가 있는 최근 연속 항목 포함 (없으면 최근 5건)
+    noted: list[dict] = []
+    for ent in entries[:cap]:
+        if ent.get("user_notes"):
+            noted.append(ent)
+        elif noted:
+            break
+    if noted:
+        return noted
+    return entries[: min(5, len(entries))]
+
+
+def build_user_update_notice_text(entries: list[dict], count: int | None = 1) -> str:
     """version_info.py 항목을 디스코드 마크다운(##, ###, -, >, -#)이 적용된 이용자용 업데이트 공지 메시지로 변환합니다."""
-    picked = entries[: max(1, min(5, int(count or 1)))]
+    if count is None:
+        picked = entries[:10]
+    else:
+        picked = entries[: max(1, min(10, int(count or 1)))]
     if not picked:
         return "## 📢 norosi 업데이트 안내\n> 최근 업데이트 안내 내역이 없습니다."
 
@@ -3163,31 +3214,38 @@ def build_user_update_notice_text(entries: list[dict], count: int = 1) -> str:
     user_added: list[str] = []
     user_fixed: list[str] = []
     user_changed: list[str] = []
+    seen_added: set[str] = set()
+    seen_fixed: set[str] = set()
+    seen_changed: set[str] = set()
+
+    def _push(target: list[str], seen: set[str], text: str) -> None:
+        t = str(text or "").strip()
+        if t and t not in seen:
+            seen.add(t)
+            target.append(t)
 
     for ent in picked:
         u_notes = ent.get("user_notes")
         if isinstance(u_notes, dict):
-            user_added.extend(str(x).strip() for x in (u_notes.get("added") or []) if str(x).strip())
-            user_fixed.extend(str(x).strip() for x in (u_notes.get("fixed") or []) if str(x).strip())
-            user_changed.extend(str(x).strip() for x in (u_notes.get("changed") or []) if str(x).strip())
+            for x in (u_notes.get("added") or []):
+                _push(user_added, seen_added, x)
+            for x in (u_notes.get("fixed") or []):
+                _push(user_fixed, seen_fixed, x)
+            for x in (u_notes.get("changed") or []):
+                _push(user_changed, seen_changed, x)
             continue
         if isinstance(u_notes, list) and u_notes:
-            user_changed.extend(str(x).strip() for x in u_notes if str(x).strip())
+            for x in u_notes:
+                _push(user_changed, seen_changed, x)
             continue
 
         # user_notes가 없는 과거 항목은 기술 용어를 자동 정리해 변환
         for x in (ent.get("added") or []):
-            h = _humanize_changelog_line(x)
-            if h:
-                user_added.append(h)
+            _push(user_added, seen_added, _humanize_changelog_line(x))
         for x in (ent.get("fixed") or []):
-            h = _humanize_changelog_line(x)
-            if h:
-                user_fixed.append(h)
+            _push(user_fixed, seen_fixed, _humanize_changelog_line(x))
         for x in (ent.get("changed") or []):
-            h = _humanize_changelog_line(x)
-            if h:
-                user_changed.append(h)
+            _push(user_changed, seen_changed, _humanize_changelog_line(x))
 
     lines: list[str] = ["## 📢 norosi 업데이트 안내"]
     if date_str:
@@ -3221,14 +3279,29 @@ def build_user_update_notice_text(entries: list[dict], count: int = 1) -> str:
 
 
 @bot.command(name="업뎃공지", aliases=["업데이트공지"])
-async def update_notice_command(ctx: commands.Context, count: int = 1):
-    """[봇 주인 전용] 최근 업데이트 내역을 이용자 눈높이에 맞춘 공지 메시지로 전송합니다."""
+async def update_notice_command(ctx: commands.Context, count: Optional[int] = None):
+    """[봇 주인 전용] 미공지 업데이트 내역을 이용자 눈높이에 맞춘 공지 메시지로 전송합니다."""
     if not await bot.is_bot_owner_user(ctx.author):
         await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
-    safe_count = max(1, min(5, int(count or 1)))
-    entries, _, _ = await asyncio.to_thread(_resolve_version_entries_sync)
-    notice_text = build_user_update_notice_text(entries, count=safe_count)
+
+    scope_key = f"guild:{ctx.guild.id}" if ctx.guild else f"dm:{ctx.channel.id}"
+
+    def _read_last_notice_sha() -> str:
+        d = core.load_data()
+        settings = core.as_dict(d.get("settings"))
+        notice_map = core.as_dict(settings.get("last_update_notice_commits"))
+        return str(notice_map.get(scope_key) or "").strip()
+
+    entries, head_sha, _ = await asyncio.to_thread(_resolve_version_entries_sync)
+    last_sha = await asyncio.to_thread(_read_last_notice_sha) if count is None else ""
+    selected = select_unannounced_update_entries(
+        entries,
+        last_announced_commit=last_sha,
+        explicit_count=count,
+    )
+    notice_text = build_user_update_notice_text(selected, count=None)
+
     # 2000자 제한 안전 분할 전송 (임베드 없이 순수 공지 메시지만 출력)
     if len(notice_text) <= 1980:
         await ctx.send(notice_text)
@@ -3247,6 +3320,21 @@ async def update_notice_command(ctx: commands.Context, count: int = 1):
             chunks.append(buf)
         for ch in chunks:
             await ctx.send(ch)
+
+    # 공지 발송 성공 후 해당 서버/채널의 마지막 공지 커밋 SHA 기록
+    latest_sha = str((selected[0].get("commit") if selected else head_sha) or head_sha or "").strip()[:7]
+    if latest_sha and latest_sha != "unknown":
+        def _record_last_notice_sha() -> None:
+            with core._DATA_LOCK:
+                d = core.load_data()
+                notice_map = core.ensure_dict_path(d, "settings", "last_update_notice_commits")
+                notice_map[scope_key] = latest_sha
+                core.save_data(d)
+
+        try:
+            await asyncio.to_thread(_record_last_notice_sha)
+        except Exception:
+            pass
 
 
 @bot.command(name="현재버전")
