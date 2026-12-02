@@ -974,7 +974,8 @@ class SafeView(discord.ui.View):
             else:
                 msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
         else:
-            msg = f"⚠️ 버튼 처리 중 오류가 발생했습니다: `{str(error)[:160]}`"
+            safe_err = redact_secrets(str(error))[:160]
+            msg = f"⚠️ 버튼 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`"
         try:
             await safe_send_response(interaction, msg, ephemeral=True)
         except Exception:
@@ -1362,7 +1363,18 @@ class SafeModal(discord.ui.Modal):
     """'애플리케이션 응답 없음' 먹통 방지 커스텀 UI Modal 래퍼"""
     async def on_error(self, interaction: discord.Interaction, error: Exception):
         print(f"⚠️ [UI Modal 입력 오류]: {error}", flush=True)
-        msg = f"⚠️ 모달 제출 처리 중 오류가 발생했습니다: `{error}`"
+        if isinstance(error, discord.Forbidden):
+            msg = "❌ 봇에 이 작업을 수행할 채널/서버 권한이 부족합니다."
+        elif isinstance(error, discord.NotFound):
+            msg = "⌛ 요청이 만료되었습니다. 창을 다시 열어 시도해 주세요."
+        elif isinstance(error, discord.HTTPException):
+            if getattr(error, "status", None) == 429:
+                msg = "⏳ 디스코드 요청 제한(Rate Limit)이 잠시 발생했습니다. 2~3초 뒤 다시 제출해 주세요."
+            else:
+                msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+        else:
+            safe_err = redact_secrets(str(error))[:160]
+            msg = f"⚠️ 모달 제출 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`"
         try:
             await safe_send_response(interaction, msg, ephemeral=True)
         except Exception:

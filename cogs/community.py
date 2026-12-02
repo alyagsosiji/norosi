@@ -1250,6 +1250,17 @@ class RaidDefenseConfigView(core.SafeView):
 
     @discord.ui.button(label="수동 비상잠금 발동", style=discord.ButtonStyle.danger, emoji="🚨", row=4)
     async def manual_lockdown_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        now_m = time.monotonic()
+        if now_m > float(getattr(self, "_confirm_lockdown_until", 0.0) or 0.0):
+            self._confirm_lockdown_until = now_m + 15.0
+            await core.safe_send_response(
+                interaction,
+                "🚨 **서버 전체 수동 비상잠금을 발동합니다!**\n"
+                "정말 발동하시려면 **15초 이내에 `[🚨 수동 비상잠금 발동]` 버튼을 한 번 더** 눌러주세요.",
+                ephemeral=True,
+            )
+            return
+        self._confirm_lockdown_until = 0.0
         cog = interaction.client.get_cog("CommunityCog") if interaction.client else None
         if cog and hasattr(cog, "raid_lockdown_cmd"):
             await cog.raid_lockdown_cmd.callback(cog, interaction, 사유="관리자 설정 패널에서 수동 비상잠금 발동")
@@ -4245,7 +4256,18 @@ class CountdownStudioView(core.SafeView):
     async def cancel_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             return
-        await core.safe_defer(interaction, ephemeral=True)
+        now_m = time.monotonic()
+        if now_m > float(getattr(self, "_confirm_cancel_all_until", 0.0) or 0.0):
+            self._confirm_cancel_all_until = now_m + 15.0
+            await core.safe_send_response(
+                interaction,
+                "⚠️ **서버에 진행 중인 모든 카운트다운 타이머가 취소됩니다!**\n"
+                "정말 전체 취소하시려면 **15초 이내에 `[🛑 진행 중 타이머 전체 취소]` 버튼을 한 번 더** 눌러주세요.",
+                ephemeral=True,
+            )
+            return
+        self._confirm_cancel_all_until = 0.0
+        await core.safe_defer(interaction)
         guild_id = interaction.guild.id
 
         def _cancel_all():

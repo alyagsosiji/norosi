@@ -12,6 +12,31 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "상호작용 UX·안정성 고도화: 고위험 버튼 2단계 확인 · 연타 방지 락 · View/Modal 오류 마스킹 통일 · 프로필 조회 소유자 보호",
+        "user_notes": {
+            "added": [
+                "실수로 누르기 쉬운 **티켓 영구 삭제**, **낚시 미잠금 전체판매**, **카운트다운 전체 취소**, **수동 비상잠금**, **내 생일 삭제** 버튼에 2단계 확인 절차를 추가했어요.",
+            ],
+            "fixed": [
+                "농장 씨앗 구매·프로필 테마 변경·타인의 삶 선택지 버튼을 빠르게 연타할 때 중복 처리되지 않도록 보호 장치를 추가했어요.",
+                "카운트다운 전체 취소 후 화면 갱신 오류를 수정하고, 버튼·모달 오류 안내 문구를 더 안전하고 깔끔하게 통일했어요.",
+                "다른 사람의 프로필 조회 메뉴 드롭다운을 본인이 아닌 다른 멤버가 조작하지 못하도록 보호했어요.",
+            ],
+        },
+        "added": [
+            "`cogs/tickets.py` (`TicketDeleteConfirmView`): 티켓 채널 영구 삭제 전 담당자 2단계 확인 뷰 추가",
+            "`cogs/fishing.py` / `cogs/community.py` / `cogs/dday.py`: `미잠금 전체판매`, `카운트다운 전체 취소`, `수동 비상잠금`, `내 생일 삭제` 버튼 15초 2단계 확인 추가",
+            "`cogs/life.py` / `cogs/economy.py` / `cogs/other_life.py`: 뷰 단위 `_action_lock` 연타 방지 락 추가",
+        ],
+        "fixed": [
+            "`core.py` (`SafeView.on_error`, `SafeModal.on_error`): 권한/만료/429 오류 분류 통일 및 `redact_secrets` 민감정보 마스킹 적용",
+            "`cogs/community.py` (`cancel_all_btn`): `safe_defer(interaction)`로 교정해 취소 후 패널 갱신 정상화",
+            "`cogs/stats.py` (`UserProfileInspectView`): `interaction_check` 추가해 명령어 실행 본인만 조작하도록 보호",
+        ],
+    },
+    {
+        "commit": "90901a9",
+        "date": "2026-12-01",
         "title": "!업뎃공지 미공지 이력 자동 누적 기능 추가 (이전 공지 흔적이 없거나 여러 업데이트가 쌓인 경우 통합 안내)",
         "user_notes": {
             "added": [

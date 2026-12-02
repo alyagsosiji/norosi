@@ -99,17 +99,28 @@ class FarmSeedBuySelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         pv = self.parent_view
-        await core.safe_defer(interaction)
-        sid = self.values[0]
-        cur = "crystal" if life_core.SEEDS[sid]["price_gold"] <= 0 else "gold"
-        ok, msg = await asyncio.to_thread(
-            life_core.buy_seed, pv.guild_id, interaction.user.id, sid, self.buy_qty, cur, interaction.user.display_name
-        )
-        pv.status_msg = msg
-        await pv.refresh()
-        await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        if pv.user and interaction.user.id != pv.user.id:
+            await core.safe_send_response(interaction, "❌ 본인 농장에서만 씨앗을 구매할 수 있습니다.", ephemeral=True)
+            return
+        lock = getattr(pv, "_action_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            pv._action_lock = lock
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 농장 작업을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            sid = self.values[0]
+            cur = "crystal" if life_core.SEEDS[sid]["price_gold"] <= 0 else "gold"
+            ok, msg = await asyncio.to_thread(
+                life_core.buy_seed, pv.guild_id, interaction.user.id, sid, self.buy_qty, cur, interaction.user.display_name
+            )
+            pv.status_msg = msg
+            await pv.refresh()
+            await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
 
 class FarmPlantSelect(discord.ui.Select):

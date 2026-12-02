@@ -277,6 +277,16 @@ class TestCoreInvariants(unittest.TestCase):
         explicit_pick = bot_mod.select_unannounced_update_entries(entries, last_announced_commit="aaa1111", explicit_count=2)
         self.assertEqual([e["commit"] for e in explicit_pick], ["aaa1111", "bbb2222"])
 
+    def test_ux_safety_confirm_views_and_guards(self):
+        import cogs.tickets as tickets_mod
+        import cogs.stats as stats_mod
+
+        self.assertTrue(hasattr(tickets_mod, "TicketDeleteConfirmView"))
+        self.assertTrue(hasattr(stats_mod.UserProfileInspectView, "interaction_check"))
+        fake_tok = ".".join(["M" * 24, "AbCdEf", "x" * 28])
+        masked = core.redact_secrets(f"token={fake_tok}")
+        self.assertNotIn("AbCdEf", masked)
+
 
 if __name__ == "__main__":
     unittest.main()

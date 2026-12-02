@@ -30,6 +30,18 @@ class UserProfileInspectView(core.SafeView):
         super().__init__(timeout=600)
         self.author_id = author_id
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if self.author_id and interaction.user.id != self.author_id:
+            await core.safe_send_response(
+                interaction,
+                "❌ 명령어를 실행한 본인만 이 프로필 조회 메뉴를 조작할 수 있습니다.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
     @discord.ui.select(
         cls=discord.ui.UserSelect,
         placeholder="🪪 다른 서버 멤버의 상세 프로필 조회하기...",

@@ -1286,6 +1286,7 @@ class OtherLifeGameView(core.SafeView):
         self.selected_origin = "random"
         self.selected_scale = str(self.user_state.get("preferred_scale") or other_life_core.DEFAULT_TIME_SCALE)
         self.status_msg = ""
+        self._action_lock = asyncio.Lock()
 
         active = self.user_state.get("active_life")
         if force_setup or not isinstance(active, dict):
@@ -1552,22 +1553,30 @@ class OtherLifeGameView(core.SafeView):
 
     def _make_choice_cb(self, choice_id: str):
         async def _cb(interaction: discord.Interaction):
-            await core.safe_defer(interaction)
-            ok, msg, updated_u, _ = await asyncio.to_thread(
-                other_life_core.apply_life_choice,
-                self.guild_id,
-                interaction.user.id,
-                choice_id,
-                interaction.user.display_name,
-            )
-            self.user_state = updated_u
-            self.idle_logs = []
-            is_fin = bool((updated_u.get("active_life") or {}).get("finished"))
-            self.status_msg = msg if (not ok or is_fin) else ""
-            self._rebuild()
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-            if not ok:
-                await interaction.followup.send(msg, ephemeral=True)
+            lock = getattr(self, "_action_lock", None)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._action_lock = lock
+            if lock.locked():
+                await core.safe_send_response(interaction, "⏳ 이전 선택을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+                return
+            async with lock:
+                await core.safe_defer(interaction)
+                ok, msg, updated_u, _ = await asyncio.to_thread(
+                    other_life_core.apply_life_choice,
+                    self.guild_id,
+                    interaction.user.id,
+                    choice_id,
+                    interaction.user.display_name,
+                )
+                self.user_state = updated_u
+                self.idle_logs = []
+                is_fin = bool((updated_u.get("active_life") or {}).get("finished"))
+                self.status_msg = msg if (not ok or is_fin) else ""
+                self._rebuild()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                if not ok:
+                    await interaction.followup.send(msg, ephemeral=True)
         return _cb
 
     def build_embed(self) -> discord.Embed:

@@ -420,20 +420,28 @@ class ProfileThemeSelect(discord.ui.Select):
         if pv.user is None:
             pv.user = interaction.user
         pv.guild_id = pv.guild_id or (interaction.guild_id or 0)
-        await core.safe_defer(interaction)
-        th_id = self.values[0]
-        ok, msg = await asyncio.to_thread(
-            economy_core.set_user_profile_theme,
-            pv.guild_id,
-            interaction.user.id,
-            th_id,
-            interaction.user.display_name,
-        )
-        pv.status_msg = msg
-        await pv.refresh()
-        await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = getattr(pv, "_action_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            pv._action_lock = lock
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            th_id = self.values[0]
+            ok, msg = await asyncio.to_thread(
+                economy_core.set_user_profile_theme,
+                pv.guild_id,
+                interaction.user.id,
+                th_id,
+                interaction.user.display_name,
+            )
+            pv.status_msg = msg
+            await pv.refresh()
+            await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
 
 class TitleStudioView(core.SafeView):
@@ -442,6 +450,7 @@ class TitleStudioView(core.SafeView):
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.status_msg = ""
+        self._action_lock = asyncio.Lock()
         if stats and "title" in stats:
             self.stats: Dict[str, Any] = stats
         else:

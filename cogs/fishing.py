@@ -1787,6 +1787,18 @@ class FishingBagView(core.SafeView):
 
     @discord.ui.button(label="💸 미잠금 전체판매", style=discord.ButtonStyle.danger, row=3)
     async def btn_sell_all(self, interaction: discord.Interaction, button: discord.ui.Button):
+        now_m = time.monotonic()
+        armed_until = float(getattr(self, "_confirm_sell_all_until", 0.0) or 0.0)
+        if now_m > armed_until:
+            self._confirm_sell_all_until = now_m + 15.0
+            await core.safe_send_response(
+                interaction,
+                "⚠️ **잠금(`🔒`)하지 않은 모든 물고기(★1~★5)가 즉시 판매됩니다!**\n"
+                "정말 전체 판매하시려면 **15초 이내에 `[💸 미잠금 전체판매]` 버튼을 한 번 더** 눌러주세요.",
+                ephemeral=True,
+            )
+            return
+        self._confirm_sell_all_until = 0.0
         await core.safe_defer(interaction)
         ok, msg, _, _ = await asyncio.to_thread(
             fishing_core.sell_all_unlocked_bag,

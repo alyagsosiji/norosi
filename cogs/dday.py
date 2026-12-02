@@ -4317,6 +4317,20 @@ class BirthdayBoardView(core.SafeView):
 
     @discord.ui.button(label="🗑️ 내 생일 삭제", style=discord.ButtonStyle.danger, row=0)
     async def delete_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        now_m = time.monotonic()
+        arm_map = getattr(self, "_confirm_bday_del_until", None)
+        if not isinstance(arm_map, dict):
+            arm_map = {}
+            self._confirm_bday_del_until = arm_map
+        if now_m > float(arm_map.get(interaction.user.id, 0.0) or 0.0):
+            arm_map[interaction.user.id] = now_m + 15.0
+            await core.safe_send_response(
+                interaction,
+                "⚠️ 등록된 **내 생일 정보**를 삭제합니다. 정말 삭제하시려면 **15초 이내에 `[🗑️ 내 생일 삭제]` 버튼을 한 번 더** 눌러주세요.",
+                ephemeral=True,
+            )
+            return
+        arm_map.pop(interaction.user.id, None)
         await core.safe_defer(interaction, ephemeral=True)
         u_key = str(interaction.user.id)
         self.user = interaction.user

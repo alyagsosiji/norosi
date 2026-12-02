@@ -794,17 +794,68 @@ class TicketControlView(core.SafeView):
                 ephemeral=True,
             )
             return
-        await core.safe_defer(interaction, ephemeral=True)
-        removed = await asyncio.to_thread(ticket_core.delete_ticket_record, interaction.guild.id, interaction.channel.id)
-        if not removed:
-            await interaction.followup.send("❌ 등록된 티켓을 찾을 수 없습니다.", ephemeral=True)
+        if not rec_cur:
+            await core.safe_send_response(interaction, "❌ 등록된 티켓을 찾을 수 없습니다.", ephemeral=True)
             return
-        await interaction.followup.send(f"🗑️ 티켓 `#{int(removed.get('ticket_no', 0)):04d}` 채널을 삭제합니다...", ephemeral=True)
-        if hasattr(interaction.channel, "delete"):
+        t_no = int(rec_cur.get("ticket_no", 0))
+        confirm_view = TicketDeleteConfirmView(
+            guild_id=interaction.guild.id,
+            channel_id=interaction.channel.id,
+            requester_id=interaction.user.id,
+            ticket_no=t_no,
+        )
+        await core.safe_send_response(
+            interaction,
+            (
+                f"⚠️ **티켓 `#{t_no:04d}` 채널을 영구 삭제하시겠습니까?**\n"
+                "-# 대화록 보관이 필요하면 먼저 **`[📄 대화록 추출]`** 또는 **`[🔒 티켓 닫기]`** 버튼을 이용해 주세요."
+            ),
+            view=confirm_view,
+            ephemeral=True,
+        )
+
+
+class TicketDeleteConfirmView(core.SafeView):
+    """티켓 영구 삭제 전 담당자 2단계 확인 뷰"""
+
+    def __init__(self, guild_id: int = 0, channel_id: int = 0, requester_id: int = 0, ticket_no: int = 0):
+        super().__init__(timeout=45)
+        self.guild_id = int(guild_id or 0)
+        self.channel_id = int(channel_id or 0)
+        self.requester_id = int(requester_id or 0)
+        self.ticket_no = int(ticket_no or 0)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if self.requester_id and interaction.user.id != self.requester_id:
+            await core.safe_send_response(interaction, "❌ 삭제를 요청한 담당자 본인만 확인할 수 있습니다.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="🗑️ 예, 영구 삭제합니다", style=discord.ButtonStyle.danger, row=0)
+    async def btn_confirm_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        cid = self.channel_id or (interaction.channel.id if interaction.channel else 0)
+        removed = await asyncio.to_thread(ticket_core.delete_ticket_record, gid, cid)
+        if not removed:
+            await core.safe_edit_response(interaction, content="❌ 이미 삭제되었거나 등록되지 않은 티켓입니다.", view=None)
+            return
+        await core.safe_edit_response(
+            interaction,
+            content=f"🗑️ 티켓 `#{int(removed.get('ticket_no', self.ticket_no)):04d}` 채널을 삭제합니다...",
+            view=None,
+        )
+        if interaction.channel and hasattr(interaction.channel, "delete"):
             try:
                 await interaction.channel.delete(reason=f"티켓 삭제 ({interaction.user})")
             except Exception:
                 pass
+
+    @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_cancel_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_edit_response(interaction, content="✅ 티켓 삭제가 취소되었습니다.", view=None)
 
 
 class TicketConfigRoleView(core.SafeView):
