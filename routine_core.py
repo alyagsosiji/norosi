@@ -166,7 +166,7 @@ def get_daily_routine_status(guild_id: int, user_id: int, user_name: str = "유�
 
     # 4) 서버 공동농장 일일 배당금
     gf = life_core.ensure_guild_farm(data, guild_id)
-    gf_claimed = (lu.get("last_guild_farm_claim") == today)
+    gf_claimed = bool(core.as_dict(core.as_dict(gf.get("daily_claimed")).get(today)).get(u_key))
     gf_can_claim = (not gf_claimed) and (int(gf.get("exp", 0) or 0) > 0 or int(gf.get("level", 1) or 1) > 1)
 
     # 5) 프로세카 일일 운명 다시뽑기
@@ -430,7 +430,7 @@ def _compute_weekly_progress(data: dict, guild_id: int, user_id: int, user_name:
 
     # 3) 농장/생활 활동 (농장 수확 + 일일 보너스 + 파트너 물주기 종합)
     lu = life_core.ensure_life_user(data, guild_id, user_id, user_name)
-    farm_harvests = int(lu.get("total_harvests", 0) or 0)
+    farm_harvests = int(lu.get("total_harvested", 0) or 0)
     base_harvests = wcur.get("base_harvests")
     if base_harvests is None:
         base_harvests = farm_harvests if had_prior_weeks else max(0, farm_harvests - min(farm_harvests, 3))
@@ -728,7 +728,7 @@ OX_QUIZ_BANK: List[Tuple[str, bool, str]] = [
     ("고래는 어류가 아니라 포유류이다.", True, "폐로 호흡하고 새끼를 낳아 젖을 먹이는 포유류입니다."),
     ("비타민 C가 부족하면 괴혈병에 걸릴 수 있다.", True, "대항해시대 선원들이 신선한 과일 부족으로 겪던 질환입니다."),
     ("프로세카의 유닛 '25시, 나이트 코드에서.'의 멤버 수는 4명이다.", True, "카나데·마후유·에나·미즈키 4인조입니다."),
-    ("해바라기는 실제로 태양을 따라 하루 종일 꽃머리를 돌린다.", True, "어린 해바라기는 굴광성으로 해를 따라 움직입니다."),
+    ("성장 중인 어린 해바라기 꽃봉오리는 해를 따라 움직이지만, 완전히 핀 해바라기는 동쪽을 향해 고정된다.", True, "어린 해바라기는 굴광성(향일성)으로 해를 따라 움직이지만, 활짝 핀 꽃머리는 동쪽을 바라본 채 멈춥니다."),
     ("사하라 사막은 남아메리카 대륙에 위치해 있다.", False, "사하라 사막은 아프리카 북부에 있습니다."),
     ("인간의 몸에서 가장 큰 장기는 피부이다.", True, "면적과 무게 기준으로 피부가 가장 큰 기관입니다."),
     ("오존층은 지구의 대류권에 주로 분포한다.", False, "오존층은 성층권(고도 약 20~30km)에 분포합니다."),
@@ -779,7 +779,7 @@ def evaluate_baseball_guess(secret: str, guess: str) -> Tuple[bool, str, int, in
     """숫자 야구 추측 판정 -> (유효여부, 오류/결과메시지, 스트라이크, 볼)."""
     clean = str(guess or "").strip()
     d = len(secret)
-    if len(clean) != d or not clean.isdigit():
+    if len(clean) != d or not (clean.isascii() and clean.isdigit()):
         return False, f"❌ 중복 없는 `{d}자리` 숫자를 입력해 주세요! (예: `{'123' if d == 3 else '1234'}`)", 0, 0
     if len(set(clean)) != d:
         return False, "❌ 같은 숫자를 중복해서 사용할 수 없습니다!", 0, 0

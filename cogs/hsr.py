@@ -1774,11 +1774,16 @@ class HSRGuildResetConfirmView(core.SafeView):
         if self.caller and interaction.user.id != self.caller.id:
             return await core.safe_send_response(interaction, "❌ 요청한 관리자만 확정할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
         g_key = str(self.guild_id or interaction.guild_id or 0)
-        core.ensure_dict_path(data, "hsr_users").pop(g_key, None)
-        core.ensure_dict_path(data, "hsr_hall_of_fame").pop(g_key, None)
-        await asyncio.to_thread(core.save_data, data)
+
+        def _reset_hsr_guild():
+            with core._DATA_LOCK:
+                data = core.load_data()
+                core.ensure_dict_path(data, "hsr_users").pop(g_key, None)
+                core.ensure_dict_path(data, "hsr_hall_of_fame").pop(g_key, None)
+                core.save_data(data)
+
+        await asyncio.to_thread(_reset_hsr_guild)
         await core.safe_edit_response(interaction, content="🧹 이 서버의 모든 스타레일 워프 데이터가 깔끔하게 초기화되었습니다.", embed=None, view=None)
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)

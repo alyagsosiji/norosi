@@ -2050,6 +2050,8 @@ def execute_genshin_pull(guild_id: int, user_id: int, banner_key: str = "char1",
             drawn.append(it)
 
         u_data["total_pulls"] = int(u_data.get("total_pulls", 0)) + count
+        if banner_key == "artifact":
+            u_data["artifact_pulls"] = int(u_data.get("artifact_pulls", 0)) + count
 
         hist = u_data.setdefault("history", [])
         b_short = GENSHIN_BANNER_CONFIGS[banner_key]["short_name"]
@@ -2242,7 +2244,7 @@ def purchase_genshin_shop_item(guild_id: int, user_id: int, offer_id: str) -> tu
             u_data["starglitter"] -= 5
             u_data["intertwined_fate"] = int(u_data.get("intertwined_fate", 0)) + 1
             core.save_data(data)
-            return True, "🌠 **뒤얽힌 인연 ×1**을 교환했습니다! (`-5 스타라이트`)", copy.deepcopy(u_data)
+            return True, "🌠 **뒤얽힌 인연 ×1**을 교환했습니다! (`-5 스타라이트` · 시뮬레이터 기념 수집품 / 기원은 무료)", copy.deepcopy(u_data)
 
         if offer_id == "glitter_acquaint":
             if u_data["starglitter"] < 5:
@@ -2250,7 +2252,7 @@ def purchase_genshin_shop_item(guild_id: int, user_id: int, offer_id: str) -> tu
             u_data["starglitter"] -= 5
             u_data["acquaint_fate"] = int(u_data.get("acquaint_fate", 0)) + 1
             core.save_data(data)
-            return True, "🌌 **만남의 인연 ×1**을 교환했습니다! (`-5 스타라이트`)", copy.deepcopy(u_data)
+            return True, "🌌 **만남의 인연 ×1**을 교환했습니다! (`-5 스타라이트` · 시뮬레이터 기념 수집품 / 기원은 무료)", copy.deepcopy(u_data)
 
         if offer_id == "dust_intertwined":
             used = int(monthly.get("dust_intertwined", 0))
@@ -2262,7 +2264,7 @@ def purchase_genshin_shop_item(guild_id: int, user_id: int, offer_id: str) -> tu
             monthly["dust_intertwined"] = used + 1
             u_data["intertwined_fate"] = int(u_data.get("intertwined_fate", 0)) + 1
             core.save_data(data)
-            return True, f"🌠 **뒤얽힌 인연 ×1** 교환 완료! (`-75 스타더스트` · 이달 `{used + 1}/5회`)", copy.deepcopy(u_data)
+            return True, f"🌠 **뒤얽힌 인연 ×1** 교환 완료! (`-75 스타더스트` · 이달 `{used + 1}/5회` · 기념 수집품)", copy.deepcopy(u_data)
 
         if offer_id == "dust_acquaint":
             used = int(monthly.get("dust_acquaint", 0))
@@ -2274,7 +2276,7 @@ def purchase_genshin_shop_item(guild_id: int, user_id: int, offer_id: str) -> tu
             monthly["dust_acquaint"] = used + 1
             u_data["acquaint_fate"] = int(u_data.get("acquaint_fate", 0)) + 1
             core.save_data(data)
-            return True, f"🌌 **만남의 인연 ×1** 교환 완료! (`-75 스타더스트` · 이달 `{used + 1}/5회`)", copy.deepcopy(u_data)
+            return True, f"🌌 **만남의 인연 ×1** 교환 완료! (`-75 스타더스트` · 이달 `{used + 1}/5회` · 기념 수집품)", copy.deepcopy(u_data)
 
         if offer_id == "dust_hero_wit":
             if u_data["stardust"] < 40:

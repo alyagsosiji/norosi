@@ -2,6 +2,7 @@ import io
 import re
 import copy
 import time
+import uuid
 import asyncio
 import datetime
 import discord
@@ -720,9 +721,10 @@ class TodoTrackerView(core.SafeView):
             self.toggle_select.disabled = True
         else:
             opts = []
-            for idx, t in enumerate(tasks_list):
+            for idx, t in enumerate(tasks_list[:25]):
                 status_icon = "✅" if t.get("done") else "⬜"
-                label = f"{idx + 1}. {t.get('title', '목표')}"[:95]
+                t_title = str(t.get("title") or t.get("text") or "목표")
+                label = f"{idx + 1}. {t_title}"[:95]
                 desc = "클릭하여 미완료로 변경" if t.get("done") else "클릭하여 완료(🌌) 체크!"
                 opts.append(discord.SelectOption(label=label, value=str(idx), emoji=status_icon, description=desc))
             self.toggle_select.options = opts
@@ -761,11 +763,13 @@ class TodoTrackerView(core.SafeView):
         else:
             lines = []
             for idx, t in enumerate(tasks_list, start=1):
+                t_title = str(t.get("title") or t.get("text") or "목표")
+                rec_tag = " `🔁`" if t.get("recurring") else ""
                 if t.get("done"):
-                    lines.append(f"✅ ~~**{idx}. {t.get('title')}**~~ *(완료!)*")
+                    lines.append(f"✅ ~~**{idx}. {t_title}**~~{rec_tag} *(완료!)*")
                 else:
-                    lines.append(f"⬜ **{idx}. {t.get('title')}**")
-            embed.add_field(name=f"📋 오늘의 목표 ({done_cnt}/{tot_cnt})", value="\n".join(lines), inline=False)
+                    lines.append(f"⬜ **{idx}. {t_title}**{rec_tag}")
+            embed.add_field(name=f"📋 오늘의 목표 ({done_cnt}/{tot_cnt})", value="\n".join(lines)[:1024], inline=False)
 
         embed.add_field(
             name="🌌 최근 7일 은하수 잔디 기록 (🟪: 하드코어 완주 · 🌌: 100% · 🌠: 진행중 · 🌑: 미달성)",
@@ -933,6 +937,7 @@ class RecurringTodoAddModal(core.SafeModal, title="🔁 반복 할 일 루틴 �
             self.manage_view.recurring = new_rec
             self.manage_view._rebuild()
             await core.safe_edit_response(interaction, embed=self.manage_view.build_embed(), view=self.manage_view)
+            await self.manage_view._refresh_parent_board()
         await interaction.followup.send(msg, ephemeral=True)
 
 
@@ -953,6 +958,18 @@ class RecurringTodoManageView(core.SafeView):
         self.parent_message = parent_message
         self._rebuild()
 
+    async def _refresh_parent_board(self):
+        if self.parent_todo_view is None or self.parent_message is None:
+            return
+        try:
+            data = await asyncio.to_thread(core.load_data)
+            self.parent_todo_view.profile = core.ensure_user_profile(data, str(self.user.id), self.user.display_name)
+            core.ensure_user_todo_today(self.parent_todo_view.profile)
+            self.parent_todo_view.update_select_options()
+            await self.parent_message.edit(embed=self.parent_todo_view.build_embed(), view=self.parent_todo_view)
+        except Exception:
+            pass
+
     def _rebuild(self):
         self.clear_items()
         if self.recurring:
@@ -971,6 +988,8 @@ class RecurringTodoManageView(core.SafeView):
                 self.recurring = new_rec
                 self._rebuild()
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                if ok:
+                    await self._refresh_parent_board()
                 await interaction.followup.send(msg, ephemeral=True)
 
             sel.callback = _on_del
@@ -2362,6 +2381,8 @@ class SecretDDayHubView(core.SafeView):
         if not self.s_ddays:
             self.del_select.options = [discord.SelectOption(label="등록된 비밀 디데이가 없습니다", value="NONE")]
             self.del_select.disabled = True
+            self.edit_select.options = [discord.SelectOption(label="등록된 비밀 디데이가 없습니다", value="NONE")]
+            self.edit_select.disabled = True
         else:
             opts = []
             seen_vals = set()
@@ -3139,7 +3160,7 @@ class DDayCog(commands.Cog):
             if target_category is not None
             else (None if (채널생성 and not use_default_category) else existing_info.get("category_id"))
         )
-        ddays_map[storage_key] = {
+        dday_payload = {
             "display_name": 이름,
             "date": 날짜,
             "repeat": repeat_val,
@@ -3150,7 +3171,15 @@ class DDayCog(commands.Cog):
             "category_id": saved_cat_id,
             "guild_id": interaction.guild_id or existing_info.get("guild_id"),
         }
-        await asyncio.to_thread(core.save_data, data)
+
+        def _commit_dday():
+            with core._DATA_LOCK:
+                fresh = core.load_data()
+                fresh_map = core.ensure_dict_path(fresh, "ddays")
+                fresh_map[storage_key] = dday_payload
+                core.save_data(fresh)
+
+        await asyncio.to_thread(_commit_dday)
 
         diff, dday_text = core.get_dday_info(날짜, plus_one=plus_one_val)
         repeat_str = " (매년 반복 🔄)" if repeat_val else ""
@@ -3682,20 +3711,12 @@ class DDayCog(commands.Cog):
                 await core.safe_send_response(interaction, "ℹ️ 현재 실행 중인 집중모드 타이머가 없습니다.", ephemeral=True)
                 return
             task_info["task"].cancel()
-            muted_ids = task_info.get("muted_member_ids", set())
+            muted_ids = set(task_info.get("muted_member_ids", set()))
             guild = interaction.guild
             if guild:
                 for m_id in muted_ids:
                     member = guild.get_member(m_id)
                     if member:
-                        try:
-                            await member.edit(mute=False, reason="집중모드 수동 중지")
-                        except Exception:
-                            pass
-            v_ch = task_info.get("voice_channel")
-            if v_ch:
-                for member in v_ch.members:
-                    if not member.bot:
                         try:
                             await member.edit(mute=False, reason="집중모드 수동 중지")
                         except Exception:
@@ -3922,20 +3943,12 @@ class DDayCog(commands.Cog):
                 return
 
             task_info["task"].cancel()
-            muted_ids = task_info.get("muted_member_ids", set())
+            muted_ids = set(task_info.get("muted_member_ids", set()))
             guild = interaction.guild
             if guild:
                 for m_id in muted_ids:
                     member = guild.get_member(m_id)
                     if member:
-                        try:
-                            await member.edit(mute=False, reason="하드코어 스터디 수동 중지")
-                        except Exception:
-                            pass
-            v_ch = task_info.get("voice_channel")
-            if v_ch:
-                for member in v_ch.members:
-                    if not member.bot:
                         try:
                             await member.edit(mute=False, reason="하드코어 스터디 수동 중지")
                         except Exception:
@@ -4306,7 +4319,7 @@ class DDayCog(commands.Cog):
                 await interaction.followup.send(f"❌ **시간 설정 오류:** {err}", ephemeral=True)
                 return
 
-            rem_id = f"rem_{int(time.time())}_{interaction.user.id % 1000}"
+            rem_id = f"rem_{uuid.uuid4().hex[:8]}"
             mode_val = 방식.value if 방식 else "both"
 
             def _add_rem() -> dict:
@@ -4573,7 +4586,7 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        rem_id = f"rem_{int(time.time())}_{interaction.user.id % 1000}"
+        rem_id = f"rem_{uuid.uuid4().hex[:8]}"
 
         def _add_modal_rem() -> dict:
             with core._DATA_LOCK:

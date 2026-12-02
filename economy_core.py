@@ -176,6 +176,18 @@ TITLES: Dict[str, Dict[str, Any]] = {
         "unlock_hint": "팀 봉화(norosi) 명예 후원자 전용 치장 칭호 (재화·확률 혜택 없음)",
         "rgb": (236, 72, 153),
     },
+    # 낚시 도감 완성 마일스톤 전용 해금 칭호 (구매 불가 · 도감 달성 수령 시 자동 해금)
+    "fishing_ms_all_10": {"id": "fishing_ms_all_10", "name": "강태공 입문자", "tag": "[강태공 입문자]", "emoji": "🎣", "price": 0, "unlock_only": True, "unlock_hint": "낚시 전체 도감 10종 수집 달성 시 해금", "rgb": (56, 189, 248)},
+    "fishing_ms_all_30": {"id": "fishing_ms_all_30", "name": "어종 탐험가", "tag": "[어종 탐험가]", "emoji": "🐟", "price": 0, "unlock_only": True, "unlock_hint": "낚시 전체 도감 30종 수집 달성 시 해금", "rgb": (34, 211, 238)},
+    "fishing_ms_all_75": {"id": "fishing_ms_all_75", "name": "수역 정복자", "tag": "[수역 정복자]", "emoji": "🌊", "price": 0, "unlock_only": True, "unlock_hint": "낚시 전체 도감 75종 수집 달성 시 해금", "rgb": (14, 165, 233)},
+    "fishing_ms_all_150": {"id": "fishing_ms_all_150", "name": "전설의 박물학자", "tag": "[전설의 박물학자]", "emoji": "👑", "price": 0, "unlock_only": True, "unlock_hint": "낚시 전체 도감 150종 수집 달성 시 해금", "rgb": (250, 204, 21)},
+    "fishing_ms_all_300": {"id": "fishing_ms_all_300", "name": "심해의 마스터", "tag": "[심해의 마스터]", "emoji": "🌟", "price": 0, "unlock_only": True, "unlock_hint": "낚시 전체 도감 300종 수집 달성 시 해금", "rgb": (168, 85, 247)},
+    "fishing_ms_lake_15": {"id": "fishing_ms_lake_15", "name": "호수의 지배자", "tag": "[호수의 지배자]", "emoji": "🏞️", "price": 0, "unlock_only": True, "unlock_hint": "낚시 호수 도감 15종 수집 달성 시 해금", "rgb": (52, 211, 153)},
+    "fishing_ms_lake_50": {"id": "fishing_ms_lake_50", "name": "에메랄드 호수왕", "tag": "[에메랄드 호수왕]", "emoji": "💎", "price": 0, "unlock_only": True, "unlock_hint": "낚시 호수 도감 50종 수집 달성 시 해금", "rgb": (16, 185, 129)},
+    "fishing_ms_river_15": {"id": "fishing_ms_river_15", "name": "급류의 사냥꾼", "tag": "[급류의 사냥꾼]", "emoji": "🌊", "price": 0, "unlock_only": True, "unlock_hint": "낚시 강 도감 15종 수집 달성 시 해금", "rgb": (96, 165, 250)},
+    "fishing_ms_river_50": {"id": "fishing_ms_river_50", "name": "대하의 수호자", "tag": "[대하의 수호자]", "emoji": "🐉", "price": 0, "unlock_only": True, "unlock_hint": "낚시 강 도감 50종 수집 달성 시 해금", "rgb": (59, 130, 246)},
+    "fishing_ms_sea_15": {"id": "fishing_ms_sea_15", "name": "대양의 항해사", "tag": "[대양의 항해사]", "emoji": "⚓", "price": 0, "unlock_only": True, "unlock_hint": "낚시 바다 도감 15종 수집 달성 시 해금", "rgb": (129, 140, 248)},
+    "fishing_ms_sea_50": {"id": "fishing_ms_sea_50", "name": "포세이돈의 후예", "tag": "[포세이돈의 후예]", "emoji": "🔱", "price": 0, "unlock_only": True, "unlock_hint": "낚시 바다 도감 50종 수집 달성 시 해금", "rgb": (99, 102, 241)},
 }
 
 SUPPORTER_TITLE_IDS = ("supporter", "supporter_gold", "supporter_star")
@@ -324,7 +336,10 @@ def collect_user_unified_stats(
     gen_pulls = _safe_int(gen_user.get("total_pulls"), 0)
     gen_items = core.as_dict(gen_user.get("items"))
     gen_unique = len(gen_items)
-    gen_5star = sum(1 for it in gen_items.values() if isinstance(it, dict) and _safe_int(it.get("rarity", it.get("rank")), 0) >= 5)
+    gen_5star = sum(
+        1 for it in gen_items.values()
+        if isinstance(it, dict) and it.get("kind") != "artifact" and _safe_int(it.get("rarity", it.get("rank")), 0) >= 5
+    )
     gen_pity_char = _safe_int(gen_user.get("pity_char"), 0)
     gen_pity_weapon = _safe_int(gen_user.get("pity_weapon"), 0)
     gen_guaranteed = bool(gen_user.get("guaranteed_char", False))
@@ -354,7 +369,10 @@ def collect_user_unified_stats(
     hsr_pulls = _safe_int(hsr_user.get("total_pulls"), 0)
     hsr_items = core.as_dict(hsr_user.get("items"))
     hsr_unique = len(hsr_items)
-    hsr_5star = sum(1 for it in hsr_items.values() if isinstance(it, dict) and _safe_int(it.get("rarity", it.get("rank")), 0) >= 5)
+    hsr_5star = sum(
+        1 for it in hsr_items.values()
+        if isinstance(it, dict) and it.get("kind") != "relic" and _safe_int(it.get("rarity", it.get("rank")), 0) >= 5
+    )
     hsr_pity_char = _safe_int(hsr_user.get("pity_char"), 0)
     hsr_pity_lc = _safe_int(hsr_user.get("pity_lc"), 0)
     hsr_std_pulls = _safe_int(hsr_user.get("standard_total_pulls"), 0)
@@ -840,7 +858,13 @@ def buy_or_equip_title(
         if tmeta.get("supporter_only"):
             return (
                 False,
-                "💖 **`[봉화 후원자]`** 칭호는 자발적 후원 감사 전용 치장 칭호입니다! (`/후원` 안내를 확인해 주세요 · 인게임 재화로 구매 불가)",
+                f"💖 **`{tmeta['tag']}`** 칭호는 자발적 후원 감사 전용 치장 칭호입니다! (`/후원` 안내를 확인해 주세요 · 인게임 재화로 구매 불가)",
+            )
+
+        if tmeta.get("unlock_only"):
+            return (
+                False,
+                f"🏆 {tmeta['emoji']} **`{tmeta['tag']}`** 칭호는 업적 달성으로만 해금할 수 있습니다!\n-# 해금 조건: *{tmeta['unlock_hint']}*",
             )
 
         price = int(tmeta["price"])
@@ -1686,7 +1710,10 @@ def render_proseka_custom_profile_png(
         w, h = 1040, 560
         theme_id = str(stats.get("profile_theme") or "default")
         theme_meta = stats.get("profile_theme_meta") or PROFILE_THEMES.get(theme_id, PROFILE_THEMES["default"])
-        t_rgb = theme_meta.get("rgb") if theme_id != "default" else stats.get("title", {}).get("rgb", (56, 189, 248))
+        t_rgb = (
+            stats.get("custom_bg_rgb")
+            or (theme_meta.get("rgb") if theme_id != "default" else stats.get("title", {}).get("rgb", (56, 189, 248)))
+        )
         tr, tg, tb = int(t_rgb[0]), int(t_rgb[1]), int(t_rgb[2])
 
         img = Image.new("RGBA", (w, h), (11, 16, 30, 255))
@@ -2034,7 +2061,7 @@ def build_gacha_report_stats(
     # 1) 프로세카 (기준 ★4+생일 기대 확률 약 3.5%)
     ug = core.safe_get_dict(data, "gacha_users", g_key, u_key)
     sek_cards = [c for c in core.as_dict(ug.get("cards")).values() if isinstance(c, dict)]
-    sek_pulls = _safe_int(ug.get("total_pulls"), 0)
+    sek_pulls = core.get_proseka_user_total_pulls(ug)
     sek_top_copies = 0
     sek_top_unique = 0
     sek_most_dup = None
@@ -2046,14 +2073,16 @@ def build_gacha_report_stats(
         if sek_most_dup is None or cnt > sek_most_dup[1]:
             c_name = f"{c.get('char_name', '')} [{c.get('prefix', '')}]".strip() or str(c.get("id", "카드"))
             sek_most_dup = (c_name, cnt)
+    # 중복 카드 변환 후에도 누적 ★4 획득 수치가 깎이지 않도록 영구 카운터와 max 비교
+    sek_top_copies = max(sek_top_copies, _safe_int(ug.get("star4_pulls"), 0))
     sek_rate = (sek_top_copies / sek_pulls * 100.0) if sek_pulls > 0 else 0.0
     sek_avg_pity = (sek_pulls / sek_top_copies) if sek_top_copies > 0 else 0.0
     sek_grade, sek_comment = _grade_luck(sek_rate / 3.5, sek_pulls)
 
-    # 2) 원신 (기준 ★5 기대 확률 약 1.6% — 소프트 천장 포함)
+    # 2) 원신 (기준 ★5 기대 확률 약 1.6% — 소프트 천장 포함 · 성유물 비경 횟수 제외)
     gi_u = core.safe_get_dict(data, "genshin_users", g_key, u_key)
     gi_items = [it for it in core.as_dict(gi_u.get("items")).values() if isinstance(it, dict)]
-    gi_pulls = _safe_int(gi_u.get("total_pulls"), 0)
+    gi_pulls = max(0, _safe_int(gi_u.get("total_pulls"), 0) - _safe_int(gi_u.get("artifact_pulls"), 0))
     gi_r5_copies = 0
     gi_r5_unique = 0
     gi_most_dup = None
@@ -2061,7 +2090,7 @@ def build_gacha_report_stats(
         if it.get("kind") == "artifact":
             continue
         cnt = max(1, _safe_int(it.get("count"), 1))
-        if _safe_int(it.get("rank"), 0) == 5:
+        if _safe_int(it.get("rank", it.get("rarity")), 0) == 5:
             gi_r5_unique += 1
             gi_r5_copies += cnt
         if gi_most_dup is None or cnt > gi_most_dup[1]:
@@ -2070,10 +2099,10 @@ def build_gacha_report_stats(
     gi_avg_pity = (gi_pulls / gi_r5_copies) if gi_r5_copies > 0 else 0.0
     gi_grade, gi_comment = _grade_luck(gi_rate / 1.6, gi_pulls)
 
-    # 3) 스타레일 (기준 ★5 기대 확률 약 1.6%)
+    # 3) 스타레일 (기준 ★5 기대 확률 약 1.6% · 유물 터널 횟수 제외)
     hsr_u = core.safe_get_dict(data, "hsr_users", g_key, u_key)
     hsr_items = [it for it in core.as_dict(hsr_u.get("items")).values() if isinstance(it, dict)]
-    hsr_pulls = _safe_int(hsr_u.get("total_pulls"), 0)
+    hsr_pulls = max(0, _safe_int(hsr_u.get("total_pulls"), 0) - _safe_int(hsr_u.get("relic_pulls"), 0))
     hsr_r5_copies = 0
     hsr_r5_unique = 0
     hsr_most_dup = None
@@ -2081,7 +2110,7 @@ def build_gacha_report_stats(
         if it.get("kind") == "relic":
             continue
         cnt = max(1, _safe_int(it.get("count"), 1))
-        if _safe_int(it.get("rank"), 0) == 5:
+        if _safe_int(it.get("rank", it.get("rarity")), 0) == 5:
             hsr_r5_unique += 1
             hsr_r5_copies += cnt
         if hsr_most_dup is None or cnt > hsr_most_dup[1]:
@@ -2100,7 +2129,7 @@ def build_gacha_report_stats(
         weighted_ratios.append((hsr_rate / 1.6) * hsr_pulls)
     denom = sum(p for p in (sek_pulls, gi_pulls, hsr_pulls) if p >= 10)
     overall_ratio = (sum(weighted_ratios) / denom) if denom > 0 else 0.0
-    overall_grade, overall_comment = _grade_luck(overall_ratio, total_pulls)
+    overall_grade, overall_comment = _grade_luck(overall_ratio, denom)
 
     return {
         "user_name": user_name,
@@ -2116,7 +2145,7 @@ def build_gacha_report_stats(
             "most_dup": sek_most_dup,
             "grade": sek_grade,
             "comment": sek_comment,
-            "pity_badges": _safe_int(core.as_dict(ug.get("pity")).get("badges"), 0),
+            "pity_badges": _safe_int(ug.get("gacha_badges"), 0),
         },
         "genshin": {
             "pulls": gi_pulls,
@@ -2127,7 +2156,7 @@ def build_gacha_report_stats(
             "most_dup": gi_most_dup,
             "grade": gi_grade,
             "comment": gi_comment,
-            "pity_cur": _safe_int(core.as_dict(gi_u.get("pity")).get("char"), 0),
+            "pity_cur": _safe_int(gi_u.get("pity_char"), 0),
         },
         "hsr": {
             "pulls": hsr_pulls,
@@ -2138,7 +2167,7 @@ def build_gacha_report_stats(
             "most_dup": hsr_most_dup,
             "grade": hsr_grade,
             "comment": hsr_comment,
-            "pity_cur": _safe_int(core.as_dict(hsr_u.get("pity")).get("char"), 0),
+            "pity_cur": _safe_int(hsr_u.get("pity_char"), 0),
         },
     }
 

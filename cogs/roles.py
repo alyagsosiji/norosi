@@ -32,6 +32,28 @@ def _is_admin_user(user: discord.abc.User, guild: Optional[discord.Guild], bot: 
     return False
 
 
+def _save_rr_entry_locked(**kwargs) -> None:
+    with core._DATA_LOCK:
+        data = core.load_data()
+        core.save_reaction_role_entry(data=data, **kwargs)
+        core.save_data(data)
+
+
+def _remove_rr_entry_locked(message_id: int, guild_id: int) -> bool:
+    with core._DATA_LOCK:
+        data = core.load_data()
+        rr_map = core.as_dict(data.get("reaction_roles"))
+        entry = rr_map.get(str(message_id))
+        if not isinstance(entry, dict):
+            return False
+        if int(entry.get("guild_id", 0) or 0) != int(guild_id):
+            return False
+        ok = core.remove_reaction_role_entry(data, message_id)
+        if ok:
+            core.save_data(data)
+        return ok
+
+
 def _check_caller_role_hierarchy(
     user: discord.abc.User,
     target_role: discord.Role,
@@ -576,9 +598,8 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 역할 버튼 패널 생�
                 pass
 
         # DB 저장
-        data = await asyncio.to_thread(core.load_data)
-        core.save_reaction_role_entry(
-            data=data,
+        await asyncio.to_thread(
+            _save_rr_entry_locked,
             message_id=panel_msg.id,
             guild_id=guild.id,
             channel_id=out_channel.id,
@@ -586,9 +607,8 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 역할 버튼 패널 생�
             title=self.m_title.value.strip(),
             description=self.m_desc.value.strip(),
             mode="multiple",
-            creator_id=interaction.user.id
+            creator_id=interaction.user.id,
         )
-        await asyncio.to_thread(core.save_data, data)
 
         await core.safe_send_response(
             interaction,
@@ -622,7 +642,6 @@ class ReactionRoleBuilderView(core.SafeView):
             is_admin = (
                 interaction.user.guild_permissions.administrator
                 or interaction.user.guild_permissions.manage_roles
-                or interaction.user.guild_permissions.manage_guild
             )
         if not is_admin and not await interaction.client.is_bot_owner_user(interaction.user):
             await core.safe_send_response(interaction, "❌ 관리자 또는 역할 관리 권한이 있는 멤버만 반응역할 빌더를 조작할 수 있습니다.", ephemeral=True)
@@ -745,9 +764,8 @@ class ReactionRoleBuilderView(core.SafeView):
                 failed_emojis.append(f"{emoji_input}: {e}")
 
         # 3. DB에 안전하게 저장
-        data = await asyncio.to_thread(core.load_data)
-        core.save_reaction_role_entry(
-            data=data,
+        await asyncio.to_thread(
+            _save_rr_entry_locked,
             message_id=panel_msg.id,
             guild_id=guild.id,
             channel_id=self.target_channel.id,
@@ -755,9 +773,8 @@ class ReactionRoleBuilderView(core.SafeView):
             title=self.title,
             description=self.description,
             mode=self.mode,
-            creator_id=interaction.user.id
+            creator_id=interaction.user.id,
         )
-        await asyncio.to_thread(core.save_data, data)
 
         jump_url = panel_msg.jump_url
         warn_msg = f"\n⚠️ 일부 이모지 반응 실패: `{', '.join(failed_emojis)}`" if failed_emojis else ""
@@ -881,38 +898,47 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
             await core.safe_send_response(interaction, "❌ 올바른 이모지를 입력해 주세요.", ephemeral=True)
             return
 
-        data = await asyncio.to_thread(core.load_data)
-        rr_map = core.ensure_dict_path(data, "reaction_roles")
         mid_str = str(message_id)
-
-        if mid_str not in rr_map:
-            rr_map[mid_str] = {
-                "guild_id": guild.id,
-                "channel_id": channel.id,
-                "title": "기존 메시지 반응 역할",
-                "description": "",
-                "mode": "multiple",
-                "roles": [],
-                "created_at": core.get_today_str(),
-                "creator_id": interaction.user.id
-            }
-
-        cfg = rr_map[mid_str]
-        # 중복 체크
-        if any(r["role_id"] == target_role.id for r in cfg["roles"]):
-            await core.safe_edit_response(interaction, content=f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`")
-            return
-
-        cfg["roles"].append({
+        role_payload = {
             "emoji": emoji_disp,
             "emoji_name": emoji_obj.name if hasattr(emoji_obj, "name") else str(emoji_obj),
             "emoji_id": emoji_id,
             "role_id": target_role.id,
             "role_name": target_role.name,
             "description": self.r_desc.value.strip()
-        })
+        }
 
-        await asyncio.to_thread(core.save_data, data)
+        def _attach_existing_locked() -> tuple[bool, int]:
+            with core._DATA_LOCK:
+                data = core.load_data()
+                rr_map = core.ensure_dict_path(data, "reaction_roles")
+                if mid_str not in rr_map:
+                    rr_map[mid_str] = {
+                        "guild_id": guild.id,
+                        "channel_id": channel.id,
+                        "title": "기존 메시지 반응 역할",
+                        "description": "",
+                        "mode": "multiple",
+                        "roles": [],
+                        "created_at": core.get_today_str(),
+                        "creator_id": interaction.user.id
+                    }
+                cfg_local = rr_map[mid_str]
+                if int(cfg_local.get("guild_id", guild.id) or guild.id) != guild.id:
+                    return False, -1
+                if any(r["role_id"] == target_role.id for r in cfg_local["roles"]):
+                    return False, len(cfg_local["roles"])
+                cfg_local["roles"].append(role_payload)
+                core.save_data(data)
+                return True, len(cfg_local["roles"])
+
+        attached_ok, total_roles_cnt = await asyncio.to_thread(_attach_existing_locked)
+        if not attached_ok:
+            if total_roles_cnt < 0:
+                await core.safe_edit_response(interaction, content="❌ 다른 서버에 등록된 반응역할 메시지는 수정할 수 없습니다.")
+            else:
+                await core.safe_edit_response(interaction, content=f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`")
+            return
 
         # 봇이 메시지에 이모지 반응 추가
         try:
@@ -926,7 +952,7 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
                 f"• **메시지:** [👉 바로가기]({target_msg.jump_url})\n"
                 f"• **추가된 이모지:** {emoji_disp}\n"
                 f"• **지급 역할:** {target_role.mention} (`{target_role.name}`)\n"
-                f"• **총 등록 역할 수:** `{len(cfg['roles'])}개`"
+                f"• **총 등록 역할 수:** `{total_roles_cnt}개`"
             )
         )
 
@@ -949,7 +975,6 @@ class ReactionRoleListView(core.SafeView):
             is_admin = (
                 interaction.user.guild_permissions.administrator
                 or interaction.user.guild_permissions.manage_roles
-                or interaction.user.guild_permissions.manage_guild
             )
         if not is_admin and not await interaction.client.is_bot_owner_user(interaction.user):
             await core.safe_send_response(interaction, "❌ 관리자 또는 역할 관리 권한이 있는 멤버만 반응역할 목록을 관리할 수 있습니다.", ephemeral=True)
@@ -1045,10 +1070,9 @@ class ReactionRoleListView(core.SafeView):
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        ok = core.remove_reaction_role_entry(data, int(val))
+        gid = interaction.guild.id if interaction.guild else self.guild_id
+        ok = await asyncio.to_thread(_remove_rr_entry_locked, int(val), gid)
         if ok:
-            await asyncio.to_thread(core.save_data, data)
             self.entries = [e for e in self.entries if e[0] != val]
             self.page = min(self.page, self.max_page)
             self._update_components()
@@ -1057,7 +1081,7 @@ class ReactionRoleListView(core.SafeView):
                 view=self
             )
         else:
-            await core.safe_edit_response(interaction, content="ℹ️ 이미 삭제되었거나 찾을 수 없는 반응역할입니다.")
+            await core.safe_edit_response(interaction, content="ℹ️ 이미 삭제되었거나 이 서버에서 찾을 수 없는 반응역할입니다.")
 
     @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=1)
     async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1428,9 +1452,8 @@ class Roles(commands.Cog, name="역할"):
                     pass
 
         # DB 저장
-        data = await asyncio.to_thread(core.load_data)
-        core.save_reaction_role_entry(
-            data=data,
+        await asyncio.to_thread(
+            _save_rr_entry_locked,
             message_id=panel_msg.id,
             guild_id=guild.id,
             channel_id=target_ch.id,
@@ -1438,9 +1461,8 @@ class Roles(commands.Cog, name="역할"):
             title=제목,
             description=본문,
             mode=mode_val,
-            creator_id=interaction.user.id
+            creator_id=interaction.user.id,
         )
-        await asyncio.to_thread(core.save_data, data)
 
         await core.safe_edit_response(interaction, content=(
                 f"🎉 **역할 버튼 패널이 성공적으로 발행되었습니다!**\n"
@@ -1579,9 +1601,8 @@ class Roles(commands.Cog, name="역할"):
             except Exception:
                 pass
 
-        data = await asyncio.to_thread(core.load_data)
-        core.save_reaction_role_entry(
-            data=data,
+        await asyncio.to_thread(
+            _save_rr_entry_locked,
             message_id=panel_msg.id,
             guild_id=guild.id,
             channel_id=채널.id,
@@ -1589,9 +1610,8 @@ class Roles(commands.Cog, name="역할"):
             title=제목,
             description=설명,
             mode=mode_val,
-            creator_id=interaction.user.id
+            creator_id=interaction.user.id,
         )
-        await asyncio.to_thread(core.save_data, data)
 
         await core.safe_edit_response(interaction, content=(
                 f"🎉 **반응역할 패널이 정상적으로 발행되었습니다!**\n"
@@ -1652,13 +1672,11 @@ class Roles(commands.Cog, name="역할"):
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        ok = core.remove_reaction_role_entry(data, m_id)
+        ok = await asyncio.to_thread(_remove_rr_entry_locked, m_id, interaction.guild.id)
         if ok:
-            await asyncio.to_thread(core.save_data, data)
             await core.safe_edit_response(interaction, content=f"✅ 메시지 ID `{m_id}`의 반응역할 등록이 정상적으로 해제되었습니다.")
         else:
-            await core.safe_edit_response(interaction, content="ℹ️ 등록되어 있지 않거나 이미 삭제된 반응역할 메시지입니다.")
+            await core.safe_edit_response(interaction, content="ℹ️ 현재 서버에 등록되어 있지 않거나 이미 삭제된 반응역할 메시지입니다.")
 
     # ====================================================
     # 🎧 핵심 이벤트 리스너: on_raw_reaction_add

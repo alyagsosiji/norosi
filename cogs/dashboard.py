@@ -1727,7 +1727,7 @@ HOME_SHORTCUT_CATALOG: List[Dict[str, Any]] = [
     {"key": "dday_past", "label": "지나간D-Day", "emoji": "🕰️", "style": discord.ButtonStyle.secondary, "desc": "지나간 D-Day 추억 보관소 전체 조회", "cb_name": "_sub_dday_past"},
     {"key": "showcase", "label": "쇼케이스", "emoji": "🌟", "style": discord.ButtonStyle.secondary, "desc": "내 수집품 통합 자랑 카드", "cb_name": "_act_showcase"},
     {"key": "exchange", "label": "화폐 환전", "emoji": "💱", "style": discord.ButtonStyle.secondary, "desc": "골드⇄크리스탈 안전 환전소", "cb_name": "_act_currency_exchange"},
-    {"key": "battle", "label": "즉석 대전", "emoji": "🎲", "style": discord.ButtonStyle.success, "desc": "무료 친선 주사위 & 초성 퀴즈", "cb_name": "_act_mini_battle_hub"},
+    {"key": "battle", "label": "즉석 대전", "emoji": "🎲", "style": discord.ButtonStyle.success, "desc": "주사위 · 초성 · OX · 숫자야구 · 라이어 · 빙고", "cb_name": "_act_mini_battle_hub"},
     {"key": "sponsor", "label": "후원하기", "emoji": "💖", "style": discord.ButtonStyle.secondary, "desc": "순수 자발적 후원 · 전용 치장 칭호/배지", "cb_name": "_act_sponsor"},
     {"key": "invite", "label": "봇 초대", "emoji": "🤖", "style": discord.ButtonStyle.primary, "desc": "외부 서버 봇 초대 링크 & 공식 서포트 서버", "cb_name": "_act_invite"},
     {"key": "terms", "label": "약관·개인정보", "emoji": "📜", "style": discord.ButtonStyle.secondary, "desc": "이용약관 · 개인정보 처리방침 · 면책 고지", "cb_name": "_act_terms_privacy"},
@@ -1947,9 +1947,9 @@ class DashboardSearchResultView(core.SafeView):
         msg = getattr(interaction, "message", None)
         if msg and msg.embeds:
             title = getattr(msg.embeds[0], "title", "") or ""
-            m_kw = re.search(r"'([^']+)'\s*$", title)
+            m_kw = re.search(r"기능 검색 결과:\s*(.+?)(?:\s*\(\d+건\))?$", title)
             if m_kw:
-                self.keyword = m_kw.group(1)
+                self.keyword = m_kw.group(1).strip()
                 self.matches = search_dashboard_features(self.parent_view, self.keyword)[:10]
                 if self.matches:
                     self._rebuild_items()
@@ -4221,7 +4221,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🎲",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "채널 멤버들과 바로 붙는 무료 친선 주사위 대결 & 72종 초성 퀴즈",
+                            "desc": "채널 멤버들과 바로 즐기는 주사위 · 초성 퀴즈 · OX 퀴즈 · 숫자 야구 · 라이어 게임 · 스피드 빙고",
                             "cb": self._act_mini_battle_hub,
                         },
                     ],

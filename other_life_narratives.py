@@ -3451,6 +3451,10 @@ def build_idle_diary_line(life: Dict[str, Any], age_at_year: int) -> Tuple[str, 
         if not delta:
             delta = {"intellect": 1}
 
+    seed_code = str(life.get("seed_code") or "").strip()
+    if seed_code:
+        rng = random.Random(f"ol_diary:{seed_code}:{age_at_year}:{life.get('beat', 1)}:{life.get('quiet_in_stage', 0)}")
+        return rng.choice(lines), delta
     return random.choice(lines), delta
 
 

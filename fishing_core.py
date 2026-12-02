@@ -875,7 +875,7 @@ def get_gear_enhance_bonuses(u: Optional[Dict[str, Any]]) -> Dict[str, float]:
         "window_sec": round(reel_lv * 0.25, 2),
         "wait_reduce": round(reel_lv * 0.05, 2),
         "trophy_bonus": round(reel_lv * 0.025, 4),
-        "boss_dmg_mult": round(1.0 + rod_lv * 0.08 + reel_lv * 0.04 + lvls["net"] * 0.05, 3),
+        "boss_dmg_mult": round(1.0 + rod_lv * 0.08 + reel_lv * 0.04 + net_lv * 0.05, 3),
     }
 
 
@@ -2444,6 +2444,8 @@ def finalize_fish_catch(
             sold_item = bag.pop(pop_idx)
             sold_g = _safe_int(sold_item.get("gold"), 20)
             u["gold"] += sold_g
+            u["total_gold_earned"] = _safe_int(u.get("total_gold_earned"), 0) + sold_g
+            _add_sell_quest_progress(u, sold_g)
             auto_sold_items.append((sold_item.get("name", "물고기"), sold_g))
 
         auto_sold_msg = None
@@ -2980,10 +2982,9 @@ def harvest_tank_gold(guild_id: int | str, user_id: int | str) -> Tuple[bool, st
         u = ensure_fishing_user(data, guild_id, user_id)
         now_dt = datetime.datetime.now(core.KST)
         pending, hourly = get_tank_pending_gold(u, now_dt)
-        u["last_tank_collect"] = now_dt.isoformat()
         if pending <= 0:
-            core.save_data(data)
             return False, f"ℹ️ 아직 수확할 수익이 모이지 않았습니다. (시간당 `{hourly:,}🪙` 생산 중)", 0
+        u["last_tank_collect"] = now_dt.isoformat()
         u["gold"] += pending
         u["total_gold_earned"] = int(u.get("total_gold_earned", 0)) + pending
         core.save_data(data)
@@ -3084,6 +3085,8 @@ def enhance_fishing_gear(guild_id: int | str, user_id: int | str, slot: str) -> 
     with _FISHING_LOCK:
         data = core.load_data()
         u = ensure_fishing_user(data, guild_id, user_id)
+        if slot == "net" and not (u.get("owned_nets") or u.get("net_id") in NETS):
+            return False, "❌ 먼저 낚시 상점에서 그물을 구매·장착한 뒤 강화할 수 있습니다.", {}
         meta = ENHANCE_SLOT_META[slot]
         cur_lv = _safe_int(u["gear_enhance"].get(slot), 0)
         if cur_lv >= ENHANCE_MAX_LEVEL:
@@ -5180,9 +5183,15 @@ def claim_fishing_pokedex_milestones(
             if t not in earned_ft:
                 earned_ft.append(t)
         u["pokedex_titles"] = earned_ft
+        owned_titles = prof.setdefault("owned_titles", ["newbie"])
+        if isinstance(owned_titles, list):
+            for m in newly:
+                tid = f"fishing_ms_{m['id']}"
+                if tid not in owned_titles:
+                    owned_titles.append(tid)
         core.save_data(data)
 
-        title_note = f"\n• 🏷️ 획득 시즌 칭호: {', '.join(f'**`{t}`**' for t in new_titles[:4])}" if new_titles else ""
+        title_note = f"\n• 🏷️ 획득 시즌 칭호: {', '.join(f'**`{t}`**' for t in new_titles[:4])} *(프로필 칭호 상점에서 장착 가능!)*" if new_titles else ""
         return (
             True,
             f"🎉 **낚시 도감 완성 보상 {len(newly)}건 일괄 수령 완료!**\n"

@@ -2150,8 +2150,10 @@ class StatsCog(commands.Cog):
                             h_map[h_str] = h_map.get(h_str, 0) + h_cnt
 
                         u_map = core.ensure_dict_path(g_stat, "active_users")
+                        lcd_map = core.ensure_dict_path(g_stat, "last_chat_dates")
                         for u_id, u_cnt in bucket["users"].items():
                             u_map[u_id] = u_map.get(u_id, 0) + u_cnt
+                            lcd_map[u_id] = today_str
                     core.save_data(data)
 
             await asyncio.to_thread(_apply_stats)
@@ -3638,86 +3640,88 @@ class WordChainGameView(core.SafeView):
         return embed
 
     async def process_turn(self, interaction: discord.Interaction, word: str):
-        if self.finished:
-            await core.safe_send_response(interaction, content="ℹ️ 이미 종료된 게임입니다.", ephemeral=True)
-            return
-
-        if interaction.user.id != self.turn_user.id:
-            await core.safe_send_response(interaction, content=f"⏳ 지금은 **{self.turn_user.display_name}**님의 차례입니다!", ephemeral=True)
-            return
-
-        clean_w = word.strip()
-        if len(clean_w) < 2 or not all("가" <= ch <= "힣" for ch in clean_w):
-            await core.safe_send_response(interaction, content="❌ **2글자 이상의 순수 한글 단어**만 입력할 수 있습니다!", ephemeral=True)
-            return
-
-        if not core.is_valid_word_chain_word(clean_w):
-            await core.safe_send_response(
-                interaction,
-                content=f"❌ **`{clean_w}`** 단어는 사전에 등재되지 않은 단어입니다! (실제 표준 명사를 입력해 주세요)",
-                ephemeral=True
-            )
-            return
-
-        valid_starts = core.get_dueum_chars(self.current_word[-1])
-        if clean_w[0] not in valid_starts:
-            dueum_hint = " 또는 ".join([f"'{c}'" for c in valid_starts])
-            await core.safe_send_response(
-                interaction,
-                content=f"❌ `{self.current_word}` 다음에 이어질 **{dueum_hint}** 시작 단어를 입력해 주세요!",
-                ephemeral=True
-            )
-            return
-
-        if clean_w in self.used_words:
-            await core.safe_send_response(interaction, content=f"❌ **`{clean_w}`** 단어는 이번 게임에서 이미 사용된 단어입니다!", ephemeral=True)
-            return
-
-        await core.safe_defer(interaction)
-        self.used_words.add(clean_w)
-        self.current_word = clean_w
-        self.rally_count += 1
-        self.chain_history.append(f"👤 `{clean_w}`")
-
-        def _grant_wordchain_crystals(uid: int, uname: str, amount: int) -> int:
-            with core._DATA_LOCK:
-                data = core.load_data()
-                prof = core.ensure_user_profile(data, str(uid), uname)
-                prof["crystals"] = prof.get("crystals", 0) + amount
-                core.save_data(data)
-                return prof["crystals"]
-
-        # 1) 봇과의 1:1 대결 모드
-        if self.opponent is None:
-            if self.rally_count >= 7:
-                self.finished = True
-                self.input_btn.disabled = True
-                self.surrender_btn.disabled = True
-                new_bal = await asyncio.to_thread(_grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 150)
-                self.status_notice = f"🎊 **축하합니다!** 7랠리를 모두 돌파하여 **{self.host_user.display_name}**님이 승리했습니다! (**`+150 💎`** 지급 완료, 보유: `{new_bal:,}💎`)"
-                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        lock = self.get_action_lock()
+        async with lock:
+            if self.finished:
+                await core.safe_send_response(interaction, content="ℹ️ 이미 종료된 게임입니다.", ephemeral=True)
                 return
 
-            bot_word = core.pick_bot_word(clean_w[-1], self.used_words)
-            if not bot_word:
-                self.finished = True
-                self.input_btn.disabled = True
-                self.surrender_btn.disabled = True
-                await asyncio.to_thread(_grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 150)
-                self.status_notice = f"🏆 봇이 `{clean_w[-1]}` 시작 단어를 찾지 못해 기권했습니다! **{self.host_user.display_name}**님 완벽 승리! (**`+150 💎`** 지급 완료)"
-                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            if interaction.user.id != self.turn_user.id:
+                await core.safe_send_response(interaction, content=f"⏳ 지금은 **{self.turn_user.display_name}**님의 차례입니다!", ephemeral=True)
                 return
 
-            self.used_words.add(bot_word)
-            self.current_word = bot_word
-            self.chain_history.append(f"🤖 `{bot_word}`")
-            self.status_notice = f"🤖 노로시 봇의 응수: **`{bot_word}`**! ({7 - self.rally_count}번 더 성공하면 승리 보너스 `+150💎`!)"
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        else:
-            # 2) 유저 간 1:1 턴제 대결 모드
-            self.turn_user = self.opponent if self.turn_user.id == self.host_user.id else self.host_user
-            self.status_notice = f"✅ `{clean_w}` 통과! 이제 {self.turn_user.mention}님이 이어갈 차례입니다!"
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            clean_w = word.strip()
+            if len(clean_w) < 2 or not all("가" <= ch <= "힣" for ch in clean_w):
+                await core.safe_send_response(interaction, content="❌ **2글자 이상의 순수 한글 단어**만 입력할 수 있습니다!", ephemeral=True)
+                return
+
+            if not core.is_valid_word_chain_word(clean_w):
+                await core.safe_send_response(
+                    interaction,
+                    content=f"❌ **`{clean_w}`** 단어는 사전에 등재되지 않은 단어입니다! (실제 표준 명사를 입력해 주세요)",
+                    ephemeral=True
+                )
+                return
+
+            valid_starts = core.get_dueum_chars(self.current_word[-1])
+            if clean_w[0] not in valid_starts:
+                dueum_hint = " 또는 ".join([f"'{c}'" for c in valid_starts])
+                await core.safe_send_response(
+                    interaction,
+                    content=f"❌ `{self.current_word}` 다음에 이어질 **{dueum_hint}** 시작 단어를 입력해 주세요!",
+                    ephemeral=True
+                )
+                return
+
+            if clean_w in self.used_words:
+                await core.safe_send_response(interaction, content=f"❌ **`{clean_w}`** 단어는 이번 게임에서 이미 사용된 단어입니다!", ephemeral=True)
+                return
+
+            await core.safe_defer(interaction)
+            self.used_words.add(clean_w)
+            self.current_word = clean_w
+            self.rally_count += 1
+            self.chain_history.append(f"👤 `{clean_w}`")
+
+            def _grant_wordchain_crystals(uid: int, uname: str, amount: int) -> int:
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    prof = core.ensure_user_profile(data, str(uid), uname)
+                    prof["crystals"] = prof.get("crystals", 0) + amount
+                    core.save_data(data)
+                    return prof["crystals"]
+
+            # 1) 봇과의 1:1 대결 모드
+            if self.opponent is None:
+                if self.rally_count >= 7:
+                    self.finished = True
+                    self.input_btn.disabled = True
+                    self.surrender_btn.disabled = True
+                    new_bal = await asyncio.to_thread(_grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 150)
+                    self.status_notice = f"🎊 **축하합니다!** 7랠리를 모두 돌파하여 **{self.host_user.display_name}**님이 승리했습니다! (**`+150 💎`** 지급 완료, 보유: `{new_bal:,}💎`)"
+                    await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                    return
+
+                bot_word = core.pick_bot_word(clean_w[-1], self.used_words)
+                if not bot_word:
+                    self.finished = True
+                    self.input_btn.disabled = True
+                    self.surrender_btn.disabled = True
+                    await asyncio.to_thread(_grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 150)
+                    self.status_notice = f"🏆 봇이 `{clean_w[-1]}` 시작 단어를 찾지 못해 기권했습니다! **{self.host_user.display_name}**님 완벽 승리! (**`+150 💎`** 지급 완료)"
+                    await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                    return
+
+                self.used_words.add(bot_word)
+                self.current_word = bot_word
+                self.chain_history.append(f"🤖 `{bot_word}`")
+                self.status_notice = f"🤖 노로시 봇의 응수: **`{bot_word}`**! ({7 - self.rally_count}번 더 성공하면 승리 보너스 `+150💎`!)"
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            else:
+                # 2) 유저 간 1:1 턴제 대결 모드
+                self.turn_user = self.opponent if self.turn_user.id == self.host_user.id else self.host_user
+                self.status_notice = f"✅ `{clean_w}` 통과! 이제 {self.turn_user.mention}님이 이어갈 차례입니다!"
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="✏️ 단어 입력", style=discord.ButtonStyle.primary, row=0)
     async def input_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

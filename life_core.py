@@ -1040,11 +1040,14 @@ def fertilize_plot(
         for idx in eligible:
             p = lu["plots"][idx]
             p["fertilized"] = True
-            p["ready_at"] = now_ts  # 즉시 성장 완료!
+            rem = max(0.0, _safe_float(p.get("ready_at"), now_ts) - now_ts)
+            # 남은 성장 시간 50% 단축 (최소 3분 유지하여 무한 즉시 수확 악용 방지) + 수확량 +1
+            new_rem = max(min(rem, 180.0), rem * 0.50)
+            p["ready_at"] = now_ts + new_rem
             p["bonus_yield"] = _safe_int(p.get("bonus_yield"), 0) + 1
 
         core.save_data(data)
-        return True, f"✨ **{len(eligible)}칸**에 마력 비료를 뿌려 **즉시 수확 가능(수확량 +1)** 상태가 되었습니다! (`-{total_cost:,}🪙`)"
+        return True, f"✨ **{len(eligible)}칸**에 마력 비료를 뿌려 **남은 성장 시간 50% 단축 + 수확량 +1** 효과가 적용되었습니다! (`-{total_cost:,}🪙`)"
 
 
 def harvest_plots(guild_id: int | str, user_id: int | str, user_name: str = "") -> Tuple[bool, str, Dict[str, Any]]:

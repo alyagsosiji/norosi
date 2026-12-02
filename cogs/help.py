@@ -51,10 +51,10 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "cat_label": "⚙️ 통합 설정 & 서버 관리",
         "name": "/도움말",
         "perm": "user",
-        "settings_path": "🌐 일반 > 📖 통합 도움말",
+        "settings_path": "🏠 /설정 홈 > 📖 통합 도움말",
         "desc": "전체 명령어 및 `/설정` 구조의 카테고리별·권한별(👤일반 / 🛡️관리자 / 👑봇주인) 상세 가이드 열람",
-        "params": "category: [카테고리(선택)] search: [검색어(선택)]",
-        "example": "/도움말 category:admin",
+        "params": "카테고리: [카테고리(선택)] 검색: [검색어(선택)]",
+        "example": "/도움말 카테고리:admin",
         "source": "cogs/help.py",
     },
     {
@@ -1450,10 +1450,10 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "cat_label": "🎵 음악 & 플레이리스트",
         "name": "/플리재생",
         "perm": "user",
-        "settings_path": "🌐 일반 2p > 🎧 음성채널 음악 리모컨",
+        "settings_path": "🌐 일반 2p > 💿 플리 스튜디오",
         "desc": "내 음성채널에서 플레이리스트를 지정 순번부터 즉시 자동재생 (배속·헤드셋 제어 지원)",
         "params": "플리선택: [선택] 시작순번: [숫자(기본: 1)]",
-        "example": "/플리재생 시작순번:1",
+        "example": "/설정 ➔ 🌐 일반 2p",
         "source": "cogs/music.py",
     },
     {
@@ -1461,10 +1461,10 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "cat_label": "🎵 음악 & 플레이리스트",
         "name": "/플리곡추가",
         "perm": "user",
-        "settings_path": "🌐 일반 2p > 💿 플레이리스트 스튜디오",
+        "settings_path": "🌐 일반 2p > 💿 플리 스튜디오",
         "desc": "내 플레이리스트에 곡(제목 또는 링크)을 빠르게 추가 (플레이리스트 목록·가져오기·곡 삭제 지원)",
         "params": "곡: [제목/링크] 아티스트: [선택] 플리선택: [선택]",
-        "example": "/플리곡추가 곡:NewJeans Hype Boy",
+        "example": "/설정 ➔ 🌐 일반 2p",
         "source": "cogs/music.py",
     },
     {
@@ -1472,10 +1472,10 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "cat_label": "🎵 음악 & 플레이리스트",
         "name": "/음악지금추천",
         "perm": "user",
-        "settings_path": "🌐 일반 2p > 🎧 음성채널 음악 리모컨",
+        "settings_path": "🌐 일반 2p > 🎧 지금 음악추천",
         "desc": "현재 시간과 감성에 어울리는 프로세카/보컬로이드 노래를 즉시 추천 (내 음악 보관함 하트 저장 지원)",
         "params": "없음",
-        "example": "/음악지금추천",
+        "example": "/설정 ➔ 🌐 일반 2p",
         "source": "cogs/music.py",
     },
     {
@@ -1486,7 +1486,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "settings_path": "⚙️ 고급 3p > 🌅 음악 스케줄러 설정",
         "desc": "[서버 관리자] 매일 오전 7시 모닝 음악 추천 채널 및 맞춤형 정기 음악 알람 설정",
         "params": "채널: [#채널] 플랫폼: [유튜브/스포티파이/사운드클라우드/랜덤]",
-        "example": "/음악추천설정 채널:#음악추천",
+        "example": "/설정 ➔ ⚙️ 고급 3p",
         "source": "cogs/music.py",
     },
     {
@@ -1495,7 +1495,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/일일루틴",
         "perm": "user",
         "settings_path": "👤 개인 4p > ☀️ 오늘의 일일 루틴",
-        "desc": "출석·낚시 의뢰·개인 농장·공동농장 배당·운명뽑기·목표를 한 화면에서 확인하고 가능 보상을 일괄 수령 (+완주 보너스)",
+        "desc": "출석·낚시 의뢰·개인 농장·공동농장 배당·운명뽑기·목표를 한 화면에서 확인하고 가능 보상을 일괄 수령 (+완주 보너스 · 개인 알림 설정)",
         "params": "없음 (원클릭 일괄 수령 지원)",
         "example": "/설정 ➔ 👤 개인 4p",
         "source": "cogs/routine.py",
@@ -1525,6 +1525,28 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
     {
         "category": "economy",
         "cat_label": "💰 통합 경제 & 프로필",
+        "name": "🎟️ 주간 무료 행운 추첨",
+        "perm": "user",
+        "settings_path": "👤 개인 3p > 🎟️ 주간 무료 행운 추첨",
+        "desc": "매주 월요일 자정(KST) 추첨되는 100% 무료 번호 추첨! 무료 응모권 발급 · 당첨 시 크리스탈 지급 및 DM 알림 지원",
+        "params": "없음 (100% 무료 참여)",
+        "example": "/설정 ➔ 👤 개인 3p",
+        "source": "cogs/economy.py",
+    },
+    {
+        "category": "economy",
+        "cat_label": "💰 통합 경제 & 프로필",
+        "name": "📊 3대 가챠 성적표 & 🎨 카드 커스텀",
+        "perm": "user",
+        "settings_path": "👤 개인 3p > 🪪 통합 프로필 카드",
+        "desc": "프로세카·원신·스타레일 통합 가챠 통계·운 등급(SS~D) 조회 및 프로필 카드 그라데이션·HEX 색상·대표 게임 순서 커스터마이징",
+        "params": "프로필 카드 하단 [📊 가챠 성적표] · [🎨 카드 커스텀] 버튼",
+        "example": "/설정 ➔ 👤 개인 3p",
+        "source": "cogs/economy.py",
+    },
+    {
+        "category": "economy",
+        "cat_label": "💰 통합 경제 & 프로필",
         "name": "/쇼케이스",
         "perm": "user",
         "settings_path": "👤 개인 4p > 🏆 내 수집품 쇼케이스",
@@ -1550,10 +1572,21 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/즉석미니대전",
         "perm": "user",
         "settings_path": "👤 개인 4p > 🎲 즉석 미니 대전",
-        "desc": "채널 멤버들과 바로 즐기는 무료 친선 주사위 대결 및 72종 실시간 초성 퀴즈(+30💎)",
+        "desc": "채널 멤버들과 바로 즐기는 6종 파티 미니게임: 친선 주사위 · 72종 초성 퀴즈(+30💎) · OX 퀴즈 · 숫자 야구 · 라이어 게임 · 스피드 빙고",
         "params": "없음",
         "example": "/설정 ➔ 👤 개인 4p",
         "source": "cogs/routine.py",
+    },
+    {
+        "category": "dday",
+        "cat_label": "📅 디데이 & 일정 · 출석",
+        "name": "🔁 반복 할 일 루틴 & 🔔 개인 알림 설정",
+        "perm": "user",
+        "settings_path": "👤 개인 1p > 🌱 오늘 목표 (은하수 잔디)",
+        "desc": "매일·평일·주말 자동 등록되는 반복 할 일 루틴과 출석·농장·추첨·생일·디데이 개인 DM 알림 통합 ON/OFF 설정",
+        "params": "오늘 목표의 [🔁 반복 루틴] · 리마인더/일일루틴의 [🔔 개인 알림 설정]",
+        "example": "/설정 ➔ 👤 개인 1p",
+        "source": "cogs/dday.py",
     },
     {
         "category": "admin",
@@ -1867,8 +1900,15 @@ class HelpCategorySelect(discord.ui.Select):
 
 def _parse_settings_path_to_tab_page(settings_path: str) -> tuple[str, int]:
     """COMMAND_CATALOG의 settings_path(예: '👤 개인 4p > ...')를 (/설정 카테고리, 0-based 페이지)로 변환합니다."""
-    raw = str(settings_path or "")
+    raw = str(settings_path or "").strip()
+    if not raw or raw.startswith("🏠") or "/설정 홈" in raw:
+        return "home", 0
+    prefix_head = raw.split(">", 1)[0]
     cat_map = [
+        ("🌐 일반", "general"),
+        ("⚙️ 고급", "advanced"),
+        ("🎮 미니게임", "minigame"),
+        ("👤 개인", "personal"),
         ("일반", "general"),
         ("고급", "advanced"),
         ("미니게임", "minigame"),
@@ -1876,13 +1916,13 @@ def _parse_settings_path_to_tab_page(settings_path: str) -> tuple[str, int]:
     ]
     matched_cat = "home"
     for ko_kw, cat_val in cat_map:
-        if ko_kw in raw:
+        if ko_kw in prefix_head:
             matched_cat = cat_val
             break
     if matched_cat == "home":
         return "home", 0
-    m = re.search(r"(\d+)\s*p", raw, flags=re.IGNORECASE)
-    page_idx = max(0, int(m.group(1)) - 1) if m else 0
+    pages = re.findall(r"(\d+)\s*p", prefix_head, flags=re.IGNORECASE)
+    page_idx = max(0, int(pages[-1]) - 1) if pages else 0
     return matched_cat, page_idx
 
 

@@ -100,6 +100,21 @@ class ForceSyncBot(commands.Bot):
     async def is_bot_owner_user(self, user: discord.abc.User) -> bool:
         return await self.is_owner(user)
 
+    async def resolve_channel(self, channel_id):
+        if not channel_id:
+            return None
+        try:
+            cid = int(channel_id)
+        except (ValueError, TypeError):
+            return None
+        ch = self.get_channel(cid)
+        if ch:
+            return ch
+        try:
+            return await self.fetch_channel(cid)
+        except Exception:
+            return None
+
     def prune_slash_tree_to_core(self) -> int:
         allowed = {"설정", "도움말", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
         removed = 0
@@ -109,7 +124,12 @@ class ForceSyncBot(commands.Bot):
                 removed += 1
         return removed
 
+    async def add_cog(self, cog, *args, **kwargs):
+        await super().add_cog(cog, *args, **kwargs)
+        self.prune_slash_tree_to_core()
+
     async def setup_hook(self):
+        await asyncio.to_thread(core.load_data)
         print(f"📦 [1/3] {len(ALL_COG_EXTENSIONS)}대 Cogs 모듈 전체 로드 중...", flush=True)
         for idx, ext in enumerate(ALL_COG_EXTENSIONS, start=1):
             t0 = time.perf_counter()

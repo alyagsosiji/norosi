@@ -4439,8 +4439,14 @@ class CommunityCog(commands.Cog):
 
             due_timers = await asyncio.to_thread(_collect_due)
             for t in due_timers:
-                ch = self.bot.get_channel(int(t.get("channel_id") or 0))
-                if not isinstance(ch, discord.TextChannel):
+                cid = int(t.get("channel_id") or 0)
+                ch = self.bot.get_channel(cid)
+                if ch is None and cid:
+                    try:
+                        ch = await self.bot.fetch_channel(cid)
+                    except Exception:
+                        ch = None
+                if not ch or not hasattr(ch, "send"):
                     continue
                 msg_id = int(t.get("message_id") or 0)
                 if msg_id:
@@ -5483,7 +5489,13 @@ class CommunityCog(commands.Cog):
         )
 
         # 3) 이모지 업스케일 방식 치환 (일반·답장 모두 작성자 웹훅 우선, 웹훅 권한 없을 때만 앱 네이티브 답장 폴백)
-        if can_replace_now and (use_webhook or (is_reply and can_send)):
+        fb_preview_len = len(
+            f"{reply_quote_header}\n{replaced_masked}{stripped_note}"
+            if (is_reply and reply_quote_header)
+            else f"{replaced_masked}{stripped_note}"
+        )
+        can_safely_fallback = (v2_layout is not None) or (clean_embed is not None) or (fb_preview_len <= 2000)
+        if can_replace_now and can_safely_fallback and (use_webhook or (is_reply and can_send)):
             if use_webhook and webhook is not None:
                 await prewarm_webhook_avatar_cache(fresh_author)
             core.mark_suppressed_delete_log(message.id)
@@ -5866,7 +5878,7 @@ class CommunityCog(commands.Cog):
         if not member.guild or member.bot:
             return
         guild = member.guild
-        cached = core.get_cached_data()
+        cached = core.get_cached_data_ro()
         w_cfg = community_core.get_welcome_config(cached, guild.id)
 
         # 1) 입장 시 자동 역할 부여 (다중 역할 지원)
@@ -5941,7 +5953,7 @@ class CommunityCog(commands.Cog):
         if not member.guild or member.bot:
             return
         guild = member.guild
-        cached = core.get_cached_data()
+        cached = core.get_cached_data_ro()
         w_cfg = community_core.get_welcome_config(cached, guild.id)
         if not w_cfg.get("goodbye_enabled"):
             return
@@ -6001,7 +6013,7 @@ class CommunityCog(commands.Cog):
             return
 
         guild_id = member.guild.id
-        cached = core.get_cached_data()
+        cached = core.get_cached_data_ro()
         quick_cfg = community_core.get_raid_defense_config(cached, guild_id)
         if not quick_cfg["lockdown_active"] and not quick_cfg["enabled"] and quick_cfg["min_account_age_days"] <= 0:
             await self._handle_member_welcome(member)
@@ -6195,7 +6207,7 @@ class CommunityCog(commands.Cog):
 
         guild = member.guild
         guild_id = guild.id
-        cached = core.get_cached_data()
+        cached = core.get_cached_data_ro()
         quick_cfg = community_core.get_temp_voice_config(cached, guild_id)
 
         before_id = before.channel.id if isinstance(before.channel, discord.VoiceChannel) else 0

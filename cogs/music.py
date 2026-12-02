@@ -1757,7 +1757,8 @@ class GuildVoicePlaylistPlayer:
             self._stop_requested = True
             vc.stop()
             await asyncio.sleep(0.15)
-            self._stop_requested = False
+            if my_gen == self._play_generation:
+                self._stop_requested = False
 
         # 재생 준비 도중 스킵이나 정지 지시가 있었다면 중단
         if my_gen != self._play_generation or self._stop_requested:
@@ -1871,7 +1872,9 @@ class GuildVoicePlaylistPlayer:
             self.is_paused_flag = False
             return "▶️ 다시 재생 중"
         else:
-            await self._play_current_index(initial=False)
+            async with self._skip_lock:
+                self._play_generation += 1
+                await self._play_current_index(initial=False)
             return "▶️ 현재 곡 재생 시작"
 
     def adjust_volume(self, delta: float) -> int:
@@ -2361,8 +2364,33 @@ async def start_voice_playlist_from_interaction(
         )
         return
 
-    await core.safe_defer(interaction)
     player = get_voice_player(interaction.client, interaction.guild)
+    if getattr(player, "stay_247", False):
+        is_owner_fn = getattr(interaction.client, "is_bot_owner_user", None)
+        is_owner = await is_owner_fn(interaction.user) if callable(is_owner_fn) else bool(
+            core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID
+        )
+        if not is_owner:
+            await core.safe_send_response(
+                interaction,
+                "🔒 현재 **봇 주인 전용 24시간 상주 라디오 모드**가 활성화되어 있어 재생 목록을 변경할 수 없습니다.",
+                ephemeral=True,
+            )
+            return
+    existing_vc = interaction.guild.voice_client
+    if existing_vc and existing_vc.is_connected() and existing_vc.channel and existing_vc.channel.id != voice_state.channel.id:
+        active_listeners = [m for m in existing_vc.channel.members if not m.bot]
+        perms = getattr(interaction.user, "guild_permissions", None)
+        is_admin = bool(perms and (perms.administrator or perms.manage_guild))
+        if active_listeners and (existing_vc.is_playing() or getattr(player, "is_playing_flag", False)) and not is_admin:
+            await core.safe_send_response(
+                interaction,
+                f"🔊 봇이 이미 **{existing_vc.channel.name}** 채널에서 다른 멤버들과 음악을 재생 중입니다. 같은 채널에 입장하거나 재생 종료 후 시도해 주세요!",
+                ephemeral=True,
+            )
+            return
+
+    await core.safe_defer(interaction)
     ok, msg = await player.start_playlist(
         voice_channel=voice_state.channel,
         text_channel=interaction.channel,
@@ -4593,31 +4621,42 @@ class MusicCog(commands.Cog):
         if player and getattr(player, "stay_247", False):
             return
 
-        # 채널 내 일반 유저가 0명이 된 경우 5초 유예 후 자동 퇴장 (재생 중·대기 중 모두 포함)
+        # 채널 내 일반 유저가 0명이 된 경우 5초 유예 후 자동 퇴장 (동시 퇴장 중복 실행 방지)
         human_cnt = sum(1 for m in vc.channel.members if not m.bot)
         if human_cnt == 0:
-            await asyncio.sleep(5)
-            if player and getattr(player, "stay_247", False):
+            pending_set = getattr(self, "_empty_dc_guilds", None)
+            if pending_set is None:
+                pending_set = set()
+                self._empty_dc_guilds = pending_set
+            gid = member.guild.id
+            if gid in pending_set:
                 return
-            vc_now = member.guild.voice_client
-            if vc_now and vc_now.is_connected() and vc_now.channel:
-                if sum(1 for m in vc_now.channel.members if not m.bot) == 0:
-                    if player and player.is_playing_flag:
-                        ch = player.text_channel
-                        await player.stop_and_disconnect()
-                        if ch:
+            pending_set.add(gid)
+            try:
+                await asyncio.sleep(5)
+                if player and getattr(player, "stay_247", False):
+                    return
+                vc_now = member.guild.voice_client
+                if vc_now and vc_now.is_connected() and vc_now.channel:
+                    if sum(1 for m in vc_now.channel.members if not m.bot) == 0:
+                        if player and player.is_playing_flag:
+                            ch = player.text_channel
+                            await player.stop_and_disconnect()
+                            if ch:
+                                try:
+                                    await ch.send("🔇 음성채널에 모든 멤버가 퇴장하여 플레이리스트 자동재생을 마치고 대기 모드로 전환했습니다.")
+                                except Exception:
+                                    pass
+                        else:
                             try:
-                                await ch.send("🔇 음성채널에 모든 멤버가 퇴장하여 플레이리스트 자동재생을 마치고 대기 모드로 전환했습니다.")
+                                if player:
+                                    await player.stop_and_disconnect()
+                                else:
+                                    await vc_now.disconnect(force=False)
                             except Exception:
                                 pass
-                    else:
-                        try:
-                            if player:
-                                await player.stop_and_disconnect()
-                            else:
-                                await vc_now.disconnect(force=False)
-                        except Exception:
-                            pass
+            finally:
+                pending_set.discard(gid)
 
     @app_commands.command(name="플레이리스트", description="유튜브·스포티파이·사운드클라우드로 나만의 플레이리스트를 만들고 음성채널 순차 자동재생 및 공유를 실행합니다.")
     @app_commands.autocomplete(플리선택=core.user_playlist_autocomplete)

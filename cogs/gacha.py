@@ -3704,6 +3704,7 @@ class CardTradeAcceptView(core.SafeView):
         self.target = target
         self.req_card = req_card or {}
         self.tgt_card = tgt_card or {}
+        self._completed = False
 
     @discord.ui.button(label="🤝 교환 수락", style=discord.ButtonStyle.success, row=0)
     async def accept_trade(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3713,57 +3714,66 @@ class CardTradeAcceptView(core.SafeView):
         if interaction.user.id != self.target.id:
             await core.safe_send_response(interaction, "❌ 교환 신청을 받은 당사자만 수락할 수 있습니다.", ephemeral=True)
             return
-
-        await core.safe_defer(interaction)
-        ok, msg, given_c, received_c, rem_crystals = await asyncio.to_thread(
-            core.execute_card_trade,
-            self.guild_id,
-            self.requester.id,
-            self.target.id,
-            str(self.req_card["id"]),
-            str(self.tgt_card["id"])
-        )
-
-        if not ok:
-            err_embed = discord.Embed(
-                title="❌ 카드 교환 실패",
-                description=msg,
-                color=discord.Color.red()
-            )
-            await core.safe_edit_response(interaction, content=None, embed=err_embed, view=None)
+        lock = self.get_action_lock()
+        if lock.locked() or self._completed:
+            await core.safe_send_response(interaction, "⏳ 이미 교환이 처리 중이거나 완료되었습니다.", ephemeral=True)
             return
 
-        given_pwr = core.get_card_power(given_c)
-        recv_pwr = core.get_card_power(received_c)
-        embed = discord.Embed(
-            title="🔄 프로세카 1:1 카드 교환 성사!",
-            description=f"🎉 {self.requester.mention}님과 {self.target.mention}님의 카드 교환이 완료되었습니다!",
-            color=discord.Color.gold(),
-            timestamp=datetime.datetime.now(core.KST)
-        )
-        embed.add_field(
-            name=f"📤 {self.requester.display_name} ➔ {self.target.display_name}",
-            value=(
-                f"**{given_c['rarity_label']} {given_c['char_name']}** [{given_c['prefix']}]\n"
-                f"└ `{given_c.get('limit_label', '통상')}` · `Lv.{given_c.get('level', 1)}` · `⚔️ {given_pwr:,}`"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name=f"📥 {self.target.display_name} ➔ {self.requester.display_name}",
-            value=(
-                f"**{received_c['rarity_label']} {received_c['char_name']}** [{received_c['prefix']}]\n"
-                f"└ `{received_c.get('limit_label', '통상')}` · `Lv.{received_c.get('level', 1)}` · `⚔️ {recv_pwr:,}`"
-            ),
-            inline=False,
-        )
-        embed.add_field(
-            name="💎 소모 재화",
-            value=f"{self.requester.display_name}님 크리스탈 `-100 💎` *(잔여 `{rem_crystals:,} 💎`)*",
-            inline=False,
-        )
-        embed.set_thumbnail(url=core.get_proseka_card_image_url(received_c, "auto"))
-        await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
+        async with lock:
+            if self._completed:
+                await core.safe_send_response(interaction, "ℹ️ 이미 처리 완료된 교환 요청입니다.", ephemeral=True)
+                return
+            await core.safe_defer(interaction)
+            ok, msg, given_c, received_c, rem_crystals = await asyncio.to_thread(
+                core.execute_card_trade,
+                self.guild_id,
+                self.requester.id,
+                self.target.id,
+                str(self.req_card["id"]),
+                str(self.tgt_card["id"])
+            )
+            self._completed = True
+
+            if not ok:
+                err_embed = discord.Embed(
+                    title="❌ 카드 교환 실패",
+                    description=msg,
+                    color=discord.Color.red()
+                )
+                await core.safe_edit_response(interaction, content=None, embed=err_embed, view=None)
+                return
+
+            given_pwr = core.get_card_power(given_c)
+            recv_pwr = core.get_card_power(received_c)
+            embed = discord.Embed(
+                title="🔄 프로세카 1:1 카드 교환 성사!",
+                description=f"🎉 {self.requester.mention}님과 {self.target.mention}님의 카드 교환이 완료되었습니다!",
+                color=discord.Color.gold(),
+                timestamp=datetime.datetime.now(core.KST)
+            )
+            embed.add_field(
+                name=f"📤 {self.requester.display_name} ➔ {self.target.display_name}",
+                value=(
+                    f"**{given_c['rarity_label']} {given_c['char_name']}** [{given_c['prefix']}]\n"
+                    f"└ `{given_c.get('limit_label', '통상')}` · `Lv.{given_c.get('level', 1)}` · `⚔️ {given_pwr:,}`"
+                ),
+                inline=False,
+            )
+            embed.add_field(
+                name=f"📥 {self.target.display_name} ➔ {self.requester.display_name}",
+                value=(
+                    f"**{received_c['rarity_label']} {received_c['char_name']}** [{received_c['prefix']}]\n"
+                    f"└ `{received_c.get('limit_label', '통상')}` · `Lv.{received_c.get('level', 1)}` · `⚔️ {recv_pwr:,}`"
+                ),
+                inline=False,
+            )
+            embed.add_field(
+                name="💎 소모 재화",
+                value=f"{self.requester.display_name}님 크리스탈 `-100 💎` *(잔여 `{rem_crystals:,} 💎`)*",
+                inline=False,
+            )
+            embed.set_thumbnail(url=core.get_proseka_card_image_url(received_c, "auto"))
+            await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
 
     @discord.ui.button(label="🖼️ 제공 카드", style=discord.ButtonStyle.secondary, row=1)
     async def preview_req_card(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -7003,7 +7013,7 @@ class SekaiLiveView(core.SafeView):
         daily_val = f"**`{daily_used} / 3회`** *(남음 `{max(0, 3 - daily_used)}회`)*" if daily_used < 3 else "**`3 / 3회 완료`** *(🏋️ 연습 무제한)*"
 
         embed = discord.Embed(
-            title=f"⚔️ {self.user.display_name}님의 세카이 라이브",
+            title=f"⚔️ {u_name}님의 세카이 라이브",
             description=(
                 f"🎵 **{song['title']}**\n"
                 f"└ `{song['unit']}` · {song['attr']} · `MASTER Lv.{song['level']}` · `BPM {song['bpm']}`"
@@ -7067,7 +7077,7 @@ class SekaiLiveView(core.SafeView):
                 base_pwr += pwr
                 mr = core._safe_card_int(c.get("master_rank"), 0)
                 mr_tag = f" `✦MR.{mr}`" if mr > 0 else ""
-                eq_cos = core.get_user_equipped_costume(self.guild_id, self.user.id, MyInventoryView._resolve_card_char_id(c) or 1)
+                eq_cos = core.get_user_equipped_costume(self.guild_id, u_id, MyInventoryView._resolve_card_char_id(c) or 1)
                 cos_txt = ""
                 if not eq_cos.get("is_default"):
                     cos_txt = " 🎨" if eq_cos.get("color_variant", "orig") != "orig" else " 👗"

@@ -51,6 +51,14 @@ def _add_life_tab_switcher(view: discord.ui.View, active_tab: str, guild_id: int
         )
 
         async def _switch_tab(interaction: discord.Interaction, _key: str = key):
+            owner_u = getattr(view, "user", None)
+            if owner_u is not None and interaction.user.id != owner_u.id:
+                await core.safe_send_response(
+                    interaction,
+                    "❌ 다른 유저의 생활 패널 탭은 전환할 수 없습니다. `/설정`에서 본인 패널을 열어주세요!",
+                    ephemeral=True,
+                )
+                return
             await core.safe_defer(interaction)
             gid = interaction.guild_id or guild_id or 0
             ov = await asyncio.to_thread(
@@ -82,10 +90,11 @@ class FarmSeedBuySelect(discord.ui.Select):
             unit_price = sp["price_gold"] if sp["price_gold"] > 0 else sp["price_crystal"]
             unit_sym = "🪙" if sp["price_gold"] > 0 else "💎"
             total_s = f"{unit_price * self.buy_qty:,}{unit_sym}"
+            cry_sell = f" + {sp['sell_crystal']:,}💎" if sp.get("sell_crystal", 0) > 0 else ""
             opts.append(discord.SelectOption(
                 label=f"{sp['name']} 씨앗 ×{self.buy_qty}개 구매 ({total_s})"[:95],
                 value=sid,
-                description=f"{sp['growth_min']}분 성장 · 개당 판매 {sp['sell_gold']:,}🪙"[:95],
+                description=f"{sp['growth_min']}분 성장 · 개당 판매 {sp['sell_gold']:,}🪙{cry_sell}"[:95],
                 emoji=sp["emoji"],
             ))
         super().__init__(
@@ -420,35 +429,46 @@ class CommunityFarmView(core.SafeView):
             return
         async with lock:
             await core.safe_defer(interaction)
-            ok, msg = await asyncio.to_thread(fn, *args)
-            self.status_msg = msg
-            await self.refresh()
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-            if not ok:
+            gid = self.guild_id or (interaction.guild_id or 0)
+            if not self.guild_id and gid:
+                self.guild_id = gid
+                self.guild = self.guild or interaction.guild
+            ok, msg = await asyncio.to_thread(fn, gid, *args)
+            is_owner = (self.user is None) or (interaction.user.id == self.user.id)
+            if is_owner:
+                self.status_msg = msg
+                await self.refresh()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                if not ok:
+                    await interaction.followup.send(msg, ephemeral=True)
+            else:
+                # 다른 유저가 공동농장에 참여해도 원래 패널 주인의 상태는 오염시키지 않고 본인에게 에페메랄 안내 + 서버 현황 갱신
+                await self.refresh()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
                 await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="💧 물주기 (+25🪙·+5💎)", style=discord.ButtonStyle.success, row=0)
     async def btn_water(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._run_community_action(
-            interaction, life_core.contribute_community_farm, self.guild_id, interaction.user.id, "water", interaction.user.display_name
+            interaction, life_core.contribute_community_farm, interaction.user.id, "water", interaction.user.display_name
         )
 
     @discord.ui.button(label="🪙 500골드 기부 (+🦴1)", style=discord.ButtonStyle.primary, row=0)
     async def btn_gold(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._run_community_action(
-            interaction, life_core.contribute_community_farm, self.guild_id, interaction.user.id, "gold_donate", interaction.user.display_name
+            interaction, life_core.contribute_community_farm, interaction.user.id, "gold_donate", interaction.user.display_name
         )
 
     @discord.ui.button(label="💎 50크리스탈 기부 (+🦴2)", style=discord.ButtonStyle.primary, row=0)
     async def btn_crystal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._run_community_action(
-            interaction, life_core.contribute_community_farm, self.guild_id, interaction.user.id, "crystal_donate", interaction.user.display_name
+            interaction, life_core.contribute_community_farm, interaction.user.id, "crystal_donate", interaction.user.display_name
         )
 
     @discord.ui.button(label="🎁 일일 수확 배당금 수령", style=discord.ButtonStyle.secondary, row=1)
     async def btn_daily(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._run_community_action(
-            interaction, life_core.claim_community_farm_daily, self.guild_id, interaction.user.id, interaction.user.display_name
+            interaction, life_core.claim_community_farm_daily, interaction.user.id, interaction.user.display_name
         )
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)

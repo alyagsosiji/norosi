@@ -484,7 +484,7 @@ class TestCoreInvariants(unittest.TestCase):
                 self.assertTrue(ok_rt and len(rec_list) == 1)
                 d2 = core.load_data()
                 tasks = d2["user_profiles"]["7001"]["todo"]["tasks"]
-                self.assertTrue(any(t.get("text") == "매일 물 2L 마시기" for t in tasks))
+                self.assertTrue(any(t.get("title") == "매일 물 2L 마시기" for t in tasks))
 
                 # 6) 서버별 공지 채널 & 봇주 운영 리포트
                 bot_mod._set_update_notice_channel_sync(100, 55555)
@@ -497,6 +497,100 @@ class TestCoreInvariants(unittest.TestCase):
                 self.assertGreaterEqual(ops["active_users_7d"], 1)
                 self.assertGreaterEqual(ops["errors_7d"], 1)
                 self.assertTrue(any(k == "/설정" for k, _ in ops["top_features"]))
+        finally:
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+
+    def test_full_audit_bugfix_regressions(self):
+        import datetime
+        import tempfile
+        import time
+        import community_core
+        import life_core
+        import routine_core
+        from cogs.help import _parse_settings_path_to_tab_page
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+
+                # 1) 하드코어 스터디 보라잔디(🟪) 메타데이터 보존 검증
+                d = core.load_data()
+                prof = core.ensure_user_profile(d, "8001", "스터디유저")
+                todo = core.ensure_user_todo_today(prof)
+                today = core.get_today_str()
+                todo["history"][today]["hardcore_completed"] = True
+                todo["history"][today]["hardcore_mins"] = 100
+                todo["history"][today]["hardcore_topic"] = "알고리즘"
+                core.sync_todo_history_today(todo)
+                core.ensure_user_todo_today(prof)
+                grass_bar, grass_det = core.get_todo_galaxy_grass(prof)
+                self.assertIn("🟪", grass_bar)
+                self.assertIn("하드코어 100분 완주", grass_det)
+
+                # 2) 개인 농장 비료 즉시 완료(무한 파밍) 차단 검증
+                d["fishing_users"] = {"100": {"8001": {"gold": 5000}}}
+                prof["crystals"] = 1000
+                core.save_data(d)
+                ok_buy, _ = life_core.buy_seed(100, 8001, "crystal_berry", 1, currency="crystal", user_name="스터디유저")
+                self.assertTrue(ok_buy)
+                ok_plant, _ = life_core.plant_crop(100, 8001, "crystal_berry", user_name="스터디유저")
+                self.assertTrue(ok_plant)
+                ok_fert, _ = life_core.fertilize_plot(100, 8001, user_name="스터디유저")
+                self.assertTrue(ok_fert)
+                d_after_fert = core.load_data()
+                ready_at = d_after_fert["life_users"]["100"]["8001"]["plots"][0]["ready_at"]
+                self.assertGreater(ready_at, time.time() + 120)
+
+                # 3) 출석 시 생활 보너스(공동농장/펫/요리) 반영 검증
+                gf = life_core.ensure_guild_farm(d_after_fert, 100)
+                gf["exp"] = 50
+                core.save_data(d_after_fert)
+                att_res = core.process_user_attendance(100, "테스트서버", 8001, "스터디유저")
+                self.assertFalse(att_res["already_checked"])
+                self.assertGreater(att_res.get("life_bonus", 0), 0)
+
+                # 4) 가챠 성적표 천장·배지 키 & <10회 측정 대기 등급 검증
+                d_g = core.load_data()
+                d_g["gacha_users"] = {"100": {"8001": {"total_pulls": 5, "gacha_badges": 42, "cards": {}}}}
+                d_g["genshin_users"] = {"100": {"8001": {"total_pulls": 15, "artifact_pulls": 10, "pity_char": 67, "items": {}}}}
+                d_g["hsr_users"] = {"100": {"8001": {"total_pulls": 5, "pity_char": 33, "items": {}}}}
+                rep = economy_core.build_gacha_report_stats(d_g, 100, 8001, "스터디유저")
+                self.assertEqual(rep["sekai"]["pity_badges"], 42)
+                self.assertEqual(rep["genshin"]["pity_cur"], 67)
+                self.assertEqual(rep["genshin"]["pulls"], 5)
+                self.assertEqual(rep["hsr"]["pity_cur"], 33)
+                self.assertIn("측정 대기", rep["overall_grade"])
+
+                # 5) 낚시 미보유 그물 강화 차단 & 도감 마일스톤 칭호 owned_titles 해금 검증
+                ok_net, _, _ = fishing_core.enhance_fishing_gear(100, 8001, "net")
+                self.assertFalse(ok_net)
+                d_f = core.load_data()
+                fu = fishing_core.ensure_fishing_user(d_f, 100, 8001, "스터디유저")
+                for sp_id in list(fishing_core.FISH_BY_ID.keys())[:12]:
+                    fu["pokedex"][sp_id] = {"count": 1, "max_cm": 30.0}
+                core.save_data(d_f)
+                ok_ms, _, newly_ms = fishing_core.claim_fishing_pokedex_milestones(100, 8001, "스터디유저")
+                self.assertTrue(ok_ms and any(m["id"] == "all_10" for m in newly_ms))
+                d_f2 = core.load_data()
+                self.assertIn("fishing_ms_all_10", d_f2["user_profiles"]["8001"]["owned_titles"])
+
+                # 6) 카운트다운 한국어 시각 파서('오후 9시', '내일 9시') & 숫자 야구 유니코드 숫자 차단
+                base_dt = datetime.datetime(2026, 12, 2, 10, 0, tzinfo=core.KST)
+                ts_pm9 = community_core.parse_countdown_time_spec("오후 9시", now_dt=base_dt)
+                self.assertEqual(ts_pm9, int(datetime.datetime(2026, 12, 2, 21, 0, tzinfo=core.KST).timestamp()))
+                ts_tom9 = community_core.parse_countdown_time_spec("내일 9시", now_dt=base_dt)
+                self.assertEqual(ts_tom9, int(datetime.datetime(2026, 12, 3, 9, 0, tzinfo=core.KST).timestamp()))
+                ok_uni, _, _, _ = routine_core.evaluate_baseball_guess("123", "１２３")
+                self.assertFalse(ok_uni)
+
+                # 7) 도움말 경로 파서 검증
+                self.assertEqual(_parse_settings_path_to_tab_page("⚙️ /설정 홈 (일반·고급·미니게임·개인)"), ("home", 0))
+                self.assertEqual(_parse_settings_path_to_tab_page("🏠 홈 빠른 실행 > 📜 이용약관 · 개인정보 처리방침"), ("home", 0))
+                self.assertEqual(_parse_settings_path_to_tab_page("⚙️ 고급 3p/4p > 🐙 GitHub 연동"), ("advanced", 3))
         finally:
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache

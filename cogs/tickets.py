@@ -374,11 +374,9 @@ async def _perform_close_ticket(
             except Exception:
                 pass
 
-    # 3. 채널/스레드 잠금 및 이름 변경
+    # 3. 채널 잠금 및 이름 변경 (스레드 모드는 종료 요약/대화록 발송 후 호출부에서 잠금·아카이브 처리)
     try:
-        if isinstance(channel, discord.Thread):
-            await channel.edit(locked=True, archived=True, reason=f"티켓 #{tno:04d} 종료")
-        elif hasattr(channel, "set_permissions") and guild:
+        if not isinstance(channel, discord.Thread) and hasattr(channel, "set_permissions") and guild:
             if opener_id and hasattr(guild, "get_member"):
                 op_m = guild.get_member(opener_id)
                 if op_m:
@@ -405,6 +403,50 @@ async def _perform_close_ticket(
         timestamp=datetime.datetime.now(core.KST),
     )
     return True, msg, close_embed, discord.File(io.BytesIO(raw_bytes), filename=filename)
+
+
+async def _finalize_thread_close(channel, ticket_no: int = 0):
+    """스레드 모드 티켓의 종료 요약 메시지 발송 이후에 잠금·보관 처리를 수행합니다."""
+    if isinstance(channel, discord.Thread):
+        try:
+            await channel.edit(locked=True, archived=True, reason=f"티켓 #{int(ticket_no or 0):04d} 종료")
+        except Exception:
+            pass
+
+
+async def _backup_open_ticket_before_delete(guild, channel, rec: dict, actor):
+    """열려 있는 티켓을 바로 삭제할 때도 로그 채널이 설정되어 있으면 UTF-8 대화록을 자동 백업합니다."""
+    if not guild or not channel or not isinstance(rec, dict):
+        return
+    if str(rec.get("status", "open")) != "open":
+        return
+    cfg = ticket_core.get_ticket_config(guild.id)
+    log_ch_id = int(cfg.get("log_channel_id", 0) or 0)
+    if not log_ch_id or not hasattr(guild, "get_channel"):
+        return
+    log_ch = guild.get_channel(log_ch_id)
+    if not log_ch or not hasattr(log_ch, "send"):
+        return
+    try:
+        msgs = await _collect_channel_messages(channel, limit=500)
+        filename, txt_buf = await asyncio.to_thread(
+            ticket_core.format_ticket_transcript, rec, getattr(guild, "name", "서버"), msgs
+        )
+        tno = int(rec.get("ticket_no", 0) or 0)
+        opener_id = int(rec.get("opener_id", 0) or 0)
+        log_embed = discord.Embed(
+            title=f"🗑️ 티켓 #{tno:04d} 삭제 전 자동 대화록 백업",
+            description=(
+                f"• **개설자:** <@{opener_id}> (`{rec.get('opener_name', '-')}`)\n"
+                f"• **삭제 담당자:** {getattr(actor, 'mention', getattr(actor, 'display_name', '-'))}\n"
+                f"• **유형:** `{rec.get('category', '일반 문의')}` · **메시지:** `{len(msgs)}개`"
+            ),
+            color=0xEF4444,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        await log_ch.send(embed=log_embed, file=discord.File(io.BytesIO(txt_buf.getvalue()), filename=filename))
+    except Exception:
+        pass
 
 
 # ==========================================
@@ -698,6 +740,7 @@ class TicketControlView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
+        rec_before = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id) or {}
         ok, msg, close_embed, txt_file = await _perform_close_ticket(
             interaction.guild, interaction.channel, interaction.user
         )
@@ -708,6 +751,7 @@ class TicketControlView(core.SafeView):
             await interaction.followup.send(embed=close_embed, file=txt_file, view=self, wait=True)
         else:
             await interaction.followup.send(msg)
+        await _finalize_thread_close(interaction.channel, int(rec_before.get("ticket_no", 0) or 0))
 
     @discord.ui.button(
         label="🔓 다시 열기 (담당자)",
@@ -738,6 +782,10 @@ class TicketControlView(core.SafeView):
                     op_m = interaction.guild.get_member(int(rec.get("opener_id", 0) or 0))
                     if op_m:
                         await ch.set_permissions(op_m, view_channel=True, send_messages=True, read_message_history=True)
+                    for mid in rec.get("members") or []:
+                        m_obj = interaction.guild.get_member(int(mid))
+                        if m_obj:
+                            await ch.set_permissions(m_obj, view_channel=True, send_messages=True, read_message_history=True)
                     if hasattr(ch, "edit"):
                         await ch.edit(name=f"ticket-{int(rec.get('ticket_no', 0)):04d}", reason="티켓 재개")
             except Exception:
@@ -838,6 +886,9 @@ class TicketDeleteConfirmView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
         cid = self.channel_id or (interaction.channel.id if interaction.channel else 0)
+        rec_before = ticket_core.get_ticket(gid, cid)
+        if rec_before and interaction.guild and interaction.channel:
+            await _backup_open_ticket_before_delete(interaction.guild, interaction.channel, rec_before, interaction.user)
         removed = await asyncio.to_thread(ticket_core.delete_ticket_record, gid, cid)
         if not removed:
             await core.safe_edit_response(interaction, content="❌ 이미 삭제되었거나 등록되지 않은 티켓입니다.", view=None)
@@ -1125,6 +1176,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
+        rec_before = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id) or {}
         ok, msg, close_embed, txt_file = await _perform_close_ticket(
             interaction.guild, interaction.channel, interaction.user
         )
@@ -1136,6 +1188,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             await interaction.followup.send(embed=close_embed, file=txt_file, view=ctrl, wait=True)
         else:
             await interaction.followup.send(msg)
+        await _finalize_thread_close(interaction.channel, int(rec_before.get("ticket_no", 0) or 0))
 
     @app_commands.command(name="삭제", description="[담당자 전용] 현재 문의 티켓 채널을 영구 삭제합니다.")
     async def ticket_delete_cmd(self, interaction: discord.Interaction):
@@ -1151,6 +1204,8 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             )
             return
         await core.safe_defer(interaction, ephemeral=True)
+        if rec_cur:
+            await _backup_open_ticket_before_delete(interaction.guild, interaction.channel, rec_cur, interaction.user)
         removed = await asyncio.to_thread(ticket_core.delete_ticket_record, interaction.guild.id, interaction.channel.id)
         if not removed:
             await interaction.followup.send("❌ 이 채널은 등록된 문의 티켓 채널이 아닙니다.", ephemeral=True)
@@ -1186,6 +1241,10 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
                     op_m = interaction.guild.get_member(int(rec.get("opener_id", 0) or 0))
                     if op_m:
                         await ch.set_permissions(op_m, view_channel=True, send_messages=True, read_message_history=True)
+                    for mid in rec.get("members") or []:
+                        m_obj = interaction.guild.get_member(int(mid))
+                        if m_obj:
+                            await ch.set_permissions(m_obj, view_channel=True, send_messages=True, read_message_history=True)
                     if hasattr(ch, "edit"):
                         await ch.edit(name=f"ticket-{int(rec.get('ticket_no', 0)):04d}", reason="티켓 재개")
             except Exception:

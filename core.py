@@ -1006,6 +1006,7 @@ class SafeView(discord.ui.View):
             else:
                 msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
         else:
+            record_runtime_error()
             safe_err = redact_secrets(str(error))[:160]
             msg = f"⚠️ 버튼 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`"
         try:
@@ -1405,6 +1406,7 @@ class SafeModal(discord.ui.Modal):
             else:
                 msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
         else:
+            record_runtime_error()
             safe_err = redact_secrets(str(error))[:160]
             msg = f"⚠️ 모달 제출 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`"
         try:
@@ -4907,9 +4909,7 @@ def normalize_data(data):
                     c_obj.setdefault("locked", False)
                     clean_cards[str(cid_str)] = c_obj
             u_info["cards"] = clean_cards
-            cards_sum = sum(max(1, _safe_card_int(c.get("count"), 1)) for c in clean_cards.values())
-            stored_pulls = max(0, _safe_card_int(u_info.get("total_pulls"), 0))
-            u_info["total_pulls"] = max(stored_pulls, cards_sum)
+            u_info["total_pulls"] = get_proseka_user_total_pulls(u_info)
             for cmap_k in ("equipped_costumes", "equipped_costume_variants", "purchased_costumes"):
                 if cmap_k in u_info and not isinstance(u_info[cmap_k], dict):
                     u_info[cmap_k] = coerce_dict_like(u_info[cmap_k])
@@ -5581,6 +5581,7 @@ def _persist_worker():
                 continue
 
         try:
+            _rotate_local_data_backup()
             tmp_file = f"{DATA_FILE}.tmp"
             with open(tmp_file, "w", encoding="utf-8") as f:
                 f.write(raw_json)
@@ -5955,9 +5956,16 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
         global_att["user_name"] = user_name
         global_att["last_guild_name"] = guild_name
 
-        # 3) 서버별 1회 출석 기본 +100 크리스탈 + 마이세카이 가구/테마 패시브 이자 + 개근 마일스톤 달성 보너스 지급
+        # 3) 서버별 1회 출석 기본 +100 크리스탈 + 마이세카이 가구/테마 패시브 이자 + 개근 마일스톤 + 생활(펫·공동농장·요리) 보너스 지급
         my_sekai_bonus = get_my_sekai_daily_bonus(profile)
-        total_gained = 100 + my_sekai_bonus + milestone_bonus
+        life_bonus = 0
+        life_bonus_reasons = []
+        try:
+            import life_core
+            life_bonus, life_bonus_reasons = life_core.consume_attendance_life_bonus(data, guild_id, user_id, user_name)
+        except Exception:
+            life_bonus, life_bonus_reasons = 0, []
+        total_gained = 100 + my_sekai_bonus + milestone_bonus + life_bonus
         profile["crystals"] = profile.get("crystals", 0) + total_gained
 
         save_data(data)
@@ -5972,6 +5980,8 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
             "added_crystals": total_gained,
             "milestone_bonus": milestone_bonus,
             "my_sekai_bonus": my_sekai_bonus,
+            "life_bonus": life_bonus,
+            "life_bonus_reasons": life_bonus_reasons,
             "newly_claimed_milestones": newly_claimed,
             "month_days_count": month_days_cnt
         }
@@ -6112,9 +6122,9 @@ def get_attendance_galaxy_bar(total_days: int) -> str:
 # ==========================================
 # 3-1. 은하수 잔디 심기 (To-Do 트래커) 헬퍼 함수
 # ==========================================
-def ensure_user_todo_today(profile: dict) -> dict:
+def ensure_user_todo_today(profile: dict, today_override: Optional[str] = None) -> dict:
     """날짜가 바뀌었으면 이전 날의 기록을 history에 보존하고 오늘 날짜의 할 일 목록을 준비"""
-    today_str = get_today_str()
+    today_str = today_override or get_today_str()
     todo = ensure_dict_path(profile, "todo")
     todo.setdefault("date", today_str)
     history = ensure_dict_path(todo, "history")
@@ -6123,37 +6133,50 @@ def ensure_user_todo_today(profile: dict) -> dict:
         tasks_list = []
         todo["tasks"] = tasks_list
 
+    def _merge_history(d_key: str, d_cnt: int, t_cnt: int):
+        rec = dict(as_dict(history.get(d_key)))
+        rec["done"] = d_cnt
+        rec["total"] = t_cnt
+        history[d_key] = rec
+
     if todo.get("date") != today_str:
         old_date = todo.get("date")
         if old_date and tasks_list:
             done_cnt = sum(1 for t in tasks_list if isinstance(t, dict) and t.get("done"))
-            history[old_date] = {"done": done_cnt, "total": len(tasks_list)}
+            _merge_history(old_date, done_cnt, len(tasks_list))
         todo["date"] = today_str
         todo["tasks"] = []
         todo["recurring_applied_date"] = ""
     else:
         done_cnt = sum(1 for t in tasks_list if isinstance(t, dict) and t.get("done"))
-        history[today_str] = {"done": done_cnt, "total": len(tasks_list)}
+        _merge_history(today_str, done_cnt, len(tasks_list))
 
     rec_list = todo.get("recurring")
     if isinstance(rec_list, list) and rec_list and todo.get("recurring_applied_date") != today_str:
-        wd = datetime.datetime.now(KST).weekday()
+        try:
+            wd = datetime.datetime.strptime(today_str, "%Y-%m-%d").weekday()
+        except Exception:
+            wd = datetime.datetime.now(KST).weekday()
         cur_tasks = todo.setdefault("tasks", [])
-        existing_texts = {str(t.get("text", "")).strip() for t in cur_tasks if isinstance(t, dict)}
+        existing_texts = {
+            str(t.get("title") or t.get("text") or "").strip()
+            for t in cur_tasks
+            if isinstance(t, dict)
+        }
         for item in rec_list:
             if not isinstance(item, dict):
                 continue
-            txt = str(item.get("text") or "").strip()
+            txt = str(item.get("text") or item.get("title") or "").strip()
             if not txt or txt in existing_texts:
                 continue
             sched = str(item.get("schedule") or "daily")
             if sched == "daily" or (sched == "weekday" and wd < 5) or (sched == "weekend" and wd >= 5):
                 if len(cur_tasks) < 25:
-                    cur_tasks.append({"text": txt, "done": False, "recurring": True})
+                    cur_tasks.append({"title": txt, "done": False, "recurring": True})
                     existing_texts.add(txt)
         todo["recurring_applied_date"] = today_str
         done_cnt = sum(1 for t in cur_tasks if isinstance(t, dict) and t.get("done"))
-        history[today_str] = {"done": done_cnt, "total": len(cur_tasks)}
+        _merge_history(today_str, done_cnt, len(cur_tasks))
 
     if len(history) > 35:
         for k in sorted(history.keys())[:-30]:
@@ -6167,7 +6190,11 @@ def sync_todo_history_today(todo: dict):
     raw_tasks = todo.get("tasks")
     tasks_list = raw_tasks if isinstance(raw_tasks, list) else []
     done_cnt = sum(1 for t in tasks_list if isinstance(t, dict) and t.get("done"))
-    ensure_dict_path(todo, "history")[today_str] = {"done": done_cnt, "total": len(tasks_list)}
+    hist = ensure_dict_path(todo, "history")
+    rec = dict(as_dict(hist.get(today_str)))
+    rec["done"] = done_cnt
+    rec["total"] = len(tasks_list)
+    hist[today_str] = rec
 
 
 def get_todo_galaxy_grass(profile: dict) -> tuple[str, str]:
@@ -6180,10 +6207,10 @@ def get_todo_galaxy_grass(profile: dict) -> tuple[str, str]:
     old_date = todo.get("date")
     if old_date == today_str:
         done_cnt = sum(1 for t in tasks_list if isinstance(t, dict) and t.get("done"))
-        history[today_str] = {"done": done_cnt, "total": len(tasks_list)}
+        history[today_str] = {**as_dict(history.get(today_str)), "done": done_cnt, "total": len(tasks_list)}
     elif old_date and tasks_list:
         done_cnt = sum(1 for t in tasks_list if isinstance(t, dict) and t.get("done"))
-        history[old_date] = {"done": done_cnt, "total": len(tasks_list)}
+        history[old_date] = {**as_dict(history.get(old_date)), "done": done_cnt, "total": len(tasks_list)}
     today_date = datetime.datetime.now(KST).date()
 
     blocks = []
@@ -6708,6 +6735,12 @@ def _save_pulled_cards_in_data(
             }
     if increment_pulls:
         u_obj["total_pulls"] = prev_total_pulls + len(drawn_cards)
+        s4_delta = sum(
+            1 for c in drawn_cards
+            if int(c.get("star_num", 0) or 0) >= 4 or str(c.get("rarity_type") or "") == "rarity_birthday"
+        )
+        if s4_delta > 0:
+            u_obj["star4_pulls"] = max(0, int(u_obj.get("star4_pulls", 0) or 0)) + s4_delta
     return user_cards
 
 
@@ -8363,6 +8396,8 @@ def execute_card_trade(guild_id: int, requester_id: int, target_id: int, req_car
         g_key = str(guild_id or 0)
         r_key = str(requester_id)
         t_key = str(target_id)
+        if r_key == t_key:
+            return False, "자기 자신과는 카드를 교환할 수 없습니다.", None, None, 0
 
         req_prof = ensure_user_profile(data, r_key)
         ensure_user_profile(data, t_key)
@@ -12617,6 +12652,37 @@ def delete_all_user_data(user_id: int | str) -> dict:
                 if not (isinstance(t, dict) and str(t.get("user_id", "")) == uid_str)
             ]
 
+        # 5. 서버별 통계·공동농장 기여도·이모지 업스케일 메시지 맵·인메모리 운영 텔레메트리 정리
+        s_stats = data.get("server_stats")
+        if isinstance(s_stats, dict):
+            for g_stat in s_stats.values():
+                if isinstance(g_stat, dict):
+                    au = g_stat.get("active_users")
+                    if isinstance(au, dict):
+                        au.pop(uid_str, None)
+                    lcd = g_stat.get("last_chat_dates")
+                    if isinstance(lcd, dict):
+                        lcd.pop(uid_str, None)
+
+        g_farms = data.get("guild_farms")
+        if isinstance(g_farms, dict):
+            for gf in g_farms.values():
+                if isinstance(gf, dict) and isinstance(gf.get("contributors"), dict):
+                    gf["contributors"].pop(uid_str, None)
+
+        settings_u = data.get("settings")
+        if isinstance(settings_u, dict) and isinstance(settings_u.get("emoji_upscale_messages"), dict):
+            eum = settings_u["emoji_upscale_messages"]
+            for mk, mv in list(eum.items()):
+                if str(mv) == uid_str:
+                    eum.pop(mk, None)
+
+        if uid_str.isdigit():
+            uid_int = int(uid_str)
+            with _OPS_LOCK:
+                for u_set in _OPS_ACTIVE_USERS.values():
+                    u_set.discard(uid_int)
+
         save_data(data)
 
     return {
@@ -12706,10 +12772,20 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
 
         settings = data.get("settings")
         if isinstance(settings, dict):
-            for s_key in ("emoji_upscale_guilds", "voice_247_guilds"):
+            for s_key in (
+                "emoji_upscale_guilds",
+                "voice_247_guilds",
+                "update_notice_channels",
+                "terminal_log_channels",
+                "terminal_log_modes",
+                "github_webhooks",
+            ):
                 sb = settings.get(s_key)
                 if isinstance(sb, dict) and gid_str in sb:
                     sb.pop(gid_str, None)
+            notice_commits = settings.get("last_update_notice_commits")
+            if isinstance(notice_commits, dict):
+                notice_commits.pop(f"guild:{gid_str}", None)
 
         lot = data.get("lottery_state")
         if isinstance(lot, dict) and isinstance(lot.get("announce_channels"), dict):
@@ -12781,6 +12857,7 @@ def get_user_recurring_todos(data: dict, user_id: int | str) -> list[dict]:
 
 
 def add_user_recurring_todo(user_id: int | str, text: str, schedule: str = "daily", user_name: str = "유저") -> tuple[bool, str, list[dict]]:
+    import uuid
     clean = str(text or "").strip()[:80]
     if not clean:
         return False, "❌ 반복할 목표 내용을 입력해 주세요.", []
@@ -12788,7 +12865,7 @@ def add_user_recurring_todo(user_id: int | str, text: str, schedule: str = "dail
     with _DATA_LOCK:
         data = load_data()
         prof = ensure_user_profile(data, str(user_id), user_name)
-        todo = ensure_dict_path(prof, "todo")
+        todo = ensure_user_todo_today(prof)
         rec = todo.get("recurring")
         if not isinstance(rec, list):
             rec = []
@@ -12797,9 +12874,19 @@ def add_user_recurring_todo(user_id: int | str, text: str, schedule: str = "dail
             return False, "⚠️ 반복 루틴은 최대 **12개**까지 등록할 수 있습니다.", list(rec)
         if any(isinstance(x, dict) and x.get("text") == clean for x in rec):
             return False, f"⚠️ `{clean}` 항목은 이미 반복 루틴에 등록되어 있습니다.", list(rec)
-        rec.append({"id": f"rt_{int(time.time())}_{len(rec)}", "text": clean, "schedule": sched})
-        todo["recurring_applied_date"] = ""
-        ensure_user_todo_today(prof)
+        rec.append({"id": f"rt_{uuid.uuid4().hex[:8]}", "text": clean, "schedule": sched})
+        # 오늘 요일에 해당하면 새로 등록한 항목 1건만 오늘 목록에 즉시 추가 (삭제했던 다른 항목 부활 방지)
+        wd = datetime.datetime.now(KST).weekday()
+        cur_tasks = todo.setdefault("tasks", [])
+        existing_texts = {
+            str(t.get("title") or t.get("text") or "").strip()
+            for t in cur_tasks
+            if isinstance(t, dict)
+        }
+        if (sched == "daily" or (sched == "weekday" and wd < 5) or (sched == "weekend" and wd >= 5)):
+            if clean not in existing_texts and len(cur_tasks) < 25:
+                cur_tasks.append({"title": clean, "done": False, "recurring": True})
+                sync_todo_history_today(todo)
         save_data(data)
         return True, f"✅ **`{clean}`** ({RECURRING_TODO_SCHEDULES[sched]}) 반복 루틴을 등록했습니다!", list(rec)
 
@@ -12823,11 +12910,12 @@ def remove_user_recurring_todo(user_id: int | str, rec_id: str) -> tuple[bool, s
 
 def ensure_daily_recurring_todos(data: dict, user_id: int | str, today_str: Optional[str] = None) -> int:
     """오늘 날짜(KST)에 해당하는 반복 루틴 항목을 오늘 할 일(tasks)에 자동 주입합니다."""
+    eff_today = today_str or get_today_str()
     prof = ensure_user_profile(data, str(user_id), "유저")
     todo = ensure_dict_path(prof, "todo")
-    before = len(todo.get("tasks") or [])
+    before = len(todo.get("tasks") or []) if todo.get("date") == eff_today else 0
     todo["recurring_applied_date"] = ""
-    ensure_user_todo_today(prof)
+    ensure_user_todo_today(prof, today_override=eff_today)
     after = len(todo.get("tasks") or [])
     return max(0, after - before)
 
@@ -12897,16 +12985,20 @@ def build_owner_ops_report(data: dict, bot_guilds: Optional[list] = None) -> dic
 
     def _sum_pulls(bucket_name: str) -> tuple[int, int]:
         pulls = 0
-        players = 0
+        player_ids: set[str] = set()
         for g_map in as_dict(data.get(bucket_name)).values():
             if isinstance(g_map, dict):
-                for u_obj in g_map.values():
+                for u_key, u_obj in g_map.items():
                     if isinstance(u_obj, dict):
-                        p = int(u_obj.get("total_pulls", 0) or 0)
+                        p = (
+                            get_proseka_user_total_pulls(u_obj)
+                            if bucket_name == "gacha_users"
+                            else int(u_obj.get("total_pulls", 0) or 0)
+                        )
                         if p > 0:
                             pulls += p
-                            players += 1
-        return pulls, players
+                            player_ids.add(str(u_key))
+        return pulls, len(player_ids)
 
     sek_pulls, sek_players = _sum_pulls("gacha_users")
     gi_pulls, gi_players = _sum_pulls("genshin_users")

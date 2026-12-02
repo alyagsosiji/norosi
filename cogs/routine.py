@@ -791,6 +791,8 @@ class ChosungQuizView(core.SafeView):
             prev_ans = self.question["answer"]
             was_solved = self.solved
             self.round_num += 1
+            if len(self.used_answers) >= len(routine_core.CHOSUNG_WORDS):
+                self.used_answers = {prev_ans}
             self.question = routine_core.pick_chosung_question(self.used_answers)
             self.used_answers.add(self.question["answer"])
             self.hint_level = 0
@@ -883,6 +885,8 @@ class OXQuizView(core.SafeView):
             return await core.safe_send_response(interaction, "❌ 아직 정답 공개 전입니다. 개설자만 넘길 수 있어요!", ephemeral=True)
         await core.safe_defer(interaction)
         self.round_num += 1
+        if len(self.used) >= len(routine_core.OX_QUIZ_BANK):
+            self.used = {self.q["idx"]}
         self.q = routine_core.pick_ox_question(self.used)
         self.used.add(self.q["idx"])
         self.votes.clear()
@@ -917,6 +921,7 @@ class NumberBaseballView(core.SafeView):
         self.history: list[str] = []
         self.finished = False
         self.winner_line = ""
+        self._lock = asyncio.Lock()
 
     def build_embed(self) -> discord.Embed:
         hist_txt = "\n".join(self.history[-10:]) if self.history else "*(아직 시도 기록이 없습니다. `[⚾ 숫자 입력]`을 눌러보세요!)*"
@@ -929,17 +934,18 @@ class NumberBaseballView(core.SafeView):
         )
 
     async def handle_guess(self, interaction: discord.Interaction, guess: str):
-        if self.finished:
-            return await core.safe_send_response(interaction, "✅ 이미 종료된 게임입니다! `[🔄 새 게임]`을 눌러주세요.", ephemeral=True)
-        ok, res_txt, strikes, _ = routine_core.evaluate_baseball_guess(self.secret, guess)
-        if not ok:
-            return await core.safe_send_response(interaction, res_txt, ephemeral=True)
-        await core.safe_defer(interaction)
-        self.history.append(f"`#{len(self.history) + 1}` **{interaction.user.display_name}**: `{guess}` ➔ {res_txt}")
-        if strikes == self.digits:
-            self.finished = True
-            self.winner_line = f"🎉 **{interaction.user.display_name}**님이 **`{len(self.history)}회`** 만에 정답 **`{self.secret}`** 홈런!"
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        async with self._lock:
+            if self.finished:
+                return await core.safe_send_response(interaction, "✅ 이미 종료된 게임입니다! `[🔄 새 게임]`을 눌러주세요.", ephemeral=True)
+            ok, res_txt, strikes, _ = routine_core.evaluate_baseball_guess(self.secret, guess)
+            if not ok:
+                return await core.safe_send_response(interaction, res_txt, ephemeral=True)
+            await core.safe_defer(interaction)
+            self.history.append(f"`#{len(self.history) + 1}` **{interaction.user.display_name}**: `{guess}` ➔ {res_txt}")
+            if strikes == self.digits:
+                self.finished = True
+                self.winner_line = f"🎉 **{interaction.user.display_name}**님이 **`{len(self.history)}회`** 만에 정답 **`{self.secret}`** 홈런!"
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="⚾ 숫자 입력", style=discord.ButtonStyle.success, row=0)
     async def btn_guess(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -949,23 +955,29 @@ class NumberBaseballView(core.SafeView):
 
     @discord.ui.button(label="🔄 새 게임 (3자리)", style=discord.ButtonStyle.primary, row=0)
     async def btn_new3(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        self.digits = 3
-        self.secret = routine_core.generate_baseball_secret(3)
-        self.history.clear()
-        self.finished = False
-        self.winner_line = ""
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        if not self.finished and self.host and interaction.user.id != self.host.id:
+            return await core.safe_send_response(interaction, "❌ 진행 중인 게임은 개설자만 초기화할 수 있습니다!", ephemeral=True)
+        async with self._lock:
+            await core.safe_defer(interaction)
+            self.digits = 3
+            self.secret = routine_core.generate_baseball_secret(3)
+            self.history.clear()
+            self.finished = False
+            self.winner_line = ""
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🔥 새 게임 (4자리)", style=discord.ButtonStyle.secondary, row=0)
     async def btn_new4(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        self.digits = 4
-        self.secret = routine_core.generate_baseball_secret(4)
-        self.history.clear()
-        self.finished = False
-        self.winner_line = ""
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        if not self.finished and self.host and interaction.user.id != self.host.id:
+            return await core.safe_send_response(interaction, "❌ 진행 중인 게임은 개설자만 초기화할 수 있습니다!", ephemeral=True)
+        async with self._lock:
+            await core.safe_defer(interaction)
+            self.digits = 4
+            self.secret = routine_core.generate_baseball_secret(4)
+            self.history.clear()
+            self.finished = False
+            self.winner_line = ""
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 class LiarGameView(core.SafeView):
@@ -980,6 +992,7 @@ class LiarGameView(core.SafeView):
         self.category = ""
         self.word = ""
         self.liar_id = 0
+        self._lock = asyncio.Lock()
 
     def build_embed(self) -> discord.Embed:
         p_list = ", ".join(f"**{nm}**" for nm in self.players.values())
@@ -1002,7 +1015,8 @@ class LiarGameView(core.SafeView):
             desc = (
                 f"• **주제 카테고리:** `{self.category}`\n"
                 f"• **정답 제시어:** **`{self.word}`**\n"
-                f"• **🎭 정체 공개 — 라이어는:** **`{liar_name}`** 님이었습니다!"
+                f"• **🎭 정체 공개 — 라이어는:** **`{liar_name}`** 님이었습니다!\n\n"
+                "-# 이어서 하려면 개설자가 `[🎬 게임 시작]`(같은 인원) 또는 `[🔄 새 모집]` 버튼을 눌러주세요."
             )
             color = 0xEF4444
         return discord.Embed(
@@ -1014,34 +1028,38 @@ class LiarGameView(core.SafeView):
 
     @discord.ui.button(label="🙋 참가 / 취소", style=discord.ButtonStyle.success, row=0)
     async def btn_join(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.started:
-            return await core.safe_send_response(interaction, "⚠️ 이미 게임이 시작되었습니다!", ephemeral=True)
-        await core.safe_defer(interaction)
-        uid = interaction.user.id
-        if uid in self.players:
-            if uid == self.host.id:
-                await interaction.followup.send("ℹ️ 개설자는 참가를 취소할 수 없습니다.", ephemeral=True)
-                return
-            self.players.pop(uid, None)
-        else:
-            if len(self.players) >= 10:
-                await interaction.followup.send("⚠️ 최대 10명까지만 참가할 수 있습니다.", ephemeral=True)
-                return
-            self.players[uid] = interaction.user.display_name
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        async with self._lock:
+            if self.started:
+                return await core.safe_send_response(interaction, "⚠️ 이미 게임이 진행 중입니다! 새 라운드는 개설자가 `[🔄 새 모집]`을 눌러주세요.", ephemeral=True)
+            await core.safe_defer(interaction)
+            uid = interaction.user.id
+            if uid in self.players:
+                if uid == self.host.id:
+                    await interaction.followup.send("ℹ️ 개설자는 참가를 취소할 수 없습니다.", ephemeral=True)
+                    return
+                self.players.pop(uid, None)
+            else:
+                if len(self.players) >= 10:
+                    await interaction.followup.send("⚠️ 최대 10명까지만 참가할 수 있습니다.", ephemeral=True)
+                    return
+                self.players[uid] = interaction.user.display_name
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🎬 게임 시작", style=discord.ButtonStyle.primary, row=0)
     async def btn_start(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host.id:
             return await core.safe_send_response(interaction, "❌ 개설자만 게임을 시작할 수 있습니다.", ephemeral=True)
+        if self.started and not self.revealed:
+            return await core.safe_send_response(interaction, "⚠️ 이미 라운드가 진행 중입니다! 먼저 `[🎭 라이어 공개]`로 현재 판을 종료해 주세요.", ephemeral=True)
         if len(self.players) < 3:
             return await core.safe_send_response(interaction, "❌ 최소 **3명 이상** 모여야 라이어 게임을 시작할 수 있습니다!", ephemeral=True)
-        await core.safe_defer(interaction)
-        self.category, self.word = routine_core.pick_liar_round()
-        self.liar_id = random.choice(list(self.players.keys()))
-        self.started = True
-        self.revealed = False
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        async with self._lock:
+            await core.safe_defer(interaction)
+            self.category, self.word = routine_core.pick_liar_round()
+            self.liar_id = random.choice(list(self.players.keys()))
+            self.started = True
+            self.revealed = False
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🔐 내 역할 확인", style=discord.ButtonStyle.secondary, row=0)
     async def btn_peek(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1065,6 +1083,19 @@ class LiarGameView(core.SafeView):
         self.revealed = True
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
+    @discord.ui.button(label="🔄 새 모집", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_reset_lobby(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.host.id:
+            return await core.safe_send_response(interaction, "❌ 개설자만 새 라운드 모집으로 전환할 수 있습니다.", ephemeral=True)
+        async with self._lock:
+            await core.safe_defer(interaction)
+            self.started = False
+            self.revealed = False
+            self.category = ""
+            self.word = ""
+            self.liar_id = 0
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
 
 class BingoGameView(core.SafeView):
     """3x3(1~9) 멀티플레이 스피드 빙고 게임 (2줄 먼저 완성 시 승리)"""
@@ -1079,6 +1110,7 @@ class BingoGameView(core.SafeView):
         }
         self.called: list[int] = []
         self.winners: list[str] = []
+        self._lock = asyncio.Lock()
 
     def _format_board(self, board: list[int]) -> str:
         called_set = set(self.called)
@@ -1102,7 +1134,7 @@ class BingoGameView(core.SafeView):
         rank_lines = [f"• **{nm}** — `{ln}줄`" for ln, nm in ranks[:10]]
         win_txt = f"\n\n🎉 **빙고 우승 ({self.target_lines}줄 달성):** " + ", ".join(f"**{w}**" for w in self.winners) if self.winners else ""
         return discord.Embed(
-            title=f"🎯 스피드 3×3 빙고 ({len(self.boards)}명 참가 · {self.target_lines}줄 먼저 완성!)",
+            title=f"🎯 스피드 3×3 빙고 ({len(self.boards)}/20명 참가 · {self.target_lines}줄 먼저 완성!)",
             description=(
                 f"• **호출된 숫자 ({len(self.called)}/9):** {called_str}\n\n"
                 + "\n".join(rank_lines)
@@ -1114,19 +1146,22 @@ class BingoGameView(core.SafeView):
 
     @discord.ui.button(label="🎟️ 빙고판 참가", style=discord.ButtonStyle.success, row=0)
     async def btn_join(self, interaction: discord.Interaction, button: discord.ui.Button):
-        uid = interaction.user.id
-        if uid in self.boards:
-            _, brd = self.boards[uid]
-            return await core.safe_send_response(
-                interaction, f"📋 **내 3×3 빙고판**\n{self._format_board(brd)}", ephemeral=True
-            )
-        if self.called:
-            return await core.safe_send_response(interaction, "⚠️ 이미 숫자 추첨이 시작된 판입니다!", ephemeral=True)
-        await core.safe_defer(interaction)
-        brd = routine_core.generate_bingo_board(self.size)
-        self.boards[uid] = (interaction.user.display_name, brd)
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        await interaction.followup.send(f"🎟️ 빙고 참가 완료! 내 3×3 빙고판:\n{self._format_board(brd)}", ephemeral=True)
+        async with self._lock:
+            uid = interaction.user.id
+            if uid in self.boards:
+                _, brd = self.boards[uid]
+                return await core.safe_send_response(
+                    interaction, f"📋 **내 3×3 빙고판**\n{self._format_board(brd)}", ephemeral=True
+                )
+            if self.called:
+                return await core.safe_send_response(interaction, "⚠️ 이미 숫자 추첨이 시작된 판입니다!", ephemeral=True)
+            if len(self.boards) >= 20:
+                return await core.safe_send_response(interaction, "⚠️ 최대 20명까지만 참가할 수 있습니다.", ephemeral=True)
+            await core.safe_defer(interaction)
+            brd = routine_core.generate_bingo_board(self.size)
+            self.boards[uid] = (interaction.user.display_name, brd)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await interaction.followup.send(f"🎟️ 빙고 참가 완료! 내 3×3 빙고판:\n{self._format_board(brd)}", ephemeral=True)
 
     @discord.ui.button(label="📋 내 빙고판 보기", style=discord.ButtonStyle.secondary, row=0)
     async def btn_my_board(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1143,19 +1178,22 @@ class BingoGameView(core.SafeView):
     async def btn_draw(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host.id:
             return await core.safe_send_response(interaction, "❌ 개설자만 숫자를 뽑을 수 있습니다.", ephemeral=True)
-        if self.winners:
-            return await core.safe_send_response(interaction, "✅ 이미 우승자가 결정되었습니다!", ephemeral=True)
-        rem = [n for n in range(1, self.size * self.size + 1) if n not in self.called]
-        if not rem:
-            return await core.safe_send_response(interaction, "ℹ️ 모든 숫자가 호출되었습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        picked = random.choice(rem)
-        self.called.append(picked)
-        called_set = set(self.called)
-        for _, (nm, brd) in self.boards.items():
-            if routine_core.count_bingo_lines(brd, called_set, self.size) >= self.target_lines:
-                self.winners.append(nm)
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        async with self._lock:
+            if self.winners:
+                return await core.safe_send_response(interaction, "✅ 이미 우승자가 결정되었습니다!", ephemeral=True)
+            rem = [n for n in range(1, self.size * self.size + 1) if n not in self.called]
+            if not rem:
+                return await core.safe_send_response(interaction, "ℹ️ 모든 숫자가 호출되었습니다.", ephemeral=True)
+            await core.safe_defer(interaction)
+            picked = random.choice(rem)
+            self.called.append(picked)
+            called_set = set(self.called)
+            for _, (nm, brd) in self.boards.items():
+                if routine_core.count_bingo_lines(brd, called_set, self.size) >= self.target_lines and nm not in self.winners:
+                    self.winners.append(nm)
+            if self.winners or len(self.called) >= self.size * self.size:
+                button.disabled = True
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 class MiniBattleHubView(core.SafeView):

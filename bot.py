@@ -664,6 +664,8 @@ class NorosiBot(commands.Bot):
             self.custom_music_schedules_loop.start()
         if not self.terminal_log_dispatch_loop.is_running():
             self.terminal_log_dispatch_loop.start()
+        if not self.personal_notify_loop.is_running():
+            self.personal_notify_loop.start()
 
     @staticmethod
     def summarize_terminal_log_text(full_text: str) -> str:
@@ -837,8 +839,6 @@ class NorosiBot(commands.Bot):
     async def on_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
         """슬래시 명령어 처리 중 예외 발생 시 디스코드 타임아웃('응답 안함')을 원천 차단하는 에러 핸들러"""
         cmd_name = interaction.command.name if interaction.command else '알 수 없음'
-        core.record_runtime_error()
-        print(f"⚠️ [슬래시 커맨드 예외 포착] /{cmd_name}: {error}", flush=True)
 
         if isinstance(error, app_commands.MissingPermissions):
             err_msg = "❌ 이 명령어를 실행할 관리자/서버 권한이 부족합니다."
@@ -846,7 +846,13 @@ class NorosiBot(commands.Bot):
             err_msg = "🚨 봇에게 이 작업을 수행할 채널/서버 권한이 부족합니다."
         elif isinstance(error, app_commands.CommandOnCooldown):
             err_msg = f"⏳ **쿨다운 중:** {error.retry_after:.1f}초 후에 다시 시도해 주세요."
+        elif isinstance(error, app_commands.CheckFailure):
+            if interaction.response.is_done():
+                return
+            err_msg = "❌ 이 명령어를 실행할 수 있는 조건(권한 또는 이용 제한)을 충족하지 못했습니다."
         else:
+            core.record_runtime_error()
+            print(f"⚠️ [슬래시 커맨드 예외 포착] /{cmd_name}: {error}", flush=True)
             safe_err = core.redact_secrets(str(error))[:180]
             err_msg = f"⚠️ `/{cmd_name}` 명령어 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.\n-# 사유: `{safe_err}`"
 
@@ -854,6 +860,13 @@ class NorosiBot(commands.Bot):
             await core.safe_send_response(interaction, err_msg, ephemeral=True)
         except Exception as e:
             print(f"❌ [에러 메시지 송신 예외]: {e}", flush=True)
+
+    async def on_command(self, ctx: commands.Context):
+        try:
+            if ctx.command:
+                core.record_feature_usage(f"!{ctx.command.qualified_name}", getattr(ctx.author, "id", 0) or 0)
+        except Exception:
+            pass
 
     def is_component_handled_by_view_store(self, interaction: discord.Interaction) -> bool:
         """
@@ -952,6 +965,13 @@ class NorosiBot(commands.Bot):
                     parts = cid.split(":")
                     tag = f"{parts[1]}:{parts[2]}" if len(parts) >= 3 else cid[:40]
                     core.record_feature_usage(tag, uid)
+                elif cid.startswith("rr_btn_"):
+                    core.record_feature_usage("ReactionRole:toggle", uid)
+                elif cid:
+                    for pref, v_nm in getattr(core, "_LEGACY_PREFIX_VIEW_MAP", {}).items():
+                        if cid.startswith(pref):
+                            core.record_feature_usage(f"{v_nm}:action", uid)
+                            break
         except Exception:
             pass
 
@@ -1480,13 +1500,55 @@ class NorosiBot(commands.Bot):
         asyncio.create_task(self.update_all_dday_channels())
 
     async def on_guild_join(self, guild: discord.Guild):
-        """새 디스코드 서버에 초대되었을 때 길드 명령어 캐시를 비우고 글로벌 명령어만 깔끔하게 단일 노출"""
+        """새 디스코드 서버에 초대되었을 때 블랙리스트 확인 → 길드 명령어 캐시 정리 → 온보딩 안내 발송"""
+        try:
+            if core.is_guild_blacklisted(guild.id):
+                print(f"🚫 [블랙리스트 서버 자동 퇴장] {guild.name} ({guild.id})", flush=True)
+                await guild.leave()
+                return
+        except Exception as e:
+            print(f"⚠️ 신규 서버 블랙리스트 확인 오류 ({guild.name}): {e}", flush=True)
+
         try:
             self.tree.clear_commands(guild=guild)
             await self.tree.sync(guild=guild)
             print(f"✅ 신규 서버 입장 및 중복 길드 명령어 클린업 완료: {guild.name} ({guild.id})", flush=True)
         except Exception as e:
             print(f"⚠️ 신규 서버 명령어 클린업 오류 ({guild.name}): {e}", flush=True)
+
+        try:
+            target_ch = guild.system_channel
+            me = guild.me
+            if not (target_ch and me and target_ch.permissions_for(me).send_messages):
+                target_ch = next(
+                    (
+                        ch for ch in guild.text_channels
+                        if me and ch.permissions_for(me).send_messages and ch.permissions_for(me).embed_links
+                    ),
+                    None,
+                )
+            if not target_ch:
+                return
+            emb = discord.Embed(
+                title="🔥 norosi (봉화) 봇을 서버에 초대해 주셔서 감사합니다!",
+                description=(
+                    "모든 기능은 채팅창에 **`/설정`** 또는 **`/도움말`** 명령어를 입력하면 버튼으로 편리하게 이용할 수 있습니다.\n\n"
+                    "### 🚀 빠른 시작 안내\n"
+                    "• **`/설정`** — 일반 · 고급 · 미니게임 · 개인 4대 분류 통합 대시보드\n"
+                    "• **`/도움말`** — 전체 기능 목록 및 키워드 검색\n"
+                    "• **`/약관`** — 이용약관 · 개인정보 처리방침 · 비공식 팬 시뮬레이터 면책 고지\n"
+                    "• **`/데이터삭제` / `/서버데이터삭제`** — 언제든 원클릭으로 개인/서버 데이터를 즉시 파기할 수 있습니다.\n"
+                    "• **`/후원`** — 24시간 서버 호스팅 유지를 위한 순수 자발적 후원 안내 *(인게임 재화/확률 혜택 없음)*"
+                ),
+                color=discord.Color.from_rgb(244, 114, 182),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            if self.user and self.user.display_avatar:
+                emb.set_thumbnail(url=self.user.display_avatar.url)
+            emb.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
+            await target_ch.send(embed=emb)
+        except Exception as e:
+            print(f"⚠️ [on_guild_join 안내 발송 예외] {e}", flush=True)
 
     async def update_all_dday_channels(self):
         if getattr(self, "_dday_update_running", False):
@@ -1629,6 +1691,7 @@ class NorosiBot(commands.Bot):
                             updated = True
 
                 # 자정(00:00 KST) 멤버 생일 자동 축하 및 +500 크리스탈 단일 지급
+                import calendar
                 bday_map = core.as_dict(data.get("birthdays"))
                 alert_ch_id = core.as_dict(data.get("settings")).get("dday_alert_channel_id")
                 bday_notifications = []
@@ -1636,10 +1699,19 @@ class NorosiBot(commands.Bot):
                 for u_key, b_info in list(bday_map.items()):
                     if not isinstance(b_info, dict):
                         continue
-                    if b_info.get("month") == today.month and b_info.get("day") == today.day:
+                    b_m = b_info.get("month")
+                    b_d = b_info.get("day")
+                    is_bday_today = (
+                        (b_m == today.month and b_d == today.day)
+                        or (not calendar.isleap(today.year) and b_m == 2 and b_d == 29 and today.month == 2 and today.day == 28)
+                    )
+                    if is_bday_today:
                         if b_info.get("last_celebrated_year") != today.year:
+                            try:
+                                uid = int(b_info.get("user_id") or u_key)
+                            except (ValueError, TypeError):
+                                continue
                             b_info["last_celebrated_year"] = today.year
-                            uid = b_info.get("user_id") or int(u_key)
                             uname = b_info.get("user_name", "멤버")
                             prof = core.ensure_user_profile(data, u_key, uname)
                             prof["crystals"] = int(prof.get("crystals", 0)) + 500
@@ -1656,6 +1728,7 @@ class NorosiBot(commands.Bot):
                                 "crystals": prof["crystals"],
                                 "memo": b_info.get("memo"),
                                 "guild_ch_id": g_ch_id,
+                                "dm_enabled": core.is_user_personal_notify_enabled(data, uid, "birthday"),
                             })
 
                 if updated:
@@ -1691,12 +1764,13 @@ class NorosiBot(commands.Bot):
                     await target_ch.send(content=f"🎉 <@{uid}>님 생일 축하합니다!!", embed=bday_embed)
                 except Exception:
                     pass
-            try:
-                user_obj = self.get_user(uid) or await self.fetch_user(uid)
-                if user_obj:
-                    await user_obj.send(embed=bday_embed)
-            except Exception:
-                pass
+            if item.get("dm_enabled", True):
+                try:
+                    user_obj = self.get_user(uid) or await self.fetch_user(uid)
+                    if user_obj:
+                        await user_obj.send(embed=bday_embed)
+                except Exception:
+                    pass
 
         # 매주 월요일 자정(00:00 KST) 주간 무료 행운 추첨 자동 추첨 및 당첨 발표
         if today.weekday() == 0:
@@ -1743,6 +1817,29 @@ class NorosiBot(commands.Bot):
                             await alert_ch.send(embed=lot_embed)
                         except Exception:
                             pass
+                    # 당첨자 개인 DM 알림 (개인 알림 설정 lottery=True인 유저)
+                    if winners:
+                        lot_data = await asyncio.to_thread(core.load_data)
+                        for w in winners:
+                            w_uid = int(w.get("user_id") or 0)
+                            if w_uid <= 0 or not core.is_user_personal_notify_enabled(lot_data, w_uid, "lottery"):
+                                continue
+                            try:
+                                w_user = self.get_user(w_uid) or await self.fetch_user(w_uid)
+                                if w_user:
+                                    dm_lot = discord.Embed(
+                                        title=f"🎉 제 {draw_rec['round']}회차 주간 무료 추첨 {w['best_rank']}등 당첨!",
+                                        description=(
+                                            f"🎱 **당첨 번호:** **`[ {win_nums_str} ]`**\n"
+                                            f"🎁 **지급 상금:** **`+{w['total_prize']:,}💎`** 가 보유 크리스탈에 자동 지급되었습니다!"
+                                        ),
+                                        color=discord.Color.gold(),
+                                        timestamp=datetime.datetime.now(core.KST),
+                                    )
+                                    dm_lot.set_footer(text="개인 알림 설정은 /설정 ➔ 리마인더 또는 일일 루틴의 [🔔 개인 알림 설정]에서 끌 수 있습니다.")
+                                    await w_user.send(embed=dm_lot)
+                            except Exception:
+                                pass
             except Exception as lot_err:
                 print(f"⚠️ [주간 무료 행운 추첨 자동 실행 예외] {lot_err}", flush=True)
 
@@ -1818,9 +1915,15 @@ class NorosiBot(commands.Bot):
                 raw_reminders = data.get("reminders")
                 reminders_snap = copy.deepcopy(raw_reminders) if isinstance(raw_reminders, list) else []
                 base_prefs_snap = copy.deepcopy(core.as_dict(data.get("music_prefs")) or core.DEFAULT_CONFIG["music_prefs"])
-                return schedules_snap, reminders_snap, base_prefs_snap
+                dm_prefs_snap: dict[str, bool] = {}
+                for r in reminders_snap:
+                    if isinstance(r, dict) and r.get("user_id"):
+                        uk = str(r["user_id"])
+                        if uk not in dm_prefs_snap:
+                            dm_prefs_snap[uk] = core.is_user_personal_notify_enabled(data, uk, "dday")
+                return schedules_snap, reminders_snap, base_prefs_snap, dm_prefs_snap
 
-        schedules, reminders, base_prefs = await asyncio.to_thread(_snapshot_schedules)
+        schedules, reminders, base_prefs, dm_prefs_snap = await asyncio.to_thread(_snapshot_schedules)
         if not schedules and not reminders:
             return
 
@@ -1872,8 +1975,11 @@ class NorosiBot(commands.Bot):
                 )
                 rem_embed.set_footer(text="norosi 스마트 개인 알리미 (/설정 ➔ 스마트 알림 예약)")
 
+                dm_allowed = dm_prefs_snap.get(str(uid), True) if uid else True
                 sent_dm = False
-                if mode in ("both", "dm") and uid:
+                dm_attempted = False
+                if mode in ("both", "dm") and uid and dm_allowed:
+                    dm_attempted = True
                     try:
                         u_obj = self.get_user(uid) or await self.fetch_user(uid)
                         if u_obj:
@@ -1882,7 +1988,8 @@ class NorosiBot(commands.Bot):
                     except Exception:
                         pass
 
-                if mode in ("both", "channel") or (mode == "dm" and not sent_dm):
+                # 유저가 개인 알림 DM을 직접 끈 경우(dm_allowed=False)에는 mode=='dm' 비밀 알림을 공개 채널로 폴백하지 않음
+                if mode in ("both", "channel") or (mode == "dm" and dm_attempted and not sent_dm):
                     if ch_id:
                         ch_obj = await self.resolve_channel(ch_id)
                         if ch_obj:
@@ -1920,6 +2027,140 @@ class NorosiBot(commands.Bot):
     async def on_custom_music_schedules_error(self, error: BaseException):
         print(f"⚠️ [예약 알림 스케줄러 예외 포착 — 다음 주기 계속 실행]: {error}", flush=True)
 
+    @tasks.loop(minutes=10)
+    async def personal_notify_loop(self):
+        """개인 DM 알림 설정(farm 수확 완료 · attendance 21시 미출석 리마인드)을 주기적으로 점검·발송합니다."""
+        now = datetime.datetime.now(core.KST)
+        today_str = now.strftime("%Y-%m-%d")
+        now_ts = time.time()
+
+        def _collect_due_personal_dms():
+            farm_due: list[tuple[str, str, int, list[int]]] = []  # (g_key, u_key, ready_cnt, plot_indices)
+            att_due: list[str] = []
+            with core._DATA_LOCK:
+                data = core.load_data()
+                # 1) 개인 농장 수확 완료 알림 (farm=True)
+                life_all = core.as_dict(data.get("life_users"))
+                for g_key, g_map in life_all.items():
+                    if not isinstance(g_map, dict):
+                        continue
+                    for u_key, lu in g_map.items():
+                        if not isinstance(lu, dict) or not str(u_key).isdigit():
+                            continue
+                        if not core.is_user_personal_notify_enabled(data, u_key, "farm"):
+                            continue
+                        plots = lu.get("plots")
+                        if not isinstance(plots, list):
+                            continue
+                        ready_idxs = []
+                        for idx, p in enumerate(plots):
+                            if (
+                                isinstance(p, dict)
+                                and p.get("seed_id")
+                                and float(p.get("ready_at", 0) or 0) <= now_ts
+                                and not p.get("harvest_dm_notified")
+                            ):
+                                ready_idxs.append(idx)
+                        if ready_idxs:
+                            farm_due.append((str(g_key), str(u_key), len(ready_idxs), ready_idxs))
+
+                # 2) 저녁 21시(KST) 미출석 리마인드 (attendance=True, 기존 출석 이력 보유 유저)
+                if now.hour == 21:
+                    u_profs = core.as_dict(data.get("user_profiles"))
+                    for u_key, prof in u_profs.items():
+                        if not isinstance(prof, dict) or not str(u_key).isdigit():
+                            continue
+                        if not core.is_user_personal_notify_enabled(data, u_key, "attendance"):
+                            continue
+                        if prof.get("last_att_dm_date") == today_str:
+                            continue
+                        g_att = core.as_dict(prof.get("attendance"))
+                        if int(g_att.get("total_days", 0) or 0) <= 0:
+                            continue
+                        if g_att.get("last_date") == today_str:
+                            continue
+                        att_due.append(str(u_key))
+                        if len(att_due) >= 40:
+                            break
+            return farm_due[:40], att_due
+
+        farm_due, att_due = await asyncio.to_thread(_collect_due_personal_dms)
+        if not farm_due and not att_due:
+            return
+
+        sent_farm_marks: list[tuple[str, str, list[int]]] = []
+        sent_att_uids: list[str] = []
+
+        for g_key, u_key, ready_cnt, idxs in farm_due:
+            sent_farm_marks.append((g_key, u_key, idxs))
+            try:
+                u_obj = self.get_user(int(u_key)) or await self.fetch_user(int(u_key))
+                if u_obj:
+                    f_emb = discord.Embed(
+                        title="🌾 개인 농장 작물이 수확 준비를 마쳤습니다!",
+                        description=(
+                            f"밭에서 **`{ready_cnt}칸`** 작물이 다 자랐습니다! 🧺\n"
+                            "`/설정` ➔ **미니게임 3p** ➔ **농장·공동농장·펫·요리**에서 바로 수확해 보세요."
+                        ),
+                        color=0x22C55E,
+                        timestamp=now,
+                    )
+                    f_emb.set_footer(text="이 알림은 [🔔 개인 알림 설정]에서 언제든 끌 수 있습니다.")
+                    await u_obj.send(embed=f_emb)
+                    await asyncio.sleep(0.25)
+            except Exception:
+                pass
+
+        for u_key in att_due:
+            sent_att_uids.append(u_key)
+            try:
+                u_obj = self.get_user(int(u_key)) or await self.fetch_user(int(u_key))
+                if u_obj:
+                    a_emb = discord.Embed(
+                        title="📅 오늘 출석체크를 아직 하지 않으셨어요!",
+                        description=(
+                            "자정이 지나기 전에 출석체크를 완료하고 연속 출석 기록과 크리스탈을 챙겨보세요! 💎\n"
+                            "`/설정` ➔ **오늘의 일일 루틴** 또는 **출석체크**에서 바로 참여할 수 있습니다."
+                        ),
+                        color=0x38BDF8,
+                        timestamp=now,
+                    )
+                    a_emb.set_footer(text="이 알림은 [🔔 개인 알림 설정]에서 언제든 끌 수 있습니다.")
+                    await u_obj.send(embed=a_emb)
+                    await asyncio.sleep(0.25)
+            except Exception:
+                pass
+
+        def _mark_personal_dms_sent():
+            with core._DATA_LOCK:
+                fresh = core.load_data()
+                changed = False
+                for g_k, u_k, idxs in sent_farm_marks:
+                    lu = core.safe_get_dict(fresh, "life_users", g_k, u_k)
+                    plots = lu.get("plots") if isinstance(lu, dict) else None
+                    if isinstance(plots, list):
+                        for i in idxs:
+                            if 0 <= i < len(plots) and isinstance(plots[i], dict) and plots[i].get("seed_id"):
+                                plots[i]["harvest_dm_notified"] = True
+                                changed = True
+                for u_k in sent_att_uids:
+                    prof = core.safe_get_dict(fresh, "user_profiles", u_k)
+                    if isinstance(prof, dict):
+                        prof["last_att_dm_date"] = today_str
+                        changed = True
+                if changed:
+                    core.save_data(fresh)
+
+        await asyncio.to_thread(_mark_personal_dms_sent)
+
+    @personal_notify_loop.before_loop
+    async def before_personal_notify_loop(self):
+        await self.wait_until_ready()
+
+    @personal_notify_loop.error
+    async def on_personal_notify_loop_error(self, error: BaseException):
+        print(f"⚠️ [개인 DM 알림 스케줄러 예외 포착 — 다음 주기 계속 실행]: {error}", flush=True)
+
     @tasks.loop(time=datetime.time(hour=9, minute=0, tzinfo=core.KST))
     async def morning_text_alert(self):
         data = await asyncio.to_thread(core.load_data)
@@ -1941,6 +2182,10 @@ class NorosiBot(commands.Bot):
                 except Exception:
                     continue
                 if diff == 0 and s_info.get("notified_date") != today_str:
+                    if not core.is_user_personal_notify_enabled(data, u_key, "dday"):
+                        notified_secrets.append((u_key, s_name))
+                        dm_updated = True
+                        continue
                     try:
                         target_user = self.get_user(int(u_key)) or await self.fetch_user(int(u_key))
                         if target_user:
@@ -1977,6 +2222,8 @@ class NorosiBot(commands.Bot):
                     continue
                 if diff == 0 and p_dday_info.get("notified_date") != today_str:
                     for uid_str in uid_parts:
+                        if not core.is_user_personal_notify_enabled(data, uid_str, "dday"):
+                            continue
                         try:
                             u_obj = self.get_user(int(uid_str)) or await self.fetch_user(int(uid_str))
                             if u_obj:
@@ -2782,6 +3029,10 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
                     saved_cache = getattr(core, "_DATA_CACHE", None)
                     saved_lock = getattr(core, "_DATA_LOCK", None)
                     saved_registry = dict(getattr(core, "SAFE_VIEW_REGISTRY", {}))
+                    saved_ops_usage = getattr(core, "_OPS_USAGE_BUFFER", None)
+                    saved_ops_err = getattr(core, "_OPS_ERROR_BUFFER", None)
+                    saved_ops_users = getattr(core, "_OPS_ACTIVE_USERS", None)
+                    saved_ops_lock = getattr(core, "_OPS_LOCK", None)
                     importlib.reload(sys.modules[mod_name])
                     if saved_cache is not None:
                         core._DATA_CACHE = saved_cache
@@ -2789,6 +3040,14 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
                         core._DATA_LOCK = saved_lock
                     if saved_registry:
                         core.SAFE_VIEW_REGISTRY.update(saved_registry)
+                    if saved_ops_usage is not None:
+                        core._OPS_USAGE_BUFFER = saved_ops_usage
+                    if saved_ops_err is not None:
+                        core._OPS_ERROR_BUFFER = saved_ops_err
+                    if saved_ops_users is not None:
+                        core._OPS_ACTIVE_USERS = saved_ops_users
+                    if saved_ops_lock is not None:
+                        core._OPS_LOCK = saved_ops_lock
                 else:
                     importlib.reload(sys.modules[mod_name])
                 if f"{mod_name}.py" in changed_files:
@@ -3533,11 +3792,30 @@ class UpdateNoticeEditView(core.SafeView):
         super().__init__(timeout=300)
         self.owner_id = int(owner_id or 0)
         self.scope_key = scope_key
-        self.latest_sha = str(latest_sha or "").strip()[:7].lower()
-        self.entries = list(entries or [])
+        resolved_entries = list(entries or [])
+        resolved_latest_sha = str(latest_sha or "").strip()[:7].lower()
+        if not resolved_entries:
+            try:
+                resolved_entries, head_sha, _ = _resolve_version_entries_sync()
+                if not resolved_latest_sha:
+                    resolved_latest_sha = str((resolved_entries[0].get("commit") if resolved_entries else head_sha) or head_sha or "").strip()[:7].lower()
+            except Exception:
+                pass
+        self.latest_sha = resolved_latest_sha
+        self.entries = resolved_entries
+        if not merged_default_text and self.entries:
+            merged_default_text = build_user_update_notice_text(self.entries[:1], count=1)
         self.merged_default_text = merged_default_text or default_text
         self.selected_key = str(selected_key or "__merged__").strip().lower()
         self.default_text = default_text or self.merged_default_text
+        if not current_text and self.latest_sha:
+            try:
+                saved_cur = _get_version_custom_notice_sync(self.selected_key, self.latest_sha)
+                if saved_cur:
+                    current_text = saved_cur
+                    is_custom = True
+            except Exception:
+                pass
         self.current_text = current_text or self.default_text
         self.is_custom = bool(is_custom)
         self.merged_is_custom = bool(merged_is_custom)
@@ -3553,6 +3831,8 @@ class UpdateNoticeEditView(core.SafeView):
         if not await bot.is_bot_owner_user(interaction.user):
             await core.safe_send_response(interaction, "❌ **👑 봇 주인(소유자)** 만 공지 편집기를 사용할 수 있습니다.", ephemeral=True)
             return False
+        if not self.scope_key:
+            self.scope_key = f"guild:{interaction.guild.id}" if interaction.guild else f"dm:{interaction.channel_id}"
         return True
 
     def get_selected_label(self) -> str:
@@ -3600,10 +3880,13 @@ class UpdateNoticeEditView(core.SafeView):
         if not ch:
             await interaction.followup.send("❌ 발송할 채널을 찾을 수 없습니다.", ephemeral=True)
             return
+        if not (self.current_text or "").strip():
+            await interaction.followup.send("❌ 발송할 공지 본문이 비어 있습니다. `!업뎃공지 수정`으로 다시 열어주세요.", ephemeral=True)
+            return
         for chunk in _split_notice_chunks(self.current_text):
             await ch.send(chunk)
         # 미공지 통합 또는 최신 커밋 발송 시에만 기준점 갱신 (과거 버전 재발송 시 기준점 역행 방지)
-        if self.selected_key in ("__merged__", self.latest_sha):
+        if self.selected_key in ("__merged__", self.latest_sha) and self.scope_key:
             try:
                 await asyncio.to_thread(_record_last_notice_sha_sync, self.scope_key, self.latest_sha)
             except Exception:
@@ -3647,18 +3930,20 @@ class UpdateNoticeEditView(core.SafeView):
         ):
             return
         await core.safe_defer(interaction, ephemeral=True)
-        sent_ok, sent_fail = await _broadcast_update_notice_to_registered_guilds(
+        sent_ok, sent_fail, fail_details = await _broadcast_update_notice_to_registered_guilds(
             self.current_text,
             self.latest_sha,
             update_checkpoint=(self.selected_key in ("__merged__", self.latest_sha)),
         )
+        detail_txt = ("\n" + "\n".join(f"-# • {d}" for d in fail_details[:5])) if fail_details else ""
         await interaction.followup.send(
-            f"📢 **지정 서버 일괄 공지 발송 완료!** (성공 `{sent_ok}곳` · 실패 `{sent_fail}곳`)",
+            f"📢 **지정 서버 일괄 공지 발송 완료!** (성공 `{sent_ok}곳` · 실패 `{sent_fail}곳`){detail_txt}",
             ephemeral=True,
         )
 
     @discord.ui.button(label="✖️ 닫기", style=discord.ButtonStyle.danger, row=1)
     async def btn_close(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
         if interaction.message:
             try:
                 await interaction.message.delete()
@@ -3695,29 +3980,64 @@ def _get_all_update_notice_channels_sync() -> dict[str, int]:
 
 
 async def _broadcast_update_notice_to_registered_guilds(
-    notice_text: str,
+    notice_text: Optional[str],
     latest_sha: str,
     *,
+    entries: Optional[list[dict]] = None,
     update_checkpoint: bool = True,
-) -> tuple[int, int]:
+) -> tuple[int, int, list[str]]:
     channels_map = await asyncio.to_thread(_get_all_update_notice_channels_sync)
     sent_ok = 0
     sent_fail = 0
-    chunks = _split_notice_chunks(notice_text)
-    for g_key, ch_id in channels_map.items():
+    fail_details: list[str] = []
+
+    def _read_guild_checkpoints() -> dict[str, str]:
+        d = core.load_data()
+        return dict(core.safe_get_dict(d, "settings", "last_update_notice_commits"))
+
+    checkpoints = await asyncio.to_thread(_read_guild_checkpoints) if (not notice_text and entries) else {}
+    fixed_chunks = _split_notice_chunks(notice_text) if notice_text else None
+
+    for idx, (g_key, ch_id) in enumerate(channels_map.items()):
+        if idx > 0:
+            await asyncio.sleep(0.35)
         try:
+            g_obj = bot.get_guild(int(g_key)) if str(g_key).isdigit() else None
+            g_label = g_obj.name if g_obj else f"서버({g_key})"
+            if str(g_key).isdigit() and g_obj is None:
+                sent_fail += 1
+                fail_details.append(f"{g_label}: 봇이 현재 참여 중이 아님")
+                continue
             ch = await bot.resolve_channel(ch_id)
             if not ch or not hasattr(ch, "send"):
                 sent_fail += 1
+                fail_details.append(f"{g_label}: 채널(<#{ch_id}>) 찾을 수 없음")
                 continue
+            ch_guild = getattr(ch, "guild", None)
+            if str(g_key).isdigit() and ch_guild is not None and str(ch_guild.id) != str(g_key):
+                sent_fail += 1
+                fail_details.append(f"{g_label}: 다른 서버 채널과 불일치")
+                continue
+
+            if fixed_chunks is not None:
+                chunks = fixed_chunks
+            else:
+                g_last_sha = str(checkpoints.get(f"guild:{g_key}") or "").strip()
+                g_entries = select_unannounced_update_entries(entries or [], last_announced_commit=g_last_sha, explicit_count=None)
+                if not g_entries and entries:
+                    g_entries = entries[:1]
+                g_text = build_user_update_notice_text(g_entries, count=None)
+                chunks = _split_notice_chunks(g_text)
+
             for chunk in chunks:
                 await ch.send(chunk)
             if update_checkpoint and latest_sha:
                 await asyncio.to_thread(_record_last_notice_sha_sync, f"guild:{g_key}", latest_sha)
             sent_ok += 1
-        except Exception:
+        except Exception as e:
             sent_fail += 1
-    return sent_ok, sent_fail
+            fail_details.append(f"서버({g_key}): {type(e).__name__}")
+    return sent_ok, sent_fail, fail_details
 
 
 def build_owner_ops_report_embed(report: dict) -> discord.Embed:
@@ -3785,11 +4105,12 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
     entries, head_sha, _ = await asyncio.to_thread(_resolve_version_entries_sync)
     latest_sha = str((entries[0].get("commit") if entries else head_sha) or head_sha or "").strip()[:7].lower()
 
-    # 0) !업뎃공지 채널 [#채널|해제|목록]
+    # 0) !업뎃공지 채널 [#채널|채널ID|해제|목록]
     m_ch = re.match(r"^(?:채널|channel)(?:\s+([\s\S]+))?$", raw_arg, re.IGNORECASE)
     if m_ch:
         sub = (m_ch.group(1) or "").strip()
-        if sub in ("목록", "list"):
+        sub_low = sub.lower()
+        if sub_low in ("목록", "list"):
             ch_map = await asyncio.to_thread(_get_all_update_notice_channels_sync)
             if not ch_map:
                 await ctx.send("ℹ️ 아직 지정된 서버별 업데이트 공지 채널이 없습니다.", delete_after=10)
@@ -3799,16 +4120,33 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
                 g_obj = bot.get_guild(int(gk)) if gk.isdigit() else None
                 g_nm = g_obj.name if g_obj else f"서버({gk})"
                 lines.append(f"• **{g_nm}** ➔ <#{cid}>")
-            await ctx.send("📢 **지정된 서버별 업데이트 공지 채널 목록**\n" + "\n".join(lines))
+            for chunk in _split_notice_chunks("📢 **지정된 서버별 업데이트 공지 채널 목록**\n" + "\n".join(lines)):
+                await ctx.send(chunk)
             return
         if not ctx.guild:
             await ctx.send("❌ 서버 채널에서만 공지 채널을 지정하거나 해제할 수 있습니다.", delete_after=8)
             return
-        if sub in ("해제", "삭제", "끄기", "off", "clear"):
+        if sub_low in ("해제", "삭제", "끄기", "off", "clear"):
             await asyncio.to_thread(_set_update_notice_channel_sync, ctx.guild.id, None)
             await ctx.send(f"🗑️ **{ctx.guild.name}** 서버의 자동 업데이트 공지 채널 지정을 해제했습니다.", delete_after=8)
             return
-        target_ch = ctx.message.channel_mentions[0] if ctx.message.channel_mentions else ctx.channel
+        target_ch = None
+        if ctx.message.channel_mentions:
+            target_ch = ctx.message.channel_mentions[0]
+        elif not sub:
+            target_ch = ctx.channel
+        elif sub.isdigit():
+            target_ch = ctx.guild.get_channel_or_thread(int(sub))
+        else:
+            await ctx.send("❌ 올바른 채널 멘션(`#채널명`), 채널 ID, `목록`, 또는 `해제`를 입력해 주세요.", delete_after=10)
+            return
+        if target_ch is None or getattr(target_ch, "guild", None) != ctx.guild or not isinstance(target_ch, (discord.TextChannel, discord.Thread)):
+            await ctx.send("❌ 현재 서버의 텍스트 채널 또는 스레드만 업데이트 공지 채널로 지정할 수 있습니다.", delete_after=10)
+            return
+        me = ctx.guild.me
+        if me and not target_ch.permissions_for(me).send_messages:
+            await ctx.send(f"❌ 봇에 {target_ch.mention} 채널의 **메시지 보내기** 권한이 없어 지정할 수 없습니다.", delete_after=10)
+            return
         await asyncio.to_thread(_set_update_notice_channel_sync, ctx.guild.id, target_ch.id)
         await ctx.send(
             f"✅ **{ctx.guild.name}** 서버의 업데이트 공지 채널을 {target_ch.mention} 으로 지정했습니다!\n"
@@ -3824,9 +4162,14 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
             await ctx.send("ℹ️ 지정된 공지 채널이 없습니다. 먼저 각 서버에서 `!업뎃공지 채널 #채널명`으로 지정해 주세요.", delete_after=10)
             return
         custom_merged = await asyncio.to_thread(_get_version_custom_notice_sync, "__merged__", latest_sha)
-        notice_txt = custom_merged or build_user_update_notice_text(entries[:1], count=1)
-        sent_ok, sent_fail = await _broadcast_update_notice_to_registered_guilds(notice_txt, latest_sha, update_checkpoint=True)
-        await ctx.send(f"📢 **지정 서버 일괄 공지 발송 완료!** (성공 `{sent_ok}곳` · 실패 `{sent_fail}곳`)", delete_after=12)
+        sent_ok, sent_fail, fail_details = await _broadcast_update_notice_to_registered_guilds(
+            custom_merged or None,
+            latest_sha,
+            entries=entries,
+            update_checkpoint=True,
+        )
+        detail_txt = ("\n" + "\n".join(f"-# • {d}" for d in fail_details[:5])) if fail_details else ""
+        await ctx.send(f"📢 **지정 서버 일괄 공지 발송 완료!** (성공 `{sent_ok}곳` · 실패 `{sent_fail}곳`){detail_txt}", delete_after=15)
         return
 
     # 1) !업뎃공지 초기화 [커밋해시]
@@ -3851,7 +4194,9 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
         inline_text = ""
 
         if rest:
-            first_tok, _, tail = rest.partition(" ")
+            m_tok = re.match(r"^(\S+)(?:\s+([\s\S]*))?$", rest)
+            first_tok = m_tok.group(1) if m_tok else rest
+            tail = (m_tok.group(2) or "") if m_tok else ""
             matched_ent = _find_version_entry_by_sha(entries, first_tok)
             if matched_ent:
                 selected_key = str(matched_ent.get("commit") or "").strip()[:7].lower()
@@ -4093,49 +4438,9 @@ async def sync_guild_command(ctx: commands.Context, *args):
 
 
 # ==========================================
-# 퍼블릭 서버 온보딩(on_guild_join) & 퇴장 정리(on_guild_remove)
+# 퍼블릭 서버 퇴장 정리(on_guild_remove)
+# (on_guild_join은 NorosiBot.on_guild_join에 통합)
 # ==========================================
-@bot.event
-async def on_guild_join(guild: discord.Guild):
-    try:
-        if core.is_guild_blacklisted(guild.id):
-            print(f"🚫 [블랙리스트 서버 자동 퇴장] {guild.name} ({guild.id})", flush=True)
-            await guild.leave()
-            return
-        target_ch = guild.system_channel
-        me = guild.me
-        if not (target_ch and me and target_ch.permissions_for(me).send_messages):
-            target_ch = next(
-                (
-                    ch for ch in guild.text_channels
-                    if me and ch.permissions_for(me).send_messages and ch.permissions_for(me).embed_links
-                ),
-                None,
-            )
-        if not target_ch:
-            return
-        emb = discord.Embed(
-            title="🔥 norosi (봉화) 봇을 서버에 초대해 주셔서 감사합니다!",
-            description=(
-                "모든 기능은 채팅창에 **`/설정`** 또는 **`/도움말`** 명령어를 입력하면 버튼으로 편리하게 이용할 수 있습니다.\n\n"
-                "### 🚀 빠른 시작 안내\n"
-                "• **`/설정`** — 일반 · 고급 · 미니게임 · 개인 4대 분류 통합 대시보드\n"
-                "• **`/도움말`** — 전체 기능 목록 및 키워드 검색\n"
-                "• **`/약관`** — 이용약관 · 개인정보 처리방침 · 비공식 팬 시뮬레이터 면책 고지\n"
-                "• **`/데이터삭제` / `/서버데이터삭제`** — 언제든 원클릭으로 개인/서버 데이터를 즉시 파기할 수 있습니다.\n"
-                "• **`/후원`** — 24시간 서버 호스팅 유지를 위한 순수 자발적 후원 안내 *(인게임 재화/확률 혜택 없음)*"
-            ),
-            color=discord.Color.from_rgb(244, 114, 182),
-            timestamp=datetime.datetime.now(core.KST),
-        )
-        if bot.user and bot.user.display_avatar:
-            emb.set_thumbnail(url=bot.user.display_avatar.url)
-        emb.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
-        await target_ch.send(embed=emb)
-    except Exception as e:
-        print(f"⚠️ [on_guild_join 안내 발송 예외] {e}", flush=True)
-
-
 @bot.event
 async def on_guild_remove(guild: discord.Guild):
     try:
@@ -4149,7 +4454,7 @@ async def on_guild_remove(guild: discord.Guild):
                 _music_mod.cleanup_guild_voice_player(guild.id)
         except Exception:
             pass
-        # 2. 퇴장한 서버의 백그라운드 알림/로그/24시간 상주 채널 자동 비활성화
+        # 2. 퇴장한 서버의 백그라운드 알림/로그/24시간 상주/웹훅/공지 채널 자동 비활성화
         gid_str = str(guild.id)
 
         def _deactivate_removed_guild():
@@ -4164,10 +4469,21 @@ async def on_guild_remove(guild: discord.Guild):
                 if isinstance(g_mp, dict) and g_mp.get("channel_id"):
                     g_mp["channel_id"] = None
                     changed = True
-                v247 = core.as_dict(core.as_dict(d.get("settings")).get("voice_247_guilds"))
-                if gid_str in v247:
-                    v247.pop(gid_str, None)
+                g_set = core.as_dict(d.get("guild_settings")).get(gid_str)
+                if isinstance(g_set, dict) and g_set.get("dday_alert_channel_id"):
+                    g_set["dday_alert_channel_id"] = None
                     changed = True
+                gh_cfg = d.get("github_webhook_configs")
+                if isinstance(gh_cfg, dict) and gid_str in gh_cfg:
+                    gh_cfg.pop(gid_str, None)
+                    changed = True
+                settings_d = d.get("settings")
+                if isinstance(settings_d, dict):
+                    for sk in ("voice_247_guilds", "update_notice_channels", "terminal_log_channels", "terminal_log_modes"):
+                        sb = settings_d.get(sk)
+                        if isinstance(sb, dict) and gid_str in sb:
+                            sb.pop(gid_str, None)
+                            changed = True
                 lot = d.get("lottery_state")
                 if isinstance(lot, dict) and isinstance(lot.get("announce_channels"), dict) and gid_str in lot["announce_channels"]:
                     lot["announce_channels"].pop(gid_str, None)
@@ -4262,6 +4578,7 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError):
     if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
         await ctx.send("❌ 입력 형식이 올바르지 않습니다. 명령어 인자를 다시 확인해 주세요.", delete_after=7)
         return
+    core.record_runtime_error()
     print(f"⚠️ [일반 명령어 오류] !{ctx.command.name if ctx.command else '알수없음'}: {error}", flush=True)
     try:
         safe_err = core.redact_secrets(str(error))[:180]
@@ -4306,6 +4623,7 @@ async def main():
             "morning_text_alert",
             "custom_music_schedules_loop",
             "terminal_log_dispatch_loop",
+            "personal_notify_loop",
         ):
             loop_obj = getattr(bot, loop_attr, None)
             if loop_obj is not None:
@@ -4367,6 +4685,7 @@ async def main():
     try:
         while True:
             try:
+                await bot.start_web_server()
                 await bot.ensure_fresh_http_session()
                 await bot.start(core.TOKEN)
             except discord.LoginFailure:

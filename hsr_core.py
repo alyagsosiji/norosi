@@ -2052,6 +2052,8 @@ def execute_hsr_warp(guild_id: int, user_id: int, banner_key: str = "char1", cou
             drawn.append(it)
 
         u_data["total_pulls"] = int(u_data.get("total_pulls", 0)) + count
+        if banner_key == "relic":
+            u_data["relic_pulls"] = int(u_data.get("relic_pulls", 0)) + count
         if banner_key == "standard":
             u_data["standard_total_pulls"] = int(u_data.get("standard_total_pulls", 0)) + count
 
@@ -2293,7 +2295,7 @@ def purchase_hsr_shop_item(guild_id: int, user_id: int, offer_id: str) -> tuple[
             u_data["starlight"] -= 20
             u_data["special_pass"] = int(u_data.get("special_pass", 0)) + 1
             core.save_data(data)
-            return True, "🎫 **별의 궤도 전용티켓 ×1** 교환 완료! (`-20 별빛`)", copy.deepcopy(u_data)
+            return True, "🎫 **별의 궤도 전용티켓 ×1** 교환 완료! (`-20 별빛` · 시뮬레이터 기념 수집품 / 워프는 무료)", copy.deepcopy(u_data)
 
         if offer_id == "sl_standard_pass":
             if u_data["starlight"] < 20:
@@ -2301,7 +2303,7 @@ def purchase_hsr_shop_item(guild_id: int, user_id: int, offer_id: str) -> tuple[
             u_data["starlight"] -= 20
             u_data["standard_pass"] = int(u_data.get("standard_pass", 0)) + 1
             core.save_data(data)
-            return True, "🎟️ **별의 궤도 티켓 ×1** 교환 완료! (`-20 별빛`)", copy.deepcopy(u_data)
+            return True, "🎟️ **별의 궤도 티켓 ×1** 교환 완료! (`-20 별빛` · 시뮬레이터 기념 수집품 / 워프는 무료)", copy.deepcopy(u_data)
 
         if offer_id == "embers_special_pass":
             used = int(monthly.get("embers_special_pass", 0))
@@ -2313,7 +2315,7 @@ def purchase_hsr_shop_item(guild_id: int, user_id: int, offer_id: str) -> tuple[
             monthly["embers_special_pass"] = used + 1
             u_data["special_pass"] = int(u_data.get("special_pass", 0)) + 1
             core.save_data(data)
-            return True, f"🎫 **별의 궤도 전용티켓 ×1** 교환 완료! (`-90 불멸의 잔재` · 이달 `{used + 1}/5회`)", copy.deepcopy(u_data)
+            return True, f"🎫 **별의 궤도 전용티켓 ×1** 교환 완료! (`-90 불멸의 잔재` · 이달 `{used + 1}/5회` · 기념 수집품)", copy.deepcopy(u_data)
 
         if offer_id == "embers_standard_pass":
             used = int(monthly.get("embers_standard_pass", 0))
@@ -2325,7 +2327,7 @@ def purchase_hsr_shop_item(guild_id: int, user_id: int, offer_id: str) -> tuple[
             monthly["embers_standard_pass"] = used + 1
             u_data["standard_pass"] = int(u_data.get("standard_pass", 0)) + 1
             core.save_data(data)
-            return True, f"🎟️ **별의 궤도 티켓 ×1** 교환 완료! (`-90 불멸의 잔재` · 이달 `{used + 1}/5회`)", copy.deepcopy(u_data)
+            return True, f"🎟️ **별의 궤도 티켓 ×1** 교환 완료! (`-90 불멸의 잔재` · 이달 `{used + 1}/5회` · 기념 수집품)", copy.deepcopy(u_data)
 
         if offer_id == "embers_traveler_guide":
             if u_data["embers"] < 60:

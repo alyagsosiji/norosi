@@ -1977,7 +1977,7 @@ class LoggerCog(commands.Cog):
         g_attendance = core.safe_get_dict(data, "guild_attendance", g_key)
         u_profiles = core.as_dict(data.get("user_profiles"))
         g_stats = core.safe_get_dict(data, "server_stats", g_key)
-        chat_active_users = core.as_dict(g_stats.get("active_users"))
+        last_chat_dates = core.as_dict(g_stats.get("last_chat_dates"))
 
         # 서버 멤버 스캔 (봇 제외)
         members = [m for m in interaction.guild.members if not m.bot]
@@ -1986,40 +1986,50 @@ class LoggerCog(commands.Cog):
         inactive_list = []
         for m in members:
             m_key = str(m.id)
-            last_date_str = None
+            candidates: list[tuple[datetime.date, str]] = []
 
-            # 1. 서버 채팅 활동 기록 확인 (당일 활동 멤버는 미활동에서 제외)
-            chat_count = chat_active_users.get(m_key, 0)
-            if chat_count > 0:
-                days_inactive = 0
-                last_act_str = f"최근 채팅 활동 ({chat_count}회)"
-            else:
-                # 2. 서버 출석 기록 확인
-                if m_key in g_attendance and isinstance(g_attendance[m_key], dict):
-                    last_date_str = g_attendance[m_key].get("last_date")
+            # 1. 서버 최근 채팅 날짜 확인 (날짜별 갱신)
+            chat_d = last_chat_dates.get(m_key)
+            if isinstance(chat_d, str) and chat_d:
+                try:
+                    c_dt = datetime.datetime.strptime(chat_d, "%Y-%m-%d").date()
+                    candidates.append((c_dt, f"{chat_d} (채팅)"))
+                except Exception:
+                    pass
 
-                # 3. 글로벌 프로필 출석 기록 확인
-                if not last_date_str and m_key in u_profiles and isinstance(u_profiles[m_key], dict):
-                    att = core.as_dict(u_profiles[m_key].get("attendance"))
-                    last_date_str = att.get("last_date")
-
-                if last_date_str:
+            # 2. 서버 출석 기록 확인
+            if m_key in g_attendance and isinstance(g_attendance[m_key], dict):
+                att_d = g_attendance[m_key].get("last_date")
+                if isinstance(att_d, str) and att_d:
                     try:
-                        last_dt = datetime.datetime.strptime(last_date_str, "%Y-%m-%d").replace(tzinfo=core.KST)
-                        days_inactive = max(0, (now_dt.date() - last_dt.date()).days)
-                        last_act_str = f"{last_date_str} (출석)"
+                        a_dt = datetime.datetime.strptime(att_d, "%Y-%m-%d").date()
+                        candidates.append((a_dt, f"{att_d} (출석)"))
                     except Exception:
-                        days_inactive = 999
-                        last_act_str = "기록 오류"
+                        pass
+
+            # 3. 글로벌 프로필 출석 기록 확인
+            if m_key in u_profiles and isinstance(u_profiles[m_key], dict):
+                att = core.as_dict(u_profiles[m_key].get("attendance"))
+                g_att_d = att.get("last_date")
+                if isinstance(g_att_d, str) and g_att_d:
+                    try:
+                        ga_dt = datetime.datetime.strptime(g_att_d, "%Y-%m-%d").date()
+                        candidates.append((ga_dt, f"{g_att_d} (출석)"))
+                    except Exception:
+                        pass
+
+            if candidates:
+                latest_dt, last_act_str = max(candidates, key=lambda x: x[0])
+                days_inactive = max(0, (now_dt.date() - latest_dt).days)
+            else:
+                # 출석/채팅 기록이 전혀 없는 경우 서버 가입일 기준
+                if m.joined_at:
+                    j_kst = m.joined_at.astimezone(core.KST)
+                    days_inactive = max(0, (now_dt.date() - j_kst.date()).days)
+                    last_act_str = f"{j_kst.strftime('%Y-%m-%d')} (가입 후 무활동)"
                 else:
-                    # 출석/채팅 기록이 전혀 없는 경우 서버 가입일 기준
-                    if m.joined_at:
-                        j_kst = m.joined_at.astimezone(core.KST)
-                        days_inactive = max(0, (now_dt.date() - j_kst.date()).days)
-                        last_act_str = f"{j_kst.strftime('%Y-%m-%d')} (가입 후 무활동)"
-                    else:
-                        days_inactive = 999
-                        last_act_str = "활동 기록 없음"
+                    days_inactive = 999
+                    last_act_str = "활동 기록 없음"
 
             if days_inactive >= days_threshold:
                 inactive_list.append({

@@ -26,7 +26,7 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
     badge_str = " ".join(f"{b['emoji']} `{b['name']}`" for b in badges) if badges else "*(아직 획득한 업적 배지가 없습니다)*"
     tier_rank = stats.get("tier_rank", "C")
     net_worth = stats.get("net_worth", stats.get("crystals", 0))
-    partner_name = stats.get("partner_name", "솔로")
+    partner_name = stats.get("partner_name") or "솔로"
     owned_titles_cnt = len(stats.get("owned_titles") or ["newbie"])
     total_titles_cnt = len(economy_core.TITLES)
 
@@ -54,7 +54,10 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
 
     gen_guar = "확정" if gen.get("guaranteed_char") else "반천장"
     hsr_guar = "확정" if hsr.get("guaranteed_char") else "반천장"
-    embed_rgb = theme_meta.get("rgb", title_info.get("rgb", (56, 189, 248))) if stats.get("profile_theme", "default") != "default" else title_info.get("rgb", (56, 189, 248))
+    embed_rgb = (
+        stats.get("custom_bg_rgb")
+        or (theme_meta.get("rgb", title_info.get("rgb", (56, 189, 248))) if stats.get("profile_theme", "default") != "default" else title_info.get("rgb", (56, 189, 248)))
+    )
 
     embed = discord.Embed(
         title=f"{title_info['emoji']} {title_info['tag']} {stats['user_name']}님의 통합 프로필 카드  ·  🏆 RANK {tier_rank}",
@@ -344,7 +347,7 @@ class GachaReportView(core.SafeView):
 
     def __init__(
         self,
-        user: discord.abc.User,
+        user: Optional[discord.abc.User] = None,
         guild_id: int = 0,
         report: Optional[Dict[str, Any]] = None,
         tab: str = "summary",
@@ -352,9 +355,23 @@ class GachaReportView(core.SafeView):
         super().__init__(timeout=300)
         self.user = user
         self.guild_id = int(guild_id or 0)
-        self.report = report or economy_core.build_gacha_report_stats(core.load_data(), self.guild_id, user.id, user.display_name)
+        self.report = report or (
+            economy_core.build_gacha_report_stats(core.load_data(), self.guild_id, user.id, user.display_name)
+            if user is not None else None
+        )
         self.tab = tab
         self._sync_styles()
+
+    async def _ensure_report(self, interaction: discord.Interaction):
+        if self.user is None:
+            self.user = interaction.user
+        if not self.guild_id:
+            self.guild_id = interaction.guild_id or 0
+        if self.report is None:
+            data = await asyncio.to_thread(core.load_data)
+            self.report = economy_core.build_gacha_report_stats(
+                data, self.guild_id, self.user.id, self.user.display_name
+            )
 
     def _sync_styles(self):
         for item in self.children:
@@ -363,7 +380,7 @@ class GachaReportView(core.SafeView):
                 item.style = discord.ButtonStyle.primary if key == self.tab else discord.ButtonStyle.secondary
 
     def build_embed(self) -> discord.Embed:
-        r = self.report
+        r = self.report or economy_core.build_gacha_report_stats(core.load_data(), self.guild_id, 0, "유저")
         if self.tab == "summary":
             s, g, h = r["sekai"], r["genshin"], r["hsr"]
             desc = (
@@ -396,30 +413,34 @@ class GachaReportView(core.SafeView):
             title = f"{meta[0]} — {r['user_name']}"
         return discord.Embed(title=title, description=desc, color=color, timestamp=datetime.datetime.now(core.KST))
 
-    @discord.ui.button(label="📊 종합", style=discord.ButtonStyle.primary, row=0, custom_id="norosi:GachaReport:summary")
+    @discord.ui.button(label="📊 종합", style=discord.ButtonStyle.primary, row=0, custom_id="norosi:GachaReportView:summary")
     async def btn_sum(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
+        await self._ensure_report(interaction)
         self.tab = "summary"
         self._sync_styles()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🎤 프로세카", style=discord.ButtonStyle.secondary, row=0, custom_id="norosi:GachaReport:sekai")
+    @discord.ui.button(label="🎤 프로세카", style=discord.ButtonStyle.secondary, row=0, custom_id="norosi:GachaReportView:sekai")
     async def btn_sek(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
+        await self._ensure_report(interaction)
         self.tab = "sekai"
         self._sync_styles()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🌠 원신", style=discord.ButtonStyle.secondary, row=0, custom_id="norosi:GachaReport:genshin")
+    @discord.ui.button(label="🌠 원신", style=discord.ButtonStyle.secondary, row=0, custom_id="norosi:GachaReportView:genshin")
     async def btn_gen(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
+        await self._ensure_report(interaction)
         self.tab = "genshin"
         self._sync_styles()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🚄 스타레일", style=discord.ButtonStyle.secondary, row=0, custom_id="norosi:GachaReport:hsr")
+    @discord.ui.button(label="🚄 스타레일", style=discord.ButtonStyle.secondary, row=0, custom_id="norosi:GachaReportView:hsr")
     async def btn_hsr(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
+        await self._ensure_report(interaction)
         self.tab = "hsr"
         self._sync_styles()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
@@ -618,6 +639,8 @@ class TitleShopSelect(discord.ui.Select):
                 status = "📦 보유(장착하기)"
             elif tm.get("supporter_only"):
                 status = "💖 후원자 전용 치장"
+            elif tm.get("unlock_only"):
+                status = "🏆 업적 해금 전용"
             else:
                 status = f"🛒 {tm['price']:,}💎"
             opts.append(discord.SelectOption(

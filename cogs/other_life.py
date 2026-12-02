@@ -1782,8 +1782,9 @@ class OtherLifeGameView(core.SafeView):
 
         max_q = 3 if cur_beat == 18 else 2
         quiet_rem = max(0, max_q - int(active.get("quiet_in_stage", 0) or 0))
+        seed_txt = f" · 🌱 시드: {active.get('seed_code')}" if active.get("seed_code") else ""
         embed.set_footer(
-            text=f"{uname}님의 타인의 인생 · 조용한 1년 {quiet_rem}회 남음 · '전체 일대기'에서 지금까지의 삶 열람"
+            text=f"{uname}님의 타인의 인생{seed_txt} · 조용한 1년 {quiet_rem}회 남음 · '전체 일대기'에서 열람"
         )
         return embed
 

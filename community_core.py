@@ -1576,16 +1576,21 @@ def parse_countdown_time_spec(raw_spec: str, now_dt: Optional[datetime.datetime]
             return now_ts + mins * 60
         return None
 
-    # 2) 상대 시간 ('1일', '2시간', '30분', '20초', '1d', '2h', '30m', '30s')
-    rel_matches = re.findall(r"(\d+)\s*(일|시간|시|분|초|d|day|days|h|hr|hrs|m|min|mins|s|sec|secs)", s, flags=re.IGNORECASE)
-    if rel_matches and not re.search(r"\d{1,2}:\d{2}", s):
+    # 2) 상대 시간 ('1일', '2시간', '30분', '20초', '1d', '2h', '30m', '30s') — 시각/날짜 키워드가 없고 전체 문자열이 상대 시간일 때만 매칭
+    has_clock_marker = bool(re.search(r"(?:오늘|내일|모레|오전|오후|am|pm|:|[-/.])", s, flags=re.IGNORECASE))
+    if not has_clock_marker and re.fullmatch(
+        r"(?:\d+\s*(?:일|시간|분|초|d|day|days|h|hr|hrs|m|min|mins|s|sec|secs)\s*)+",
+        s,
+        flags=re.IGNORECASE,
+    ):
+        rel_matches = re.findall(r"(\d+)\s*(일|시간|분|초|d|day|days|h|hr|hrs|m|min|mins|s|sec|secs)", s, flags=re.IGNORECASE)
         total_sec = 0
         for num_s, unit_s in rel_matches:
             val = int(num_s)
             u = unit_s.lower()
             if u in ("일", "d", "day", "days"):
                 total_sec += val * 86400
-            elif u in ("시간", "시", "h", "hr", "hrs"):
+            elif u in ("시간", "h", "hr", "hrs"):
                 total_sec += val * 3600
             elif u in ("분", "m", "min", "mins"):
                 total_sec += val * 60
@@ -1594,11 +1599,24 @@ def parse_countdown_time_spec(raw_spec: str, now_dt: Optional[datetime.datetime]
         if 10 <= total_sec <= 365 * 86400:
             return now_ts + total_sec
 
-    # 3) YYYY-MM-DD HH:MM 또는 MM-DD HH:MM
-    m_full = re.match(r"^(?:(\d{4})[-./])?(\d{1,2})[-./](\d{1,2})\s+(\d{1,2}):(\d{2})$", s)
+    # 3) YYYY-MM-DD HH:MM 또는 MM-DD HH:MM (한국어 'HH시 [MM분]' 포함)
+    m_full = re.match(
+        r"^(?:(\d{4})[-./년]\s*)?(\d{1,2})[-./월]\s*(\d{1,2})일?\s+(?:(오전|오후|am|pm)\s*)?(?:(\d{1,2}):(\d{2})|(\d{1,2})시(?:\s*(\d{1,2})분?)?)$",
+        s,
+        flags=re.IGNORECASE,
+    )
     if m_full:
         yr = int(m_full.group(1)) if m_full.group(1) else base_now.year
-        mo, dy, hh, mm = int(m_full.group(2)), int(m_full.group(3)), int(m_full.group(4)), int(m_full.group(5))
+        mo, dy = int(m_full.group(2)), int(m_full.group(3))
+        ampm = (m_full.group(4) or "").strip().lower()
+        if m_full.group(5) is not None:
+            hh, mm = int(m_full.group(5)), int(m_full.group(6))
+        else:
+            hh, mm = int(m_full.group(7)), int(m_full.group(8) or 0)
+        if ampm in ("오후", "pm") and hh < 12:
+            hh += 12
+        elif ampm in ("오전", "am") and hh == 12:
+            hh = 0
         try:
             dt = datetime.datetime(yr, mo, dy, hh, mm, tzinfo=core.KST)
             if not m_full.group(1) and dt <= base_now:
@@ -1608,12 +1626,19 @@ def parse_countdown_time_spec(raw_spec: str, now_dt: Optional[datetime.datetime]
         except ValueError:
             return None
 
-    # 4) [오늘/내일] [오전/오후] HH:MM
-    m_tod = re.match(r"^(?:(오늘|내일|모레)\s*)?(?:(오전|오후|am|pm)\s*)?(\d{1,2}):(\d{2})$", s, flags=re.IGNORECASE)
+    # 4) [오늘/내일/모레] [오전/오후] HH:MM 또는 H시 [M분]
+    m_tod = re.match(
+        r"^(?:(오늘|내일|모레)\s*)?(?:(오전|오후|am|pm)\s*)?(?:(\d{1,2}):(\d{2})|(\d{1,2})시(?:\s*(\d{1,2})분?)?)$",
+        s,
+        flags=re.IGNORECASE,
+    )
     if m_tod:
         day_word = (m_tod.group(1) or "").strip()
         ampm = (m_tod.group(2) or "").strip().lower()
-        hh, mm = int(m_tod.group(3)), int(m_tod.group(4))
+        if m_tod.group(3) is not None:
+            hh, mm = int(m_tod.group(3)), int(m_tod.group(4))
+        else:
+            hh, mm = int(m_tod.group(5)), int(m_tod.group(6) or 0)
         if ampm in ("오후", "pm") and hh < 12:
             hh += 12
         elif ampm in ("오전", "am") and hh == 12:
