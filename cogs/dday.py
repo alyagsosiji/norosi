@@ -350,7 +350,7 @@ class AttendanceQuickActionView(core.SafeView):
         await core.safe_defer(interaction)
         import cogs.economy as econ_cog
         gid = interaction.guild_id or 0
-        view = econ_cog.WeeklyLotteryView(interaction.user, gid)
+        view = econ_cog.LotteryStudioView(interaction.user, gid)
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="🌾 내 농장", style=discord.ButtonStyle.success, row=1)
