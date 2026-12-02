@@ -2959,7 +2959,7 @@ class FishingShopView(core.SafeView):
             bag = [it for it in (u.get("bag") or []) if isinstance(it, dict)]
             small_cnt = sum(1 for it in bag if not it.get("locked") and int(it.get("rarity", 1) or 1) <= 2)
             lines.append(f"• **현재 분해 가능 소형어(미잠금 ★1~★2):** **`{small_cnt}마리`** *(잠긴 물고기는 절대 건드리지 않습니다!)*\n")
-            for r_id, rec in fishing_core.BAIT_CRAFT_RECIPES.items():
+            for _r_id, rec in fishing_core.BAIT_CRAFT_RECIPES.items():
                 yb = fishing_core.BAITS[rec["yield_bait"]]
                 owned_q = int(core.as_dict(u.get("baits")).get(rec["yield_bait"], 0))
                 lines.append(

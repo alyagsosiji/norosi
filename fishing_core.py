@@ -4583,7 +4583,7 @@ TOURNAMENT_PARTICIPATION_PRIZE = {"gold": 1000, "crystals": 30}
 def get_current_season_meta(now_dt: Optional[datetime.datetime] = None) -> Dict[str, Any]:
     dt = now_dt or datetime.datetime.now(core.KST)
     m = dt.month
-    for s_id, meta in SEASONS_META.items():
+    for _s_id, meta in SEASONS_META.items():
         if m in meta["months"]:
             return meta
     return SEASONS_META["spring"]

@@ -407,7 +407,7 @@ def collect_user_unified_stats(
     eq_pet_id = life_user.get("equipped_pet")
     pet_label = "미보유"
     pet_max_lvl = 0
-    for pid, p_obj in pets_map.items():
+    for _pid, p_obj in pets_map.items():
         if isinstance(p_obj, dict):
             pet_max_lvl = max(pet_max_lvl, _safe_int(p_obj.get("level"), 1))
     if eq_pet_id and eq_pet_id in life_core.PETS and isinstance(pets_map.get(eq_pet_id), dict):

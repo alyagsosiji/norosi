@@ -744,6 +744,7 @@ class LinkCleanupView(core.SafeView):
         row=0,
     )
     async def delete_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
         allowed = _is_guild_admin(interaction.user, perm_attr="manage_messages")
         if not allowed and interaction.message and interaction.message.reference:
             ref = interaction.message.reference
@@ -764,7 +765,6 @@ class LinkCleanupView(core.SafeView):
             )
             return
 
-        await core.safe_defer(interaction, ephemeral=True)
         try:
             if interaction.message:
                 await interaction.message.delete()
@@ -4346,6 +4346,13 @@ class CommunityCog(commands.Cog):
         for t in list(self._sticky_delay_tasks.values()):
             t.cancel()
         self._sticky_delay_tasks.clear()
+        self._sticky_locks.clear()
+        self._raid_locks.clear()
+        self._temp_voice_locks.clear()
+        self._temp_voice_user_cd.clear()
+        self._last_sticky_post_ts.clear()
+        self._last_raid_alert_ts.clear()
+        self._link_webhook_locks.clear()
 
     @tasks.loop(seconds=20)
     async def countdown_timer_loop(self):

@@ -234,7 +234,7 @@ class NorosiBot(commands.Bot):
             target_channels_with_roles = []
             seen_channel_ids = set()
 
-            for gid, cfg in configs.items():
+            for _gid, cfg in configs.items():
                 if not isinstance(cfg, dict):
                     continue
                 if cfg.get("enabled", True) and cfg.get("channel_id"):
@@ -1585,7 +1585,7 @@ class NorosiBot(commands.Bot):
             with core._DATA_LOCK:
                 data = core.load_data()
                 updated = False
-                for name, info in list(core.as_dict(data.get("ddays")).items()):
+                for _name, info in list(core.as_dict(data.get("ddays")).items()):
                     if not isinstance(info, dict):
                         continue
                     if info.get("repeat"):

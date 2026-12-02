@@ -12,6 +12,27 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-01",
+        "title": "성능·품질 마감 업그레이드: 공용 HTTP 커넥션 풀링 · 3초 타임아웃 방어 · 메모리/린트 정리 · 핵심 기능 단위 테스트 확장",
+        "user_notes": {
+            "fixed": [
+                "날씨·음악 추천·원신·스타레일·서버 저장 등 외부 요청에 공용 연결 풀링을 적용해 전반적인 응답 속도를 높였어요.",
+                "링크 미리보기 삭제 버튼과 반응역할 권한 점검 버튼이 네트워크 지연 시에도 타임아웃되지 않도록 보강했어요.",
+                "커뮤니티·이모지 확대 모듈의 장기 메모리 정리와 코드 품질·자동 테스트 범위를 확대했어요.",
+            ],
+        },
+        "added": [
+            "`core.py` (`_PooledRequestsProxy`): `core`·`genshin_core`·`hsr_core` 공용 스레드별 `requests.Session` 커넥션 풀링 적용",
+            "`tests/test_core_invariants.py`: 공용 HTTP 풀링·커뮤니티 링크 보정·티켓·농장·타인의 삶 단위 테스트 추가 (총 13개)",
+        ],
+        "fixed": [
+            "`cogs/community.py` (`LinkCleanupView.delete_btn`), `cogs/roles.py` (`check_perms_btn`): 네트워크 조회 전 `safe_defer(ephemeral=True)` 선행 호출로 3초 타임아웃 방지",
+            "`cogs/community.py` (`cog_unload`), `cogs/emoji_upscale.py` (`cog_unload`): 언로드 시 락·타임스탬프·`_CDN_SEMAPHORES` 캐시 정리",
+            "`bot.py` / `core.py` / `cogs/fishing.py` / `cogs/roles.py` / `economy_core.py` / `fishing_core.py`: `ruff B007` 미사용 루프 변수 19건 전수 정리",
+        ],
+    },
+    {
+        "commit": "98066c5",
+        "date": "2026-12-01",
         "title": "전 기능 품질·안정성 종합 업그레이드: 스케줄러 예외 방어 · 종료/재시작 안전 정리 · 스터디 음소거 자동 해제 · 공용 HTTP 세션 · /봇상태 진단 보강",
         "user_notes": {
             "added": [

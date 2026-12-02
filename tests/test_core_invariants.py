@@ -210,6 +210,48 @@ class TestCoreInvariants(unittest.TestCase):
             fishing_mod._ACTIVE_CASTS.clear()
             fishing_mod._ACTIVE_CASTS.update(orig)
 
+    def test_pooled_requests_proxy_shared_across_cores(self):
+        import genshin_core
+        import hsr_core
+
+        self.assertIs(genshin_core.requests, core.requests)
+        self.assertIs(hsr_core.requests, core.requests)
+        if hasattr(core.requests, "_session"):
+            s1 = core.requests._session()
+            s2 = core.requests._session()
+            self.assertIs(s1, s2)
+
+    def test_community_link_transform_strips_tracking_params(self):
+        import community_core
+
+        cfg = community_core.get_link_preview_config({}, 12345)
+        cfg["enabled"] = True
+        items = community_core.extract_and_transform_urls(
+            "https://x.com/testuser/status/1234567890?s=20&t=abcdef",
+            cfg,
+        )
+        self.assertTrue(len(items) >= 1)
+        cleaned = items[0].get("cleaned_url", "")
+        self.assertNotIn("s=20", cleaned)
+        self.assertNotIn("t=abcdef", cleaned)
+
+    def test_ticket_and_life_core_invariants(self):
+        import ticket_core
+        import life_core
+        import other_life_endings
+
+        fake_data = {}
+        t_cfg = ticket_core.get_ticket_config(100, data=fake_data)
+        self.assertIsInstance(t_cfg, dict)
+        self.assertEqual(ticket_core.count_user_open_tickets(100, 200, data=fake_data), 0)
+
+        l_user = life_core.ensure_life_user(fake_data, 100, 200, "테스터")
+        self.assertIsInstance(l_user, dict)
+        self.assertIn("plots", l_user)
+
+        endings = other_life_endings.ENDINGS
+        self.assertGreaterEqual(len(endings), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

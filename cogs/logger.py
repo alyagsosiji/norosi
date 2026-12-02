@@ -746,7 +746,7 @@ class ServerLogHubView(core.SafeView):
             sub_root = core.as_dict(self.guild_cfg.get("sub_events"))
 
             cat_lines = []
-            for key, label, desc in LOG_CATEGORY_META:
+            for key, label, _desc in LOG_CATEGORY_META:
                 is_on = bool(e.get(key, True))
                 st_badge = "🟢 ON" if is_on else "🔴 OFF"
                 cat_ch_id = ch_map.get(key)
@@ -4640,7 +4640,7 @@ class AnnouncementPreviewView(core.SafeView):
 
         # Row 2: 테마 색상 변경 드롭다운
         color_options = []
-        for c_key, (c_col, c_name) in ANNOUNCEMENT_COLORS.items():
+        for c_key, (_c_col, c_name) in ANNOUNCEMENT_COLORS.items():
             color_options.append(discord.SelectOption(
                 label=f"🎨 {c_name}",
                 value=c_key,

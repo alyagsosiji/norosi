@@ -2230,6 +2230,7 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
             except Exception:
                 pass
         _CDN_SHARED_SESSION = None
+        _CDN_SEMAPHORES.clear()
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._http_session is None or self._http_session.closed:

@@ -120,7 +120,49 @@ class _RequestsCompat:
 
 try:
     import requests as _real_requests
-    requests = _real_requests
+    from requests.adapters import HTTPAdapter as _RequestsHTTPAdapter
+
+    class _PooledRequestsProxy:
+        """스레드별 requests.Session 커넥션 풀을 자동 재사용해 TCP/TLS 연결 오버헤드를 줄이는 프록시"""
+        def __init__(self, mod):
+            self._mod = mod
+            self._local = threading.local()
+
+        def _session(self):
+            sess = getattr(self._local, "session", None)
+            if sess is None:
+                sess = self._mod.Session()
+                adapter = _RequestsHTTPAdapter(pool_connections=16, pool_maxsize=32)
+                sess.mount("https://", adapter)
+                sess.mount("http://", adapter)
+                self._local.session = sess
+            return sess
+
+        def get(self, url, **kwargs):
+            return self._session().get(url, **kwargs)
+
+        def post(self, url, **kwargs):
+            return self._session().post(url, **kwargs)
+
+        def put(self, url, **kwargs):
+            return self._session().put(url, **kwargs)
+
+        def delete(self, url, **kwargs):
+            return self._session().delete(url, **kwargs)
+
+        def head(self, url, **kwargs):
+            return self._session().head(url, **kwargs)
+
+        def patch(self, url, **kwargs):
+            return self._session().patch(url, **kwargs)
+
+        def request(self, method, url, **kwargs):
+            return self._session().request(method, url, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._mod, name)
+
+    requests = _PooledRequestsProxy(_real_requests)
 except ImportError:
     requests = _RequestsCompat()
 try:
@@ -2547,7 +2589,7 @@ def get_user_unlocked_costumes_for_char(guild_id: int, user_id: int, char_id: in
 
     # 1. 원본 캐릭터 카드 보유로 인한 자동 해금
     u_cards = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
-    for cid_str, card_obj in u_cards.items():
+    for cid_str, _card_obj in u_cards.items():
         if str(cid_str) in PROSEKA_KR_COSTUMES:
             cos = PROSEKA_KR_COSTUMES[str(cid_str)]
             if cos.get("origin_char_id") == char_id and cos["costume_id"] not in seen_ids:
@@ -2597,7 +2639,7 @@ def get_purchasable_costumes_for_char(guild_id: int, user_id: int, char_id: int)
 
     purchasable = []
     seen_ids = set()
-    for cid_str, card_obj in u_cards.items():
+    for cid_str, _card_obj in u_cards.items():
         if str(cid_str) in PROSEKA_KR_COSTUMES:
             cos = PROSEKA_KR_COSTUMES[str(cid_str)]
             cos_id = cos["costume_id"]
@@ -4812,8 +4854,8 @@ def normalize_data(data):
         data["gacha_pickup"].setdefault(k, copy.deepcopy(v) if isinstance(v, (dict, list)) else v)
 
     data["gacha_users"] = _normalize_guild_user_map(data.get("gacha_users"))
-    for g_key, g_map in data["gacha_users"].items():
-        for u_key, u_info in g_map.items():
+    for _g_key, g_map in data["gacha_users"].items():
+        for _u_key, u_info in g_map.items():
             cards_map = coerce_dict_like(u_info.get("cards"))
             clean_cards = {}
             for cid_str, c_obj in cards_map.items():
@@ -4851,8 +4893,8 @@ def normalize_data(data):
 
     for u_root_key in ("genshin_users", "hsr_users"):
         u_root = _normalize_guild_user_map(data.get(u_root_key))
-        for g_key, g_map in u_root.items():
-            for u_key, u_info in g_map.items():
+        for _g_key, g_map in u_root.items():
+            for _u_key, u_info in g_map.items():
                 items_map = coerce_dict_like(u_info.get("items"))
                 clean_items = {}
                 for item_k, item_obj in items_map.items():
@@ -4881,8 +4923,8 @@ def normalize_data(data):
         data[hof_key] = clean_hof
 
     f_users = _normalize_guild_user_map(data.get("fishing_users"))
-    for g_key, g_map in f_users.items():
-        for u_key, fu in g_map.items():
+    for _g_key, g_map in f_users.items():
+        for _u_key, fu in g_map.items():
             if not isinstance(fu.get("baits"), dict):
                 fu["baits"] = coerce_dict_like(fu.get("baits"))
             if not isinstance(fu.get("pokedex"), dict):
@@ -9945,7 +9987,7 @@ async def date_autocomplete(interaction: discord.Interaction, current: str) -> l
 
 async def proseka_char_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
     choices = [app_commands.Choice(name="해제 (캐릭터 픽업 안 함)", value="NONE")]
-    for cid, info in CHARACTER_MAP.items():
+    for _cid, info in CHARACTER_MAP.items():
         label = f"{info['name']} ({info['unit']})"
         if not current or current in label:
             choices.append(app_commands.Choice(name=label[:100], value=info["name"][:100]))
@@ -9954,7 +9996,7 @@ async def proseka_char_autocomplete(interaction: discord.Interaction, current: s
 
 async def oshi_char_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
     choices = []
-    for cid, info in CHARACTER_MAP.items():
+    for _cid, info in CHARACTER_MAP.items():
         label = f"{info['name']} ({info['unit']})"
         if not current or current in label:
             choices.append(app_commands.Choice(name=label[:100], value=info["name"][:100]))

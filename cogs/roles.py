@@ -1153,6 +1153,7 @@ class ReactionRoleStudioView(core.SafeView):
 
     @discord.ui.button(label="🛡️ 봇 권한 상태 점검", style=discord.ButtonStyle.secondary, emoji="🛡️", row=1)
     async def check_perms_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
         bot_member = self.guild.me or await self.guild.fetch_member(interaction.client.user.id)
         has_manage_roles = bot_member.guild_permissions.manage_roles
         top_role = bot_member.top_role
@@ -1806,7 +1807,7 @@ class Roles(commands.Cog, name="역할"):
         rr_map = core.safe_get_dict(data, "reaction_roles")
 
         has_changed = False
-        for mid, cfg in list(rr_map.items()):
+        for _mid, cfg in list(rr_map.items()):
             if not isinstance(cfg, dict):
                 continue
             if int(cfg.get("guild_id", 0)) == guild_id:
@@ -1820,7 +1821,7 @@ class Roles(commands.Cog, name="역할"):
                 def _do_role_del() -> None:
                     with core._DATA_LOCK:
                         d = core.load_data()
-                        for mid, cfg in list(core.safe_get_dict(d, "reaction_roles").items()):
+                        for _mid, cfg in list(core.safe_get_dict(d, "reaction_roles").items()):
                             if not isinstance(cfg, dict):
                                 continue
                             if int(cfg.get("guild_id", 0)) == guild_id:
