@@ -58,13 +58,19 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
         stats.get("custom_bg_rgb")
         or (theme_meta.get("rgb", title_info.get("rgb", (56, 189, 248))) if stats.get("profile_theme", "default") != "default" else title_info.get("rgb", (56, 189, 248)))
     )
+    partner_id = str(stats.get("partner_id") or "").strip()
+    partner_disp = f"<@{partner_id}>" if partner_id.isdigit() else f"`{partner_name}`"
+    custom_hex = str(stats.get("custom_bg_hex") or "").strip()
+    theme_disp = f"{theme_meta['emoji']} **`{theme_meta['name']}`**" + (f" (`{custom_hex}`)" if custom_hex else "")
+    gf_lvl_val = int(fl.get("guild_farm_level", 0) or 0)
+    gf_disp = f"Lv.{gf_lvl_val}" if gf_lvl_val > 0 else "미개설"
 
     embed = discord.Embed(
         title=f"{title_info['emoji']} {title_info['tag']} {stats['user_name']}님의 통합 프로필 카드  ·  🏆 RANK {tier_rank}",
         description=(
             f"• **💎 크리스탈:** **`{stats['crystals']:,}💎`**  ·  **🪙 골드:** **`{stats['fish_gold']:,}G`**  ·  **💰 순자산:** **`{net_worth:,}💎`**\n"
-            f"• **📅 출석:** 누적 **`{stats['att_total']:,}일`** · 연속 **`{stats['att_streak']:,}일 🔥`** (최고 `{stats['att_max_streak']:,}일`)  ·  **💞 파트너:** `{partner_name}`\n"
-            f"• **🎨 카드 테마:** {theme_meta['emoji']} **`{theme_meta['name']}`**  ·  **🖼️ 대표 전시:** {showcase_summary}\n"
+            f"• **📅 출석:** 누적 **`{stats['att_total']:,}일`** · 연속 **`{stats['att_streak']:,}일 🔥`** (최고 `{stats['att_max_streak']:,}일`)  ·  **💞 파트너:** {partner_disp}\n"
+            f"• **🎨 카드 테마:** {theme_disp}  ·  **🖼️ 대표 전시:** {showcase_summary}\n"
             f"• **🏅 업적 배지 ({len(badges)}/{len(economy_core.BADGE_CATALOG)}) · 칭호 ({owned_titles_cnt}/{total_titles_cnt}):** {badge_str}"
         ),
         color=discord.Color.from_rgb(*embed_rgb),
@@ -73,7 +79,7 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
     embed.add_field(
         name="🎶 프로세카 / 🌠 원신 / 🚄 스타레일",
         value=(
-            f"• **프로세카 (Rank.{sek.get('player_rank', 1)}):** 뽑기 `{sek.get('total_pulls', 0):,}회` · 도감 `{sek['unique_cards']}/{sek.get('total_db_cards', 0)}종({sek.get('collect_pct', 0):.1f}%)` · ★4 `{sek['star4_count']}장` · 오시 `{sek['oshi']}` · 덱 `{sek['deck_power']:,}`\n"
+            f"• **프로세카 (Rank.{sek.get('player_rank', 1)}):** 뽑기 `{sek.get('total_pulls', 0):,}회` · 도감 `{sek['unique_cards']:,}/{sek.get('total_db_cards', 0):,}종({sek.get('collect_pct', 0):.1f}%)` · ★4 `{sek['star4_count']}종` · 생일 `{sek.get('bday_count', 0)}종` · 오시 `{sek['oshi']}` · 덱 `{sek['deck_power']:,}`\n"
             f"• **원신:** 기원 `{gen['total_pulls']:,}회` · ★5 `{gen['star5_count']}종` · 스택 `캐릭 {gen.get('pity_char', 0)}/90({gen_guar}) · 무기 {gen.get('pity_weapon', 0)}/80` · 성유물 {art_txt}\n"
             f"• **스타레일:** 워프 `{hsr['total_pulls']:,}회` · ★5 `{hsr['star5_count']}종` · 스택 `캐릭 {hsr.get('pity_char', 0)}/90({hsr_guar}) · 광추 {hsr.get('pity_lc', 0)}/80` · 상시 `{min(300, hsr.get('standard_pulls', 0))}/300` · 유물 {rel_txt}"
         ),
@@ -82,14 +88,14 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
     embed.add_field(
         name="🎣 낚시 & 🌾 생활 라이프",
         value=(
-            f"• **낚시 Lv.{fl['level']}:** `{fl['catches']:,}마리` · 도감 `{fl['dex_owned']}/{fl['dex_total']}` · 최장 {best_fish_txt} · 장비 `{fl['rod_name']}`\n"
-            f"• **생활 & 루틴:** 펫 `{fl['pet_label']}` · 개인농장 `Lv.{fl['farm_level']}` · 공동농장 `Lv.{fl['guild_farm_level']}` · 할일잔디 `{fl.get('todo_total_done', 0)}건` · 다른삶 `{fl.get('other_life_endings', 0)}회`"
+            f"• **낚시 Lv.{fl['level']}:** `{fl['catches']:,}마리` · 도감 `{fl['dex_owned']:,}/{fl['dex_total']:,}종` · 최장 {best_fish_txt} · 장비 `{fl['rod_name']}`\n"
+            f"• **생활 & 루틴:** 펫 `{fl['pet_label']}` · 개인농장 `Lv.{fl['farm_level']}` · 공동농장 `{gf_disp}` · 오늘목표 `{fl.get('todo_total_done', 0):,}건` · 타인의 삶 `{fl.get('other_life_endings', 0):,}종`"
         ),
         inline=False,
     )
     if mp and isinstance(mp.get("missions"), list):
         m_chips = " · ".join(
-            f"{'✅' if m['done'] else '⬜'} `{m['label'].split(' ')[0]}`"
+            f"{'✅' if m['done'] else '⬜'} `{m.get('short') or m['label'].split(' ')[0]}`"
             for m in mp["missions"]
         )
         if mp.get("claimed_today"):
@@ -112,7 +118,7 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
         if un_txt:
             embed.add_field(name="🎉 새 업적 칭호 자동 해금!", value=un_txt, inline=False)
 
-    embed.set_footer(text=f"norosi Unified Profile Card · 종합 티어 RANK {tier_rank} · 하단 버튼으로 일일 패스/커스텀 명함/테마를 조작할 수 있습니다")
+    embed.set_footer(text=f"norosi Unified Profile Card · 종합 티어 RANK {tier_rank} · 하단 메뉴로 멤버 전환/일일 패스/커스텀 명함/테마를 조작할 수 있습니다")
     return embed
 
 
@@ -917,13 +923,14 @@ class TitleStudioView(core.SafeView):
         gid = self.guild_id or (interaction.guild_id or 0)
         stats, png_buf = await economy_core.build_proseka_custom_profile_bytes(target, guild_id=gid)
         sek = stats.get("sekai") or {}
+        accent_rgb = stats.get("custom_bg_rgb") or stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248))
         cuff_embed = discord.Embed(
             title=f"🪪 {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
             description=(
                 f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
                 f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`**"
             ),
-            color=discord.Color.from_rgb(*(stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248)))),
+            color=discord.Color.from_rgb(*accent_rgb),
             timestamp=datetime.datetime.now(core.KST),
         )
         if png_buf is not None:
@@ -967,6 +974,8 @@ class TitleStudioView(core.SafeView):
                 badge = "🔓 **보유중**"
             elif tm.get("supporter_only"):
                 badge = "💖 **후원 감사 치장**"
+            elif tm.get("unlock_only"):
+                badge = "🏆 **업적 해금 전용**"
             else:
                 badge = f"🔒 `{tm['price']:,}💎`"
             lines.append(f"• {tm['emoji']} **`{tm['tag']}`** — {badge}\n  └ *{tm['unlock_hint']}*")
@@ -984,7 +993,7 @@ class TitleStudioView(core.SafeView):
                 f"{banner}\n\n"
                 + "\n".join(lines)
             )[:4096],
-            color=discord.Color.from_rgb(*theme_meta.get("rgb", cur.get("rgb", (56, 189, 248)))),
+            color=discord.Color.from_rgb(*(st.get("custom_bg_rgb") or theme_meta.get("rgb", cur.get("rgb", (56, 189, 248))))),
             timestamp=datetime.datetime.now(core.KST),
         )
         embed.set_footer(text="장착 칭호와 프로필 카드 테마는 PNG 프로필 카드와 프세카 커스텀 명함에 즉시 반영됩니다.")

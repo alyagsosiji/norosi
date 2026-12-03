@@ -766,6 +766,56 @@ class TestCoreInvariants(unittest.TestCase):
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
 
+    def test_profile_card_content_accuracy(self):
+        import cogs.economy as econ_cog
+
+        mock_data = {
+            "user_profiles": {
+                "9101": {
+                    "crystals": 5000,
+                    "oshi": "하츠네 미쿠",
+                    "profile_custom_bg_hex": "#6366F1",
+                    "profile_primary_game": "other_life",
+                    "showcase_mode": "fishing",
+                }
+            },
+            "gacha_users": {
+                "100": {
+                    "9101": {
+                        "cards": {
+                            "1": {"id": 1, "char_name": "하츠네 미쿠", "prefix": "", "rarity_type": "rarity_4", "rarity_label": "★4", "star_num": 4, "count": 3},
+                            "2": {"id": 2, "char_name": "카가미네 린", "prefix": "생일", "rarity_type": "rarity_birthday", "rarity_label": "🎀생일", "star_num": 4, "count": 2},
+                        }
+                    }
+                }
+            },
+            "genshin_users": {"100": {"9101": {"total_pulls": 100, "artifact_pulls": 40, "items": {}}}},
+            "hsr_users": {"100": {"9101": {"total_pulls": 90, "relic_pulls": 30, "items": {}}}},
+            "other_life_users": {"100": {"9101": {"unlocked_endings": {"e1": 1, "e2": 1}}}},
+        }
+        st = economy_core.collect_user_unified_stats(mock_data, 100, 9101, "카드테스터")
+        # 1) 원신/스타레일 기원·워프 횟수는 성유물/유물 파밍 횟수 제외 (가챠 성적표 일치)
+        self.assertEqual(st["genshin"]["total_pulls"], 60)
+        self.assertEqual(st["hsr"]["total_pulls"], 60)
+        # 2) 낚시 쇼케이스는 수족관 오표기 대신 낚시 대표 대물 & 0.0cm 미노출
+        self.assertIn("낚시 대표 대물", st["showcase_summary"])
+        self.assertNotIn("0.0cm", st["showcase_summary"])
+        # 3) 일일 미션 패스 short 라벨 정상화 ('오늘의'/'오늘' 방지)
+        shorts = [m["short"] for m in st["daily_mission_pass"]["missions"]]
+        self.assertEqual(shorts, ["출석", "목표·루틴", "가챠·라이브", "낚시·생활"])
+        # 4) 프로필 카드 Embed 내용 정합성
+        emb = econ_cog.build_profile_card_embed(st)
+        self.assertIn("#6366F1", emb.description)
+        all_fields = "\n".join(f.value for f in emb.fields)
+        self.assertIn("★4 `1종` · 생일 `1종`", all_fields)
+        self.assertIn("공동농장 `미개설`", all_fields)
+        self.assertIn("타인의 삶 `2종`", all_fields)
+        self.assertNotIn("`오늘의`", all_fields)
+        # 5) 어두운 커스텀 색상에 흰 텍스트 대비 & 대표 게임 명칭
+        self.assertEqual(economy_core._contrast_text_rgba((99, 102, 241)), (255, 255, 255, 255))
+        self.assertEqual(economy_core._contrast_text_rgba((250, 204, 21)), (12, 16, 28, 255))
+        self.assertIn("타인의 삶", economy_core.PROFILE_PRIMARY_GAMES["other_life"]["label"])
+
 
 if __name__ == "__main__":
     unittest.main()

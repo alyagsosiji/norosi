@@ -244,12 +244,12 @@ SHOWCASE_MODES: Dict[str, Dict[str, Any]] = {
     "sekai": {"id": "sekai", "name": "프세카 대표 오시·덱", "emoji": "🎤"},
     "genshin": {"id": "genshin", "name": "원신 대표 ★5·성유물", "emoji": "🌠"},
     "hsr": {"id": "hsr", "name": "스타레일 대표 ★5·유물", "emoji": "🚄"},
-    "fishing": {"id": "fishing", "name": "낚시 수족관 최고 대물", "emoji": "🎣"},
+    "fishing": {"id": "fishing", "name": "낚시 도감 최고 대물", "emoji": "🎣"},
 }
 
 BADGE_CATALOG: List[Dict[str, Any]] = [
     {"id": "att_7", "emoji": "🔥", "name": "출석 개근(7일+)", "desc": "누적 또는 연속 출석 7일 달성", "target": 7},
-    {"id": "sekai_star4", "emoji": "⭐", "name": "세카이 ★4 컬렉터", "desc": "프로세카 ★4 카드 1장 이상 보유", "target": 1},
+    {"id": "sekai_star4", "emoji": "⭐", "name": "세카이 ★4 컬렉터", "desc": "프로세카 ★4 카드 1종 이상 보유", "target": 1},
     {"id": "genshin_5star", "emoji": "🌠", "name": "티바트 ★5 인연", "desc": "원신 ★5 캐릭터·무기 1종 이상 보유", "target": 1},
     {"id": "hsr_5star", "emoji": "🚄", "name": "은하 ★5 개척", "desc": "스타레일 ★5 캐릭터·광추 1종 이상 보유", "target": 1},
     {"id": "fisher_dex", "emoji": "🐠", "name": "어종 탐색가(15종+)", "desc": "낚시 도감 15종 이상 수집", "target": 15},
@@ -259,7 +259,7 @@ BADGE_CATALOG: List[Dict[str, Any]] = [
     {"id": "sekai_deck_50k", "emoji": "⚔️", "name": "세카이 정예 덱(5만+)", "desc": "프로세카 5인 덱 종합력 50,000 이상", "target": 50000},
     {"id": "fisher_master", "emoji": "🐋", "name": "대해의 도감왕(50종+)", "desc": "낚시 도감 50종 이상 수집", "target": 50},
     {"id": "other_life_5", "emoji": "📖", "name": "다중 인생 여행자(5+)", "desc": "타인의 삶 엔딩 5종 이상 수집", "target": 5},
-    {"id": "todo_10", "emoji": "🌱", "name": "꾸준한 목표 달성(10+)", "desc": "오늘 목표(잔디) 누적 10회 이상 완료", "target": 10},
+    {"id": "todo_10", "emoji": "🌱", "name": "꾸준한 목표 달성(10+)", "desc": "오늘 목표(잔디) 누적 10건 이상 완료", "target": 10},
     {"id": "supporter_emblem", "emoji": "💖", "name": "봉화 후원자", "desc": "봇 호스팅·유지보수 자발적 후원 감사 기념 치장 엠블럼", "target": 1},
 ]
 
@@ -313,7 +313,7 @@ def collect_user_unified_stats(
             r_type = c_obj.get("rarity_type")
             if r_type == "rarity_birthday":
                 sekai_bday += 1
-            elif r_type == "rarity_4" or _safe_int(c_obj.get("star_num"), 0) >= 5:
+            elif r_type == "rarity_4" or (not r_type and _safe_int(c_obj.get("star_num"), 0) >= 4):
                 sekai_star4 += 1
     g_deck_raw = g_user.get("deck") if isinstance(g_user.get("deck"), list) else []
     p_deck_raw = prof.get("deck") if isinstance(prof.get("deck"), list) else []
@@ -334,9 +334,9 @@ def collect_user_unified_stats(
     live_best_score = _safe_int(live_stats.get("best_score"), 0)
     ms_bonus = core.get_my_sekai_daily_bonus(prof)
 
-    # 2. 원신 (기원/★5/최고 성유물/천장/파티)
+    # 2. 원신 (기원/★5/최고 성유물/천장/파티 — 성유물 비경 횟수 제외해 가챠 성적표와 일치)
     gen_user = core.safe_get_dict(data, "genshin_users", g_key, u_key)
-    gen_pulls = _safe_int(gen_user.get("total_pulls"), 0)
+    gen_pulls = max(0, _safe_int(gen_user.get("total_pulls"), 0) - _safe_int(gen_user.get("artifact_pulls"), 0))
     gen_items = core.as_dict(gen_user.get("items"))
     gen_unique = len(gen_items)
     gen_5star = sum(
@@ -367,9 +367,9 @@ def collect_user_unified_stats(
                 "grade": str(grade).split(" ")[0],
             }
 
-    # 3. 스타레일 (워프/★5/최고 유물/천장/편대)
+    # 3. 스타레일 (워프/★5/최고 유물/천장/편대 — 유물 터널 횟수 제외해 가챠 성적표와 일치)
     hsr_user = core.safe_get_dict(data, "hsr_users", g_key, u_key)
-    hsr_pulls = _safe_int(hsr_user.get("total_pulls"), 0)
+    hsr_pulls = max(0, _safe_int(hsr_user.get("total_pulls"), 0) - _safe_int(hsr_user.get("relic_pulls"), 0))
     hsr_items = core.as_dict(hsr_user.get("items"))
     hsr_unique = len(hsr_items)
     hsr_5star = sum(
@@ -543,7 +543,11 @@ def collect_user_unified_stats(
     partner_name = ""
     if partner_id:
         p_prof = core.safe_get_dict(data, "user_profiles", partner_id)
-        partner_name = core.as_dict(p_prof.get("attendance")).get("user_name") or f"User({partner_id[:4]})"
+        partner_name = (
+            core.as_dict(p_prof.get("attendance")).get("user_name")
+            or p_prof.get("name")
+            or f"User({partner_id[:4]})"
+        )
 
     # 통합 티어 등급 산출 (업적, 순자산, 출석, 4대 게임 수집도 종합)
     tier_score = (
@@ -600,15 +604,19 @@ def collect_user_unified_stats(
             f"🚄 스타레일 대표: 편대 `{', '.join(hsr_party_names[:2]) or '미편성'}` · ★5 `{hsr_5star}종` · 유물 `{hsr_best_rel['name'] if hsr_best_rel else '미보유'}`"
         )
     elif showcase_mode == "fishing":
+        best_fish_part = f"`{best_fish_name}` (`{best_fish_cm:.1f}cm`)" if best_fish_cm > 0 else "기록 없음"
         showcase_summary = (
-            f"🎣 수족관 대표 대물: `{best_fish_name}` (`{best_fish_cm:.1f}cm`) · 어류도감 `{fish_dex_cnt}/{len(fishing_core.FISH_SPECIES_DB)}종`"
+            f"🎣 낚시 대표 대물: {best_fish_part} · 어류도감 `{fish_dex_cnt:,}/{len(fishing_core.FISH_SPECIES_DB):,}종`"
         )
     else:
-        rep_txt = (
-            f"{sekai_rep_card.get('rarity_label', '★4')} [{sekai_rep_card.get('prefix', '')}] {sekai_rep_card.get('char_name', '')}"
-            if sekai_rep_card else f"오시 {oshi}"
-        )
-        showcase_summary = f"🎤 프세카 대표: `{rep_txt}` · 5인 덱 `{deck_power:,}` · Rank.{sekai_player_rank}"
+        if sekai_rep_card:
+            r_lbl = sekai_rep_card.get("rarity_label", "★4")
+            r_pre = str(sekai_rep_card.get("prefix") or "").strip()
+            r_chr = str(sekai_rep_card.get("char_name") or "").strip()
+            rep_txt = f"{r_lbl} [{r_pre}] {r_chr}" if r_pre else f"{r_lbl} {r_chr}"
+        else:
+            rep_txt = f"오시 {oshi}"
+        showcase_summary = f"🎤 프세카 대표: `{rep_txt.strip()}` · 5인 덱 `{deck_power:,}` · Rank.{sekai_player_rank}"
 
     # 오늘의 일일 미션 통합 패스 (4대 일일 활동 체크)
     today_str = core.get_today_str()
@@ -623,10 +631,10 @@ def collect_user_unified_stats(
     pass_claimed_today = (str(pass_store.get("last_claim_date") or "") == today_str)
     pass_stamps = _safe_int(pass_store.get("total_stamps"), 0)
     mission_items = [
-        {"key": "att", "label": "오늘의 출석체크 완료", "done": att_today_done, "hint": "/설정 ➔ 📅 오늘 출석체크"},
-        {"key": "todo", "label": "오늘 목표(잔디) 또는 일일루틴 1개 달성", "done": todo_today_done, "hint": "/설정 ➔ ☀️ 오늘의 일일 루틴"},
-        {"key": "sekai", "label": "프세카 라이브 또는 가챠 시뮬 활동", "done": sekai_mission_done, "hint": "/설정 ➔ 🌈 프로세카 10회 뽑기"},
-        {"key": "life", "label": "낚시 출조 또는 농장·펫·요리 활동", "done": fish_life_mission_done, "hint": "/설정 ➔ 🎣 낚시 출조"},
+        {"key": "att", "short": "출석", "label": "오늘 출석체크 완료", "done": att_today_done, "hint": "/설정 ➔ 📅 오늘 출석체크"},
+        {"key": "todo", "short": "목표·루틴", "label": "오늘 목표(잔디) 또는 일일루틴 1개 달성", "done": todo_today_done, "hint": "/설정 ➔ ☀️ 오늘의 일일 루틴"},
+        {"key": "sekai", "short": "가챠·라이브", "label": "프세카 라이브 또는 가챠 시뮬 활동", "done": sekai_mission_done, "hint": "/설정 ➔ 🌈 프로세카 10회 뽑기"},
+        {"key": "life", "short": "낚시·생활", "label": "낚시 출조 또는 농장·펫·요리 활동", "done": fish_life_mission_done, "hint": "/설정 ➔ 🎣 낚시 출조"},
     ]
     done_cnt = sum(1 for m in mission_items if m["done"])
     daily_mission_pass = {
@@ -1335,6 +1343,13 @@ def _fit_text(draw: Any, text: str, font: Any, max_w: int) -> str:
     return clean
 
 
+def _contrast_text_rgba(rgb: Tuple[int, int, int]) -> Tuple[int, int, int, int]:
+    """배경 RGB의 상대 휘도에 따라 가독성 높은 전경 텍스트 색상을 반환합니다."""
+    r, g, b = int(rgb[0]), int(rgb[1]), int(rgb[2])
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    return (12, 16, 28, 255) if lum >= 145 else (255, 255, 255, 255)
+
+
 def render_unified_profile_card_png(
     stats: Dict[str, Any],
     avatar_bytes: Optional[bytes] = None,
@@ -1355,6 +1370,7 @@ def render_unified_profile_card_png(
         else:
             t_rgb = stats.get("title", {}).get("rgb", (56, 189, 248))
         tr, tg, tb = int(t_rgb[0]), int(t_rgb[1]), int(t_rgb[2])
+        pill_fg = _contrast_text_rgba((tr, tg, tb))
         img = _get_profile_base_canvas(w, h, (tr, tg, tb))
         draw = ImageDraw.Draw(img)
 
@@ -1412,7 +1428,7 @@ def render_unified_profile_card_png(
         tb_box = draw.textbbox((0, 0), title_tag, font=f_sm_bold) if f_sm_bold else (0, 0, 120, 18)
         pill_w = (tb_box[2] - tb_box[0]) + 22
         draw.rounded_rectangle([cur_x, 48, cur_x + pill_w, 76], radius=11, fill=(tr, tg, tb, 240))
-        draw.text((cur_x + 11, 53), title_tag, font=f_sm_bold, fill=(12, 16, 28, 255))
+        draw.text((cur_x + 11, 53), title_tag, font=f_sm_bold, fill=pill_fg)
         cur_x += pill_w + 8
 
         sek = stats["sekai"]
@@ -1440,7 +1456,7 @@ def render_unified_profile_card_png(
         todo_cnt = _safe_int(stats.get("todo_total_done"), 0)
         att_meta = _fit_text(
             draw,
-            f"출석 누적 {stats['att_total']:,}일 · 연속 {stats['att_streak']:,}일 (최고 {stats['att_max_streak']:,}일)  |  목표달성 {todo_cnt:,}회  |  타인의삶 {ol_cnt:,}종",
+            f"출석 누적 {stats['att_total']:,}일 · 연속 {stats['att_streak']:,}일 (최고 {stats['att_max_streak']:,}일)  |  오늘목표 {todo_cnt:,}건  |  타인의 삶 {ol_cnt:,}종",
             f_sm,
             525,
         )
@@ -1460,19 +1476,26 @@ def render_unified_profile_card_png(
         bx = hx
         by = 184
         if badges:
-            for b in badges[:5]:
+            shown_badges = 0
+            for idx_b, b in enumerate(badges):
                 b_txt = _fit_text(draw, f"★ {b['name']}", f_xs, 135)
                 bb = draw.textbbox((0, 0), b_txt, font=f_xs) if f_xs else (0, 0, 80, 13)
                 bw = (bb[2] - bb[0]) + 16
-                if bx + bw > 732:
+                has_more = (idx_b + 1) < len(badges)
+                limit_x = 686 if has_more else 736
+                if bx + bw > limit_x:
                     break
                 draw.rounded_rectangle([bx, by, bx + bw, by + 24], radius=8, fill=(24, 35, 62, 240), outline=(tr, tg, tb, 165), width=1)
                 draw.text((bx + 8, by + 4), b_txt, font=f_xs, fill=(224, 242, 254, 250))
                 bx += bw + 6
-            if len(badges) > 5 and bx + 44 <= 740:
-                more_txt = f"+{len(badges) - 5}"
-                draw.rounded_rectangle([bx, by, bx + 38, by + 24], radius=8, fill=(tr, tg, tb, 210))
-                draw.text((bx + 8, by + 4), more_txt, font=f_xs, fill=(12, 16, 28, 255))
+                shown_badges += 1
+            rem_badges = len(badges) - shown_badges
+            if rem_badges > 0 and bx + 36 <= 738:
+                more_txt = f"+{rem_badges}"
+                mb = draw.textbbox((0, 0), more_txt, font=f_xs) if f_xs else (0, 0, 22, 13)
+                mw = max(36, (mb[2] - mb[0]) + 14)
+                draw.rounded_rectangle([bx, by, bx + mw, by + 24], radius=8, fill=(tr, tg, tb, 225))
+                draw.text((bx + (mw - (mb[2] - mb[0])) // 2, by + 4), more_txt, font=f_xs, fill=pill_fg)
         else:
             draw.text((hx, by + 3), core._sanitize_grid_text("획득한 업적 배지 없음 (출석·가챠·낚시·목표 달성 시 자동 해금)"), font=f_sm, fill=(148, 163, 184, 220))
 
@@ -1555,6 +1578,8 @@ def render_unified_profile_card_png(
             if fl.get("best_fish_cm", 0) > 0
             else "최장 대물: 아직 포획 기록 없음"
         )
+        gf_lvl_val = _safe_int(fl.get("guild_farm_level"), 0)
+        gf_txt = f"공동농장 Lv.{gf_lvl_val}" if gf_lvl_val > 0 else "공동농장 미개설"
 
         panels = [
             {
@@ -1565,7 +1590,7 @@ def render_unified_profile_card_png(
                 "progress": min(1.0, (sek.get("bonus_gauge", 0) / 100.0) if sek.get("unique_cards", 0) == 0 else max(sek_pct / 100.0, (sek.get("bonus_gauge", 0) / 100.0))),
                 "lines": [
                     f"누적 뽑기: {sek.get('total_pulls', 0):,}회  |  최애(오시): {sek['oshi']}",
-                    f"보유 카드: {sek['unique_cards']:,}종  |  ★4: {sek['star4_count']:,}장  |  생일: {sek_bday:,}장",
+                    f"보유 카드: {sek['unique_cards']:,}종  |  ★4: {sek['star4_count']:,}종  |  생일: {sek_bday:,}종",
                     f"5인 덱 종합력: {sek['deck_power']:,}  |  {sek_line3_right}",
                     sekai_flag_line,
                 ],
@@ -1606,7 +1631,7 @@ def render_unified_profile_card_png(
                     f"누적 포획: {fl['catches']:,}마리  |  어류도감: {fl['dex_owned']:,} / {fl['dex_total']:,}종",
                     best_fish_line,
                     f"장비: {fl['rod_name']}  |  그물: {fl['net_name']}",
-                    f"동반 펫: {fl['pet_label']}  |  개인농장 Lv.{fl['farm_level']} · 공동농장 Lv.{fl['guild_farm_level']}",
+                    f"동반 펫: {fl['pet_label']}  |  개인농장 Lv.{fl['farm_level']} · {gf_txt}",
                 ],
             },
         ]
@@ -1615,14 +1640,14 @@ def render_unified_profile_card_png(
             ol_cnt = _safe_int(stats.get("other_life_endings"), 0)
             ol_panel = {
                 "key": "other_life",
-                "title": "★ 타인의 인생 (대표)",
-                "badge": f"엔딩 {ol_cnt}/1,000종",
+                "title": "★ 타인의 삶 (대표)",
+                "badge": f"엔딩 {ol_cnt:,}/1,000종",
                 "color": (244, 114, 182),
                 "progress": min(1.0, ol_cnt / 100.0),
                 "lines": [
                     f"해금 엔딩 도감: {ol_cnt:,} / 1,000종",
                     f"출석 누적: {stats.get('att_total', 0):,}일  |  연속: {stats.get('att_streak', 0):,}일",
-                    f"오늘목표 누적 완료: {stats.get('todo_total_done', 0):,}개",
+                    f"오늘목표 누적 완료: {stats.get('todo_total_done', 0):,}건",
                     "18챕터 인과 분기 · 6대 출신 · 20개 전공 스토리 시뮬레이션",
                 ],
             }
@@ -1641,10 +1666,10 @@ def render_unified_profile_card_png(
             cr, cg, cb = p_info["color"]
             draw.rounded_rectangle([px, py, px + pw, py + ph], radius=18, fill=(16, 23, 42, 236), outline=(cr, cg, cb, 175), width=2)
             draw.rounded_rectangle([px + 14, py + 14, px + 22, py + 44], radius=4, fill=(cr, cg, cb, 255))
-            draw.text((px + 32, py + 16), core._sanitize_grid_text(p_info["title"]), font=f_card_title, fill=(255, 255, 255, 255))
 
-            # 우측 상단 패널 배지
+            # 우측 상단 패널 배지 폭 계산 후 좌측 타이틀과 겹치지 않게 맞춤
             p_badge = core._sanitize_grid_text(p_info.get("badge", ""))
+            pb_w = 0
             if p_badge and f_xs:
                 pb_b = draw.textbbox((0, 0), p_badge, font=f_xs)
                 pb_w = (pb_b[2] - pb_b[0]) + 18
@@ -1657,6 +1682,10 @@ def render_unified_profile_card_png(
                 )
                 draw.text((px + pw - pb_w - 5, py + 20), p_badge, font=f_xs, fill=(cr, cg, cb, 255))
 
+            max_title_w = pw - 56 - (pb_w + 10 if pb_w else 0)
+            p_title = _fit_text(draw, p_info["title"], f_card_title, max(120, max_title_w))
+            draw.text((px + 32, py + 16), p_title, font=f_card_title, fill=(255, 255, 255, 255))
+
             draw.line([(px + 16, py + 52), (px + pw - 16, py + 52)], fill=(255, 255, 255, 32), width=1)
 
             for l_idx, raw_line in enumerate(p_info["lines"]):
@@ -1667,11 +1696,12 @@ def render_unified_profile_card_png(
             # 패널 하단 미니 게이지 바
             _draw_progress_bar(draw, px + 18, py + ph - 20, pw - 36, 7, p_info.get("progress", 0.0), (cr, cg, cb))
 
-        # 7. 하단 푸터 (테마 배너 & 일일 미션 패스 진행률 표시)
+        # 7. 하단 푸터 (테마/커스텀 HEX 배너 & 일일 미션 패스 진행률 표시)
         now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M KST")
         mp = stats.get("daily_mission_pass") or {}
         mp_txt = f"일일패스 {mp.get('completed_count', 0)}/4 (스탬프 {mp.get('stamp_total', 0)})"
-        theme_banner = str(theme_meta.get("banner_tag") or "STANDARD SKY")
+        custom_hex = str(stats.get("custom_bg_hex") or "").strip()
+        theme_banner = f"CUSTOM {custom_hex}" if custom_hex else str(theme_meta.get("banner_tag") or "STANDARD SKY")
         footer_left = core._sanitize_grid_text(
             f"norosi Profile [{theme_banner}]  ·  RANK {tier_rank}  ·  업적 {ach_u}/{ach_t} ({ach_pct}%)  ·  {mp_txt}"
         )
@@ -1718,6 +1748,7 @@ def render_proseka_custom_profile_png(
             or (theme_meta.get("rgb") if theme_id != "default" else stats.get("title", {}).get("rgb", (56, 189, 248)))
         )
         tr, tg, tb = int(t_rgb[0]), int(t_rgb[1]), int(t_rgb[2])
+        pill_fg = _contrast_text_rgba((tr, tg, tb))
 
         img = Image.new("RGBA", (w, h), (11, 16, 30, 255))
         draw = ImageDraw.Draw(img)
@@ -1771,20 +1802,29 @@ def render_proseka_custom_profile_png(
 
         if not card_pasted:
             draw.rounded_rectangle([lx + 12, ly + 12, lx + lw - 12, ly + lh - 12], radius=14, fill=(24, 34, 62, 255))
-            draw.text((lx + 90, ly + 215), core._sanitize_grid_text("PROJECT SEKAI CUSTOM PROFILE"), font=f_sm_b, fill=(148, 163, 184, 220))
+            ph_txt = core._sanitize_grid_text("PROJECT SEKAI CUSTOM PROFILE")
+            if f_sm_b:
+                ph_b = draw.textbbox((0, 0), ph_txt, font=f_sm_b)
+                ph_x = lx + (lw - (ph_b[2] - ph_b[0])) // 2
+            else:
+                ph_x = lx + 90
+            draw.text((ph_x, ly + 195), ph_txt, font=f_sm_b, fill=(148, 163, 184, 220))
 
         # 좌측 하단 카드 정보 오버레이 바
         draw.rounded_rectangle([lx + 12, ly + lh - 86, lx + lw - 12, ly + lh - 12], radius=12, fill=(10, 15, 28, 225), outline=(tr, tg, tb, 160), width=1)
         if isinstance(card, dict):
             c_top = _fit_text(draw, f"{card.get('rarity_label', '★4')} · {card.get('limit_label', '통상')} · {card.get('unit', '세카이')}", f_xs, lw - 44)
-            c_bot = _fit_text(draw, f"[{card.get('prefix', '스페셜')}] {card.get('char_name', '')}", f_sec, lw - 44)
+            c_pre = str(card.get("prefix") or "").strip()
+            c_chr = str(card.get("char_name") or "").strip()
+            c_bot_raw = f"[{c_pre}] {c_chr}" if c_pre else (c_chr or "대표 카드")
+            c_bot = _fit_text(draw, c_bot_raw, f_sec, lw - 44)
         else:
             c_top = core._sanitize_grid_text("대표 오시 카드 미설정")
             c_bot = _fit_text(draw, f"최애(오시): {sek.get('oshi', '미설정')}", f_sec, lw - 44)
         draw.text((lx + 24, ly + lh - 76), c_top, font=f_xs, fill=(250, 204, 21, 255))
         draw.text((lx + 24, ly + lh - 52), c_bot, font=f_sec, fill=(255, 255, 255, 255))
 
-        # 우측 커스텀 프로필 명함 보드 (512, 34 ~ 1008, 510)
+        # 우측 커스텀 프로필 명함 보드 (510, 34 ~ 1008, 510)
         rx, ry, rw, rh = 510, 34, 498, 476
         draw.rounded_rectangle([rx, ry, rx + rw, ry + rh], radius=18, fill=(16, 23, 42, 240), outline=(tr, tg, tb, 175), width=2)
 
@@ -1793,7 +1833,7 @@ def render_proseka_custom_profile_png(
         tb_box = draw.textbbox((0, 0), t_tag, font=f_sm_b) if f_sm_b else (0, 0, 120, 16)
         pw_pill = (tb_box[2] - tb_box[0]) + 22
         draw.rounded_rectangle([rx + 22, ry + 20, rx + 22 + pw_pill, ry + 48], radius=10, fill=(tr, tg, tb, 240))
-        draw.text((rx + 33, ry + 25), t_tag, font=f_sm_b, fill=(12, 16, 28, 255))
+        draw.text((rx + 33, ry + 25), t_tag, font=f_sm_b, fill=pill_fg)
 
         pr_txt = core._sanitize_grid_text(f"PLAYER RANK.{sek.get('player_rank', 1)}")
         pr_box = draw.textbbox((0, 0), pr_txt, font=f_xs) if f_xs else (0, 0, 110, 14)
@@ -1819,8 +1859,8 @@ def render_proseka_custom_profile_png(
         # 핵심 스탯 2x2 그리드 카드
         stat_boxes = [
             ("5인 유닛 덱 종합력", f"{sek.get('deck_power', 0):,}", (52, 211, 153)),
-            ("도감 수집률", f"{sek.get('collect_pct', 0):.1f}% ({sek.get('unique_cards', 0)}종)", (56, 189, 248)),
-            ("보유 ★4 / 생일 카드", f"★4 {sek.get('star4_count', 0)}장 · 생일 {sek.get('bday_count', 0)}장", (250, 204, 21)),
+            ("도감 수집률", f"{sek.get('collect_pct', 0):.1f}% ({sek.get('unique_cards', 0):,}종)", (56, 189, 248)),
+            ("보유 ★4 / 생일 카드", f"★4 {sek.get('star4_count', 0)}종 · 생일 {sek.get('bday_count', 0)}종", (250, 204, 21)),
             ("세카이 라이브 최고점", f"{sek.get('live_best_score', 0):,} pt", (167, 139, 250)),
         ]
         bw_c, bh_c = 218, 78
@@ -1846,8 +1886,16 @@ def render_proseka_custom_profile_png(
         draw.text((rx + 34, ry + 394), sc_line, font=f_sm_b, fill=(224, 242, 254, 255))
         draw.text((rx + 34, ry + 422), att_line, font=f_body, fill=(134, 239, 172, 245))
 
+        # 하단 푸터 (내부 프레임 540px 안쪽 518px에 정돈 배치)
         now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M KST")
-        draw.text((36, h - 22), core._sanitize_grid_text(f"norosi Project Sekai Custom Profile  ·  Theme: {theme_meta.get('name', 'Default')}  ·  {now_str}"), font=f_xs, fill=(148, 163, 184, 215))
+        custom_hex = str(stats.get("custom_bg_hex") or "").strip()
+        theme_label = f"커스텀 ({custom_hex})" if custom_hex else theme_meta.get("name", "기본 스카이 네온")
+        footer_left = core._sanitize_grid_text(f"norosi Project SEKAI Custom Profile  ·  Theme: {theme_label}")
+        footer_right = core._sanitize_grid_text(now_str)
+        draw.text((34, 517), footer_left, font=f_xs, fill=(148, 163, 184, 220))
+        if f_xs:
+            fr_box = draw.textbbox((0, 0), footer_right, font=f_xs)
+            draw.text((w - 34 - (fr_box[2] - fr_box[0]), 517), footer_right, font=f_xs, fill=(148, 163, 184, 200))
 
         buf = io.BytesIO()
         img.save(buf, format="PNG", compress_level=1)
@@ -1902,7 +1950,7 @@ def evaluate_user_achievements(
     user_id: int | str,
     user_name: str = "",
 ) -> Dict[str, Any]:
-    """유저의 12종 크로스 기능 업적·뱃지 달성 현황과 진행도를 반환합니다."""
+    """유저의 13종 크로스 기능 업적·뱃지 달성 현황과 진행도를 반환합니다."""
     st = collect_user_unified_stats(data, guild_id, user_id, user_name)
     return st.get("achievements") or {
         "unlocked": [],
@@ -1981,7 +2029,7 @@ PROFILE_PRIMARY_GAMES: Dict[str, Dict[str, str]] = {
     "genshin": {"label": "🌠 원신 (Genshin Impact)", "emoji": "🌠"},
     "hsr": {"label": "🚄 붕괴: 스타레일", "emoji": "🚄"},
     "fishing": {"label": "🎣 낚시 & 생활 라이프", "emoji": "🎣"},
-    "other_life": {"label": "🌱 타인의 인생 (1,000종 엔딩)", "emoji": "🌱"},
+    "other_life": {"label": "🌱 타인의 삶 (1,000종 엔딩)", "emoji": "🌱"},
 }
 
 
