@@ -1603,8 +1603,7 @@ class HSRRankingView(core.SafeView):
 
     def build_embed(self, guild: discord.Guild | None = None) -> discord.Embed:
         data = core.load_data()
-        g_key = str(self.guild_id or 0)
-        g_users = core.safe_get_dict(data, "hsr_users", g_key)
+        g_users = core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET)
 
         if self.mode == "hof":
             hof = hsr_core.get_hsr_hall_of_fame(data, self.guild_id)
@@ -1764,32 +1763,35 @@ class HSRGuildResetConfirmView(core.SafeView):
         self.guild_id = guild_id
         self.caller = caller
 
-    @discord.ui.button(label="⚠️ 예, 이 서버 스타레일 데이터 초기화", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="⚠️ 예, 통합 스타레일 데이터 초기화", style=discord.ButtonStyle.danger, row=0)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild:
-            return await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
-        perms = getattr(interaction.user, "guild_permissions", None)
-        if not ((perms and perms.administrator) or (core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)):
-            return await core.safe_send_response(interaction, "❌ 서버 관리자만 초기화할 수 있습니다.", ephemeral=True)
+        bot_ref = interaction.client
+        is_owner = bool(bot_ref and hasattr(bot_ref, "is_bot_owner_user") and await bot_ref.is_bot_owner_user(interaction.user))
+        if not is_owner:
+            return await core.safe_send_response(
+                interaction,
+                "ℹ️ 스타레일 워프 데이터는 **모든 서버 통합**으로 관리되므로 **봇 주인**만 전체 초기화를 실행할 수 있습니다.\n"
+                "(본인 기록만 삭제하려면 `/데이터삭제`를 이용해 주세요.)",
+                ephemeral=True,
+            )
         if self.caller and interaction.user.id != self.caller.id:
-            return await core.safe_send_response(interaction, "❌ 요청한 관리자만 확정할 수 있습니다.", ephemeral=True)
+            return await core.safe_send_response(interaction, "❌ 요청한 사용자만 확정할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction, ephemeral=True)
-        g_key = str(self.guild_id or interaction.guild_id or 0)
 
         def _reset_hsr_guild():
             with core._DATA_LOCK:
                 data = core.load_data()
-                core.ensure_dict_path(data, "hsr_users").pop(g_key, None)
-                core.ensure_dict_path(data, "hsr_hall_of_fame").pop(g_key, None)
+                data["hsr_users"] = {}
+                data["hsr_hall_of_fame"] = {}
                 core.save_data(data)
 
         await asyncio.to_thread(_reset_hsr_guild)
-        await core.safe_edit_response(interaction, content="🧹 이 서버의 모든 스타레일 워프 데이터가 깔끔하게 초기화되었습니다.", embed=None, view=None)
+        await core.safe_edit_response(interaction, content="🧹 전 서버 통합 스타레일 워프 데이터가 깔끔하게 초기화되었습니다.", embed=None, view=None)
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.caller and interaction.user.id != self.caller.id:
-            return await core.safe_send_response(interaction, "❌ 요청한 관리자만 취소할 수 있습니다.", ephemeral=True)
+            return await core.safe_send_response(interaction, "❌ 요청한 사용자만 취소할 수 있습니다.", ephemeral=True)
         await core.safe_edit_response(interaction, content="취소되었습니다.", embed=None, view=None)
 
 
@@ -2359,16 +2361,20 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         )
         await interaction.followup.send(embed=emb, ephemeral=True)
 
-    @app_commands.command(name="서버초기화", description="🧹 [서버 관리자 전용] 이 서버의 모든 스타레일 워프/보관함 데이터를 초기화합니다")
+    @app_commands.command(name="서버초기화", description="🧹 [봇 주인 전용] 전 서버 통합 스타레일 워프/보관함 데이터를 초기화합니다")
     async def reset_guild_cmd(self, interaction: discord.Interaction):
         is_owner = await self.bot.is_bot_owner_user(interaction.user)
-        perms = getattr(interaction.user, "guild_permissions", None)
-        if not (is_owner or (perms and (perms.administrator or perms.manage_guild))):
-            return await core.safe_send_response(interaction, "⛔ 서버 관리자 또는 봇 주인만 실행할 수 있습니다.", ephemeral=True)
+        if not is_owner:
+            return await core.safe_send_response(
+                interaction,
+                "ℹ️ 스타레일 워프 데이터는 **모든 서버 통합**으로 관리되므로 **봇 주인**만 전체 초기화를 실행할 수 있습니다.\n"
+                "(본인 기록만 삭제하려면 `/데이터삭제`를 이용해 주세요.)",
+                ephemeral=True,
+            )
         v = HSRGuildResetConfirmView(interaction.guild_id or 0, interaction.user)
         await core.safe_send_response(
             interaction,
-            "⚠️ 정말로 **이 서버의 모든 유저 스타레일 워프 데이터**를 초기화하시겠습니까? (복구 불가)",
+            "⚠️ 정말로 **전 서버 통합 스타레일 워프 데이터**를 초기화하시겠습니까? (복구 불가)",
             view=v,
             ephemeral=True,
         )

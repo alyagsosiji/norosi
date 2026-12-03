@@ -1586,9 +1586,8 @@ class GachaPullAgainView(core.SafeView):
     async def open_inventory(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
-        g_key = str(interaction.guild_id or 0)
         u_key = str(interaction.user.id)
-        user_cards_dict = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         view = MyInventoryView(interaction.user, list(user_cards_dict.values()), items_per_page=10, guild_id=interaction.guild_id or 0)
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
@@ -1970,7 +1969,7 @@ def _build_proseka_profile_payload(guild_id: int, target_user: discord.abc.User)
     u_key = str(target_user.id)
 
     profile = core.ensure_user_profile(data, u_key, target_user.display_name)
-    u_gacha = core.safe_get_dict(data, "gacha_users", g_key, u_key)
+    u_gacha = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
     oshi_raw = profile.get("oshi")
     liked_music_count = len(profile.get("liked_music", []))
     partner_id = profile.get("partner_id")
@@ -2329,7 +2328,7 @@ class GachaCeilingExchangeView(core.SafeView):
         self.banner_type = core.get_active_proseka_banner(self.pickup_cfg)
         uid = self.user.id if self.user else 0
         self.pity_state = core.get_user_gacha_pity_state(self.guild_id, uid, data=data)
-        self.owned_map = core.safe_get_dict(data, "gacha_users", str(self.guild_id or 0), str(uid), "cards")
+        self.owned_map = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(uid), "cards")
         self.pickup_cards, pool = core.get_ceiling_exchange_pool(
             self.pickup_cfg, banner_type=self.banner_type, unit_filter=self.unit_filter
         )
@@ -2626,7 +2625,7 @@ class SelectListGachaView(core.SafeView):
         data = core.load_data()
         uid = self.user.id if self.user else 0
         self.tickets = core.get_user_select_tickets(uid, data=data)
-        self.owned_map = core.safe_get_dict(data, "gacha_users", str(self.guild_id or 0), str(uid), "cards")
+        self.owned_map = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(uid), "cards")
         self.all_star4 = [c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_4"]
         pool = list(self.all_star4)
         if self.unit_filter in core.UNIT_ORDER:
@@ -4449,7 +4448,7 @@ class CardIllustToggleView(core.SafeView):
                     cid_str = m.group(1)
             if cid_str:
                 data = core.get_cached_data_ro()
-                u_cards = core.safe_get_dict(data, "gacha_users", str(self.guild_id or 0), str(self.owner_id or interaction.user.id), "cards")
+                u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(self.owner_id or interaction.user.id), "cards")
                 found = u_cards.get(cid_str)
                 if not isinstance(found, dict):
                     found = next((c for c in u_cards.values() if isinstance(c, dict) and str(c.get("id")) == cid_str), None)
@@ -4634,7 +4633,7 @@ class CardIllustToggleView(core.SafeView):
             await cog.enhance_card_cmd.callback(cog, interaction, str(self.card.get("id")), choice_max)
             # 갱신된 카드 수치 반영
             data = core.get_cached_data_ro()
-            u_cards = core.safe_get_dict(data, "gacha_users", str(self.guild_id or interaction.guild_id or 0), str(interaction.user.id), "cards")
+            u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(interaction.user.id), "cards")
             updated = u_cards.get(str(self.card.get("id")))
             if isinstance(updated, dict):
                 self.card.update(updated)
@@ -4902,9 +4901,8 @@ class CharacterCostumeWardrobeView(core.SafeView):
         embed.add_field(name="🛍️ 제작 가능", value=f"**`{len(purchasable)}벌`** (`{core.COSTUME_PURCHASE_PRICE}💎`)", inline=True)
 
         # 1. 착용 캐릭터(현재 선택한 캐릭터)의 대표 카드 찾기
-        g_key = str(self.guild_id or 0)
         u_key = str(self.user.id)
-        user_cards_dict = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         my_char_cards = [
             c for c in user_cards_dict.values()
             if isinstance(c, dict) and MyInventoryView._resolve_card_char_id(c) == self.current_char_id
@@ -5346,7 +5344,7 @@ class MyInventoryView(core.SafeView):
         if not self.user:
             return []
         d = core.get_cached_data_ro()
-        u_cards = core.safe_get_dict(d, "gacha_users", str(self.guild_id or 0), str(self.user.id), "cards")
+        u_cards = core.safe_get_dict(d, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(self.user.id), "cards")
         out = []
         seen = set()
         for k, c in u_cards.items():
@@ -5806,9 +5804,8 @@ class MyInventoryView(core.SafeView):
         if not selected_card:
             selected_card = next((c for c in self.all_cards if str(c.get("id")) == cid_val), None)
         if not selected_card:
-            gid_s = str(self.guild_id or (interaction.guild_id or 0))
             uid_s = str(self.user.id if self.user else interaction.user.id)
-            u_cards = core.safe_get_dict(core.get_cached_data_ro(), "gacha_users", gid_s, uid_s, "cards")
+            u_cards = core.safe_get_dict(core.get_cached_data_ro(), "gacha_users", core.GLOBAL_GACHA_BUCKET, uid_s, "cards")
             cand = u_cards.get(cid_val)
             if isinstance(cand, dict):
                 selected_card = cand
@@ -6266,47 +6263,40 @@ class GuildGachaResetConfirmView(core.SafeView):
         super().__init__(timeout=60)
         self.guild = guild
 
-    @discord.ui.button(label="⚠️ 이 서버 캐릭터 데이터 초기화 실행", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="⚠️ 통합 프로세카 가챠 초기화 실행", style=discord.ButtonStyle.danger, row=0)
     async def confirm_guild_reset(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
-            await core.safe_send_response(interaction, "❌ 서버 관리자만 실행할 수 있습니다.", ephemeral=True)
-            return
-
-        target_guild = self.guild or interaction.guild
-        if not target_guild:
-            await core.safe_send_response(interaction, "❌ 서버 정보를 찾을 수 없습니다.", ephemeral=True)
+        bot_ref = interaction.client
+        is_owner = bool(bot_ref and hasattr(bot_ref, "is_bot_owner_user") and await bot_ref.is_bot_owner_user(interaction.user))
+        if not is_owner:
+            await core.safe_send_response(
+                interaction,
+                "ℹ️ 프로세카 가챠 데이터는 **모든 서버 통합**으로 관리되므로 **봇 주인**만 전체 초기화를 실행할 수 있습니다.\n"
+                "(본인 기록만 삭제하려면 `/데이터삭제`를 이용해 주세요.)",
+                ephemeral=True,
+            )
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        g_key = str(target_guild.id)
 
         def _do_guild_gacha_reset():
             with core._DATA_LOCK:
                 data = core.load_data()
-                changed = False
-                gacha_users_map = core.ensure_dict_path(data, "gacha_users")
-                if g_key in gacha_users_map:
-                    del gacha_users_map[g_key]
-                    changed = True
-                hof_map = core.ensure_dict_path(data, "gacha_hall_of_fame")
-                if g_key in hof_map:
-                    del hof_map[g_key]
-                    changed = True
-                if changed:
-                    core.save_data(data)
+                data["gacha_users"] = {}
+                data["gacha_hall_of_fame"] = {}
+                core.save_data(data)
 
         await asyncio.to_thread(_do_guild_gacha_reset)
 
         embed = discord.Embed(
-            title="🔄 서버 캐릭터 데이터 초기화 완료",
-            description=f"**{target_guild.name}** 서버의 모든 유저 프로세카 캐릭터 보관함이 초기화되었습니다.",
+            title="🔄 전 서버 통합 프로세카 가챠 초기화 완료",
+            description="전 서버 통합 프로세카 캐릭터 보관함 및 명예의 전당 데이터가 초기화되었습니다.",
             color=discord.Color.red()
         )
         await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
     async def cancel_guild_reset(self, interaction: discord.Interaction, button: discord.ui.Button):
-        embed = discord.Embed(title="✅ 초기화 취소됨", description="서버 캐릭터 데이터가 안전하게 유지됩니다.", color=discord.Color.blue())
+        embed = discord.Embed(title="✅ 초기화 취소됨", description="통합 프로세카 캐릭터 데이터가 안전하게 유지됩니다.", color=discord.Color.blue())
         await core.safe_edit_response(interaction, content=None, embed=embed, view=None)
 
 
@@ -6739,9 +6729,8 @@ class MasterRankView(core.SafeView):
         return cls._safe_int(raw, default)
 
     def _get_all_owned_cards(self, data: dict) -> list[dict]:
-        g_key = str(self.guild_id or 0)
         u_key = str(self.user.id) if self.user else "0"
-        u_cards = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         out = []
         seen = set()
         for cid_key, c in u_cards.items():
@@ -7237,10 +7226,9 @@ class MasterRankView(core.SafeView):
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
         gid = self.guild_id or (interaction.guild_id or 0)
-        g_key = str(gid)
         u_obj = self.user or interaction.user
         u_key = str(u_obj.id)
-        u_cards = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         card = u_cards.get(str(self.selected_card_id))
         if not isinstance(card, dict):
             card = next((c for c in u_cards.values() if isinstance(c, dict) and str(c.get("id")) == str(self.selected_card_id)), None)
@@ -7343,12 +7331,11 @@ class SekaiLiveView(core.SafeView):
     def build_embed(self) -> discord.Embed:
         self._refresh_components()
         data = core.load_data()
-        g_key = str(self.guild_id or 0)
         u_id = self.user.id if self.user else 0
         u_name = self.user.display_name if self.user else "유저"
         u_key = str(u_id)
         prof = core.ensure_user_profile(data, u_key, u_name)
-        g_user = core.safe_get_dict(data, "gacha_users", g_key, u_key)
+        g_user = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
         u_cards = core.as_dict(g_user.get("cards"))
 
         song = next((s for s in core.PROSEKA_LIVE_SONGS if s["id"] == self.selected_song_id), core.PROSEKA_LIVE_SONGS[0])
@@ -7773,10 +7760,9 @@ class GachaCog(commands.Cog):
         await core.safe_defer(interaction)
         target_user = 유저 or interaction.user
         data = await asyncio.to_thread(core.load_data)
-        g_key = str(interaction.guild_id or 0)
         u_key = str(target_user.id)
 
-        user_cards_dict = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         card_list = [c for c in user_cards_dict.values() if isinstance(c, dict)]
 
         clean_kw = 검색어.strip() if 검색어 and 검색어.strip() else None
@@ -7865,7 +7851,6 @@ class GachaCog(commands.Cog):
         if not 내카드 or not 상대카드 or 내카드 == "NONE" or 상대카드 == "NONE":
             await core.safe_defer(interaction, ephemeral=True)
             data = await asyncio.to_thread(core.load_data)
-            g_key = str(interaction.guild_id or 0)
             r_key = str(interaction.user.id)
             t_key = str(상대유저.id)
             req_prof = core.ensure_user_profile(data, r_key, interaction.user.display_name)
@@ -7877,8 +7862,8 @@ class GachaCog(commands.Cog):
                     ephemeral=True
                 )
                 return
-            req_cards = core.safe_get_dict(data, "gacha_users", g_key, r_key, "cards")
-            tgt_cards = core.safe_get_dict(data, "gacha_users", g_key, t_key, "cards")
+            req_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, r_key, "cards")
+            tgt_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, t_key, "cards")
             if not req_cards:
                 await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🌈 프로세카 10회 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
                 return
@@ -7895,7 +7880,6 @@ class GachaCog(commands.Cog):
 
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
-        g_key = str(interaction.guild_id or 0)
         r_key = str(interaction.user.id)
         t_key = str(상대유저.id)
 
@@ -7908,8 +7892,8 @@ class GachaCog(commands.Cog):
             )
             return
 
-        req_cards = core.safe_get_dict(data, "gacha_users", g_key, r_key, "cards")
-        tgt_cards = core.safe_get_dict(data, "gacha_users", g_key, t_key, "cards")
+        req_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, r_key, "cards")
+        tgt_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, t_key, "cards")
 
         if 내카드 not in req_cards or req_cards[내카드].get("count", 0) < 1:
             await interaction.followup.send("❌ 선택한 `내카드`를 보유하고 있지 않습니다.", ephemeral=True)
@@ -8137,10 +8121,9 @@ class GachaCog(commands.Cog):
     ):
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
-        g_key = str(interaction.guild_id or 0)
         u_key = str(interaction.user.id)
 
-        user_cards_dict = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         if not user_cards_dict:
             await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🌈 프로세카 10회 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
             return
@@ -8168,7 +8151,7 @@ class GachaCog(commands.Cog):
 
         profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
         profile["deck"] = chosen_ids
-        u_gacha = core.ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_gacha = core.ensure_dict_path(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
         u_gacha["deck"] = chosen_ids
         await asyncio.to_thread(core.save_data, data)
 
@@ -8488,22 +8471,28 @@ class GachaCog(commands.Cog):
         embed.set_footer(text=manual_footer)
         await core.safe_send_response(interaction, embed=embed)
 
-    @app_commands.command(name="서버캐릭터초기화", description="[서버 관리자 전용] 현재 디스코드 서버 유저들의 프로세카 캐릭터 보관함을 초기화합니다.")
+    @app_commands.command(name="서버캐릭터초기화", description="[봇 주인 전용] 전 서버 통합 프로세카 캐릭터 보관함을 초기화합니다.")
     @app_commands.default_permissions(administrator=True)
     async def reset_guild_gacha_cmd(self, interaction: discord.Interaction):
-        if not interaction.guild or not interaction.user.guild_permissions.administrator:
-            await core.safe_send_response(interaction, "❌ 이 명령어는 **서버 관리자**만 사용할 수 있습니다.", ephemeral=True)
+        is_owner = await self.bot.is_bot_owner_user(interaction.user)
+        if not is_owner:
+            await core.safe_send_response(
+                interaction,
+                "ℹ️ 프로세카 가챠 데이터는 **모든 서버 통합**으로 관리되므로 **봇 주인**만 전체 초기화를 실행할 수 있습니다.\n"
+                "(본인 기록만 삭제하려면 `/데이터삭제`를 이용해 주세요.)",
+                ephemeral=True,
+            )
             return
 
         view = GuildGachaResetConfirmView(interaction.guild)
         warn_embed = discord.Embed(
-            title="⚠️ 서버 캐릭터 보관함 초기화 확인",
-            description=f"**{interaction.guild.name}** 서버의 모든 유저 프로세카 캐릭터 데이터를 초기화할까요?",
+            title="⚠️ 전 서버 통합 프로세카 가챠 초기화 확인",
+            description="전 서버 통합 프로세카 캐릭터 보관함 및 명예의 전당 데이터를 초기화할까요?",
             color=discord.Color.orange(),
             timestamp=datetime.datetime.now(core.KST),
         )
-        warn_embed.add_field(name="🗑️ 초기화 대상", value="현재 서버 유저들의 프로세카 보관함 · 도감 기록", inline=False)
-        warn_embed.add_field(name="🛡️ 보존 대상", value="다른 서버 데이터 · D-Day 일정 · 공통 프로필", inline=False)
+        warn_embed.add_field(name="🗑️ 초기화 대상", value="전 서버 통합 프로세카 보관함 · 도감 · 명예의 전당 기록", inline=False)
+        warn_embed.add_field(name="🛡️ 보존 대상", value="D-Day 일정 · 공통 프로필 · 낚시/생활 데이터", inline=False)
         await core.safe_send_response(interaction, embed=warn_embed, view=view, ephemeral=True)
 
     @staticmethod
@@ -8557,7 +8546,6 @@ class GachaCog(commands.Cog):
         강화단계: app_commands.Choice[str]
     ):
         await core.safe_defer(interaction, ephemeral=True)
-        g_key = str(interaction.guild_id or 0)
         u_key = str(interaction.user.id)
         u_disp = interaction.user.display_name
         mode = 강화단계.value
@@ -8567,7 +8555,7 @@ class GachaCog(commands.Cog):
                 data = core.load_data()
                 profile = core.ensure_user_profile(data, u_key, u_disp)
                 user_crystals = int(profile.get("crystals", 0))
-                user_cards_dict = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+                user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
                 if not user_cards_dict:
                     return "NO_CARDS", None
 
@@ -8720,9 +8708,8 @@ class GachaCog(commands.Cog):
         initial_cid = None
         if 카드선택:
             data = await asyncio.to_thread(core.load_data)
-            g_key = str(interaction.guild_id or 0)
             u_key = str(interaction.user.id)
-            u_cards = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+            u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
             initial_cid, _ = self._find_user_card_by_query(u_cards, 카드선택)
         view = MasterRankView(interaction.user, guild_id=interaction.guild_id or 0, initial_card_id=initial_cid)
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
@@ -8920,7 +8907,6 @@ class MySekaiHubView(core.SafeView):
         if not self.owner:
             return discord.Embed(title="🏠 마이세카이 미니 룸", description="유저 정보를 불러올 수 없습니다.", color=discord.Color.from_rgb(0, 204, 221))
         u_key = str(self.owner.id)
-        g_key = str(self.guild_id or 0)
         profile = core.ensure_user_profile(self.data, u_key, self.owner.display_name)
         ms = core.ensure_my_sekai(profile)
 
@@ -8983,7 +8969,7 @@ class MySekaiHubView(core.SafeView):
         )
 
         # 오시 카드가 있다면 룸 대표 액자로 썸네일/이미지 연동
-        user_cards_dict = core.safe_get_dict(self.data, "gacha_users", g_key, u_key, "cards")
+        user_cards_dict = core.safe_get_dict(self.data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         oshi_raw = profile.get("oshi")
         can_train_oshi = False
         if oshi_raw and user_cards_dict:

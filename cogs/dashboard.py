@@ -1545,9 +1545,8 @@ class CardGiftQuickModal(core.SafeModal, title="🎁 파트너에게 보유 카�
             await core.safe_send_response(interaction, "❌ 가챠 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
         data = await asyncio.to_thread(core.load_data)
-        g_key = str(interaction.guild_id or 0)
         u_key = str(interaction.user.id)
-        u_cards = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         cid, _ = gacha.GachaCog._find_user_card_by_query(u_cards, self.card_query.value.strip())
         await gacha_cog.card_gift_cmd.callback(
             gacha_cog,
@@ -1574,9 +1573,8 @@ class SekaiDeckCustomModal(core.SafeModal, title="✏️ 프로세카 5인 유�
             await core.safe_send_response(interaction, "❌ 가챠 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
         data = await asyncio.to_thread(core.load_data)
-        g_key = str(interaction.guild_id or 0)
         u_key = str(interaction.user.id)
-        u_cards = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         raw_inputs = [self.slot1.value, self.slot2.value, self.slot3.value, self.slot4.value, self.slot5.value]
         resolved_ids: List[Optional[str]] = []
         for q in raw_inputs:
@@ -1617,9 +1615,8 @@ class SekaiDeckManageView(core.SafeView):
     async def auto_deck_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
-        g_key = str(interaction.guild_id or 0)
         u_key = str(interaction.user.id)
-        u_cards = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         if not u_cards:
             await interaction.followup.send("❌ 보유한 카드가 없습니다. 프로세카 뽑기로 먼저 카드를 획득해 주세요!", ephemeral=True)
             return
@@ -1642,7 +1639,7 @@ class SekaiDeckManageView(core.SafeView):
             return
         profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
         profile["deck"] = chosen_ids
-        u_gacha = core.ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_gacha = core.ensure_dict_path(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
         u_gacha["deck"] = chosen_ids
         await asyncio.to_thread(core.save_data, data)
 
@@ -5104,9 +5101,9 @@ class MasterDashboardView(core.SafeView):
         guild_att = core.safe_get_dict(self.data, "guild_attendance", g_key, u_key) if self.guild else core.as_dict(profile.get("attendance"))
         is_attended = (guild_att.get("last_date") == today_str)
 
-        sekai_cards = len(core.safe_get_dict(self.data, "gacha_users", g_key, u_key, "cards"))
-        gi_items = len(core.as_dict(core.safe_get_dict(self.data, "genshin_users", g_key, u_key).get("items")))
-        hsr_items = len(core.as_dict(core.safe_get_dict(self.data, "hsr_users", g_key, u_key).get("items")))
+        sekai_cards = len(core.safe_get_dict(self.data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards"))
+        gi_items = len(core.as_dict(core.safe_get_dict(self.data, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key).get("items")))
+        hsr_items = len(core.as_dict(core.safe_get_dict(self.data, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key).get("items")))
         dday_cnt = len(core.filter_guild_ddays(self.data.get("ddays"), self.guild))
 
         flat_total = len(self._get_flat_pages())
@@ -5183,7 +5180,6 @@ class MasterDashboardView(core.SafeView):
     def _build_context_summary_for_page(self, category: str, page: int) -> str:
         """현재 열람 중인 카테고리·페이지에 맞는 실시간 상태 요약 블록 생성"""
         u_key = str(self.user.id if self.user else 0)
-        g_key = str(self.guild.id if self.guild else 0)
         u_name = self.user.display_name if self.user else "유저"
         profile = core.ensure_user_profile(self.data, u_key, u_name)
 
@@ -5217,13 +5213,13 @@ class MasterDashboardView(core.SafeView):
         if category == "minigame":
             if page == 0:
                 crystals = int(profile.get("crystals", 0))
-                u_gacha = core.safe_get_dict(self.data, "gacha_users", g_key, u_key)
+                u_gacha = core.safe_get_dict(self.data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
                 cards_cnt = len(core.as_dict(u_gacha.get("cards")))
                 sekai_pulls = core.get_proseka_user_total_pulls(u_gacha)
                 return f"🎤 크리스탈 `{crystals:,}💎` · 보유 카드 `{cards_cnt:,}종` · 누적 뽑기 `{sekai_pulls:,}회`"
             if page == 1:
-                gi_u = core.safe_get_dict(self.data, "genshin_users", g_key, u_key)
-                hsr_u = core.safe_get_dict(self.data, "hsr_users", g_key, u_key)
+                gi_u = core.safe_get_dict(self.data, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key)
+                hsr_u = core.safe_get_dict(self.data, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key)
                 return (
                     f"🌠 원신 `{gi_u.get('pity_char', 0)}/90` · "
                     f"🚄 스타레일 `{hsr_u.get('pity_char', 0)}/90` (상시 `{hsr_u.get('standard_total_pulls', 0)}/300`)"
@@ -5238,7 +5234,7 @@ class MasterDashboardView(core.SafeView):
             oshi = profile.get("oshi") or "미설정"
             return f"🪪 보유 `{crystals:,}💎` · 오시 `{oshi}` · PNG 프로필카드 즉시 발급"
         if page == 1:
-            u_gacha = core.safe_get_dict(self.data, "gacha_users", g_key, u_key)
+            u_gacha = core.safe_get_dict(self.data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
             deck_cnt = len(profile.get("deck") or u_gacha.get("deck") or [])
             return f"🎒 프로세카 5인 덱 `{deck_cnt}/5장` · 원신/스타레일/낚시 보관함"
         if page == 2:
@@ -6753,9 +6749,8 @@ class MasterDashboardView(core.SafeView):
         try:
             await core.safe_defer(interaction)
             data = await asyncio.to_thread(core.load_data)
-            g_key = str(interaction.guild_id or 0)
             u_key = str(interaction.user.id)
-            user_cards_dict = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+            user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
             view = gacha.MyInventoryView(
                 interaction.user,
                 [c for c in user_cards_dict.values() if isinstance(c, dict)],
@@ -6791,9 +6786,8 @@ class MasterDashboardView(core.SafeView):
             data = await asyncio.to_thread(core.load_data)
             profile = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
             deck_ids = profile.get("deck", [])
-            g_key = str(interaction.guild_id or 0)
             u_key = str(interaction.user.id)
-            user_cards_dict = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+            user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
 
             deck_cards_lines = []
             for slot_idx, cid in enumerate(deck_ids, start=1):

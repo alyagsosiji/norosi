@@ -300,7 +300,7 @@ def collect_user_unified_stats(
     att_max_streak = max(_safe_int(att.get("max_streak"), 0), _safe_int(g_att.get("max_streak"), 0))
 
     # 1. 프로세카 (카드/덱/오시/누적뽑기/라이브/마이세카이)
-    g_user = core.safe_get_dict(data, "gacha_users", g_key, u_key)
+    g_user = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
     cards_map = core.as_dict(g_user.get("cards"))
     sekai_unique = len(cards_map)
     sekai_total_db = max(1, len(getattr(core, "PROSEKA_KR_CARDS", ()) or ()))
@@ -335,7 +335,7 @@ def collect_user_unified_stats(
     ms_bonus = core.get_my_sekai_daily_bonus(prof)
 
     # 2. 원신 (기원/★5/최고 성유물/천장/파티 — 성유물 비경 횟수 제외해 가챠 성적표와 일치)
-    gen_user = core.safe_get_dict(data, "genshin_users", g_key, u_key)
+    gen_user = core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key)
     gen_pulls = max(0, _safe_int(gen_user.get("total_pulls"), 0) - _safe_int(gen_user.get("artifact_pulls"), 0))
     gen_items = core.as_dict(gen_user.get("items"))
     gen_unique = len(gen_items)
@@ -368,7 +368,7 @@ def collect_user_unified_stats(
             }
 
     # 3. 스타레일 (워프/★5/최고 유물/천장/편대 — 유물 터널 횟수 제외해 가챠 성적표와 일치)
-    hsr_user = core.safe_get_dict(data, "hsr_users", g_key, u_key)
+    hsr_user = core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key)
     hsr_pulls = max(0, _safe_int(hsr_user.get("total_pulls"), 0) - _safe_int(hsr_user.get("relic_pulls"), 0))
     hsr_items = core.as_dict(hsr_user.get("items"))
     hsr_unique = len(hsr_items)
@@ -2107,11 +2107,10 @@ def build_gacha_report_stats(
     user_name: str = "유저",
 ) -> Dict[str, Any]:
     """프로세카 · 원신 · 스타레일 3대 가챠 시뮬레이션 통합 통계 리포트를 집계합니다."""
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
 
     # 1) 프로세카 (기준 ★4+생일 기대 확률 약 3.5%)
-    ug = core.safe_get_dict(data, "gacha_users", g_key, u_key)
+    ug = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
     sek_cards = [c for c in core.as_dict(ug.get("cards")).values() if isinstance(c, dict)]
     sek_pulls = core.get_proseka_user_total_pulls(ug)
     sek_top_copies = 0
@@ -2132,7 +2131,7 @@ def build_gacha_report_stats(
     sek_grade, sek_comment = _grade_luck(sek_rate / 3.5, sek_pulls)
 
     # 2) 원신 (기준 ★5 기대 확률 약 1.6% — 소프트 천장 포함 · 성유물 비경 횟수 제외)
-    gi_u = core.safe_get_dict(data, "genshin_users", g_key, u_key)
+    gi_u = core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key)
     gi_items = [it for it in core.as_dict(gi_u.get("items")).values() if isinstance(it, dict)]
     gi_pulls = max(0, _safe_int(gi_u.get("total_pulls"), 0) - _safe_int(gi_u.get("artifact_pulls"), 0))
     gi_r5_copies = 0
@@ -2152,7 +2151,7 @@ def build_gacha_report_stats(
     gi_grade, gi_comment = _grade_luck(gi_rate / 1.6, gi_pulls)
 
     # 3) 스타레일 (기준 ★5 기대 확률 약 1.6% · 유물 터널 횟수 제외)
-    hsr_u = core.safe_get_dict(data, "hsr_users", g_key, u_key)
+    hsr_u = core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key)
     hsr_items = [it for it in core.as_dict(hsr_u.get("items")).values() if isinstance(it, dict)]
     hsr_pulls = max(0, _safe_int(hsr_u.get("total_pulls"), 0) - _safe_int(hsr_u.get("relic_pulls"), 0))
     hsr_r5_copies = 0

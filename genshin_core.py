@@ -1302,9 +1302,8 @@ def build_genshin_10pull_grid_bytes(drawn: list[dict], banner_key: str = "char1"
 # 유저 데이터 구조 · 시각별 픽업 로테이션 · 천장/확률 기원 엔진
 # ==========================================
 def ensure_genshin_user(data: dict, guild_id: int | str, user_id: int | str) -> dict:
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    g_map = core.ensure_dict_path(data, "genshin_users", g_key)
+    g_map = core.ensure_dict_path(data, "genshin_users", core.GLOBAL_GACHA_BUCKET)
     u_data = g_map.get(u_key)
     if not isinstance(u_data, dict):
         u_data = {}
@@ -2083,7 +2082,7 @@ def execute_genshin_pull(guild_id: int, user_id: int, banner_key: str = "char1",
 
 
 def _record_genshin_hof(data: dict, guild_id: int, user_id: int, drawn: list[dict], banner_key: str, now_iso: str):
-    g_hof = core.ensure_dict_path(data, "genshin_hall_of_fame", str(guild_id or 0))
+    g_hof = core.ensure_dict_path(data, "genshin_hall_of_fame", core.GLOBAL_GACHA_BUCKET)
     if not isinstance(g_hof.get("top_records"), list):
         g_hof["top_records"] = []
     if not isinstance(g_hof.get("recent_5_logs"), list):
@@ -2458,7 +2457,7 @@ def get_genshin_pokedex_stats(guild_id: int, user_id: int) -> dict:
 
 
 def get_genshin_hall_of_fame(data: dict, guild_id: int) -> dict:
-    hof = core.safe_get_dict(data, "genshin_hall_of_fame", str(guild_id or 0))
+    hof = core.safe_get_dict(data, "genshin_hall_of_fame", core.GLOBAL_GACHA_BUCKET)
     if not hof:
         return {"top_records": [], "recent_5_logs": []}
     raw_top = hof.get("top_records")
@@ -2558,9 +2557,8 @@ async def genshin_artifact_autocomplete(interaction, current: str):
 async def genshin_owned_char_autocomplete(interaction, current: str):
     from discord import app_commands
     data = core.get_cached_data_ro()
-    g_key = str(interaction.guild_id or 0)
     u_key = str(interaction.user.id)
-    items = core.safe_get_dict(data, "genshin_users", g_key, u_key, "items")
+    items = core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key, "items")
     owned_chars = [v for v in items.values() if isinstance(v, dict) and v.get("kind") == "char"]
     owned_chars.sort(key=lambda c: (-c.get("rank", 4), -c.get("constellation", 0), c.get("name", "")))
     q = (current or "").strip().lower()

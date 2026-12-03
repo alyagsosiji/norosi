@@ -108,7 +108,7 @@ def build_user_profile_embed(
     except (TypeError, ValueError):
         att_total, att_streak = 0, 0
 
-    gacha_cards = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+    gacha_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
     unique_cards = len(gacha_cards)
     star4_cards = sum(
         1 for c in gacha_cards.values()
@@ -380,9 +380,14 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
 
     # 4. 실제 norosi 봇 서비스 활용 지표 (D-Day, 프로세카 가챠 수집)
     ddays_cnt = len(core.filter_guild_ddays(data.get("ddays"), guild))
-    g_gacha_users = core.safe_get_dict(data, "gacha_users", g_key)
+    g_gacha_all = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET)
+    guild_member_ids = {str(m.id) for m in getattr(guild, "members", []) if not getattr(m, "bot", False)}
+    if guild_member_ids:
+        g_gacha_users = {uid: u for uid, u in g_gacha_all.items() if str(uid) in guild_member_ids and isinstance(u, dict)}
+    else:
+        g_gacha_users = {uid: u for uid, u in g_gacha_all.items() if isinstance(u, dict)}
     gacha_users_cnt = len(g_gacha_users)
-    total_cards_cnt = sum(len(core.as_dict(u.get("cards"))) for u in g_gacha_users.values() if isinstance(u, dict))
+    total_cards_cnt = sum(len(core.as_dict(u.get("cards"))) for u in g_gacha_users.values())
 
     # 5. 실제 메시지 수량 및 채널별 집계 (유저 vs 봇 메시지 분리)
     s_stats = core.safe_get_dict(data, "server_stats", g_key)

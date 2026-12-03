@@ -1339,7 +1339,7 @@ def build_hsr_10pull_grid_bytes(drawn: list[dict], banner_key: str = "char1", he
 # 유저 계정 데이터 구조 & 워프 확률 엔진
 # ==========================================
 def ensure_hsr_user(data: dict, guild_id: int, user_id: int) -> dict:
-    g_map = core.ensure_dict_path(data, "hsr_users", str(guild_id or 0))
+    g_map = core.ensure_dict_path(data, "hsr_users", core.GLOBAL_GACHA_BUCKET)
     u_key = str(user_id)
     u_data = g_map.get(u_key)
     if not isinstance(u_data, dict):
@@ -2095,7 +2095,7 @@ def execute_hsr_warp(guild_id: int, user_id: int, banner_key: str = "char1", cou
 
 
 def _record_hsr_hof(data: dict, guild_id: int, user_id: int, drawn: list[dict], banner_key: str, now_iso: str):
-    g_hof = core.ensure_dict_path(data, "hsr_hall_of_fame", str(guild_id or 0))
+    g_hof = core.ensure_dict_path(data, "hsr_hall_of_fame", core.GLOBAL_GACHA_BUCKET)
     if not isinstance(g_hof.get("top_records"), list):
         g_hof["top_records"] = []
     if not isinstance(g_hof.get("recent_5_logs"), list):
@@ -2506,7 +2506,7 @@ def get_hsr_pokedex_stats(guild_id: int, user_id: int) -> dict:
 
 
 def get_hsr_hall_of_fame(data: dict, guild_id: int) -> dict:
-    hof = core.safe_get_dict(data, "hsr_hall_of_fame", str(guild_id or 0))
+    hof = core.safe_get_dict(data, "hsr_hall_of_fame", core.GLOBAL_GACHA_BUCKET)
     if not hof:
         return {"top_records": [], "recent_5_logs": []}
     raw_top = hof.get("top_records")
@@ -2613,9 +2613,8 @@ async def hsr_relic_autocomplete(interaction, current: str):
 async def hsr_owned_char_autocomplete(interaction, current: str):
     from discord import app_commands
     data = core.get_cached_data_ro()
-    g_key = str(interaction.guild_id or 0)
     u_key = str(interaction.user.id)
-    items = core.safe_get_dict(data, "hsr_users", g_key, u_key, "items")
+    items = core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key, "items")
     owned = [v for v in items.values() if isinstance(v, dict) and v.get("kind") == "char"]
     owned.sort(key=lambda c: (-c.get("rank", 4), -c.get("eidolon", 0), c.get("name", "")))
     q = (current or "").strip().lower()

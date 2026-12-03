@@ -170,7 +170,7 @@ def get_daily_routine_status(guild_id: int, user_id: int, user_name: str = "유�
     gf_can_claim = (not gf_claimed) and (int(gf.get("exp", 0) or 0) > 0 or int(gf.get("level", 1) or 1) > 1)
 
     # 5) 프로세카 일일 운명 다시뽑기
-    ug = core.safe_get_dict(data, "gacha_users", g_key, u_key)
+    ug = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
     destiny_done = (ug.get("last_destiny_date") == today or ug.get("destiny_reroll_date") == today)
 
     # 6) 오늘의 목표 잔디
@@ -440,9 +440,9 @@ def _compute_weekly_progress(data: dict, guild_id: int, user_id: int, user_name:
     w_farm_cnt = max(0, farm_harvests - int(base_harvests)) + int(counts.get("partner_water", 0) or 0) + int(counts.get("daily_bonus", 0) or 0)
 
     # 4) 3대 가챠 통합 도감 수집 수
-    sekai_cnt = len(core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards"))
-    gi_cnt = len(core.as_dict(core.safe_get_dict(data, "genshin_users", g_key, u_key).get("items")))
-    hsr_cnt = len(core.as_dict(core.safe_get_dict(data, "hsr_users", g_key, u_key).get("items")))
+    sekai_cnt = len(core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards"))
+    gi_cnt = len(core.as_dict(core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key).get("items")))
+    hsr_cnt = len(core.as_dict(core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key).get("items")))
     total_collect = sekai_cnt + gi_cnt + hsr_cnt
 
     prog_map = {
@@ -586,7 +586,7 @@ def build_showcase_data(guild_id: int, user_id: int, user_name: str = "유저") 
     prof = core.ensure_user_profile(data, user_id, user_name)
 
     # 1) 프로세카 5인 덱 & 최강 카드
-    ug = core.safe_get_dict(data, "gacha_users", g_key, u_key)
+    ug = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
     cards_dict = core.as_dict(ug.get("cards"))
     deck_ids = [str(x) for x in (prof.get("deck") or [])]
     deck_cards = [cards_dict[cid] for cid in deck_ids if cid in cards_dict and isinstance(cards_dict[cid], dict)]
@@ -595,14 +595,14 @@ def build_showcase_data(guild_id: int, user_id: int, user_name: str = "유저") 
     deck_power = sum(core.get_card_power(c) for c in deck_cards)
 
     # 2) 원신 4인 파티 & 보유 요약
-    gi_u = core.safe_get_dict(data, "genshin_users", g_key, u_key)
+    gi_u = core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key)
     gi_items = core.as_dict(gi_u.get("items"))
     gi_party_keys = [str(x) for x in (gi_u.get("party") or [])]
     gi_party = [gi_items[k] for k in gi_party_keys if k in gi_items and isinstance(gi_items[k], dict)]
     gi_r5 = sum(1 for v in gi_items.values() if isinstance(v, dict) and int(v.get("rank", 0) or 0) == 5)
 
     # 3) 스타레일 4인 편대 & 보유 요약
-    hsr_u = core.safe_get_dict(data, "hsr_users", g_key, u_key)
+    hsr_u = core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key)
     hsr_items = core.as_dict(hsr_u.get("items"))
     hsr_party_keys = [str(x) for x in (hsr_u.get("party") or [])]
     hsr_party = [hsr_items[k] for k in hsr_party_keys if k in hsr_items and isinstance(hsr_items[k], dict)]

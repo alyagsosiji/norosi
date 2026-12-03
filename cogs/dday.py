@@ -524,9 +524,8 @@ class CommandRemoteSelect(discord.ui.Select):
         elif val == "my_chars":
             await core.safe_defer(interaction)
             data = await asyncio.to_thread(core.load_data)
-            g_key = str(interaction.guild_id or 0)
             u_key = str(interaction.user.id)
-            user_cards_dict = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+            user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
             view = MyInventoryView(interaction.user, list(user_cards_dict.values()), items_per_page=10, guild_id=interaction.guild_id or 0)
             await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         elif val == "pokedex":

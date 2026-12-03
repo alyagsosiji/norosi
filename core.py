@@ -1189,7 +1189,7 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
             elif name == "card_list" and view_cls.__name__ == "MyInventoryView":
                 gid_s = str(interaction.guild.id if interaction.guild else 0)
                 uid_s = str(getattr(orig_user, "id", 0))
-                u_cards = safe_get_dict(_data(), "gacha_users", gid_s, uid_s, "cards")
+                u_cards = safe_get_dict(_data(), "gacha_users", GLOBAL_GACHA_BUCKET, uid_s, "cards")
                 kwargs[name] = [c for c in u_cards.values() if isinstance(c, dict)]
             elif name in ("liked_music", "music_list"):
                 uid_s = str(getattr(orig_user, "id", 0))
@@ -2234,9 +2234,8 @@ def is_costume_another_color_unlocked(guild_id: int, user_id: int, costume: dict
     if not card_id:
         return False, False
     d = data if data is not None else load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    u_cards = safe_get_dict(d, "gacha_users", g_key, u_key, "cards")
+    u_cards = safe_get_dict(d, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards")
     c_obj = u_cards.get(str(card_id))
     if not isinstance(c_obj, dict):
         c_obj = next((c for c in u_cards.values() if isinstance(c, dict) and str(c.get("id")) == str(card_id)), None)
@@ -2252,9 +2251,8 @@ def is_costume_another_color_unlocked(guild_id: int, user_id: int, costume: dict
 def get_user_equipped_costume(guild_id: int, user_id: int, char_id: int) -> dict:
     """유저가 해당 캐릭터에게 현재 착용시킨 의상 반환 (미착용 시 기본 의상, 어나더 컬러 정보 포함)"""
     data = load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    g_user = safe_get_dict(data, "gacha_users", g_key, u_key)
+    g_user = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
     g_equipped = as_dict(g_user.get("equipped_costumes"))
     costume_id = g_equipped.get(str(char_id))
     if not costume_id:
@@ -2289,9 +2287,8 @@ def cycle_user_costume_color(guild_id: int, user_id: int, char_id: int) -> tuple
     """착용 중인 의상의 어나더 컬러를 순환 변경합니다 (마스터 랭크 2 이상 해금 필요)."""
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
-        g_user = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        g_user = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         cos_id = as_dict(g_user.get("equipped_costumes")).get(str(char_id))
         if not cos_id:
             cos_id = safe_get_dict(data, "user_profiles", u_key, "equipped_costumes").get(str(char_id))
@@ -2350,10 +2347,9 @@ def upgrade_card_master_rank(guild_id: int, user_id: int, card_id_str: str, use_
     """
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
         prof = ensure_user_profile(data, u_key)
-        u_cards = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        u_cards = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards")
         cid_str = str(card_id_str).strip()
         card = u_cards.get(cid_str) if isinstance(u_cards.get(cid_str), dict) else None
         if not card:
@@ -2379,7 +2375,7 @@ def upgrade_card_master_rank(guild_id: int, user_id: int, card_id_str: str, use_
             cnt = _safe_card_int(card.get("count"), 1)
             if cnt < 2:
                 return False, "중복 보유 카드가 부족합니다! (최소 2장 보유 시 중복 1장 소모 가능 — 크리스탈 돌파를 이용해 보세요)", {}
-            g_user_obj = ensure_dict_path(data, "gacha_users", g_key, u_key)
+            g_user_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
             g_user_obj["total_pulls"] = get_proseka_user_total_pulls(g_user_obj)
             g_user_obj["mr_consumed_duplicates"] = _safe_card_int(g_user_obj.get("mr_consumed_duplicates"), 0) + 1
             card["count"] = cnt - 1
@@ -2423,10 +2419,9 @@ def execute_sekai_live(guild_id: int, user_id: int, song_id: str | None = None, 
     """
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
         prof = ensure_user_profile(data, u_key, user_name)
-        g_user = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        g_user = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         u_cards = {k: v for k, v in as_dict(g_user.get("cards")).items() if isinstance(v, dict)}
 
         if not u_cards:
@@ -2641,14 +2636,13 @@ def get_user_unlocked_costumes_for_char(guild_id: int, user_id: int, char_id: in
     3. 다른 캐릭터의 의상을 크리스탈로 구매/제작한 의상
     """
     data = load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
 
     unlocked = [get_default_costume(char_id)]
     seen_ids = {unlocked[0]["costume_id"]}
 
     # 1. 원본 캐릭터 카드 보유로 인한 자동 해금
-    u_cards = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+    u_cards = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards")
     for cid_str, _card_obj in u_cards.items():
         if str(cid_str) in PROSEKA_KR_COSTUMES:
             cos = PROSEKA_KR_COSTUMES[str(cid_str)]
@@ -2660,7 +2654,7 @@ def get_user_unlocked_costumes_for_char(guild_id: int, user_id: int, char_id: in
 
     # 2. 크리스탈로 제작/구매한 의상
     char_key = str(char_id)
-    g_purchased_map = safe_get_dict(data, "gacha_users", g_key, u_key, "purchased_costumes")
+    g_purchased_map = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "purchased_costumes")
     p_purchased_map = safe_get_dict(data, "user_profiles", u_key, "purchased_costumes")
     purchased_raw = g_purchased_map.get(char_key) or p_purchased_map.get(char_key) or []
     purchased = purchased_raw if isinstance(purchased_raw, list) else []
@@ -2685,14 +2679,13 @@ def get_purchasable_costumes_for_char(guild_id: int, user_id: int, char_id: int)
     4. 이미 제작/구매한 의상이 아니어야 함
     """
     data = load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
 
     target_gender = "male" if char_id in MALE_CHAR_IDS else "female"
-    u_cards = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+    u_cards = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards")
 
     char_key = str(char_id)
-    g_pur_list = safe_get_dict(data, "gacha_users", g_key, u_key, "purchased_costumes").get(char_key)
+    g_pur_list = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "purchased_costumes").get(char_key)
     p_pur_list = safe_get_dict(data, "user_profiles", u_key, "purchased_costumes").get(char_key)
     purchased = set(g_pur_list if isinstance(g_pur_list, list) else [])
     purchased.update(p_pur_list if isinstance(p_pur_list, list) else [])
@@ -2720,7 +2713,6 @@ def equip_user_costume(guild_id: int, user_id: int, char_id: int, costume_id: st
     """보유 중인 의상을 특정 캐릭터에게 착용시킵니다."""
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
 
         if char_id not in CHARACTER_MAP:
@@ -2738,7 +2730,7 @@ def equip_user_costume(guild_id: int, user_id: int, char_id: int, costume_id: st
         if not any(c["costume_id"] == costume["costume_id"] for c in unlocked):
             return False, f"**{target_char['name']}** 캐릭터가 아직 보유하지 않은 의상입니다.", None
 
-        equipped = ensure_dict_path(data, "gacha_users", g_key, u_key, "equipped_costumes")
+        equipped = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "equipped_costumes")
         equipped[str(char_id)] = costume["costume_id"]
 
         prof = ensure_user_profile(data, u_key)
@@ -2752,7 +2744,6 @@ def purchase_and_equip_costume(guild_id: int, user_id: int, char_id: int, costum
     """다른 캐릭터용 의상을 300 크리스탈로 제작/구매하여 즉시 착용"""
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
 
         prof = ensure_user_profile(data, u_key)
@@ -2775,7 +2766,7 @@ def purchase_and_equip_costume(guild_id: int, user_id: int, char_id: int, costum
             t_type = "남성" if target_gender == "male" else "여성"
             return False, f"이 의상은 **{c_type} 의상**이므로 {t_type} 캐릭터인 **{target_char['name']}**에게 착용할 수 없습니다.", None, crystals
 
-        g_user = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        g_user = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         u_cards = ensure_dict_path(g_user, "cards")
         cid_str = str(costume.get("card_id", 0))
         if cid_str not in u_cards or not isinstance(u_cards[cid_str], dict) or u_cards[cid_str].get("count", 0) < 1:
@@ -4856,6 +4847,336 @@ def normalize_server_log_config(raw_cfg: Any) -> dict:
     return cfg
 
 
+GLOBAL_GACHA_BUCKET = "global"
+
+
+def gacha_bucket_key(_guild_id: Any = None) -> str:
+    """프로세카·원신·스타레일 가챠 데이터 및 명예의 전당을 모든 서버 통합 버킷('global')으로 통일합니다."""
+    return GLOBAL_GACHA_BUCKET
+
+
+def _merge_proseka_gacha_user(dst: dict, src: dict) -> dict:
+    """여러 서버에 분산된 프로세카 가챠 유저 데이터를 손실 없이 하나로 병합합니다."""
+    if not isinstance(dst, dict):
+        return copy.deepcopy(src) if isinstance(src, dict) else {}
+    if not isinstance(src, dict):
+        return dst
+
+    dst_cards = ensure_dict_path(dst, "cards")
+    for cid_str, sc in coerce_dict_like(src.get("cards")).items():
+        if not isinstance(sc, dict):
+            continue
+        k = str(cid_str)
+        if k not in dst_cards or not isinstance(dst_cards.get(k), dict):
+            dst_cards[k] = copy.deepcopy(sc)
+            dst_cards[k].setdefault("locked", False)
+        else:
+            dc = dst_cards[k]
+            dc["count"] = max(1, _safe_card_int(dc.get("count"), 1)) + max(1, _safe_card_int(sc.get("count"), 1))
+            dc["level"] = max(_safe_card_int(dc.get("level"), 1), _safe_card_int(sc.get("level"), 1))
+            dc["master_rank"] = max(_safe_card_int(dc.get("master_rank"), 0), _safe_card_int(sc.get("master_rank"), 0))
+            if "skill_level" in dc or "skill_level" in sc:
+                dc["skill_level"] = max(_safe_card_int(dc.get("skill_level"), 1), _safe_card_int(sc.get("skill_level"), 1))
+            dc["awakened"] = bool(dc.get("awakened")) or bool(sc.get("awakened"))
+            dc["locked"] = bool(dc.get("locked")) or bool(sc.get("locked"))
+            dc["is_limited"] = bool(dc.get("is_limited")) or bool(sc.get("is_limited"))
+            f1 = str(dc.get("first_obtained_at") or "")
+            f2 = str(sc.get("first_obtained_at") or "")
+            if f2 and (not f1 or f2 < f1):
+                dc["first_obtained_at"] = f2
+            l1 = str(dc.get("last_obtained_at") or "")
+            l2 = str(sc.get("last_obtained_at") or "")
+            if l2 and (not l1 or l2 > l1):
+                dc["last_obtained_at"] = l2
+            for mk, mv in sc.items():
+                if mk not in dc or dc[mk] in (None, "", []):
+                    dc[mk] = copy.deepcopy(mv)
+
+    sum_int_keys = (
+        "total_pulls", "gacha_badges", "converted_duplicates", "star4_pulls",
+        "player_rank_exp", "wish_pieces", "wish_jewels",
+    )
+    max_int_keys = (
+        "gacha_bonus_gauge", "gacha_ceiling_count", "starter_grant_count",
+    )
+    bool_or_keys = ("starter_granted", "registered")
+    max_str_keys = ("last_bday_free_date", "last_destiny_date")
+
+    for k in sum_int_keys:
+        if k in dst or k in src:
+            dst[k] = _safe_card_int(dst.get(k), 0) + _safe_card_int(src.get(k), 0)
+    for k in max_int_keys:
+        if k in dst or k in src:
+            dst[k] = max(_safe_card_int(dst.get(k), 0), _safe_card_int(src.get(k), 0))
+    for k in bool_or_keys:
+        if k in dst or k in src:
+            dst[k] = bool(dst.get(k)) or bool(src.get(k))
+    for k in max_str_keys:
+        s1 = str(dst.get(k) or "")
+        s2 = str(src.get(k) or "")
+        if s2 > s1:
+            dst[k] = s2
+
+    # 3D 의상·라이브·캐릭터 랭크 기록 병합
+    for cmap_k in ("equipped_costumes", "equipped_costume_variants"):
+        s_map = coerce_dict_like(src.get(cmap_k))
+        if s_map:
+            d_map = ensure_dict_path(dst, cmap_k)
+            for ck, cv in s_map.items():
+                if ck not in d_map or not d_map[ck]:
+                    d_map[ck] = copy.deepcopy(cv)
+
+    s_pur = coerce_dict_like(src.get("purchased_costumes"))
+    if s_pur:
+        d_pur = ensure_dict_path(dst, "purchased_costumes")
+        for ck, cv in s_pur.items():
+            cur_list = list(d_pur.get(ck)) if isinstance(d_pur.get(ck), list) else []
+            add_list = list(cv) if isinstance(cv, list) else []
+            for item in add_list:
+                if item not in cur_list:
+                    cur_list.append(item)
+            d_pur[ck] = cur_list
+
+    s_plays = coerce_dict_like(src.get("char_live_plays"))
+    if s_plays:
+        d_plays = ensure_dict_path(dst, "char_live_plays")
+        for ck, cv in s_plays.items():
+            d_plays[ck] = _safe_card_int(d_plays.get(ck), 0) + _safe_card_int(cv, 0)
+
+    s_rank_cl = coerce_dict_like(src.get("char_rank_claimed"))
+    if s_rank_cl:
+        d_rank_cl = ensure_dict_path(dst, "char_rank_claimed")
+        for ck, cv in s_rank_cl.items():
+            dv = d_rank_cl.get(ck)
+            if isinstance(cv, list):
+                merged_l = list(dv) if isinstance(dv, list) else []
+                for x in cv:
+                    if x not in merged_l:
+                        merged_l.append(x)
+                d_rank_cl[ck] = merged_l
+            else:
+                d_rank_cl[ck] = max(_safe_card_int(dv, 0), _safe_card_int(cv, 0))
+
+    if not dst.get("deck") and isinstance(src.get("deck"), list) and src["deck"]:
+        dst["deck"] = copy.deepcopy(src["deck"])
+    if not dst.get("equipped_rank_flags") and src.get("equipped_rank_flags"):
+        dst["equipped_rank_flags"] = copy.deepcopy(src["equipped_rank_flags"])
+
+    # 기타 미지정 키 보존
+    handled = set(sum_int_keys) | set(max_int_keys) | set(bool_or_keys) | set(max_str_keys) | {
+        "cards", "equipped_costumes", "equipped_costume_variants", "purchased_costumes",
+        "char_live_plays", "char_rank_claimed", "deck", "equipped_rank_flags",
+    }
+    for k, v in src.items():
+        if k not in handled and (k not in dst or dst[k] in (None, "", [], {})):
+            dst[k] = copy.deepcopy(v)
+    return dst
+
+
+def _merge_hoyoverse_gacha_user(dst: dict, src: dict, is_hsr: bool = False) -> dict:
+    """여러 서버에 분산된 원신/스타레일 가챠 유저 데이터를 손실 없이 하나로 병합합니다."""
+    if not isinstance(dst, dict):
+        return copy.deepcopy(src) if isinstance(src, dict) else {}
+    if not isinstance(src, dict):
+        return dst
+
+    dst_items = ensure_dict_path(dst, "items")
+    for item_k, si in coerce_dict_like(src.get("items")).items():
+        if not isinstance(si, dict):
+            continue
+        k = str(item_k)
+        if k not in dst_items or not isinstance(dst_items.get(k), dict):
+            dst_items[k] = copy.deepcopy(si)
+            dst_items[k].setdefault("locked", False)
+        else:
+            di = dst_items[k]
+            di["count"] = max(1, _safe_card_int(di.get("count"), 1)) + max(1, _safe_card_int(si.get("count"), 1))
+            di["level"] = max(_safe_card_int(di.get("level"), 1), _safe_card_int(si.get("level"), 1))
+            di["rank"] = max(_safe_card_int(di.get("rank"), 3), _safe_card_int(si.get("rank"), 3))
+            di["locked"] = bool(di.get("locked")) or bool(si.get("locked"))
+            for mk, mv in si.items():
+                if mk not in di or di[mk] in (None, "", []):
+                    di[mk] = copy.deepcopy(mv)
+
+    if is_hsr:
+        sum_int_keys = (
+            "total_pulls", "relic_pulls", "standard_total_pulls",
+            "starlight", "embers", "herta_progress",
+            "special_pass", "standard_pass", "traveler_guide",
+        )
+        max_int_keys = (
+            "pity_char", "pity_4_char", "pity_lc", "pity_4_lc",
+            "pity_relic", "pity_4_relic", "pity_standard", "pity_4_standard",
+        )
+        bool_or_keys = (
+            "guaranteed_char", "guaranteed_4_char", "guaranteed_lc", "guaranteed_4_lc",
+            "guaranteed_relic", "standard_300_claimed",
+        )
+        # 헤르타 채권 초기 환영 지급분(4장) 중복 가산 방지하면서 추가 획득분은 보존
+        d_hb = _safe_card_int(dst.get("herta_bond"), 0)
+        s_hb = _safe_card_int(src.get("herta_bond"), 0)
+        if "herta_bond" in dst or "herta_bond" in src:
+            dst["herta_bond"] = max(d_hb, s_hb) + max(0, min(d_hb, s_hb) - 4)
+    else:
+        sum_int_keys = (
+            "total_pulls", "artifact_pulls",
+            "starglitter", "stardust", "intertwined_fate", "acquaint_fate", "hero_wit",
+        )
+        max_int_keys = (
+            "pity_char", "pity_4_char", "pity_weapon", "pity_4_weapon", "fate_point",
+            "pity_artifact", "pity_4_artifact", "pity_standard", "pity_4_standard", "loss_streak",
+        )
+        bool_or_keys = (
+            "guaranteed_char", "guaranteed_4_char", "guaranteed_weapon", "guaranteed_4_weapon",
+            "guaranteed_artifact",
+        )
+
+    for k in sum_int_keys:
+        if k in dst or k in src:
+            dst[k] = _safe_card_int(dst.get(k), 0) + _safe_card_int(src.get(k), 0)
+    for k in max_int_keys:
+        if k in dst or k in src:
+            dst[k] = max(_safe_card_int(dst.get(k), 0), _safe_card_int(src.get(k), 0))
+    for k in bool_or_keys:
+        if k in dst or k in src:
+            dst[k] = bool(dst.get(k)) or bool(src.get(k))
+
+    s_shop = coerce_dict_like(src.get("shop_monthly"))
+    if s_shop:
+        d_shop = ensure_dict_path(dst, "shop_monthly")
+        for m_k, m_val in s_shop.items():
+            if isinstance(m_val, dict):
+                dm = ensure_dict_path(d_shop, str(m_k))
+                for ik, iv in m_val.items():
+                    dm[str(ik)] = max(_safe_card_int(dm.get(str(ik)), 0), _safe_card_int(iv, 0))
+            elif m_k not in d_shop:
+                d_shop[str(m_k)] = copy.deepcopy(m_val)
+
+    if not dst.get("party") and isinstance(src.get("party"), list) and src["party"]:
+        dst["party"] = copy.deepcopy(src["party"])
+    for str_k in ("profile_char", "profile_note", "fate_target_id"):
+        if not dst.get(str_k) and src.get(str_k):
+            dst[str_k] = src[str_k]
+
+    d_hist = dst.get("history") if isinstance(dst.get("history"), list) else []
+    s_hist = src.get("history") if isinstance(src.get("history"), list) else []
+    if s_hist:
+        combined = d_hist + [h for h in s_hist if h not in d_hist]
+        dst["history"] = combined[-200:]
+
+    handled = set(sum_int_keys) | set(max_int_keys) | set(bool_or_keys) | {
+        "items", "shop_monthly", "party", "profile_char", "profile_note", "fate_target_id", "history", "herta_bond",
+    }
+    for k, v in src.items():
+        if k not in handled and (k not in dst or dst[k] in (None, "", [], {})):
+            dst[k] = copy.deepcopy(v)
+    return dst
+
+
+def _unify_gacha_users_map(raw_map: dict, kind: str) -> dict:
+    """서버별로 나뉘어 있던 gacha_users/genshin_users/hsr_users를 단일 'global' 버킷으로 멱등 통합합니다."""
+    if not isinstance(raw_map, dict) or not raw_map:
+        return {}
+    legacy_keys = [k for k in raw_map.keys() if str(k) != GLOBAL_GACHA_BUCKET]
+    if not legacy_keys:
+        g_bucket = raw_map.get(GLOBAL_GACHA_BUCKET)
+        return {GLOBAL_GACHA_BUCKET: g_bucket} if isinstance(g_bucket, dict) else {}
+
+    unified: dict[str, dict] = {}
+    ordered_keys = ([GLOBAL_GACHA_BUCKET] if GLOBAL_GACHA_BUCKET in raw_map else []) + sorted(legacy_keys)
+    for g_key in ordered_keys:
+        g_map = raw_map.get(g_key)
+        if not isinstance(g_map, dict):
+            continue
+        for u_key, u_info in g_map.items():
+            if not isinstance(u_info, dict):
+                continue
+            uid_s = str(u_key)
+            if uid_s not in unified:
+                unified[uid_s] = copy.deepcopy(u_info)
+            elif kind == "proseka":
+                unified[uid_s] = _merge_proseka_gacha_user(unified[uid_s], u_info)
+            else:
+                unified[uid_s] = _merge_hoyoverse_gacha_user(unified[uid_s], u_info, is_hsr=(kind == "hsr"))
+    return {GLOBAL_GACHA_BUCKET: unified} if unified else {}
+
+
+def _unify_gacha_hof_map(clean_hof: dict, is_proseka: bool = False) -> dict:
+    """서버별로 나뉘어 있던 가챠 명예의 전당을 단일 'global' 버킷으로 멱등 통합합니다."""
+    if not isinstance(clean_hof, dict) or not clean_hof:
+        return {}
+    legacy_keys = [k for k in clean_hof.keys() if str(k) != GLOBAL_GACHA_BUCKET]
+    if not legacy_keys:
+        gb = clean_hof.get(GLOBAL_GACHA_BUCKET)
+        return {GLOBAL_GACHA_BUCKET: gb} if isinstance(gb, dict) else {}
+
+    ordered_keys = ([GLOBAL_GACHA_BUCKET] if GLOBAL_GACHA_BUCKET in clean_hof else []) + sorted(legacy_keys)
+    if is_proseka:
+        merged_best: dict[str, dict] = {}
+        merged_pickup: list = []
+        merged_high: list = []
+        for g_key in ordered_keys:
+            h_val = clean_hof.get(g_key)
+            if not isinstance(h_val, dict):
+                continue
+            for uid_s, rec in coerce_dict_like(h_val.get("user_best_10pull")).items():
+                if not isinstance(rec, dict):
+                    continue
+                cur = merged_best.get(str(uid_s))
+                cur_score = (
+                    _safe_card_int(cur.get("score"), 0) if isinstance(cur, dict) else -1,
+                    _safe_card_int(cur.get("star4_cnt"), 0) if isinstance(cur, dict) else -1,
+                )
+                new_score = (
+                    _safe_card_int(rec.get("score"), 0),
+                    _safe_card_int(rec.get("star4_cnt"), 0),
+                )
+                if cur is None or new_score > cur_score:
+                    merged_best[str(uid_s)] = copy.deepcopy(rec)
+            for log in (h_val.get("recent_pickup_logs") or []):
+                if log not in merged_pickup:
+                    merged_pickup.append(copy.deepcopy(log))
+            for log in (h_val.get("recent_high_logs") or []):
+                if log not in merged_high:
+                    merged_high.append(copy.deepcopy(log))
+        merged_pickup.sort(key=lambda x: str(x.get("at", "") if isinstance(x, dict) else ""), reverse=True)
+        merged_high.sort(key=lambda x: str(x.get("at", "") if isinstance(x, dict) else ""), reverse=True)
+        return {
+            GLOBAL_GACHA_BUCKET: {
+                "user_best_10pull": merged_best,
+                "recent_pickup_logs": merged_pickup[:30],
+                "recent_high_logs": merged_high[:30],
+            }
+        }
+    else:
+        merged_top: list = []
+        merged_logs: list = []
+        for g_key in ordered_keys:
+            h_val = clean_hof.get(g_key)
+            if not isinstance(h_val, dict):
+                continue
+            for rec in (h_val.get("top_records") or []):
+                if rec not in merged_top:
+                    merged_top.append(copy.deepcopy(rec))
+            for log in (h_val.get("recent_5_logs") or []):
+                if log not in merged_logs:
+                    merged_logs.append(copy.deepcopy(log))
+        merged_top.sort(
+            key=lambda x: (
+                _safe_card_int(x.get("five_cnt"), 0) if isinstance(x, dict) else 0,
+                _safe_card_int(x.get("score"), 0) if isinstance(x, dict) else 0,
+            ),
+            reverse=True,
+        )
+        merged_logs.sort(key=lambda x: str(x.get("at", "") if isinstance(x, dict) else ""), reverse=True)
+        return {
+            GLOBAL_GACHA_BUCKET: {
+                "top_records": merged_top[:30],
+                "recent_5_logs": merged_logs[:30],
+            }
+        }
+
+
 def normalize_data(data):
     today_str = get_today_str()
     if not isinstance(data, dict):
@@ -4913,7 +5234,8 @@ def normalize_data(data):
     for k, v in DEFAULT_CONFIG["gacha_pickup"].items():
         data["gacha_pickup"].setdefault(k, copy.deepcopy(v) if isinstance(v, (dict, list)) else v)
 
-    data["gacha_users"] = _normalize_guild_user_map(data.get("gacha_users"))
+    raw_gacha_users = _normalize_guild_user_map(data.get("gacha_users"))
+    data["gacha_users"] = _unify_gacha_users_map(raw_gacha_users, kind="proseka")
     for _g_key, g_map in data["gacha_users"].items():
         for _u_key, u_info in g_map.items():
             cards_map = coerce_dict_like(u_info.get("cards"))
@@ -4938,7 +5260,7 @@ def normalize_data(data):
             if not isinstance(hof_val.get("recent_high_logs"), list):
                 hof_val["recent_high_logs"] = []
             clean_gacha_hof[str(g_key)] = hof_val
-    data["gacha_hall_of_fame"] = clean_gacha_hof
+    data["gacha_hall_of_fame"] = _unify_gacha_hof_map(clean_gacha_hof, is_proseka=True)
 
     for p_key in ("genshin_pickup", "hsr_pickup"):
         if p_key not in data or not isinstance(data[p_key], dict):
@@ -4951,6 +5273,7 @@ def normalize_data(data):
 
     for u_root_key in ("genshin_users", "hsr_users"):
         u_root = _normalize_guild_user_map(data.get(u_root_key))
+        u_root = _unify_gacha_users_map(u_root, kind=("hsr" if u_root_key == "hsr_users" else "genshin"))
         for _g_key, g_map in u_root.items():
             for _u_key, u_info in g_map.items():
                 items_map = coerce_dict_like(u_info.get("items"))
@@ -4978,7 +5301,7 @@ def normalize_data(data):
                 if not isinstance(h_val.get("recent_5_logs"), list):
                     h_val["recent_5_logs"] = []
                 clean_hof[str(g_key)] = h_val
-        data[hof_key] = clean_hof
+        data[hof_key] = _unify_gacha_hof_map(clean_hof, is_proseka=False)
 
     f_users = _normalize_guild_user_map(data.get("fishing_users"))
     for _g_key, g_map in f_users.items():
@@ -5226,7 +5549,7 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
         if g_key not in merged["gacha_users"] or not isinstance(merged["gacha_users"].get(g_key), dict):
             merged["gacha_users"][g_key] = copy.deepcopy(local_g_users)
         elif isinstance(local_g_users, dict):
-            rem_g = ensure_dict_path(merged, "gacha_users", g_key)
+            rem_g = ensure_dict_path(merged, "gacha_users", GLOBAL_GACHA_BUCKET)
             for u_key, local_u in local_g_users.items():
                 if not isinstance(local_u, dict):
                     continue
@@ -6624,9 +6947,8 @@ def draw_proseka_cards(pickup_cfg, count=1, banner_type: str = "normal"):
 def annotate_drawn_is_new(guild_id: int, user_id: int, drawn_cards: list) -> list:
     """실제 저장 없이도 현재 보관함 기준으로 NEW! 여부를 표시합니다 (연습/운명 미리보기용)."""
     data = load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    user_cards = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+    user_cards = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards")
     seen_in_pull = set()
     for c in drawn_cards:
         cid_str = str(c["id"])
@@ -6658,7 +6980,7 @@ def get_proseka_user_total_pulls(u_data: dict | None) -> int:
 def is_proseka_gacha_registered(guild_id: int, user_id: int, data: dict | None = None) -> bool:
     """프로세카 가챠 등록 여부 확인 (등록 완료 시에만 True)."""
     src = data if isinstance(data, dict) else get_cached_data_ro()
-    u_obj = safe_get_dict(src, "gacha_users", str(guild_id or 0), str(user_id))
+    u_obj = safe_get_dict(src, "gacha_users", GLOBAL_GACHA_BUCKET, str(user_id))
     return bool(u_obj and u_obj.get("registered"))
 
 
@@ -6666,7 +6988,7 @@ def register_proseka_gacha_user(guild_id: int, user_id: int, user_name: str = ""
     """프로세카 가챠 등록: 등록 플래그를 세우고 ★1 카드를 전부 1장씩 기본 지급합니다 (1회 한정)."""
     with _DATA_LOCK:
         data = load_data()
-        u_obj = ensure_dict_path(data, "gacha_users", str(guild_id or 0), str(user_id))
+        u_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, str(user_id))
         if u_obj.get("registered") and u_obj.get("starter_granted"):
             return False, "이미 프로세카 가챠에 등록되어 있습니다!", 0
         user_cards = ensure_dict_path(u_obj, "cards")
@@ -6686,8 +7008,7 @@ def register_proseka_gacha_user(guild_id: int, user_id: int, user_name: str = ""
 
 def build_proseka_guild_ranking_stats(data: dict, guild_id: int) -> tuple[int, list[dict]]:
     """서버별 프로세카 가챠 랭킹 통계를 일관된 기준으로 집계합니다 (초기 조회·새로고침 공용)."""
-    g_key = str(guild_id or 0)
-    guild_users = safe_get_dict(data, "gacha_users", g_key)
+    guild_users = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET)
     total_db_cards = max(1, len(PROSEKA_KR_CARDS))
     stats_list: list[dict] = []
 
@@ -6722,10 +7043,9 @@ def _save_pulled_cards_in_data(
     drawn_cards: list,
     increment_pulls: bool = True,
 ) -> dict:
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
 
-    u_obj = ensure_dict_path(data, "gacha_users", g_key, u_key)
+    u_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
     prev_total_pulls = get_proseka_user_total_pulls(u_obj)
     user_cards = ensure_dict_path(u_obj, "cards")
     now_str = get_now_datetime_str()
@@ -6781,9 +7101,8 @@ def _record_hall_of_fame_in_data(data: dict, guild_id: int, user_id: int, drawn_
     """서버별 최고 비틱 10연차 명예의 전당과 최근 픽업/★4 획득 로그를 기록합니다."""
     if not drawn_cards:
         return
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    g_hof = ensure_dict_path(data, "gacha_hall_of_fame", g_key)
+    g_hof = ensure_dict_path(data, "gacha_hall_of_fame", GLOBAL_GACHA_BUCKET)
     user_best = ensure_dict_path(g_hof, "user_best_10pull")
     if not isinstance(g_hof.get("recent_pickup_logs"), list):
         g_hof["recent_pickup_logs"] = []
@@ -6864,9 +7183,8 @@ def save_real_pull_and_records(
         data = load_data()
         user_cards = _save_pulled_cards_in_data(data, guild_id, user_id, drawn_cards)
         if add_badges and drawn_cards:
-            g_key = str(guild_id or 0)
             u_key = str(user_id)
-            u_obj = ensure_dict_path(data, "gacha_users", g_key, u_key)
+            u_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
             u_obj["gacha_badges"] = max(0, _safe_card_int(u_obj.get("gacha_badges"), 0)) + len(drawn_cards)
         _record_hall_of_fame_in_data(data, guild_id, user_id, drawn_cards, banner_type=banner_type)
         save_data(data)
@@ -7111,9 +7429,8 @@ def format_gacha_pity_display(
 def get_user_gacha_pity_state(guild_id: int, user_id: int, data: dict | None = None) -> dict:
     """유저의 프로세카 가챠 보너스 게이지(0~99), 천장 배지(0~), 셀렉트 티켓 상태를 조회합니다."""
     d = data if isinstance(data, dict) else load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    u_obj = safe_get_dict(d, "gacha_users", g_key, u_key)
+    u_obj = safe_get_dict(d, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
     gauge = max(0, _safe_card_int(u_obj.get("gacha_bonus_gauge"), 0)) % GACHA_BONUS_MAX_PT
     badges = max(0, _safe_card_int(u_obj.get("gacha_badges"), 0))
     ceiling_count = max(0, _safe_card_int(u_obj.get("gacha_ceiling_count"), 0))
@@ -7181,9 +7498,8 @@ def execute_real_proseka_pull(
 
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
-        u_obj = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         prev_gauge = max(0, _safe_card_int(u_obj.get("gacha_bonus_gauge"), 0)) % GACHA_BONUS_MAX_PT
         new_total = prev_gauge + len(drawn)
 
@@ -7264,9 +7580,8 @@ def exchange_gacha_ceiling_badge(guild_id: int, user_id: int, card_id: int | str
 
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
-        u_obj = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         badges = max(0, _safe_card_int(u_obj.get("gacha_badges"), 0))
         if badges < GACHA_CEILING_BADGE_COST:
             return (
@@ -7367,7 +7682,6 @@ def execute_select_list_gacha_pull(
     with _DATA_LOCK:
         data = load_data()
         u_key = str(user_id)
-        g_key = str(guild_id or 0)
         prof = ensure_user_profile(data, u_key)
         cur_tickets = max(0, _safe_card_int(prof.get("select_list_tickets"), 0))
         if cur_tickets < 1:
@@ -7393,7 +7707,7 @@ def execute_select_list_gacha_pull(
         for c in drawn:
             _attach_costume_meta(c)
 
-        u_obj = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         u_obj["gacha_badges"] = max(0, _safe_card_int(u_obj.get("gacha_badges"), 0)) + len(drawn)
         _save_pulled_cards_in_data(data, guild_id, user_id, drawn)
         _record_hall_of_fame_in_data(data, guild_id, user_id, drawn, banner_type="select_list")
@@ -7507,10 +7821,9 @@ def calculate_character_rank(data: dict, guild_id: int, user_id: int, char_id: i
     """보유 카드, 마스터 랭크, 레벨 강화, 3D 의상, 세카이 라이브 출전, 오시 보너스를 종합해 캐릭터 랭크를 계산합니다."""
     cid = int(char_id)
     c_info = CHARACTER_MAP.get(cid, {"name": f"캐릭터 #{cid}", "unit": "기타"})
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
 
-    g_user = safe_get_dict(data, "gacha_users", g_key, u_key)
+    g_user = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
     prof = safe_get_dict(data, "user_profiles", u_key)
     u_cards = as_dict(g_user.get("cards"))
 
@@ -7637,10 +7950,9 @@ def claim_character_rank_rewards(
     """미수령 캐릭터 랭크업 보상(💎)을 수령합니다 (char_id=None이면 26명 전체 일괄 수령)."""
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
         prof = ensure_user_profile(data, u_key, user_name)
-        g_user = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        g_user = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         claimed_map = ensure_dict_path(g_user, "char_rank_claimed")
 
         target_cids = [int(char_id)] if char_id is not None else sorted(CHARACTER_MAP.keys())
@@ -7675,9 +7987,8 @@ def claim_character_rank_rewards(
 def get_user_equipped_rank_flags(guild_id: int, user_id: int, data: dict | None = None) -> list[dict]:
     """유저가 프로필에 장착 중인 캐릭터 랭크 칭호 깃발 목록(최대 3개)을 유효성 검증 후 반환합니다."""
     d = data if isinstance(data, dict) else load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    g_user = safe_get_dict(d, "gacha_users", g_key, u_key)
+    g_user = safe_get_dict(d, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
     prof = safe_get_dict(d, "user_profiles", u_key)
 
     raw_flags = g_user.get("equipped_rank_flags")
@@ -7728,7 +8039,6 @@ def toggle_user_equipped_rank_flag(
 
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
         info = calculate_character_rank(data, guild_id, user_id, cid)
         if not info["unlocked_flags"]:
@@ -7753,7 +8063,7 @@ def toggle_user_equipped_rank_flag(
         if not f_meta:
             return False, "존재하지 않는 깃발 티어입니다.", get_user_equipped_rank_flags(guild_id, user_id, data=data)
 
-        g_user = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        g_user = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         prof = ensure_user_profile(data, u_key)
         cur_list = g_user.get("equipped_rank_flags")
         if not isinstance(cur_list, list):
@@ -7792,9 +8102,8 @@ def clear_user_equipped_rank_flags(guild_id: int, user_id: int) -> tuple[bool, s
     """프로필에 장착 중인 모든 캐릭터 랭크 칭호 깃발을 해제합니다."""
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
-        g_user = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        g_user = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         prof = ensure_user_profile(data, u_key)
         g_user["equipped_rank_flags"] = []
         prof["equipped_rank_flags"] = []
@@ -7913,8 +8222,7 @@ def build_character_rank_flag_image_bytes(
 def get_gacha_hall_of_fame(guild_id: int) -> dict:
     """서버의 최고 비틱 10연차 명예의 전당과 최근 픽업 ★4 획득 로그를 반환합니다."""
     data = load_data()
-    g_key = str(guild_id or 0)
-    g_hof = safe_get_dict(data, "gacha_hall_of_fame", g_key)
+    g_hof = safe_get_dict(data, "gacha_hall_of_fame", GLOBAL_GACHA_BUCKET)
     user_best_map = as_dict(g_hof.get("user_best_10pull"))
     top_records = sorted(
         [x for x in user_best_map.values() if isinstance(x, dict)],
@@ -7938,9 +8246,8 @@ def can_use_daily_birthday_free_pull(guild_id: int, user_id: int, now_dt: dateti
 
     today_str = now.strftime("%Y-%m-%d")
     data = load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    u_info = safe_get_dict(data, "gacha_users", g_key, u_key)
+    u_info = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
     if u_info.get("last_bday_free_date") == today_str:
         names = ", ".join(b["char_name"] for b in bday_chars)
         return False, bday_chars, f"오늘은 이미 **{names}** 생일 무료 단차를 사용하셨습니다!"
@@ -7998,9 +8305,8 @@ def draw_birthday_free_pull(guild_id: int, user_id: int, now_dt: datetime.dateti
 
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
-        u_obj = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         ensure_dict_path(u_obj, "cards")
         if u_obj.get("last_bday_free_date") == today_str:
             return False, f"오늘은 이미 **{bday_names}** 생일 무료 단차를 사용하셨습니다!", bday_chars, []
@@ -8024,9 +8330,8 @@ def can_use_daily_destiny_reroll(guild_id: int, user_id: int, now_dt: datetime.d
     now = now_dt or datetime.datetime.now(KST)
     today_str = now.strftime("%Y-%m-%d")
     data = load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    u_info = safe_get_dict(data, "gacha_users", g_key, u_key)
+    u_info = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
     if u_info.get("last_destiny_date") == today_str:
         return False, "오늘의 **🔮 운명 다시 뽑기**를 이미 사용하셨습니다! 내일 자정(KST)에 다시 도전할 수 있어요."
     return True, "사용 가능"
@@ -8044,9 +8349,8 @@ def start_daily_destiny_reroll(
     today_str = now.strftime("%Y-%m-%d")
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
-        u_obj = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         user_cards = ensure_dict_path(u_obj, "cards")
         if u_obj.get("last_destiny_date") == today_str:
             return False, "오늘의 **🔮 운명 다시 뽑기**를 이미 사용하셨습니다! 내일 자정(KST)에 다시 도전할 수 있어요.", []
@@ -8126,9 +8430,8 @@ def toggle_user_card_lock(guild_id: int, user_id: int, card_id_str: str) -> tupl
     """
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
-        user_cards = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        user_cards = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards")
         cid_str = str(card_id_str)
         if cid_str not in user_cards or not isinstance(user_cards[cid_str], dict):
             return False, False, None
@@ -8146,9 +8449,8 @@ def preview_duplicate_cards(guild_id: int, user_id: int) -> dict:
     초과분(count - 1) 크리스탈 변환 예상치 및 개별 중복 카드 목록을 계산합니다. (원본 1장은 무조건 보존)
     """
     data = load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
-    user_cards = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+    user_cards = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards")
 
     summary = {
         "total_excess_cards": 0,
@@ -8229,12 +8531,11 @@ def execute_duplicate_card_conversion(
     daily_cap = DUPLICATE_CONVERT_DAILY_CRYSTAL_CAP
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
         profile = ensure_user_profile(data, u_key)
-        u_obj = ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_obj = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key)
         u_obj["total_pulls"] = get_proseka_user_total_pulls(u_obj)
-        user_cards = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+        user_cards = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards")
 
         dup_log = profile.setdefault("dup_convert_log", {"date": today_str, "crystals": 0})
         if not isinstance(dup_log, dict) or dup_log.get("date") != today_str:
@@ -8310,10 +8611,9 @@ def get_card_pokedex_stats(guild_id: int, user_id: int) -> dict:
     전체 도감 수집률, 캐릭터별(26명) 수집률(%), 성급별 수집 현황, 미획득 카드 및 보유 카드 목록을 반환합니다.
     """
     data = load_data()
-    g_key = str(guild_id or 0)
     u_key = str(user_id)
     user_cards_map = {
-        str(cid): val for cid, val in safe_get_dict(data, "gacha_users", g_key, u_key, "cards").items()
+        str(cid): val for cid, val in safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards").items()
         if isinstance(val, dict)
     }
     owned_id_set = set(user_cards_map.keys())
@@ -8456,7 +8756,6 @@ def execute_card_trade(guild_id: int, requester_id: int, target_id: int, req_car
     """
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         r_key = str(requester_id)
         t_key = str(target_id)
         if r_key == t_key:
@@ -8469,7 +8768,7 @@ def execute_card_trade(guild_id: int, requester_id: int, target_id: int, req_car
         if req_crystals < 100:
             return False, f"신청자(<@{requester_id}>)의 크리스탈이 부족합니다. (필요: `100개` / 보유: `{req_crystals}개`)", None, None, req_crystals
 
-        g_users = ensure_dict_path(data, "gacha_users", g_key)
+        g_users = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET)
         req_cards = safe_get_dict(g_users, r_key, "cards")
         tgt_cards = safe_get_dict(g_users, t_key, "cards")
 
@@ -8499,7 +8798,6 @@ def execute_partner_gift(guild_id: int, sender_id: int, partner_id: int, card_id
     """
     with _DATA_LOCK:
         data = load_data()
-        g_key = str(guild_id or 0)
         s_key = str(sender_id)
         p_key = str(partner_id)
 
@@ -8510,7 +8808,7 @@ def execute_partner_gift(guild_id: int, sender_id: int, partner_id: int, card_id
         if sender_crystals < 50:
             return False, f"선물에 필요한 크리스탈이 부족합니다! (필요: `50개` / 현재 보유: `{sender_crystals}개` — `/설정`의 `📅 일일 출석체크` 또는 `💎 중복 카드 변환`으로 획득 가능)", None, sender_crystals
 
-        g_users = ensure_dict_path(data, "gacha_users", g_key)
+        g_users = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET)
         sender_cards = safe_get_dict(g_users, s_key, "cards")
         if card_id not in sender_cards or not isinstance(sender_cards[card_id], dict) or sender_cards[card_id].get("count", 0) < 1:
             return False, "선물하려는 카드를 보유하고 있지 않습니다.", None, sender_crystals
@@ -10168,9 +10466,8 @@ async def oshi_char_autocomplete(interaction: discord.Interaction, current: str)
 
 async def owned_card_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
     data = get_cached_data_ro()
-    g_key = str(interaction.guild_id or 0)
     u_key = str(interaction.user.id)
-    user_cards_dict = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+    user_cards_dict = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, u_key, "cards")
     cards = []
     seen = set()
     for cid_key, c in user_cards_dict.items():
@@ -10225,9 +10522,8 @@ async def target_user_card_autocomplete(interaction: discord.Interaction, curren
         return [app_commands.Choice(name="올바른 상대 유저를 먼저 선택해 주세요", value="NONE")]
 
     data = get_cached_data_ro()
-    g_key = str(interaction.guild_id or 0)
     t_key = str(target_id)
-    target_cards_dict = safe_get_dict(data, "gacha_users", g_key, t_key, "cards")
+    target_cards_dict = safe_get_dict(data, "gacha_users", GLOBAL_GACHA_BUCKET, t_key, "cards")
     cards = []
     seen = set()
     for cid_key, c in target_cards_dict.items():
@@ -12769,12 +13065,6 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
             ("server_stats", "서버 채팅·음성 통계"),
             ("guild_attendance", "서버 출석부 기록"),
             ("guild_farms", "서버 공동 농장"),
-            ("gacha_users", "서버 프로세카 보관함"),
-            ("gacha_hall_of_fame", "서버 프로세카 명예의 전당"),
-            ("genshin_users", "서버 원신 보관함"),
-            ("genshin_hall_of_fame", "서버 원신 명예의 전당"),
-            ("hsr_users", "서버 스타레일 보관함"),
-            ("hsr_hall_of_fame", "서버 스타레일 명예의 전당"),
             ("fishing_users", "서버 낚시 보관함·도감"),
             ("fishing_tournaments", "서버 낚시 대회 기록"),
             ("fishing_boss_raids", "서버 낚시 보스 레이드"),

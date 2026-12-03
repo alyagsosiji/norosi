@@ -42,7 +42,7 @@ class TestCoreInvariants(unittest.TestCase):
         mock_data = {
             "users": {"999": {"name": "tester", "crystals": 500}},
             "gacha_users": {
-                "123": {
+                core.GLOBAL_GACHA_BUCKET: {
                     "999": {
                         "cards": {
                             str(r4["id"]): dict(r4, count=1, level=1, master_rank=0),
@@ -65,10 +65,10 @@ class TestCoreInvariants(unittest.TestCase):
             "fishing_users": {"100": {"42": {"gold": 10}, "99": {"gold": 20}}},
             "life_users": {"100": {"42": {"farm": {}}}},
             "other_life_users": {"100": {"42": {"endings": []}}},
-            "gacha_users": {"100": {"42": {"cards": {}}}},
-            "gacha_hall_of_fame": {"100": {"top_records": []}},
-            "genshin_hall_of_fame": {"100": {"top_records": []}},
-            "hsr_hall_of_fame": {"100": {"top_records": []}},
+            "gacha_users": {core.GLOBAL_GACHA_BUCKET: {"42": {"cards": {}}, "99": {"cards": {"1": {"id": 1}}}}},
+            "gacha_hall_of_fame": {core.GLOBAL_GACHA_BUCKET: {"top_records": []}},
+            "genshin_hall_of_fame": {core.GLOBAL_GACHA_BUCKET: {"top_records": []}},
+            "hsr_hall_of_fame": {core.GLOBAL_GACHA_BUCKET: {"top_records": []}},
             "fishing_boss_raids": {"100": {"boss": {}}},
             "fishing_records": {"100": {"max_cm": {}}},
             "github_webhook_configs": {"100": {"channel_id": 1}},
@@ -91,6 +91,8 @@ class TestCoreInvariants(unittest.TestCase):
             self.assertIn("99", mem_store["fishing_users"]["100"])
             self.assertNotIn("42", mem_store["life_users"]["100"])
             self.assertNotIn("42", mem_store["other_life_users"]["100"])
+            self.assertNotIn("42", mem_store["gacha_users"][core.GLOBAL_GACHA_BUCKET])
+            self.assertIn("99", mem_store["gacha_users"][core.GLOBAL_GACHA_BUCKET])
             self.assertTrue(len(u_res["removed_sections"]) >= 5)
 
             g_res = core.delete_all_guild_data("100")
@@ -98,15 +100,15 @@ class TestCoreInvariants(unittest.TestCase):
                 "fishing_users",
                 "life_users",
                 "other_life_users",
-                "gacha_hall_of_fame",
-                "genshin_hall_of_fame",
-                "hsr_hall_of_fame",
                 "fishing_boss_raids",
                 "fishing_records",
                 "github_webhook_configs",
             ):
                 self.assertNotIn("100", mem_store[k], f"Guild 100 was not deleted from {k}")
-            self.assertTrue(len(g_res["removed_sections"]) >= 8)
+            # 전 서버 통합 가챠 데이터는 서버 삭제 시 보존되어야 함
+            self.assertIn("99", mem_store["gacha_users"][core.GLOBAL_GACHA_BUCKET])
+            self.assertIn(core.GLOBAL_GACHA_BUCKET, mem_store["gacha_hall_of_fame"])
+            self.assertTrue(len(g_res["removed_sections"]) >= 6)
         finally:
             core.load_data = orig_load
             core.save_data = orig_save
@@ -555,9 +557,9 @@ class TestCoreInvariants(unittest.TestCase):
 
                 # 4) 가챠 성적표 천장·배지 키 & <10회 측정 대기 등급 검증
                 d_g = core.load_data()
-                d_g["gacha_users"] = {"100": {"8001": {"total_pulls": 5, "gacha_badges": 42, "cards": {}}}}
-                d_g["genshin_users"] = {"100": {"8001": {"total_pulls": 15, "artifact_pulls": 10, "pity_char": 67, "items": {}}}}
-                d_g["hsr_users"] = {"100": {"8001": {"total_pulls": 5, "pity_char": 33, "items": {}}}}
+                d_g["gacha_users"] = {core.GLOBAL_GACHA_BUCKET: {"8001": {"total_pulls": 5, "gacha_badges": 42, "cards": {}}}}
+                d_g["genshin_users"] = {core.GLOBAL_GACHA_BUCKET: {"8001": {"total_pulls": 15, "artifact_pulls": 10, "pity_char": 67, "items": {}}}}
+                d_g["hsr_users"] = {core.GLOBAL_GACHA_BUCKET: {"8001": {"total_pulls": 5, "pity_char": 33, "items": {}}}}
                 rep = economy_core.build_gacha_report_stats(d_g, 100, 8001, "스터디유저")
                 self.assertEqual(rep["sekai"]["pity_badges"], 42)
                 self.assertEqual(rep["genshin"]["pity_cur"], 67)
@@ -679,7 +681,7 @@ class TestCoreInvariants(unittest.TestCase):
             "user_profiles": {"9001": {"crystals": 1200, "oshi": "하츠네 미쿠"}},
             "guild_attendance": {"100": {"9001": {"total_days": 5, "streak": 3}}},
             "gacha_users": {
-                "100": {
+                core.GLOBAL_GACHA_BUCKET: {
                     "9001": {
                         "cards": {
                             "101": {"id": 101, "star_num": 4, "rarity_type": "rarity_4"},
@@ -703,7 +705,7 @@ class TestCoreInvariants(unittest.TestCase):
         d_multi = {
             "user_profiles": {"9001": {"deck": ["99999"]}},
             "gacha_users": {
-                "100": {
+                core.GLOBAL_GACHA_BUCKET: {
                     "9001": {
                         "deck": [501],
                         "cards": {
@@ -780,7 +782,7 @@ class TestCoreInvariants(unittest.TestCase):
                 }
             },
             "gacha_users": {
-                "100": {
+                core.GLOBAL_GACHA_BUCKET: {
                     "9101": {
                         "cards": {
                             "1": {"id": 1, "char_name": "하츠네 미쿠", "prefix": "", "rarity_type": "rarity_4", "rarity_label": "★4", "star_num": 4, "count": 3},
@@ -789,8 +791,8 @@ class TestCoreInvariants(unittest.TestCase):
                     }
                 }
             },
-            "genshin_users": {"100": {"9101": {"total_pulls": 100, "artifact_pulls": 40, "items": {}}}},
-            "hsr_users": {"100": {"9101": {"total_pulls": 90, "relic_pulls": 30, "items": {}}}},
+            "genshin_users": {core.GLOBAL_GACHA_BUCKET: {"9101": {"total_pulls": 100, "artifact_pulls": 40, "items": {}}}},
+            "hsr_users": {core.GLOBAL_GACHA_BUCKET: {"9101": {"total_pulls": 90, "relic_pulls": 30, "items": {}}}},
             "other_life_users": {"100": {"9101": {"unlocked_endings": {"e1": 1, "e2": 1}}}},
         }
         st = economy_core.collect_user_unified_stats(mock_data, 100, 9101, "카드테스터")
@@ -831,7 +833,7 @@ class TestCoreInvariants(unittest.TestCase):
                 # 1) 중복 카드 환전 일일 상한(600💎) 및 미변환 카드 수량 보존 검증
                 d = core.load_data()
                 d["gacha_users"] = {
-                    "100": {
+                    core.GLOBAL_GACHA_BUCKET: {
                         "9201": {
                             "cards": {
                                 "1": {"id": 1, "char_name": "미쿠", "prefix": "A", "rarity_type": "rarity_4", "rarity_label": "★4", "count": 20},
@@ -845,7 +847,7 @@ class TestCoreInvariants(unittest.TestCase):
                 self.assertEqual(res1["converted_count"], 7)
                 self.assertTrue(res1["capped"])
                 d_after = core.load_data()
-                self.assertEqual(d_after["gacha_users"]["100"]["9201"]["cards"]["1"]["count"], 13)  # 20 - 7 = 13장 보존
+                self.assertEqual(d_after["gacha_users"][core.GLOBAL_GACHA_BUCKET]["9201"]["cards"]["1"]["count"], 13)  # 20 - 7 = 13장 보존
 
                 # 2) 다중 서버 출석 시 전역 크리스탈 중복 수령 차단 검증
                 att1 = core.process_user_attendance(100, "서버A", 9202, "멀티유저")
@@ -877,6 +879,31 @@ class TestCoreInvariants(unittest.TestCase):
         finally:
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
+
+    def test_gacha_unified_across_all_servers(self):
+        raw = {
+            "gacha_users": {
+                "100": {"7": {"cards": {"1": {"id": 1, "count": 2}}, "total_pulls": 10, "gacha_badges": 5}},
+                "200": {"7": {"cards": {"1": {"id": 1, "count": 1}, "2": {"id": 2, "count": 1}}, "total_pulls": 20, "gacha_badges": 3}},
+            },
+            "genshin_users": {
+                "100": {"7": {"items": {"a": {"count": 1}}, "total_pulls": 30, "pity_char": 40}},
+                "200": {"7": {"items": {"b": {"count": 1}}, "total_pulls": 5, "pity_char": 70}},
+            },
+        }
+        d = core.normalize_data(raw)
+        self.assertEqual(list(d["gacha_users"].keys()), [core.GLOBAL_GACHA_BUCKET])
+        u = d["gacha_users"][core.GLOBAL_GACHA_BUCKET]["7"]
+        self.assertEqual(u["cards"]["1"]["count"], 3)
+        self.assertIn("2", u["cards"])
+        self.assertEqual(u["gacha_badges"], 8)
+        g = d["genshin_users"][core.GLOBAL_GACHA_BUCKET]["7"]
+        self.assertEqual(g["total_pulls"], 35)
+        self.assertEqual(g["pity_char"], 70)
+        self.assertEqual(set(g["items"]), {"a", "b"})
+        # 멱등성
+        d2 = core.normalize_data(copy.deepcopy(d))
+        self.assertEqual(d2["gacha_users"][core.GLOBAL_GACHA_BUCKET]["7"]["cards"]["1"]["count"], 3)
 
 
 if __name__ == "__main__":
