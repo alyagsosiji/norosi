@@ -3754,7 +3754,7 @@ class WordChainGameView(core.SafeView):
         valid_starts = core.get_dueum_chars(last_char)
         dueum_str = " 또는 ".join([f"**`{c}`**" for c in valid_starts])
 
-        mode_str = f"⚔️ **{self.host_user.display_name}** vs **{self.opponent.display_name}**" if self.opponent else f"🤖 **{self.host_user.display_name}** vs **노로시 봇 (7랠리 돌파 시 +150💎)**"
+        mode_str = f"⚔️ **{self.host_user.display_name}** vs **{self.opponent.display_name}**" if self.opponent else f"🤖 **{self.host_user.display_name}** vs **노로시 봇 (7랠리 돌파 시 +80💎 · 일 3회)**"
         recent_chain = " ➔ ".join(self.chain_history[-8:])
         notice_line = f"\n\n💡 **진행 상황:** {self.status_notice}" if self.status_notice else ""
 
@@ -3819,13 +3819,24 @@ class WordChainGameView(core.SafeView):
             self.rally_count += 1
             self.chain_history.append(f"👤 `{clean_w}`")
 
-            def _grant_wordchain_crystals(uid: int, uname: str, amount: int) -> int:
+            def _grant_wordchain_crystals(uid: int, uname: str, amount: int) -> tuple[int, int, int, int]:
+                """일일 끝말잇기 크리스탈 보상 지급 (1일 최대 3회 제한, 초과 시 게임은 계속 가능)"""
+                today_s = core.get_today_str()
+                daily_cap = 3
                 with core._DATA_LOCK:
                     data = core.load_data()
                     prof = core.ensure_user_profile(data, str(uid), uname)
-                    prof["crystals"] = prof.get("crystals", 0) + amount
+                    wc_log = prof.setdefault("wordchain_reward_log", {"date": today_s, "count": 0})
+                    if not isinstance(wc_log, dict) or wc_log.get("date") != today_s:
+                        wc_log = {"date": today_s, "count": 0}
+                        prof["wordchain_reward_log"] = wc_log
+                    used = int(wc_log.get("count", 0) or 0)
+                    if used >= daily_cap:
+                        return 0, int(prof.get("crystals", 0) or 0), used, daily_cap
+                    wc_log["count"] = used + 1
+                    prof["crystals"] = int(prof.get("crystals", 0) or 0) + amount
                     core.save_data(data)
-                    return prof["crystals"]
+                    return amount, int(prof["crystals"]), used + 1, daily_cap
 
             # 1) 봇과의 1:1 대결 모드
             if self.opponent is None:
@@ -3833,8 +3844,15 @@ class WordChainGameView(core.SafeView):
                     self.finished = True
                     self.input_btn.disabled = True
                     self.surrender_btn.disabled = True
-                    new_bal = await asyncio.to_thread(_grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 150)
-                    self.status_notice = f"🎊 **축하합니다!** 7랠리를 모두 돌파하여 **{self.host_user.display_name}**님이 승리했습니다! (**`+150 💎`** 지급 완료, 보유: `{new_bal:,}💎`)"
+                    gained, new_bal, used_cnt, cap_cnt = await asyncio.to_thread(
+                        _grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 80
+                    )
+                    rew_note = (
+                        f"**`+{gained} 💎`** 지급 완료 (오늘 `{used_cnt}/{cap_cnt}회` · 보유: `{new_bal:,}💎`)"
+                        if gained > 0
+                        else f"오늘 끝말잇기 보상 한도(`{cap_cnt}회/일`) 도달 — 연습 승리로 기록되었습니다!"
+                    )
+                    self.status_notice = f"🎊 **축하합니다!** 7랠리를 모두 돌파하여 **{self.host_user.display_name}**님이 승리했습니다! ({rew_note})"
                     await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
                     return
 
@@ -3843,15 +3861,22 @@ class WordChainGameView(core.SafeView):
                     self.finished = True
                     self.input_btn.disabled = True
                     self.surrender_btn.disabled = True
-                    await asyncio.to_thread(_grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 150)
-                    self.status_notice = f"🏆 봇이 `{clean_w[-1]}` 시작 단어를 찾지 못해 기권했습니다! **{self.host_user.display_name}**님 완벽 승리! (**`+150 💎`** 지급 완료)"
+                    gained, new_bal, used_cnt, cap_cnt = await asyncio.to_thread(
+                        _grant_wordchain_crystals, self.host_user.id, self.host_user.display_name, 80
+                    )
+                    rew_note = (
+                        f"**`+{gained} 💎`** 지급 완료 (오늘 `{used_cnt}/{cap_cnt}회` · 보유: `{new_bal:,}💎`)"
+                        if gained > 0
+                        else f"오늘 보상 한도(`{cap_cnt}회/일`) 도달 — 완벽 승리로 기록!"
+                    )
+                    self.status_notice = f"🏆 봇이 `{clean_w[-1]}` 시작 단어를 찾지 못해 기권했습니다! **{self.host_user.display_name}**님 완벽 승리! ({rew_note})"
                     await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
                     return
 
                 self.used_words.add(bot_word)
                 self.current_word = bot_word
                 self.chain_history.append(f"🤖 `{bot_word}`")
-                self.status_notice = f"🤖 노로시 봇의 응수: **`{bot_word}`**! ({7 - self.rally_count}번 더 성공하면 승리 보너스 `+150💎`!)"
+                self.status_notice = f"🤖 노로시 봇의 응수: **`{bot_word}`**! ({7 - self.rally_count}번 더 성공하면 승리 보너스 `+80💎`!)"
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
             else:
                 # 2) 유저 간 1:1 턴제 대결 모드
@@ -3888,15 +3913,31 @@ class WordChainGameView(core.SafeView):
         if self.opponent:
             winner = self.opponent if interaction.user.id == self.host_user.id else self.host_user
             if self.rally_count >= 5:
-                def _grant_surrender_bonus():
+                def _grant_surrender_bonus() -> tuple[int, int, int]:
+                    today_s = core.get_today_str()
+                    daily_cap = 3
                     with core._DATA_LOCK:
                         data = core.load_data()
                         prof = core.ensure_user_profile(data, str(winner.id), winner.display_name)
-                        prof["crystals"] = prof.get("crystals", 0) + 100
+                        wc_log = prof.setdefault("wordchain_reward_log", {"date": today_s, "count": 0})
+                        if not isinstance(wc_log, dict) or wc_log.get("date") != today_s:
+                            wc_log = {"date": today_s, "count": 0}
+                            prof["wordchain_reward_log"] = wc_log
+                        used = int(wc_log.get("count", 0) or 0)
+                        if used >= daily_cap:
+                            return 0, used, daily_cap
+                        wc_log["count"] = used + 1
+                        prof["crystals"] = int(prof.get("crystals", 0) or 0) + 60
                         core.save_data(data)
+                        return 60, used + 1, daily_cap
 
-                await asyncio.to_thread(_grant_surrender_bonus)
-                self.status_notice = f"🏳️ **{interaction.user.display_name}**님이 기권하여 **{winner.display_name}**님이 승리했습니다! (승리 보상 **`+100 💎`** 지급)"
+                gained, used_cnt, cap_cnt = await asyncio.to_thread(_grant_surrender_bonus)
+                rew_txt = (
+                    f"승리 보상 **`+{gained} 💎`** 지급 (오늘 `{used_cnt}/{cap_cnt}회`)"
+                    if gained > 0
+                    else f"오늘 끝말잇기 보상 한도(`{cap_cnt}회/일`) 도달"
+                )
+                self.status_notice = f"🏳️ **{interaction.user.display_name}**님이 기권하여 **{winner.display_name}**님이 승리했습니다! ({rew_txt})"
             else:
                 self.status_notice = f"🏳️ **{interaction.user.display_name}**님이 기권하여 **{winner.display_name}**님이 승리했습니다! (5랠리 미만 기권으로 크리스탈 보상은 지급되지 않습니다)"
         else:

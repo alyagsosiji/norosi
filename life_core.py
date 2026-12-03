@@ -43,10 +43,10 @@ SEEDS: Dict[str, Dict[str, Any]] = {
         "emoji": "🍀",
         "growth_min": 5,
         "price_gold": 120,
-        "price_crystal": 20,
+        "price_crystal": 25,
         "yield_min": 2,
         "yield_max": 3,
-        "sell_gold": 95,
+        "sell_gold": 75,
         "sell_crystal": 0,
         "exp": 12,
         "desc": "5분 만에 자라는 행운의 허브 · 빠른 농장 경험치와 파르페 재료",
@@ -57,10 +57,10 @@ SEEDS: Dict[str, Dict[str, Any]] = {
         "emoji": "🌿",
         "growth_min": 10,
         "price_gold": 220,
-        "price_crystal": 35,
+        "price_crystal": 45,
         "yield_min": 2,
         "yield_max": 3,
-        "sell_gold": 165,
+        "sell_gold": 145,
         "sell_crystal": 0,
         "exp": 20,
         "desc": "10분 성장 · 모둠회 요리에 상쾌한 풍미를 더해주는 약초",
@@ -71,10 +71,10 @@ SEEDS: Dict[str, Dict[str, Any]] = {
         "emoji": "🌾",
         "growth_min": 15,
         "price_gold": 320,
-        "price_crystal": 50,
+        "price_crystal": 70,
         "yield_min": 2,
         "yield_max": 3,
-        "sell_gold": 240,
+        "sell_gold": 225,
         "sell_crystal": 0,
         "exp": 28,
         "desc": "15분 성장 · 황금빛 셰프 초밥의 필수 식재료",
@@ -85,10 +85,10 @@ SEEDS: Dict[str, Dict[str, Any]] = {
         "emoji": "🍓",
         "growth_min": 25,
         "price_gold": 500,
-        "price_crystal": 75,
+        "price_crystal": 110,
         "yield_min": 2,
         "yield_max": 3,
-        "sell_gold": 380,
+        "sell_gold": 370,
         "sell_crystal": 0,
         "exp": 42,
         "desc": "25분 성장 · 달콤한 디저트 파르페(출석 보너스)의 주재료",
@@ -99,10 +99,10 @@ SEEDS: Dict[str, Dict[str, Any]] = {
         "emoji": "🍄",
         "growth_min": 40,
         "price_gold": 850,
-        "price_crystal": 120,
+        "price_crystal": 185,
         "yield_min": 1,
         "yield_max": 2,
-        "sell_gold": 780,
+        "sell_gold": 760,
         "sell_crystal": 5,
         "exp": 68,
         "desc": "40분 성장 · 최고급 요리 트러플 정식 재료 및 크리스탈 부산물",
@@ -113,13 +113,13 @@ SEEDS: Dict[str, Dict[str, Any]] = {
         "emoji": "💠",
         "growth_min": 60,
         "price_gold": 0,
-        "price_crystal": 140,
+        "price_crystal": 120,
         "yield_min": 1,
         "yield_max": 2,
-        "sell_gold": 300,
-        "sell_crystal": 115,
+        "sell_gold": 200,
+        "sell_crystal": 85,
         "exp": 95,
-        "desc": "60분 성장 · 수확 후 판매 시 크리스탈 수익을 안겨주는 신비한 열매",
+        "desc": "60분 성장 · 수확 후 판매 시 크리스탈과 골드를 함께 돌려주는 신비한 열매",
     },
 }
 
@@ -129,7 +129,7 @@ PETS: Dict[str, Dict[str, Any]] = {
         "name": "고등어 냥이",
         "emoji": "🐱",
         "currency": "gold",
-        "price": 600,
+        "price": 800,
         "rarity": "일반",
         "specialty": "생선 냄새를 기가 막히게 맡는 애교쟁이 고양이",
         "base_rare": 0.05,
@@ -142,15 +142,15 @@ PETS: Dict[str, Dict[str, Any]] = {
         "trophy_per_lvl": 0.004,
         "base_cd": 0.1,
         "cd_per_lvl": 0.02,
-        "base_att_cry": 8,
-        "att_per_lvl": 2,
+        "base_att_cry": 5,
+        "att_per_lvl": 1,
     },
     "duck_pipi": {
         "id": "duck_pipi",
         "name": "농장 오리 삐삐",
         "emoji": "🐥",
         "currency": "gold",
-        "price": 900,
+        "price": 1400,
         "rarity": "고급",
         "specialty": "출석 체크와 수확을 응원하는 행운의 농장 마스코트",
         "base_rare": 0.03,
@@ -163,15 +163,15 @@ PETS: Dict[str, Dict[str, Any]] = {
         "trophy_per_lvl": 0.004,
         "base_cd": 0.15,
         "cd_per_lvl": 0.02,
-        "base_att_cry": 18,
-        "att_per_lvl": 4,
+        "base_att_cry": 10,
+        "att_per_lvl": 2,
     },
     "otter_poko": {
         "id": "otter_poko",
         "name": "해달 포코",
         "emoji": "🦦",
         "currency": "gold",
-        "price": 1500,
+        "price": 2400,
         "rarity": "희귀",
         "specialty": "월척과 고등급 물고기를 찾아내는 바다 사냥꾼",
         "base_rare": 0.10,
@@ -184,7 +184,7 @@ PETS: Dict[str, Dict[str, Any]] = {
         "trophy_per_lvl": 0.01,
         "base_cd": 0.1,
         "cd_per_lvl": 0.02,
-        "base_att_cry": 12,
+        "base_att_cry": 8,
         "att_per_lvl": 2,
     },
     "penguin_lulu": {
@@ -192,7 +192,7 @@ PETS: Dict[str, Dict[str, Any]] = {
         "name": "아기 펭귄 루루",
         "emoji": "🐧",
         "currency": "crystal",
-        "price": 320,
+        "price": 350,
         "rarity": "희귀",
         "specialty": "낚시 출조 쿨타임을 크게 단축해주는 스피드 파트너",
         "base_rare": 0.07,
@@ -205,15 +205,15 @@ PETS: Dict[str, Dict[str, Any]] = {
         "trophy_per_lvl": 0.007,
         "base_cd": 0.45,
         "cd_per_lvl": 0.045,
-        "base_att_cry": 15,
-        "att_per_lvl": 3,
+        "base_att_cry": 12,
+        "att_per_lvl": 2,
     },
     "fox_kumi": {
         "id": "fox_kumi",
         "name": "은하수 여우 쿠미",
         "emoji": "🦊",
         "currency": "crystal",
-        "price": 650,
+        "price": 700,
         "rarity": "전설",
         "specialty": "별빛 가호로 출석 크리스탈과 낚시 판매 골드를 대폭 증폭",
         "base_rare": 0.12,
@@ -226,15 +226,15 @@ PETS: Dict[str, Dict[str, Any]] = {
         "trophy_per_lvl": 0.009,
         "base_cd": 0.30,
         "cd_per_lvl": 0.035,
-        "base_att_cry": 30,
-        "att_per_lvl": 5,
+        "base_att_cry": 20,
+        "att_per_lvl": 3,
     },
     "whale_mori": {
         "id": "whale_mori",
         "name": "미니 고래 모리",
         "emoji": "🐳",
         "currency": "crystal",
-        "price": 1100,
+        "price": 1200,
         "rarity": "신화",
         "specialty": "심해의 축복 — 대물 확률·희귀도·월척·판매가 최상급 버프",
         "base_rare": 0.18,
@@ -247,8 +247,8 @@ PETS: Dict[str, Dict[str, Any]] = {
         "trophy_per_lvl": 0.014,
         "base_cd": 0.40,
         "cd_per_lvl": 0.04,
-        "base_att_cry": 28,
-        "att_per_lvl": 4,
+        "base_att_cry": 22,
+        "att_per_lvl": 3,
     },
 }
 
@@ -1014,7 +1014,7 @@ def fertilize_plot(
     plot_idx: Optional[int] = None,
     user_name: str = "",
 ) -> Tuple[bool, str]:
-    cost_per_plot = 120
+    cost_per_plot = 200
     with _LIFE_LOCK:
         data = core.load_data()
         lu = ensure_life_user(data, guild_id, user_id, user_name)
@@ -1037,17 +1037,26 @@ def fertilize_plot(
             return False, f"❌ 마력 비료 비용이 부족합니다! (필요: `{total_cost:,}🪙` / 보유: `{gold:,}🪙`)"
 
         _add_guild_gold(data, guild_id, user_id, -total_cost, user_name)
+        bonus_applied_cnt = 0
         for idx in eligible:
             p = lu["plots"][idx]
             p["fertilized"] = True
             rem = max(0.0, _safe_float(p.get("ready_at"), now_ts) - now_ts)
-            # 남은 성장 시간 50% 단축 (최소 3분 유지하여 무한 즉시 수확 악용 방지) + 수확량 +1
+            # 남은 성장 시간 50% 단축 (최소 3분 유지하여 무한 즉시 수확 악용 방지)
             new_rem = max(min(rem, 180.0), rem * 0.50)
             p["ready_at"] = now_ts + new_rem
-            p["bonus_yield"] = _safe_int(p.get("bonus_yield"), 0) + 1
+            # 일반 작물은 수확량 +1 확정, 크리스탈 열매는 35% 확률로 수확량 +1 (비료 복사 악용 방지)
+            if p.get("seed_id") == "crystal_berry":
+                if random.random() < 0.35:
+                    p["bonus_yield"] = _safe_int(p.get("bonus_yield"), 0) + 1
+                    bonus_applied_cnt += 1
+            else:
+                p["bonus_yield"] = _safe_int(p.get("bonus_yield"), 0) + 1
+                bonus_applied_cnt += 1
 
         core.save_data(data)
-        return True, f"✨ **{len(eligible)}칸**에 마력 비료를 뿌려 **남은 성장 시간 50% 단축(최소 3분 유지) + 수확량 +1** 효과가 적용되었습니다! (`-{total_cost:,}🪙`)"
+        yield_note = f"수확량 +1 ({bonus_applied_cnt}칸 발동)" if bonus_applied_cnt < len(eligible) else "수확량 +1"
+        return True, f"✨ **{len(eligible)}칸**에 마력 비료를 뿌려 **남은 성장 시간 50% 단축(최소 3분 유지) + {yield_note}** 효과가 적용되었습니다! (`-{total_cost:,}🪙`)"
 
 
 def harvest_plots(guild_id: int | str, user_id: int | str, user_name: str = "") -> Tuple[bool, str, Dict[str, Any]]:
@@ -1209,7 +1218,7 @@ def contribute_community_farm(
             if gold < 500:
                 return False, f"❌ 공동 농장 기부에 필요한 낚시 골드가 부족합니다! (필요: `500🪙` / 보유: `{gold:,}🪙`)"
             _add_guild_gold(data, guild_id, user_id, -500, user_name)
-            gain_gf_exp = 70
+            gain_gf_exp = 80
             lu["pet_food"] = lu.get("pet_food", 0) + 1
             reward_msg = "기부: `-500🪙` · 답례: `🦴 펫 간식 +1`"
         elif mode == "crystal_donate":
@@ -1217,7 +1226,7 @@ def contribute_community_farm(
             if have_c < 50:
                 return False, f"❌ 공동 농장 기부에 필요한 크리스탈이 부족합니다! (필요: `50💎` / 보유: `{have_c:,}💎`)"
             prof["crystals"] = have_c - 50
-            gain_gf_exp = 100
+            gain_gf_exp = 90
             lu["pet_food"] = lu.get("pet_food", 0) + 2
             reward_msg = "기부: `-50💎` · 답례: `🦴 펫 간식 +2`"
         else:
@@ -1270,8 +1279,8 @@ def claim_community_farm_daily(guild_id: int | str, user_id: int | str, user_nam
             return False, "🌱 먼저 서버 공동 농장에 물주기 또는 기부를 1회 이상 진행해 주세요!"
 
         lvl = gf["level"]
-        gold_div = 150 + lvl * 80
-        cry_div = 10 + lvl * 5
+        gold_div = min(1500, 150 + lvl * 75)
+        cry_div = min(60, 10 + lvl * 4)
         claimed_today[u_key] = True
         _add_guild_gold(data, guild_id, user_id, gold_div, user_name)
         prof["crystals"] = max(0, _safe_int(prof.get("crystals"), 0)) + cry_div

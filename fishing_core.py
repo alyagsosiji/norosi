@@ -623,7 +623,7 @@ TANK_THEMES: Dict[str, Dict[str, Any]] = {
     },
 }
 
-TANK_FEED_COST: int = 150
+TANK_FEED_COST: int = 300
 TANK_FEED_COOLDOWN_SEC: int = 2 * 3600
 TANK_FEED_BUFF_SEC: int = 4 * 3600
 TANK_FEED_BUFF_MULT: float = 1.35
@@ -806,11 +806,16 @@ _BOSS_ATTACK_LAST: Dict[Tuple[int, int], float] = {}
 DEFAULT_BAG_CAPACITY: int = 180
 BAG_CAPACITY_TIERS: List[int] = [180, 300, 500, 1000, 2000]
 BAG_UPGRADE_STEPS: Dict[int, Dict[str, Any]] = {
-    180: {"next_cap": 300, "price": 35000, "tier_name": "고급 대용량 어망 가방", "emoji": "🎒"},
-    300: {"next_cap": 500, "price": 95000, "tier_name": "원양 탐사 대용량 백팩", "emoji": "🧳"},
-    500: {"next_cap": 1000, "price": 260000, "tier_name": "심해 어선 특수 냉장 수조함", "emoji": "🚢"},
-    1000: {"next_cap": 2000, "price": 650000, "tier_name": "초대형 만선 크루즈 어창", "emoji": "🐳"},
+    180: {"next_cap": 300, "price": 12000, "tier_name": "고급 대용량 어망 가방", "emoji": "🎒"},
+    300: {"next_cap": 500, "price": 38000, "tier_name": "원양 탐사 대용량 백팩", "emoji": "🧳"},
+    500: {"next_cap": 1000, "price": 120000, "tier_name": "심해 어선 특수 냉장 수조함", "emoji": "🚢"},
+    1000: {"next_cap": 2000, "price": 350000, "tier_name": "초대형 만선 크루즈 어창", "emoji": "🐳"},
 }
+
+
+def get_tank_expand_cost(cur_slots: int) -> int:
+    """수족관 +2칸 확장 비용 계산 (초반 1,000🪙 ~ 후반 13,600🪙 완만한 골드 싱크 곡선)"""
+    return 1000 + max(0, int(cur_slots) - 4) * 900
 
 
 def get_bag_capacity(u: Optional[Dict[str, Any]]) -> int:
@@ -3727,7 +3732,7 @@ def purchase_shop_item(guild_id: int | str, user_id: int | str, category: str, i
             cur_slots = int(u.get("tank_slots", 4))
             if cur_slots >= 20:
                 return False, "🏆 이미 수족관이 최대 크기(20슬롯)까지 확장되었습니다!"
-            cost = 600 + (cur_slots - 4) * 500
+            cost = get_tank_expand_cost(cur_slots)
             if gold < cost:
                 return False, f"❌ 수족관 확장 골드가 부족합니다! (필요: `{cost:,}🪙` / 보유: `{gold:,}🪙`)"
             u["gold"] -= cost

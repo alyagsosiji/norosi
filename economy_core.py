@@ -538,7 +538,7 @@ def collect_user_unified_stats(
     }
 
     title_meta = get_equipped_title_info(prof)
-    net_worth = crystals + int(fish_gold * 0.25)
+    net_worth = crystals + int(fish_gold * 0.20)
     partner_id = str(prof.get("partner_id") or "").strip()
     partner_name = ""
     if partner_id:
@@ -1188,12 +1188,13 @@ def execute_lottery_draw(triggered_by: str = "auto", winning_override: Optional[
         for t in rank3:
             _credit_winner(t, 3, r3_each)
 
-        # 다음 회차 이월 잭팟 계산
+        # 다음 회차 이월 잭팟 계산 (무료 응모라도 1등 미당첨 시 응모가 있었던 회차면 +200💎씩 최대 3,000💎까지 이월)
         if rank1:
             next_jackpot = 1000
             rolled_over = False
         else:
-            next_jackpot = max(1000, jackpot + int(pool * 0.55))
+            rollover_step = 200 if len(tickets) > 0 else 0
+            next_jackpot = min(3000, max(1000, jackpot + int(pool * 0.55) + rollover_step))
             rolled_over = True
 
         now_dt = datetime.datetime.now(core.KST)
@@ -1252,7 +1253,7 @@ def get_economy_leaderboard(guild_id: int | str) -> Dict[str, Any]:
             continue
         tmeta = get_equipped_title_info(prof)
         uname = core.as_dict(prof.get("attendance")).get("user_name") or fu.get("name") or f"User({uid_s[:4]})"
-        net_worth = crystals + int(fgold * 0.25)
+        net_worth = crystals + int(fgold * 0.20)
         rows.append({
             "user_id": uid_s,
             "user_name": uname,
@@ -1519,7 +1520,7 @@ def render_unified_profile_card_png(
         draw.text((rx_box + 42, 134), core._sanitize_grid_text(f"{stats['fish_gold']:,} G"), font=f_sub, fill=(250, 204, 21, 255))
 
         # (C) 통합 순자산 & 보유 칭호 미니 바
-        net_worth = _safe_int(stats.get("net_worth"), stats["crystals"] + int(stats["fish_gold"] * 0.25))
+        net_worth = _safe_int(stats.get("net_worth"), stats["crystals"] + int(stats["fish_gold"] * 0.20))
         owned_t_cnt = len(stats.get("owned_titles") or ["newbie"])
         draw.rounded_rectangle([rx_box, 174, rx_end, 212], radius=11, fill=(16, 24, 45, 240), outline=(tr, tg, tb, 145), width=1)
         nw_txt = _fit_text(draw, f"★ 순자산 {net_worth:,} CR  ·  칭호 {owned_t_cnt}/{len(TITLES)}종", f_sm_bold, rx_end - rx_box - 24)

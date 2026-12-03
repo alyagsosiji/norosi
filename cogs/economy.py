@@ -1214,7 +1214,7 @@ class EconomyLeaderboardView(core.SafeView):
             title = "🪙 서버 낚시·생활 골드 랭킹 TOP 15"
             rows = self.lb["by_gold"]
         else:
-            title = "🏦 서버 통합 순자산 랭킹 TOP 15 (💎 + 🪙×0.25)"
+            title = "🏦 서버 통합 순자산 랭킹 TOP 15 (💎 + 🪙×0.20)"
             rows = self.lb["by_total"]
 
         my_uid = str(self.user.id) if self.user else ""

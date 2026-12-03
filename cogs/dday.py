@@ -403,7 +403,7 @@ class CommandRemoteSelect(discord.ui.Select):
             discord.SelectOption(label="⏰ 스마트 개인 알림 예약", value="reminder", description="잊지 않게 챙겨주는 스마트 개인 알리미 예약/관리"),
             discord.SelectOption(label="🎮 게임 파티·팀원 모집", value="recruit", description="프로세카·원신·스타레일 등 모든 게임 파티/팀원 자유 모집"),
             discord.SelectOption(label="🌤️ 실시간 기상청 날씨", value="weather", description="기상청/ECMWF 초정밀 실시간 날씨·미세먼지·강수확률"),
-            discord.SelectOption(label="🔤 실시간 끝말잇기", value="word_chain", description="표준 두음법칙 적용 실시간 끝말잇기 대결 (+150💎)"),
+            discord.SelectOption(label="🔤 실시간 끝말잇기", value="word_chain", description="표준 두음법칙 적용 실시간 끝말잇기 대결 (+80💎 · 일 3회)"),
             discord.SelectOption(label="❓ /도움말", value="help", description="norosi 봇 전체 명령어 카테고리별 상세 도움말"),
         ][:25]
         super().__init__(
@@ -3975,7 +3975,7 @@ class DDayCog(commands.Cog):
 
         num_sets = max(1, min(10, 목표시간 // 50))
         actual_study_mins = num_sets * 50
-        reward_crystals = num_sets * 500
+        reward_crystals = min(900, num_sets * 250)
 
         vc_status_str = f"🔊 `{target_vc.name}` (음성 안내 On · 자동 음소거 적용)" if target_vc else "미지정 (텍스트 알림 및 힐링 음악 안내)"
 
@@ -3986,7 +3986,7 @@ class DDayCog(commands.Cog):
                 f"• 🎯 **스터디 목표:** `{목표}`\n"
                 f"• ⏱️ **목표 시간:** 총 `{actual_study_mins}분` (`{num_sets}세트`)\n"
                 f"• 🔊 **연동 음성 채널:** {vc_status_str}\n"
-                f"• 🎁 **완주 보상:** 일일 은하수 **`🟪 보라색 잔디`** 심기 + 크리스탈 **`💎 +{reward_crystals:,}개`**\n\n"
+                f"• 🎁 **완주 보상:** 일일 은하수 **`🟪 보라색 잔디`** 심기 + 크리스탈 **`💎 +{reward_crystals:,}개`** (일일 최대 900💎)\n\n"
                 f"└ 🟪🌑🌑🌑🌑🌑🌑🌑🌑🌑 **0% (1세트 50분 집중 시작!)**"
             ),
             color=discord.Color.purple(),
@@ -4114,19 +4114,11 @@ class DDayCog(commands.Cog):
                         await asyncio.sleep(10 * 60)
 
                 # 3) 전 세트 완주 성공 처리!
-                if voice_client and voice_client.is_connected() and 음성안내:
-                    tts_done_text = f"축하합니다! 목표하신 하드코어 스터디를 전 세트 완주하셨습니다! 일일 은하수 잔디에 보라색 스터디 잔디가 심어졌고, {reward_crystals} 크리스탈이 지급되었습니다. 정말 수고 많으셨습니다!"
-                    await core.play_tts_voice_alert(voice_client, tts_done_text)
-                    await asyncio.sleep(2.0)
-                    try:
-                        await voice_client.disconnect()
-                    except Exception:
-                        pass
-
-                # 데이터베이스 업데이트: 은하수 보라잔디(🟪) 기록 + 대량 크리스탈 지급
+                # 데이터베이스 업데이트: 은하수 보라잔디(🟪) 기록 + 일일 상한(900💎) 내 크리스탈 지급
                 u_key = str(interaction.user.id)
                 u_disp = interaction.user.display_name
                 today_str = core.get_today_str()
+                hardcore_daily_cap = 900
 
                 def _record_hardcore_study():
                     with core._DATA_LOCK:
@@ -4142,18 +4134,49 @@ class DDayCog(commands.Cog):
                         today_rec["hardcore_mins"] = today_rec.get("hardcore_mins", 0) + actual_study_mins
                         today_rec["hardcore_topic"] = 목표
 
-                        profile["crystals"] = profile.get("crystals", 0) + reward_crystals
+                        hc_log = profile.setdefault("hardcore_reward_log", {})
+                        if hc_log.get("date") != today_str:
+                            hc_log["date"] = today_str
+                            hc_log["crystals"] = 0
+                        used_today = int(hc_log.get("crystals", 0) or 0)
+                        remaining_cap = max(0, hardcore_daily_cap - used_today)
+                        actual_reward = min(reward_crystals, remaining_cap)
+                        hc_log["crystals"] = used_today + actual_reward
+
+                        profile["crystals"] = profile.get("crystals", 0) + actual_reward
                         stats = core.ensure_dict_path(profile, "hardcore_study_stats")
                         stats["total_mins"] = stats.get("total_mins", 0) + actual_study_mins
                         stats["total_sets"] = stats.get("total_sets", 0) + num_sets
                         stats["completed_days"] = stats.get("completed_days", 0) + 1
 
                         core.save_data(data)
-                        return profile
+                        return profile, actual_reward, hc_log["crystals"]
 
-                profile = await asyncio.to_thread(_record_hardcore_study)
+                profile, actual_reward, daily_used = await asyncio.to_thread(_record_hardcore_study)
+
+                if voice_client and voice_client.is_connected() and 음성안내:
+                    if actual_reward > 0:
+                        tts_done_text = f"축하합니다! 목표하신 하드코어 스터디를 전 세트 완주하셨습니다! 일일 은하수 잔디에 보라색 스터디 잔디가 심어졌고, {actual_reward} 크리스탈이 지급되었습니다. 정말 수고 많으셨습니다!"
+                    else:
+                        tts_done_text = "축하합니다! 목표하신 하드코어 스터디를 전 세트 완주하셨습니다! 일일 은하수 잔디에 보라색 스터디 잔디가 심어졌습니다. 정말 수고 많으셨습니다!"
+                    await core.play_tts_voice_alert(voice_client, tts_done_text)
+                    await asyncio.sleep(2.0)
+                    try:
+                        await voice_client.disconnect()
+                    except Exception:
+                        pass
 
                 grass_bar, _ = core.get_todo_galaxy_grass(profile)
+                if actual_reward > 0:
+                    reward_line = (
+                        f"• 💎 **완주 보상:** 크리스탈 **`+{actual_reward:,}개`** 지급 완료! "
+                        f"(오늘 `{daily_used:,}/{hardcore_daily_cap:,}💎` · 보유 `{profile['crystals']:,}개`)"
+                    )
+                else:
+                    reward_line = (
+                        f"• 💎 **완주 보상:** 오늘 스터디 크리스탈 한도(`{hardcore_daily_cap:,}💎`) 도달 — "
+                        f"기록·보라잔디 정상 반영! (보유 `{profile['crystals']:,}개`)"
+                    )
 
                 finish_embed = discord.Embed(
                     title="👑 [하드코어 스터디] 전 세트 완주 성공! 은하수 보라잔디(🟪) 심기 완료",
@@ -4161,7 +4184,7 @@ class DDayCog(commands.Cog):
                         f"🎉 {interaction.user.mention}님, 목표하신 **`{actual_study_mins}분`** (`{num_sets}세트`) 고강도 스터디를 완주하셨습니다!\n\n"
                         f"• 🎯 **완주 과목:** `{목표}`\n"
                         f"• 🟪 **일일 은하수 잔디:** 특별 **`🟪 보라색 잔디`** 등록 완료!\n"
-                        f"• 💎 **완주 보상:** 크리스탈 **`+{reward_crystals:,}개`** 지급 완료! (현재 보유: `{profile['crystals']:,}개`)\n"
+                        f"{reward_line}\n"
                         f"• 🌱 **최근 7일 잔디:** {grass_bar}"
                     ),
                     color=discord.Color.from_rgb(155, 89, 182),

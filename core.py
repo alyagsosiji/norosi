@@ -466,14 +466,15 @@ RANDOM_KEYWORDS = ["pop", "lofi", "k-pop", "indie", "jazz", "r&b", "piano", "aco
 ACTIVE_POMODORO_TASKS = {}
 ACTIVE_HARDCORE_STUDY_TASKS = {}
 
-# 중복 카드 크리스탈 변환 단가 (원본 1장 제외 초과분 1장당 지급 크리스탈)
+# 중복 카드 크리스탈 변환 단가 (원본 1장 제외 초과분 1장당 지급 크리스탈) 및 일일 상한
 DUPLICATE_CRYSTAL_RATES = {
-    "rarity_4": 100,
-    "rarity_birthday": 60,
-    "rarity_3": 25,
-    "rarity_2": 5,
-    "rarity_1": 5
+    "rarity_4": 80,
+    "rarity_birthday": 50,
+    "rarity_3": 20,
+    "rarity_2": 4,
+    "rarity_1": 3
 }
+DUPLICATE_CONVERT_DAILY_CRYSTAL_CAP = 600
 
 # 월간 출석 개근 보상 마일스톤 (이번 달 해당 출석일 달성 시 추가 크리스탈 즉시 지급)
 ATTENDANCE_MILESTONES = [
@@ -4088,24 +4089,24 @@ DEFAULT_CONFIG = {
 # ==========================================
 MY_SEKAI_THEMES = {
     "default": {"name": "🌌 기본 빈 세카이", "cost": 0, "bonus": 0, "desc": "조용한 빛과 조각들이 떠다니는 기본 세카이 공간"},
-    "classroom": {"name": "🏫 교실 세카이 (Leo/need)", "cost": 500, "bonus": 15, "desc": "노을빛이 비치는 따뜻한 방과 후 옥상과 교실"},
-    "stage": {"name": "✨ 스테이지 세카이 (MORE MORE JUMP!)", "cost": 500, "bonus": 15, "desc": "수많은 펜라이트와 반짝이는 아이돌 메인 스테이지"},
-    "street": {"name": "🎧 스트리트 세카이 (Vivid BAD SQUAD)", "cost": 500, "bonus": 15, "desc": "그래피티와 네온사인이 빛나는 골목길 카페 Weekend Garage"},
-    "wonderland": {"name": "🎡 원더랜드 세카이 (원더랜즈×쇼타임)", "cost": 500, "bonus": 15, "desc": "풍선과 회전목마, 웃음이 끊이지 않는 환상의 테마파크"},
-    "empty": {"name": "🌙 아무도 없는 세카이 (25시, 나이트 코드에서.)", "cost": 500, "bonus": 15, "desc": "끝없는 수면과 어스름한 기둥이 서 있는 고요한 공간"},
+    "classroom": {"name": "🏫 교실 세카이 (Leo/need)", "cost": 500, "bonus": 10, "desc": "노을빛이 비치는 따뜻한 방과 후 옥상과 교실"},
+    "stage": {"name": "✨ 스테이지 세카이 (MORE MORE JUMP!)", "cost": 500, "bonus": 10, "desc": "수많은 펜라이트와 반짝이는 아이돌 메인 스테이지"},
+    "street": {"name": "🎧 스트리트 세카이 (Vivid BAD SQUAD)", "cost": 500, "bonus": 10, "desc": "그래피티와 네온사인이 빛나는 골목길 카페 Weekend Garage"},
+    "wonderland": {"name": "🎡 원더랜드 세카이 (원더랜즈×쇼타임)", "cost": 500, "bonus": 10, "desc": "풍선과 회전목마, 웃음이 끊이지 않는 환상의 테마파크"},
+    "empty": {"name": "🌙 아무도 없는 세카이 (25시, 나이트 코드에서.)", "cost": 500, "bonus": 10, "desc": "끝없는 수면과 어스름한 기둥이 서 있는 고요한 공간"},
 }
 
 MY_SEKAI_FURNITURE = {
-    "miku_plush": {"name": "🧸 미쿠 특대형 봉제인형", "emoji": "🧸", "cost": 300, "bonus": 10, "desc": "폭신폭신한 대파를 든 하츠네 미쿠 인형"},
-    "kanade_ramen": {"name": "🍜 카나데의 심야 컵라면 진열장", "emoji": "🍜", "cost": 350, "bonus": 12, "desc": "작곡할 때 언제든 꺼내 먹는 25시 필수 보급품"},
-    "tsukasa_pegasus": {"name": "🦄 츠카사의 페가수스 목마", "emoji": "🦄", "cost": 400, "bonus": 15, "desc": "미래의 스타가 타는 화려한 골드 목마"},
-    "saki_synth": {"name": "🎹 사키의 별빛 신디사이저", "emoji": "🎹", "cost": 450, "bonus": 18, "desc": "밤하늘 별자리 스티커가 붙은 키보드"},
-    "airi_tea": {"name": "🍵 아이리의 복숭아 티타임 테이블", "emoji": "🍵", "cost": 450, "bonus": 18, "desc": "달콤한 화과자와 홍차가 놓인 휴식 공간"},
-    "toya_coffee": {"name": "☕ 토우야의 핸드드립 커피 바", "emoji": "☕", "cost": 550, "bonus": 22, "desc": "은은한 원두 향기가 방 안을 채우는 미니 바"},
-    "ena_easel": {"name": "🎨 에나의 야간 아틀리에 이젤", "emoji": "🎨", "cost": 600, "bonus": 25, "desc": "새벽 감성이 담긴 캔버스와 물감 세트"},
-    "rui_drone": {"name": "🤖 루이의 네네로보 & 조명 쇼케이스", "emoji": "🤖", "cost": 800, "bonus": 35, "desc": "방 안을 화려한 레이저와 홀로그램으로 수놓는 발명품"},
-    "sekai_jukebox": {"name": "💿 세카이 마스터 주크박스", "emoji": "💿", "cost": 1000, "bonus": 45, "desc": "모든 세카이의 명곡 레코드가 흘러나오는 최고급 오디오"},
-    "crystal_tree": {"name": "💎 환상의 세카이 크리스탈 나무", "emoji": "💎", "cost": 1500, "bonus": 70, "desc": "영롱한 크리스탈 열매가 매일 맺히는 전설의 오브제"},
+    "miku_plush": {"name": "🧸 미쿠 특대형 봉제인형", "emoji": "🧸", "cost": 300, "bonus": 6, "desc": "폭신폭신한 대파를 든 하츠네 미쿠 인형"},
+    "kanade_ramen": {"name": "🍜 카나데의 심야 컵라면 진열장", "emoji": "🍜", "cost": 350, "bonus": 7, "desc": "작곡할 때 언제든 꺼내 먹는 25시 필수 보급품"},
+    "tsukasa_pegasus": {"name": "🦄 츠카사의 페가수스 목마", "emoji": "🦄", "cost": 400, "bonus": 9, "desc": "미래의 스타가 타는 화려한 골드 목마"},
+    "saki_synth": {"name": "🎹 사키의 별빛 신디사이저", "emoji": "🎹", "cost": 450, "bonus": 10, "desc": "밤하늘 별자리 스티커가 붙은 키보드"},
+    "airi_tea": {"name": "🍵 아이리의 복숭아 티타임 테이블", "emoji": "🍵", "cost": 450, "bonus": 10, "desc": "달콤한 화과자와 홍차가 놓인 휴식 공간"},
+    "toya_coffee": {"name": "☕ 토우야의 핸드드립 커피 바", "emoji": "☕", "cost": 550, "bonus": 12, "desc": "은은한 원두 향기가 방 안을 채우는 미니 바"},
+    "ena_easel": {"name": "🎨 에나의 야간 아틀리에 이젤", "emoji": "🎨", "cost": 600, "bonus": 14, "desc": "새벽 감성이 담긴 캔버스와 물감 세트"},
+    "rui_drone": {"name": "🤖 루이의 네네로보 & 조명 쇼케이스", "emoji": "🤖", "cost": 800, "bonus": 18, "desc": "방 안을 화려한 레이저와 홀로그램으로 수놓는 발명품"},
+    "sekai_jukebox": {"name": "💿 세카이 마스터 주크박스", "emoji": "💿", "cost": 1000, "bonus": 22, "desc": "모든 세카이의 명곡 레코드가 흘러나오는 최고급 오디오"},
+    "crystal_tree": {"name": "💎 환상의 세카이 크리스탈 나무", "emoji": "💎", "cost": 1500, "bonus": 32, "desc": "영롱한 크리스탈 열매가 매일 맺히는 전설의 오브제"},
 }
 
 
@@ -5955,6 +5956,7 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
         g_att_map[u_key] = updated_guild_rec
 
         # 2) 통합 프로필(global_att) 출석 기록 갱신 (동일 날짜에는 1일만 증가하도록 cap 적용)
+        is_first_global_today = (global_att.get("last_reward_date") != today_str and global_att.get("last_date") != today_str)
         if global_att.get("last_date") != today_str:
             if global_att.get("last_date") == yesterday_str:
                 global_att["streak"] = global_att.get("streak", 0) + 1
@@ -5969,16 +5971,33 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
         global_att["user_name"] = user_name
         global_att["last_guild_name"] = guild_name
 
-        # 3) 서버별 1회 출석 기본 +100 크리스탈 + 마이세카이 가구/테마 패시브 이자 + 개근 마일스톤 + 생활(펫·공동농장·요리) 보너스 지급
-        my_sekai_bonus = get_my_sekai_daily_bonus(profile)
-        life_bonus = 0
-        life_bonus_reasons = []
-        try:
-            import life_core
-            life_bonus, life_bonus_reasons = life_core.consume_attendance_life_bonus(data, guild_id, user_id, user_name)
-        except Exception:
-            life_bonus, life_bonus_reasons = 0, []
-        total_gained = 100 + my_sekai_bonus + milestone_bonus + life_bonus
+        # 3) 일일 전역 첫 출석 시 기본 +100💎 + 마이세카이 패시브 이자 + 생활 보너스 전액 지급
+        #    같은 날 타 서버 추가 출석 시 서버별 도장·연속일은 정상 기록하되, 중복 펌핑 방지를 위해 활동 보너스(+20💎, 일 최대 2회)만 지급
+        if global_att.get("extra_reward_date") != today_str:
+            global_att["extra_reward_date"] = today_str
+            global_att["extra_reward_count"] = 0
+
+        if is_first_global_today:
+            global_att["last_reward_date"] = today_str
+            base_att_cry = 100
+            my_sekai_bonus = get_my_sekai_daily_bonus(profile)
+            life_bonus = 0
+            life_bonus_reasons = []
+            try:
+                import life_core
+                life_bonus, life_bonus_reasons = life_core.consume_attendance_life_bonus(data, guild_id, user_id, user_name)
+            except Exception:
+                life_bonus, life_bonus_reasons = 0, []
+            total_gained = base_att_cry + my_sekai_bonus + milestone_bonus + life_bonus
+        else:
+            my_sekai_bonus = 0
+            life_bonus = 0
+            life_bonus_reasons = []
+            extra_used = int(global_att.get("extra_reward_count", 0) or 0)
+            cross_guild_bonus = 20 if extra_used < 2 else 0
+            if cross_guild_bonus > 0:
+                global_att["extra_reward_count"] = extra_used + 1
+            total_gained = cross_guild_bonus + milestone_bonus
         profile["crystals"] = profile.get("crystals", 0) + total_gained
 
         save_data(data)
@@ -5996,7 +6015,8 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
             "life_bonus": life_bonus,
             "life_bonus_reasons": life_bonus_reasons,
             "newly_claimed_milestones": newly_claimed,
-            "month_days_count": month_days_cnt
+            "month_days_count": month_days_cnt,
+            "cross_guild_reduced": not is_first_global_today,
         }
 
 
@@ -8202,9 +8222,11 @@ def execute_duplicate_card_conversion(
     잠금되지 않은 2장 이상 보유 카드들의 초과분(count - 1)을 크리스탈로 변환합니다.
     - target_card_ids가 None이면 변환 가능한 모든 중복 카드를 일괄 변환합니다.
     - target_card_ids가 지정되면 해당 카드 ID들만 선택 변환합니다.
-    모든 카드는 최소 1장씩 반드시 유지되어 도감 수집률과 5인 덱이 100% 보존됩니다.
+    - 일일 크리스탈 변환 한도(DUPLICATE_CONVERT_DAILY_CRYSTAL_CAP)를 초과하는 카드 수량은 소모하지 않고 안전하게 유지합니다.
     """
     target_set = {str(cid) for cid in target_card_ids if cid and str(cid) != "NONE"} if target_card_ids is not None else None
+    today_str = get_today_str()
+    daily_cap = DUPLICATE_CONVERT_DAILY_CRYSTAL_CAP
     with _DATA_LOCK:
         data = load_data()
         g_key = str(guild_id or 0)
@@ -8214,10 +8236,19 @@ def execute_duplicate_card_conversion(
         u_obj["total_pulls"] = get_proseka_user_total_pulls(u_obj)
         user_cards = safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
 
+        dup_log = profile.setdefault("dup_convert_log", {"date": today_str, "crystals": 0})
+        if not isinstance(dup_log, dict) or dup_log.get("date") != today_str:
+            dup_log = {"date": today_str, "crystals": 0}
+            profile["dup_convert_log"] = dup_log
+        used_today = max(0, _safe_card_int(dup_log.get("crystals"), 0))
+        remaining_cap = max(0, daily_cap - used_today)
+
         total_converted = 0
         total_gained = 0
         converted_ids: list[str] = []
+        remaining_counts: dict[str, int] = {}
         details = []
+        capped = False
 
         for cid_str, c in user_cards.items():
             if not isinstance(c, dict):
@@ -8230,26 +8261,45 @@ def execute_duplicate_card_conversion(
                 continue
             excess = cnt - 1
             r_type = c.get("rarity_type", "rarity_2")
-            rate = DUPLICATE_CRYSTAL_RATES.get(r_type, 5)
-            gained = excess * rate
+            rate = max(1, DUPLICATE_CRYSTAL_RATES.get(r_type, 4))
 
-            c["count"] = 1
-            total_converted += excess
+            if remaining_cap < rate:
+                capped = True
+                continue
+            max_by_cap = remaining_cap // rate
+            take = min(excess, max_by_cap)
+            if take <= 0:
+                capped = True
+                continue
+            if take < excess:
+                capped = True
+
+            gained = take * rate
+            new_cnt = cnt - take
+            c["count"] = new_cnt
+            remaining_counts[card_id_key] = new_cnt
+            remaining_cap -= gained
+            total_converted += take
             total_gained += gained
             converted_ids.append(card_id_key)
-            details.append(f"`{c.get('rarity_label', '★★')}` **{c.get('char_name', '캐릭터')}** [{c.get('prefix', '카드')}] (`-{excess}장` ➔ `+{gained:,}💎`)")
+            details.append(f"`{c.get('rarity_label', '★★')}` **{c.get('char_name', '캐릭터')}** [{c.get('prefix', '카드')}] (`-{take}장` ➔ `+{gained:,}💎`)")
 
         if total_converted > 0:
             u_obj["converted_duplicates"] = _safe_card_int(u_obj.get("converted_duplicates"), 0) + total_converted
             profile["crystals"] = profile.get("crystals", 0) + total_gained
+            dup_log["crystals"] = used_today + total_gained
             save_data(data)
 
         return {
             "converted_count": total_converted,
             "converted_unique": len(converted_ids),
             "converted_ids": converted_ids,
+            "remaining_counts": remaining_counts,
             "gained_crystals": total_gained,
             "current_crystals": profile.get("crystals", 0),
+            "daily_used": used_today + total_gained,
+            "daily_cap": daily_cap,
+            "capped": capped or (used_today >= daily_cap),
             "details": details,
         }
 

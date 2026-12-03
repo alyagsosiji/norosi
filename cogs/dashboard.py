@@ -3955,7 +3955,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🔤",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_USER,
-                            "desc": "표준 두음법칙이 자동 적용되는 1:1 / 멀티 단어 배틀 (+150💎)",
+                            "desc": "표준 두음법칙이 자동 적용되는 1:1 / 멀티 단어 배틀 (+80💎 · 일 3회)",
                             "cb": self._act_word_chain,
                         },
                         {

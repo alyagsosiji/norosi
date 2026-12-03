@@ -635,11 +635,11 @@ def _finalize_ending(data: Dict[str, Any], u: Dict[str, Any], user_id: int | str
     reward_note = ""
     if beats_played >= MIN_BEATS_FOR_REWARD:
         if u["daily_rewards"] < DAILY_CRYSTAL_REWARD_LIMIT:
-            crystal_gain = int(meta["base_crystal"]) + (120 if is_first_unlock else 0)
+            crystal_gain = int(meta["base_crystal"]) + (80 if is_first_unlock else 0)
             u["daily_rewards"] += 1
             prof = core.ensure_user_profile(data, str(user_id), user_name or u.get("user_name", ""))
             prof["crystals"] = _safe_int(prof.get("crystals"), 0) + crystal_gain
-            first_tag = " (🆕 신규 엔딩 초회 보너스 +120💎 포함!)" if is_first_unlock else ""
+            first_tag = " (🆕 신규 엔딩 초회 보너스 +80💎 포함!)" if is_first_unlock else ""
             reward_note = f"+{crystal_gain:,}💎 지급 완료{first_tag}"
         else:
             reward_note = f"오늘 💎 보상 한도({DAILY_CRYSTAL_REWARD_LIMIT}회/일) 도달 — 도감·기록은 정상 등록!"

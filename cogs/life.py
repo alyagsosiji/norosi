@@ -206,7 +206,7 @@ class FarmView(core.SafeView):
             ("⚡ 일괄(수확+물)", discord.ButtonStyle.success, 2, "quick_manage", self._on_quick_manage),
             ("🌱 빈밭 자동구매+파종", discord.ButtonStyle.success, 2, "auto_replant", self._on_auto_replant),
             ("💧 전체 물주기", discord.ButtonStyle.primary, 2, "water_all", self._on_water),
-            ("✨ 전체 비료 (120🪙/칸)", discord.ButtonStyle.secondary, 2, "fert_all", self._on_fertilize),
+            ("✨ 전체 비료 (200🪙/칸)", discord.ButtonStyle.secondary, 2, "fert_all", self._on_fertilize),
             ("🧺 전체 수확", discord.ButtonStyle.secondary, 3, "harvest_all", self._on_harvest),
             ("💰 작물 일괄 판매", discord.ButtonStyle.primary, 3, "sell_all", self._on_sell),
             ("🚜 밭 확장", discord.ButtonStyle.secondary, 3, "expand", self._on_expand),

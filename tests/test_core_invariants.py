@@ -816,6 +816,68 @@ class TestCoreInvariants(unittest.TestCase):
         self.assertEqual(economy_core._contrast_text_rgba((250, 204, 21)), (12, 16, 28, 255))
         self.assertIn("타인의 삶", economy_core.PROFILE_PRIMARY_GAMES["other_life"]["label"])
 
+    def test_currency_balance_invariants(self):
+        import tempfile
+        import life_core
+        import routine_core
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+
+                # 1) 중복 카드 환전 일일 상한(600💎) 및 미변환 카드 수량 보존 검증
+                d = core.load_data()
+                d["gacha_users"] = {
+                    "100": {
+                        "9201": {
+                            "cards": {
+                                "1": {"id": 1, "char_name": "미쿠", "prefix": "A", "rarity_type": "rarity_4", "rarity_label": "★4", "count": 20},
+                            }
+                        }
+                    }
+                }
+                core.save_data(d)
+                res1 = core.execute_duplicate_card_conversion(100, 9201)
+                self.assertEqual(res1["gained_crystals"], 560)  # 7장 * 80💎 = 560 <= 600
+                self.assertEqual(res1["converted_count"], 7)
+                self.assertTrue(res1["capped"])
+                d_after = core.load_data()
+                self.assertEqual(d_after["gacha_users"]["100"]["9201"]["cards"]["1"]["count"], 13)  # 20 - 7 = 13장 보존
+
+                # 2) 다중 서버 출석 시 전역 크리스탈 중복 수령 차단 검증
+                att1 = core.process_user_attendance(100, "서버A", 9202, "멀티유저")
+                att2 = core.process_user_attendance(200, "서버B", 9202, "멀티유저")
+                self.assertFalse(att1["cross_guild_reduced"])
+                self.assertTrue(att2["cross_guild_reduced"])
+                self.assertEqual(att1["gained_crystals"], 100)
+                self.assertEqual(att2["gained_crystals"], 20)
+
+                # 3) 순자산 환율 정합성 (100💎 -> 450🪙 환전 시 순자산 뻥튀기 불가)
+                before_nw = 100 + int(0 * 0.20)
+                after_nw = 0 + int(routine_core.EXCHANGE_CRYSTAL_TO_GOLD_GAIN * 0.20)
+                self.assertLessEqual(after_nw, before_nw)
+
+                # 4) 주간 무료 추첨 1등 미당첨 시 이월 잭팟 정상 증가(+200💎)
+                ok_t, _, _ = economy_core.buy_lottery_tickets(9202, "멀티유저", 1, [1, 2, 3, 4])
+                self.assertTrue(ok_t)
+                draw = economy_core.execute_lottery_draw(triggered_by="test", winning_override=[17, 18, 19, 20])
+                self.assertTrue(draw["rolled_over"])
+                self.assertEqual(draw["next_jackpot"], 1200)
+
+                # 5) 농장 씨앗 크리스탈 가격 ↔ 공식 환전소 정합성 & 낚시 가방/수족관 곡선
+                for sid, s in life_core.SEEDS.items():
+                    if s["price_gold"] > 0:
+                        self.assertLessEqual(s["price_gold"] / s["price_crystal"], 5.0, f"seed {sid} crystal arbitrage")
+                self.assertEqual(fishing_core.BAG_UPGRADE_STEPS[180]["price"], 12000)
+                self.assertEqual(fishing_core.get_tank_expand_cost(4), 1000)
+                self.assertGreater(fishing_core.get_tank_expand_cost(18), 10000)
+        finally:
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+
 
 if __name__ == "__main__":
     unittest.main()

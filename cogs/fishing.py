@@ -2608,7 +2608,7 @@ class FishingAquariumView(core.SafeView):
                 f"`{cm_val:.1f}cm` · `{_format_weight(wt_val)}` (`+{rate}🪙/시간`)"
             )
         body = "\n".join(lines) if lines else "> *(전시된 물고기가 없습니다.)*"
-        next_cost = 600 + (max_slots - 4) * 500
+        next_cost = fishing_core.get_tank_expand_cost(max_slots)
         exp_txt = "최대 크기 달성!" if max_slots >= 20 else f"다음 확장(+2칸): `{next_cost:,}🪙`"
 
         emb = discord.Embed(
@@ -2805,7 +2805,7 @@ class FishingShopSelect(discord.ui.Select):
                 ))
         else:
             cur_slots = int(u.get("tank_slots", 4))
-            cost = 600 + (cur_slots - 4) * 500
+            cost = fishing_core.get_tank_expand_cost(cur_slots)
             lbl = "수족관 최대 크기(20칸) 도달!" if cur_slots >= 20 else f"수족관 +2칸 확장 ({cur_slots}→{cur_slots+2}칸 / {cost:,}🪙)"
             opts.append(discord.SelectOption(label=lbl, value="tank_expand:expand", description="수족관 전시 칸을 2칸 늘려 패시브 골드를 극대화합니다.", emoji="🐠"))
         return opts[:25]
@@ -2991,7 +2991,7 @@ class FishingShopView(core.SafeView):
         else:
             title = "🐠 낚시 상점 — 수족관 슬롯 확장"
             cur_slots = int(u.get("tank_slots", 4))
-            cost = 600 + (cur_slots - 4) * 500
+            cost = fishing_core.get_tank_expand_cost(cur_slots)
             lines.append(f"• **현재 수족관 크기:** `{cur_slots} / 20칸`")
             lines.append(f"• **확장 비용 (+2칸):** `{cost:,}🪙`" if cur_slots < 20 else "• 🏆 최대 크기 확장 완료!")
 

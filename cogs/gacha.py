@@ -1151,31 +1151,48 @@ class DuplicateConvertConfirmView(core.SafeView):
         await core.safe_defer(interaction)
         gid = self.guild_id or (interaction.guild_id or 0)
         res = await asyncio.to_thread(core.execute_duplicate_card_conversion, gid, self.user.id, target_ids)
+        daily_used = int(res.get("daily_used", 0) or 0)
+        daily_cap = int(res.get("daily_cap", core.DUPLICATE_CONVERT_DAILY_CRYSTAL_CAP) or core.DUPLICATE_CONVERT_DAILY_CRYSTAL_CAP)
         if res["converted_count"] <= 0:
             self.clear_items()
-            await core.safe_edit_response(
-                interaction,
-                embed=discord.Embed(title="ℹ️ 변환할 중복 카드가 없습니다.", color=discord.Color.dark_grey()),
-                view=self
-            )
+            if res.get("capped"):
+                cap_embed = discord.Embed(
+                    title="⏳ 오늘의 중복 카드 환전 한도에 도달했습니다",
+                    description=(
+                        f"• **일일 환전 한도:** `{daily_used:,} / {daily_cap:,} 💎` *(매일 00:00 KST 초기화)*\n"
+                        "• 미변환 중복 카드는 소모되지 않고 보관함에 안전하게 남아 있습니다."
+                    ),
+                    color=discord.Color.orange(),
+                )
+                await core.safe_edit_response(interaction, embed=cap_embed, view=self)
+            else:
+                await core.safe_edit_response(
+                    interaction,
+                    embed=discord.Embed(title="ℹ️ 변환할 중복 카드가 없습니다.", color=discord.Color.dark_grey()),
+                    view=self
+                )
             return
 
         converted_id_set = {str(x) for x in res.get("converted_ids", [])}
+        rem_counts = res.get("remaining_counts") or {}
 
-        # 열려 있는 /내캐릭터 보관함 뷰가 있다면 변환된 카드들만 실시간으로 수량을 1장으로 갱신하고 원본 메시지 업데이트
+        # 열려 있는 /내캐릭터 보관함 뷰가 있다면 변환된 카드들의 실제 잔여 수량으로 실시간 동기화
         if self.parent_inventory_view:
             target_pool = getattr(self.parent_inventory_view, "all_cards", None) or self.parent_inventory_view.cards
             seen_ids = set()
             for c in target_pool:
                 seen_ids.add(id(c))
                 cid_str = str(c.get("id") or "")
-                if not c.get("locked", False) and c.get("count", 1) > 1:
-                    if target_ids is None or cid_str in converted_id_set or cid_str in target_ids:
-                        c["count"] = 1
+                if cid_str in rem_counts:
+                    c["count"] = rem_counts[cid_str]
+                elif not c.get("locked", False) and c.get("count", 1) > 1 and cid_str in converted_id_set:
+                    c["count"] = 1
             for c in self.parent_inventory_view.cards:
                 cid_str = str(c.get("id") or "")
-                if id(c) not in seen_ids and not c.get("locked", False) and c.get("count", 1) > 1:
-                    if target_ids is None or cid_str in converted_id_set or cid_str in target_ids:
+                if id(c) not in seen_ids:
+                    if cid_str in rem_counts:
+                        c["count"] = rem_counts[cid_str]
+                    elif not c.get("locked", False) and c.get("count", 1) > 1 and cid_str in converted_id_set:
                         c["count"] = 1
             if self.parent_inventory_message:
                 try:
@@ -1203,17 +1220,24 @@ class DuplicateConvertConfirmView(core.SafeView):
             detail_lines.append(f"*…외 `{len(res['details']) - 10:,}종` 변환 완료*")
 
         mode_label = "일괄" if target_ids is None else f"선택({res.get('converted_unique', len(converted_id_set)):,}종)"
+        cap_note = (
+            f"\n⚠️ 오늘 일일 환전 한도(`{daily_cap:,}💎`)에 도달해 나머지 초과분은 보관함에 유지되었습니다."
+            if res.get("capped")
+            else ""
+        )
         done_embed = discord.Embed(
             title=f"✨ 중복 카드 크리스탈 {mode_label} 변환 완료!",
             description=(
                 f"🎉 초과 중복 카드 **`{res['converted_count']:,}장`** 변환을 마쳤습니다.\n"
                 "*(원본 1장과 미선택·🔒 잠금 카드는 안전하게 유지되었습니다)*"
+                f"{cap_note}"
             ),
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST)
         )
         done_embed.add_field(name="💎 획득 크리스탈", value=f"**`+{res['gained_crystals']:,} 💎`**", inline=True)
         done_embed.add_field(name="💰 현재 보유", value=f"**`{res['current_crystals']:,} 💎`**", inline=True)
+        done_embed.add_field(name="📊 오늘 환전 한도", value=f"`{daily_used:,} / {daily_cap:,} 💎`", inline=True)
         if detail_lines:
             done_embed.add_field(name="📋 변환 내역 요약", value="\n".join(detail_lines)[:1024], inline=False)
         self.clear_items()
