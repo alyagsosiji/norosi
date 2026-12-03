@@ -177,7 +177,7 @@ GENSHIN_STD_5_CHARS = {
 
 # 초기 지급 4성 3인 (상시 기원 & 스타라이트 상점 전용)
 GENSHIN_STARTER_4_CHARS = {
-    "10000021",  # 엠버
+    "10000021",  # 앰버
     "10000015",  # 케이아
     "10000006",  # 리사
 }
@@ -293,7 +293,7 @@ GENSHIN_BANNER_CONFIGS = {
         "base_5_pct": 0.6,
         "base_4_pct": 5.1,
         "color": (245, 198, 92),
-        "desc": "한정 5성 캐릭터 ① 픽업 (90천장 · 74소프트 · 50/50 · 포착된 광휘)",
+        "desc": "한정 5성 캐릭터 ① 픽업 (90천장 · 74소프트 · 50/50 · 별빛 포착)",
     },
     "char2": {
         "name": "🌙 캐릭터 이벤트 기원 ②",
@@ -315,7 +315,7 @@ GENSHIN_BANNER_CONFIGS = {
         "base_5_pct": 0.7,
         "base_4_pct": 6.0,
         "color": (255, 159, 67),
-        "desc": "픽업 5성 무기 2종 75% (80천장 · 63소프트 · 운명의 궤도 1/1 확정!)",
+        "desc": "픽업 5성 무기 2종 75% (80천장 · 63소프트 · 신의 궤도 1/1 확정!)",
     },
     "artifact": {
         "name": "🏺 축성 비경 기원 (성유물 탐색)",
@@ -337,7 +337,7 @@ GENSHIN_BANNER_CONFIGS = {
         "base_5_pct": 0.6,
         "base_4_pct": 5.1,
         "color": (94, 158, 255),
-        "desc": "상시 5성 캐릭터/무기 50:50 · 초기 4성(엠버·케이아·리사) 포함",
+        "desc": "상시 5성 캐릭터/무기 50:50 · 초기 4성(앰버·케이아·리사) 포함",
     },
 }
 
@@ -346,7 +346,7 @@ GENSHIN_STARGLITTER_CHAR_ROTATION = [
     ("10000031", "10000023"),  # 1·7월: 피슬 · 향릉
     ("10000024", "10000034"),  # 2·8월: 북두 · 노엘
     ("10000027", "10000025"),  # 3·9월: 응광 · 행추
-    ("10000020", "10000021"),  # 4·10월: 레이저 · 엠버
+    ("10000020", "10000021"),  # 4·10월: 레이저 · 앰버
     ("10000032", "10000006"),  # 5·11월: 베넷 · 리사
     ("10000014", "10000015"),  # 6·12월: 바바라 · 케이아
 ]
@@ -2139,7 +2139,7 @@ def toggle_genshin_item_lock(guild_id: int, user_id: int, item_key: str) -> tupl
 
 
 def set_genshin_fate_path(guild_id: int, user_id: int, target_weapon_id: str | None) -> tuple[bool, str, dict]:
-    """신의 주조(무기 이벤트 기원) 운명의 궤도 정해진 무기 변경 (변경 시 명정 포인트 0 초기화)"""
+    """신의 주조(무기 이벤트 기원) 신의 궤도 정해진 무기 변경 (변경 시 운명 포인트 0 초기화)"""
     with core._DATA_LOCK:
         data = core.load_data()
         u_data = ensure_genshin_user(data, guild_id, user_id)
@@ -2150,7 +2150,7 @@ def set_genshin_fate_path(guild_id: int, user_id: int, target_weapon_id: str | N
             u_data["fate_target_id"] = None
             u_data["fate_point"] = 0
             core.save_data(data)
-            return True, "🧭 **운명의 궤도** 선택이 해제되었습니다. (명정 포인트 `0/1`)", copy.deepcopy(u_data)
+            return True, "🧭 **신의 궤도** 선택이 해제되었습니다. (운명 포인트 `0/1`)", copy.deepcopy(u_data)
 
         valid = {w["id"]: w for w in (w1, w2) if w}
         if target_weapon_id not in valid:
@@ -2162,7 +2162,7 @@ def set_genshin_fate_path(guild_id: int, user_id: int, target_weapon_id: str | N
             u_data["fate_point"] = 0
         core.save_data(data)
         w_obj = valid[target_weapon_id]
-        return True, f"🧭 **운명의 궤도 목표 설정 완료:** `★★★★★ {w_obj['name']}` (현재 명정: `{u_data['fate_point']}/1`)", copy.deepcopy(u_data)
+        return True, f"🧭 **신의 궤도 목표 설정 완료:** `★★★★★ {w_obj['name']}` (현재 운명 포인트: `{u_data['fate_point']}/1`)", copy.deepcopy(u_data)
 
 
 def get_genshin_shop_catalog() -> dict:

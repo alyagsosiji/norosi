@@ -269,7 +269,7 @@ ORIGIN_LORE: Dict[str, Dict[str, str]] = {
         "place": "오래된 한옥 서재 집안",
         "guardian": "서재를 지키던 엄격한 아버지",
         "item_short": "잉크 냄새 밴 만년필",
-        "item_full": "먹 냄새 배인 만년필과 천문학 노트",
+        "item_full": "먹 냄새 밴 만년필과 천문학 노트",
         "memory_anchor": "서재 천장의 별자리를 몰래 옮겨 적던 먹물 냄새 밴 노트와 만년필",
     },
     "fallen_house": {
@@ -366,7 +366,7 @@ SPECIALTY_CATALOG: Dict[str, Dict[str, str]] = {
         "career": "entrepreneur",
         "emoji": "🥫",
         "title": "생활 식품·로컬 브랜드 대표",
-        "workplace": "냉동 창고 냄새가 배인 공단 모퉁이 사무실",
+        "workplace": "냉동 창고 냄새가 밴 공단 모퉁이 사무실",
         "tool": "원가 계산서와 거래처 수첩",
         "work_obj": "전국 직납 유통망 계약 원장",
         "patron": "사모펀드 인수 담당자",
@@ -1324,7 +1324,7 @@ def _build_teen_node(beat: int, life: Dict[str, Any], v: Dict[str, Any]) -> Dict
                     "log": f"은밀한 편법 제안을 뿌리치고 {v['mentor']} 밑에서 고된 기본기를 견뎌내며 정직한 실력을 쌓았다.",
                     "tp": f"{age}세: 달콤한 지름길의 봉투를 돌려보내고 {v['mentor']} 곁에서 느리지만 정직한 뿌리를 내리다.",
                     "outcome": (
-                        f"\"죄송하지만 그건 못 하겠습니다.\" 제안을 돌려보낸 밤, 주머니는 가벼웠지만 {v['mentor_place']}로 돌아온 {v['name']}에게 "
+                        f"\"죄송하지만 그건 못 하겠습니다.\" 제안을 돌려보낸 밤, 주머니는 가벼웠지만 {j_ro(v['mentor_place'])} 돌아온 {v['name']}에게 "
                         f"{v['mentor_i']} 아무 말 없이 따뜻한 찻잔과 가장 아끼던 비법 노트를 슬며시 건넸습니다."
                     ),
                 },
@@ -2275,7 +2275,7 @@ def _build_youth_node(beat: int, life: Dict[str, Any], v: Dict[str, Any]) -> Dic
                 "remove_flags": ["corrupted"],
                 "log": f"연로한 할아버지의 부름을 받고 {v['city']} 산골 마을 사람들의 생명을 지키는 길을 택했다.",
                 "tp": f"{age}세: 도시의 출세 길을 접고 할아버지의 산골 진료소를 이어받아 사람들을 살리다.",
-                "outcome": "안개 낀 고향 약초방 문을 다시 열자 산너머 어르신들이 \"우리 손주 왔다!\"며 지팡이를 짚고 마당으로 달려 나왔습니다.",
+                "outcome": "안개 낀 고향 약초방 문을 다시 열자 산 너머 어르신들이 \"우리 손주 왔다!\"며 지팡이를 짚고 마당으로 달려 나왔습니다.",
             })
         elif career != "wanderer":
             choices.append({
@@ -2722,7 +2722,7 @@ def _build_midlife_node(beat: int, life: Dict[str, Any], v: Dict[str, Any]) -> D
                     reckon_choices.append({
                         "id": "b14_shadow_robin",
                         "label": "🎭 내 정체는 끝까지 숨긴 채 검은 자금을 돌려 골목의 약자와 병원·학교에 쏟는다",
-                        "hint": "공감 +8 · 지성 +4 · 자산 -8 · [🎭 이름 없는 밤의 후원자] 결말 루트",
+                        "hint": "공감 +8 · 지성 +4 · 자산 -8 · [🦇 이름 없는 밤의 후원자] 결말 루트",
                         "delta": {"empathy": 8, "intellect": 4, "wealth": -8},
                         "add_flags": ["shadow_benefactor", "protect_local"],
                         "remove_flags": ["corrupted"],
@@ -3172,7 +3172,7 @@ def _build_elder_node(beat: int, life: Dict[str, Any], v: Dict[str, Any]) -> Dic
                 "hint": "공감 +8 · 지성 +4 · 상처마저 껴안는 온전한 삶의 화해",
                 "delta": {"empathy": 8, "intellect": 4},
                 "add_flags": ["reconciled_self"],
-                "log": f"{v['age_sal']}에 처음 출발했던 {v['city']} {v['origin_place']} 앞에서 젊은 날의 자신을 안아주었다.",
+                "log": f"{v['age_sal']}이 되어 처음 출발했던 {v['city']} {v['origin_place']} 앞에서 젊은 날의 자신을 안아주었다.",
                 "tp": f"{age}세: {v['city']}의 바람 앞에서 상처투성이였던 젊은 날의 나를 용서하고 화해하다.",
                 "outcome": "그때 그렇게 서툴고 모자랄 수밖에 없었던 여섯 살과 서른 살의 나를 떠올리며, 늙은 두 손으로 조용히 자기 어깨를 토닥여 주었습니다.",
             },
@@ -3316,7 +3316,7 @@ def build_idle_diary_line(life: Dict[str, Any], age_at_year: int) -> Tuple[str, 
     elif age_at_year < 19:
         lines = [
             f"밤늦도록 스탠드 불빛 아래서 {v['city']} 너머에 펼쳐질 스무 살의 내일을 그렸다.",
-            f"{v['mentor_place']}로 오가는 길목에서 스승 {v['mentor']}의 말씀을 공책에 옮겨 적었다.",
+            f"{j_ro(v['mentor_place'])} 오가는 길목에서 스승 {v['mentor']}의 말씀을 공책에 옮겨 적었다.",
             f"사춘기의 흔들리는 밤마다 {v['item_eul']} 책상 위에 두고 조용히 마음을 다잡았다.",
         ]
         if "shortcut_tempted" in flags:
@@ -3329,7 +3329,7 @@ def build_idle_diary_line(life: Dict[str, Any], age_at_year: int) -> Tuple[str, 
                 "아무도 찾지 않는 갤러리 모퉁이에서 묵묵히 스케치북 다섯 권을 채웠다.",
             ],
             "artist_music": [
-                f"{v['workplace']}에서 지판이 패이도록 기타를 뜯으며 새벽 멜로디를 흥얼거렸다.",
+                f"{v['workplace']}에서 지판이 파이도록 기타를 뜯으며 새벽 멜로디를 흥얼거렸다.",
                 "비 오는 날 창문을 열어두고 빗소리에 맞춰 오래된 악보를 고쳐 썼다.",
             ],
             "artist_write": [
@@ -3345,7 +3345,7 @@ def build_idle_diary_line(life: Dict[str, Any], age_at_year: int) -> Tuple[str, 
                 "수십 년 전 스승이 남긴 여백 메모 옆에 작은 가설 한 줄을 보탰다.",
             ],
             "scholar_archive": [
-                f"{v['workplace']}의 먼지 낀 사료 상자를 풀며 잊혀진 이름들을 다시 기록했다.",
+                f"{v['workplace']}의 먼지 낀 사료 상자를 풀며 잊힌 이름들을 다시 기록했다.",
                 "오래된 신문 마이크로필름을 돌리다가 반세기 전 진실의 꼬리를 밟았다.",
             ],
             "ent_food": [

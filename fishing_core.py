@@ -207,7 +207,7 @@ RODS: Dict[str, Dict[str, Any]] = {
         "rare_bonus": 0.95,
         "size_bonus": 0.22,
         "gold_bonus": 0.35,
-        "desc": "프로 대회 우승자 전용 커스텀 로드! 월척 출현율 대폭 증가",
+        "desc": "프로 대회 우승자 전용 커스텀 로드! 희귀 +95%, 크기 +22%, 판매가 +35%",
     },
     "poseidon": {
         "id": "poseidon",
@@ -232,7 +232,7 @@ REELS: Dict[str, Dict[str, Any]] = {
         "window_sec": 5.5,
         "wait_reduce": 0.0,
         "trophy_bonus": 0.0,
-        "desc": "안정적인 입질 대기(5.5초 + 유예 1.2초)를 제공하는 기본 릴",
+        "desc": "안정적인 당기기 시간(5.5초 + 유예 1.25초)을 제공하는 기본 릴",
     },
     "bearing_spin": {
         "id": "bearing_spin",
@@ -243,7 +243,7 @@ REELS: Dict[str, Dict[str, Any]] = {
         "window_sec": 6.5,
         "wait_reduce": 0.25,
         "trophy_bonus": 0.05,
-        "desc": "부드러운 드랙 성능! 당기기 시간 6.5초(+1.2초 유예), 입질 속도 단축",
+        "desc": "부드러운 드랙 성능! 당기기 시간 6.5초(+1.25초 유예), 입질 속도 단축",
     },
     "baitcaster": {
         "id": "baitcaster",
@@ -265,7 +265,7 @@ REELS: Dict[str, Dict[str, Any]] = {
         "window_sec": 8.5,
         "wait_reduce": 0.75,
         "trophy_bonus": 0.20,
-        "desc": "고속 모터 권취! 당기기 8.5초(+1.2초 유예), 입질 대기 대폭 단축",
+        "desc": "고속 모터 권취! 당기기 8.5초(+1.25초 유예), 입질 대기 대폭 단축",
     },
     "chronos": {
         "id": "chronos",
@@ -276,7 +276,7 @@ REELS: Dict[str, Dict[str, Any]] = {
         "window_sec": 10.0,
         "wait_reduce": 1.00,
         "trophy_bonus": 0.30,
-        "desc": "입질 순간을 늦추는 시공의 릴! 당기기 10초(+1.2초 유예), 월척 확률 +30%",
+        "desc": "입질 순간을 늦추는 시공의 릴! 당기기 10초(+1.25초 유예), 월척 확률 +30%",
     },
 }
 
@@ -646,8 +646,8 @@ ENHANCE_TABLE: List[Dict[str, Any]] = [
 ]
 
 ENHANCE_SLOT_META: Dict[str, Dict[str, str]] = {
-    "rod": {"name": "낚싯대", "emoji": "🎣", "effect": "단계당 희귀 +6% · 크기 +2% · 판매 +3%"},
-    "reel": {"name": "릴", "emoji": "🌀", "effect": "단계당 입질유예 +0.25초 · 월척 +2.5%"},
+    "rod": {"name": "낚싯대", "emoji": "🎣", "effect": "단계당 희귀 +6% · 크기 +2% · 판매 +3% · 레이드 피해 +8%"},
+    "reel": {"name": "릴", "emoji": "🌀", "effect": "단계당 당기기 +0.25초 · 입질대기 -0.05초 · 월척 +2.5% · 레이드 피해 +4%"},
     "net": {"name": "그물", "emoji": "🕸️", "effect": "단계당 그물희귀 +4% · 크기 +1.5% · 레이드 피해 +5%"},
 }
 
@@ -1086,7 +1086,7 @@ _FALLBACK_ORIGINAL_140: List[Dict[str, Any]] = [
     _sp("sea_yellow_croaker", "참조기", "Larimichthys polyactis", "sea", "서해 뻘·사질 바닥", 2, 18.0, 38.0, 0.014, 3.00, 110, "all", "fog", "shrimp", "🐟", "머리 속 딱딱한 이석과 황금빛 배, 예로부터 귀하게 여겨진 굴비의 원어."),
     _sp("sea_flathead", "양태 (장대)", "Platycephalus indicus", "sea", "모래 바닥 매복", 2, 26.0, 68.0, 0.009, 3.02, 95, "day", "clear", "lure", "🐟", "도마뱀처럼 납작한 머리로 모래 속에 몸을 감추고 기습하는 바닥 사냥꾼."),
     _sp("sea_black_scraper", "말쥐치", "Thamnaconus modestus", "sea", "중층 어초 주변", 2, 18.0, 40.0, 0.022, 3.00, 88, "day", "clear", "shrimp", "🐟", "작은 입으로 미끼만 쏙 빼먹는 '미끼 도둑'이지만 담백한 맛은 일품이다."),
-    _sp("sea_cuttlefish", "갑오징어", "Sepia esculenta", "sea", "서해·남해 모래바닥", 2, 15.0, 36.0, 0.032, 2.95, 102, "day", "clear", "lure", "🦑", "몸속에 단단한 흰 뼈(갑)를 품고 묵직하게 끌려오는 묵직한 에깅 인기 어종."),
+    _sp("sea_cuttlefish", "갑오징어", "Sepia esculenta", "sea", "서해·남해 모래바닥", 2, 15.0, 36.0, 0.032, 2.95, 102, "day", "clear", "lure", "🦑", "몸속에 단단한 흰 뼈(갑)를 품고 묵직하게 끌려오는 에깅 인기 어종."),
     _sp("sea_octopus", "참문어", "Octopus vulgaris", "sea", "남해 암반·자갈", 2, 30.0, 95.0, 0.026, 2.85, 115, "all", "all", "lure", "🐙", "높은 지능과 바위를 붙드는 괴력! 바닥에서 묵직한 돌처럼 버티다 올라온다."),
     _sp("sea_bigfin_squid", "무늬오징어 (아오리)", "Sepioteuthis lessoniana", "sea", "남해·제주 맑은연안", 2, 20.0, 55.0, 0.018, 2.95, 120, "night", "clear", "lure", "🦑", "연안 에깅 최고의 인기 스타! 제트 분사로 째는 역동적인 손맛을 선사한다."),
 
@@ -1311,7 +1311,7 @@ def get_current_fishing_env(now: Optional[datetime.datetime] = None) -> Dict[str
 
     if hour in (5, 6, 7, 17, 18, 19):
         feeding_time = True
-        feeding_label = "✨ 황금 피딩타임 (여명/황혼 · 입질·희귀 보너스 +20%)"
+        feeding_label = "✨ 황금 피딩타임 (여명/황혼 · 희귀어 출현 보너스 +20%)"
         feeding_mult = 1.20
     else:
         feeding_time = False
@@ -3626,7 +3626,7 @@ def attack_fishing_boss(
         if defeated_now:
             return (
                 True,
-                f"🎉 **토벌 완료!!** {boss['emoji']} **{boss['name']}**에게 마지막 일격 `-{actual_dmg:,}`{crit_txt}으로 쓰러뜨렸습니다! 참가자 `{len(rewards_summary)}명` 전원에게 보상이 지급되었습니다!",
+                f"🎉 **토벌 완료!!** {boss['emoji']} **{boss['name']}**에게 마지막 일격 `-{actual_dmg:,}`{crit_txt} 피해를 가해 쓰러뜨렸습니다! 참가자 `{len(rewards_summary)}명` 전원에게 보상이 지급되었습니다!",
                 {"damage": actual_dmg, "is_crit": is_crit, "defeated": True, "hp": 0, "rewards": rewards_summary, "boss_name": boss["name"], "boss_emoji": boss["emoji"]},
             )
         return (
@@ -3887,7 +3887,7 @@ def get_fishing_leaderboard(guild_id: int | str, habitat_filter: str = "all") ->
             continue
         if habitat_filter != "all" and sp["habitat"] != habitat_filter:
             continue
-        trophy_cut = sp["min_cm"] + (sp["max_cm"] - sp["min_cm"]) * 0.80
+        trophy_cut = sp["min_cm"] + (sp["max_cm"] - sp["min_cm"]) * 0.82
         m_len = r_obj.get("max_cm")
         if isinstance(m_len, dict):
             val_cm = _safe_float(m_len.get("val"), 0.0)
@@ -4543,8 +4543,9 @@ SEASONS_META: Dict[str, Dict[str, Any]] = {
             "lake_smelt", "lake_pond_smelt", "lake_lake_trout", "lake_walleye",
             "lake_baikal_omul", "lake_siberian_sturgeon", "river_lenok", "river_kumgang_minnow",
             "sea_rockfish_inermis", "sea_fat_greenling", "sea_herring", "sea_yellowfin_goby",
+            "sea_black_seabream",
         },
-        "keywords": ("빙어", "공어", "방어", "대구", "명태", "열목어", "우럭", "노래미", "청어", "철갑상어", "심해"),
+        "keywords": ("빙어", "공어", "방어", "대구", "명태", "열목어", "우럭", "노래미", "청어", "감성돔", "철갑상어", "심해"),
     },
 }
 

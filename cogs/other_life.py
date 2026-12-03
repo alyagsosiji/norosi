@@ -563,7 +563,7 @@ class OtherLifeCollectionView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 도감은 **{self.user.display_name}**님의 기록입니다. `/설정` (`🎮 미니게임` ➔ `📚 통합 도감 & 확률 허브`)에서 열어주세요!",
+                f"❌ 이 도감은 **{self.user.display_name}**님의 기록입니다. `/설정` (`🎮 미니게임 4p` ➔ `📜 타인의 삶 엔딩도감`)에서 열어주세요!",
                 ephemeral=True,
             )
             return False
@@ -1303,7 +1303,7 @@ class OtherLifeGameView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 인생 이야기는 **{self.user.display_name}**님이 진행 중입니다. `/설정` (`🎮 미니게임` ➔ `🌌 타인의 삶 시작`)에서 본인만의 인생을 시작해 보세요!",
+                f"❌ 이 인생 이야기는 **{self.user.display_name}**님이 진행 중입니다. `/설정` (`🎮 미니게임 4p` ➔ `👶 타인의 삶 플레이`)에서 본인만의 인생을 시작해 보세요!",
                 ephemeral=True,
             )
             return False

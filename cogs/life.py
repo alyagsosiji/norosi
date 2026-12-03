@@ -223,7 +223,7 @@ class FarmView(core.SafeView):
             return False
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
-                interaction, f"❌ 이 농장은 **{self.user.display_name}**님의 농장입니다. `/설정` (`🎮 미니게임` ➔ `🌾 세카이 라이프(농장/펫/요리)`)에서 열어주세요!", ephemeral=True
+                interaction, f"❌ 이 농장은 **{self.user.display_name}**님의 농장입니다. `/설정` (`🎮 미니게임 3p` ➔ `🌾 농장·공동농장·펫·요리`)에서 열어주세요!", ephemeral=True
             )
             return False
         return True
@@ -406,12 +406,14 @@ class CommunityFarmView(core.SafeView):
         gname = self.guild.name if self.guild else "서버"
         banner = f"\n> {self.status_msg}\n" if self.status_msg else ""
 
+        gf_ready = not (lvl <= 1 and gf.get("exp", 0) <= 0 and not gf.get("water_log"))
+        div_txt = "✅ 수령 완료" if claimed_today else ("🎁 수령 가능" if gf_ready else "🔒 기여 필요")
         embed = discord.Embed(
             title=f"🌾 {gname} 서버 공동 농장 (Lv.{lvl}/10)",
             description=(
                 f"• **성장도:** {bar} (`{rem}/{need} EXP` · 총 `{gf['exp']:,}`)\n"
                 f"• **✨ 서버 공용 패시브 버프:** 낚시 희귀 `+{rare_b}%` · 판매골드 `+{gold_b}%` · 출석 `+{att_b}💎/일`\n"
-                f"• **내 오늘 상태:** 무료 물주기 `{water_today}/3회` · 일일 수확 배당 `{'✅ 수령 완료' if claimed_today else '🎁 수령 가능'}`\n"
+                f"• **내 오늘 상태:** 무료 물주기 `{water_today}/3회` · 일일 수확 배당 `{div_txt}`\n"
                 f"• **내 보유 재화:** 🪙 `{self.overview['gold']:,}🪙` · 💎 `{self.overview['crystals']:,}💎`"
                 f"{banner}"
             )[:4096],
@@ -571,7 +573,7 @@ class PetCareView(core.SafeView):
         if not await super().interaction_check(interaction):
             return False
         if self.user and interaction.user.id != self.user.id:
-            await core.safe_send_response(interaction, "❌ 본인 펫만 관리할 수 있습니다. `/설정` (`👤 개인` ➔ `🌾 내 농장·펫·요리·버프`)에서 열어주세요!", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 본인 펫만 관리할 수 있습니다. `/설정` (`🎮 미니게임 3p` ➔ `🌾 농장·공동농장·펫·요리`)에서 열어주세요!", ephemeral=True)
             return False
         return True
 
@@ -585,8 +587,8 @@ class PetCareView(core.SafeView):
         if eq_pet:
             eq_txt = (
                 f"{eq_pet['emoji']} **{eq_pet['name']}** (`{eq_pet['rarity']}` · **Lv.{eq_pet['level']}/20** · 친밀도 `{eq_pet['intimacy']}`)\n"
-                f"└ 패시브: 쿨타임 `-{eq_pet['cd_reduce']:.2f}초` · 희귀 `+{int(eq_pet['rare_bonus']*100)}%` · "
-                f"골드 `+{int(eq_pet['gold_bonus']*100)}%` · 월척 `+{int(eq_pet['trophy_bonus']*100)}%` · 출석 `+{eq_pet['att_bonus']}💎`"
+                f"└ 패시브: 쿨타임 `-{eq_pet['cd_reduce']:.2f}초` · 희귀 `+{int(round(eq_pet['rare_bonus']*100))}%` · "
+                f"골드 `+{int(round(eq_pet['gold_bonus']*100))}%` · 월척 `+{int(round(eq_pet['trophy_bonus']*100))}%` · 출석 `+{eq_pet['att_bonus']}💎`"
             )
         else:
             eq_txt = "*(동반 중인 펫이 없습니다)*"
@@ -807,7 +809,7 @@ class CookingView(core.SafeView):
         if not await super().interaction_check(interaction):
             return False
         if self.user and interaction.user.id != self.user.id:
-            await core.safe_send_response(interaction, "❌ 본인 주방만 이용할 수 있습니다. `/설정` (`👤 개인` ➔ `🌾 내 농장·펫·요리·버프`)에서 열어주세요!", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 본인 주방만 이용할 수 있습니다. `/설정` (`🎮 미니게임 3p` ➔ `🌾 농장·공동농장·펫·요리`)에서 열어주세요!", ephemeral=True)
             return False
         return True
 
@@ -840,9 +842,9 @@ class CookingView(core.SafeView):
         embed.add_field(
             name="⚡ 현재 활성 통합 버프 (요리 + 펫 + 서버 공동 농장)",
             value="\n".join(f"• {ln}" for ln in active_lines)
-            + f"\n└ **합산:** 쿨타임 `-{buffs['cooldown_reduce']:.2f}초` · 희귀 `+{int(buffs['rare_bonus']*100)}%` · "
-            f"크기 `+{int(buffs['size_bonus']*100)}%` · 월척 `+{int(buffs['trophy_bonus']*100)}%` · "
-            f"골드 `+{int(buffs['gold_bonus']*100)}%` · 출석 `+{buffs['attendance_total_bonus']}💎`",
+            + f"\n└ **합산:** 쿨타임 `-{buffs['cooldown_reduce']:.2f}초` · 희귀 `+{int(round(buffs['rare_bonus']*100))}%` · "
+            f"크기 `+{int(round(buffs['size_bonus']*100))}%` · 월척 `+{int(round(buffs['trophy_bonus']*100))}%` · "
+            f"골드 `+{int(round(buffs['gold_bonus']*100))}%` · 출석 `+{buffs['attendance_total_bonus']}💎`",
             inline=False,
         )
         embed.set_footer(text="요리는 최대 3종까지 동시 버프 가능 · 파르페 먹으면 다음 출석체크 시 +80💎 자동 지급!")
@@ -883,7 +885,7 @@ class LifeDashboardView(core.SafeView):
         ready_cnt = sum(1 for p in (lu.get("plots") or []) if p.get("seed_id") and p.get("ready_at", 0) <= now_ts)
         growing_cnt = sum(1 for p in (lu.get("plots") or []) if p.get("seed_id") and p.get("ready_at", 0) > now_ts)
         pet = buffs.get("pet")
-        pet_str = f"{pet['emoji']} **{pet['name']} Lv.{pet['level']}**" if pet else "미장착 (`/설정` ➔ `🐾 내 펫 돌보기`)"
+        pet_str = f"{pet['emoji']} **{pet['name']} Lv.{pet['level']}**" if pet else "미장착 (`/설정` ➔ `🎮 미니게임 3p` ➔ `🌾 농장·공동농장·펫·요리`)"
 
         embed = discord.Embed(
             title=f"🌿 {lu['name']}님의 생활 컨텐츠 종합 허브",
@@ -893,7 +895,7 @@ class LifeDashboardView(core.SafeView):
                 f"• **🤝 서버 공동 농장 (Lv.{gf['level']}/10):** 공용 희귀 `+{(gf['level']-1)*2}%` · 골드 `+{(gf['level']-1)*3}%` · 출석 `+{gf['level']*5 if gf['exp']>0 else 0}💎`\n"
                 f"• **🐾 동반 펫:** {pet_str} · 간식 `{lu['pet_food']}개`\n"
                 f"• **🍳 요리 & 활성 버프:** 요리 `{sum((lu.get('dishes') or {}).values())}개` · 활성 버프 `{len(buffs.get('active_dishes') or [])}/3종`\n"
-                f"• **⚡ 현재 통합 보정:** 쿨타임 `-{buffs['cooldown_reduce']:.2f}초` · 희귀 `+{int(buffs['rare_bonus']*100)}%` · 골드 `+{int(buffs['gold_bonus']*100)}%` · 출석 `+{buffs['attendance_total_bonus']}💎`"
+                f"• **⚡ 현재 통합 보정:** 쿨타임 `-{buffs['cooldown_reduce']:.2f}초` · 희귀 `+{int(round(buffs['rare_bonus']*100))}%` · 골드 `+{int(round(buffs['gold_bonus']*100))}%` · 출석 `+{buffs['attendance_total_bonus']}💎`"
             ),
             color=0x10B981,
             timestamp=datetime.datetime.now(core.KST),
@@ -1024,8 +1026,8 @@ class LifeGroupCog(commands.GroupCog, name="생활", description="🌾 개인 �
             description="\n".join(f"• {ln}" for ln in lines)
             + f"\n\n**📊 합산 효과**\n"
             f"• 낚시 출조 쿨타임: **`-{buffs['cooldown_reduce']:.2f}초`**\n"
-            f"• 희귀 어종 확률: **`+{int(buffs['rare_bonus']*100)}%`**  ·  체장/무게: **`+{int(buffs['size_bonus']*100)}%`**\n"
-            f"• 월척 확률: **`+{int(buffs['trophy_bonus']*100)}%`**  ·  판매 골드: **`+{int(buffs['gold_bonus']*100)}%`**\n"
+            f"• 희귀 어종 확률: **`+{int(round(buffs['rare_bonus']*100))}%`**  ·  체장/무게: **`+{int(round(buffs['size_bonus']*100))}%`**\n"
+            f"• 월척 확률: **`+{int(round(buffs['trophy_bonus']*100))}%`**  ·  판매 골드: **`+{int(round(buffs['gold_bonus']*100))}%`**\n"
             f"• 출석체크 보너스: **`+{buffs['attendance_total_bonus']:,}💎`** *(펫+공동농장 `{buffs['attendance_passive_bonus']}💎` + 요리 `{buffs['attendance_dish_bonus']}💎`)*",
             color=0xF59E0B,
             timestamp=datetime.datetime.now(core.KST),

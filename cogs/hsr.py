@@ -1,9 +1,9 @@
-"""붕괴: 스타레일 (Honkai: Star Rail) 워프 · 유물 감정 · 보관함 · 도감 · 별빛/헤르타 상점 · 편대 시너지 Cog
+"""붕괴: 스타레일 (Honkai: Star Rail) 워프 · 유물 감정 · 보관함 · 도감 · 스타라이트/헤르타 상점 · 편대 시너지 Cog
 
 - 그룹 커맨드 `/스타레일` (11개 서브커맨드)
 - 은하열차 코스믹 보라-골드-홀로그램 테마 · 승차권 3.5초 승격 연출 · 공유 가챠 쿨타임 (일반 3.5초 / 스킵 5.0초)
 - 시각별 KST 2시간 자동 로테이션 (캐릭터 · 전용 광추 · 침식된 터널/차원 장신구 유물 동시 회전)
-- 봇 주인 전용 `/스타레일 픽업설정` + 상시 300회 5성 선택권 + 별빛/헤르타/잔재 상점 + 4인 편대 시너지
+- 봇 주인 전용 `/스타레일 픽업설정` + 상시 300회 5성 선택권 + 스타라이트/헤르타/잔화 상점 + 4인 편대 시너지
 """
 from __future__ import annotations
 
@@ -117,9 +117,9 @@ def _build_hsr_result_embed(result: dict, user: discord.abc.User | None) -> tupl
         pity_txt = f" · `{it['pity_used']}스택`" if it.get("pity_used") else ""
         rew = []
         if it.get("gained_starlight"):
-            rew.append(f"+{it['gained_starlight']}🌟별빛")
+            rew.append(f"+{it['gained_starlight']}🌟스타라이트")
         if it.get("gained_embers"):
-            rew.append(f"+{it['gained_embers']}🫧잔재")
+            rew.append(f"+{it['gained_embers']}🫧잔화")
         rew_txt = f" ({', '.join(rew)})" if rew else ""
         lines.append(
             f"**{idx:02d}.** {p_mark}{new_mark}**{it['rarity_label']} {it['name']}** `{dup_txt}`{pity_txt}\n"
@@ -161,7 +161,7 @@ def _build_hsr_result_embed(result: dict, user: discord.abc.User | None) -> tupl
     mode_banner = "🧪 **[리세마라 연습 모드 — 미저장/천장 미반영]**\n" if practice else ""
     bond_str = f" / `+{result['gained_bonds']} 헤르타채권`" if result.get("gained_bonds") else ""
     rew_sum = (
-        f" · 🌟 **보상:** `+{result['total_starlight']} 별빛` / `+{result['total_embers']} 잔재`{bond_str}"
+        f" · 🌟 **보상:** `+{result['total_starlight']} 스타라이트` / `+{result['total_embers']} 잔화`{bond_str}"
         if not practice else ""
     )
     stat_bar = f"★★★★★ `{len(r5)}` · ★★★★ `{len(r4)}` · ★★★ `{len(r3)}` · 🎯픽업 `{len(pickups)}`{rew_sum}"
@@ -181,7 +181,7 @@ def _build_hsr_result_embed(result: dict, user: discord.abc.User | None) -> tupl
     )
     if user:
         emb.set_author(name=f"{user.display_name}님의 은하열차 워프", icon_url=user.display_avatar.url)
-    emb.set_footer(text=f"보유 별빛 {u_state.get('starlight', 0):,} · 잔재 {u_state.get('embers', 0):,} · 헤르타채권 {u_state.get('herta_bond', 0):,} • {core.FAN_SIMULATOR_DISCLAIMER}")
+    emb.set_footer(text=f"보유 스타라이트 {u_state.get('starlight', 0):,} · 잔화 {u_state.get('embers', 0):,} · 헤르타채권 {u_state.get('herta_bond', 0):,} • {core.FAN_SIMULATOR_DISCLAIMER}")
 
     high_items = [it for it in drawn if it["rank"] >= 5]
     if not high_items and len(drawn) == 1:
@@ -342,7 +342,7 @@ class _HSRBannerSelect(discord.ui.Select):
         options = [
             discord.SelectOption(label="🚆 캐릭터 이벤트 워프 ①", value="char1", description=f"픽업: {c1}"[:95], default=(current_banner == "char1")),
             discord.SelectOption(label="🌠 캐릭터 이벤트 워프 ②", value="char2", description=f"픽업: {c2}"[:95], default=(current_banner == "char2")),
-            discord.SelectOption(label="🪩 빛의 자취 (광추 워프)", value="lc", description=f"픽업: {lc_names}"[:95], default=(current_banner == "lc")),
+            discord.SelectOption(label="🪩 세월의 응고 (광추 워프)", value="lc", description=f"픽업: {lc_names}"[:95], default=(current_banner == "lc")),
             discord.SelectOption(label="🏺 침식된 터널 · 장신구 (유물 워프)", value="relic", description=f"픽업 세트: {r_names}"[:95], default=(current_banner == "relic")),
             discord.SelectOption(label="🌌 뭇별의 워프 (상시)", value="standard", description="상시 5성 · 300회 시 선택 1명", default=(current_banner == "standard")),
         ]
@@ -413,7 +413,7 @@ class HSRWarpAgainView(core.SafeView):
         binv.callback = self._on_inv
         self.add_item(binv)
 
-        bshop = discord.ui.Button(label="🛍️ 별빛·헤르타 상점", style=discord.ButtonStyle.secondary, row=2)
+        bshop = discord.ui.Button(label="🛍️ 스타라이트·헤르타 상점", style=discord.ButtonStyle.secondary, row=2)
         bshop.callback = self._on_shop
         self.add_item(bshop)
 
@@ -866,7 +866,7 @@ class HSRInventoryView(core.SafeView):
         return discord.Embed(
             title=f"🎒 {owner_n}님의 스타레일 보관함 ({len(items)}종)",
             description=(
-                f"🌟 별빛 `{u_data.get('starlight', 0):,}` · 🫧 잔재 `{u_data.get('embers', 0):,}` · 🧪 헤르타채권 `{u_data.get('herta_bond', 0):,}` · 📘 가이드 `{u_data.get('traveler_guide', 0):,}권`\n"
+                f"🌟 스타라이트 `{u_data.get('starlight', 0):,}` · 🫧 잔화 `{u_data.get('embers', 0):,}` · 🧪 헤르타채권 `{u_data.get('herta_bond', 0):,}` · 📘 가이드 `{u_data.get('traveler_guide', 0):,}권`\n"
                 f"• 캐릭터 `{u_data.get('pity_char', 0)}/90` · 광추 `{u_data.get('pity_lc', 0)}/80` · 유물 `{u_data.get('pity_relic', 0)}/50` · 상시 `{u_data.get('pity_standard', 0)}/90`\n\n"
                 f"{body}"
             )[:4050],
@@ -924,7 +924,7 @@ class HSRItemDetailView(core.SafeView):
         elif it and it.get("kind") == "relic":
             rel_lv = int(it.get("level", 3))
             b_rlv = discord.ui.Button(
-                label="🔨 유물 강화 (+3강 · 잔재 20)" if rel_lv < 15 else "✅ +15강 MAX",
+                label="🔨 유물 강화 (+3강 · 잔화 20)" if rel_lv < 15 else "✅ +15강 MAX",
                 style=discord.ButtonStyle.success,
                 disabled=(rel_lv >= 15),
                 row=0,
@@ -1277,7 +1277,7 @@ class HSRShopView(core.SafeView):
         self.clear_items()
         cat = hsr_core.get_hsr_shop_catalog()
 
-        for lbl, t in [("🌟 별빛·티켓 교환", "starlight"), ("🧪 헤르타 상점", "herta"), ("🫧 불멸의 잔재·광추", "embers")]:
+        for lbl, t in [("🌟 스타라이트·티켓 교환", "starlight"), ("🧪 헤르타 상점", "herta"), ("🫧 꺼지지 않은 잔화·광추", "embers")]:
             b = discord.ui.Button(
                 label=lbl,
                 style=discord.ButtonStyle.primary if self.shop_tab == t else discord.ButtonStyle.secondary,
@@ -1302,19 +1302,19 @@ class HSRShopView(core.SafeView):
         if self.shop_tab == "starlight":
             for c in cat["chars"]:
                 opts.append(discord.SelectOption(
-                    label=f"✨ [140 별빛] ★★★★ {c['name']}",
+                    label=f"✨ [140 스타라이트] ★★★★ {c['name']}",
                     value=f"buy_char:{c['id']}",
                     description=f"{c['element_name']} · {c['path_name']} (월 1회 영입/성혼 +1)",
                 ))
             for l in cat["std_5_lcs"]:
                 opts.append(discord.SelectOption(
-                    label=f"🪩 [600 별빛] ★★★★★ {l['name']}",
+                    label=f"🪩 [600 스타라이트] ★★★★★ {l['name']}",
                     value=f"buy_5lc:{l['id']}",
                     description=f"{l['path_name']} 상시 5성 광추",
                 ))
             opts.extend([
-                discord.SelectOption(label="🎫 [20 별빛] 별의 궤도 전용티켓 ×1", value="sl_special_pass", description="한도 없음"),
-                discord.SelectOption(label="🎟️ [20 별빛] 별의 궤도 티켓 ×1", value="sl_standard_pass", description="한도 없음"),
+                discord.SelectOption(label="🎫 [20 스타라이트] 별의 궤도 전용티켓 ×1", value="sl_special_pass", description="한도 없음"),
+                discord.SelectOption(label="🎟️ [20 스타라이트] 별의 궤도 티켓 ×1", value="sl_standard_pass", description="한도 없음"),
             ])
         elif self.shop_tab == "herta":
             for l in cat["herta_lcs"]:
@@ -1330,13 +1330,13 @@ class HSRShopView(core.SafeView):
             ))
         else:
             opts.extend([
-                discord.SelectOption(label="🎫 [90 잔재] 별의 궤도 전용티켓 ×1", value="embers_special_pass", description="월 5회 제한"),
-                discord.SelectOption(label="🎟️ [90 잔재] 별의 궤도 티켓 ×1", value="embers_standard_pass", description="월 5회 제한"),
-                discord.SelectOption(label="📘 [60 잔재] 여행 가이드 ×5", value="embers_traveler_guide", description="캐릭터 Lv.1~80 육성 재료"),
+                discord.SelectOption(label="🎫 [90 잔화] 별의 궤도 전용티켓 ×1", value="embers_special_pass", description="월 5회 제한"),
+                discord.SelectOption(label="🎟️ [90 잔화] 별의 궤도 티켓 ×1", value="embers_standard_pass", description="월 5회 제한"),
+                discord.SelectOption(label="📘 [60 잔화] 여행 가이드 ×5", value="embers_traveler_guide", description="캐릭터 Lv.1~80 육성 재료"),
             ])
             for l in cat["special_4_lcs"][:20]:
                 opts.append(discord.SelectOption(
-                    label=f"🪩 [160 잔재] ★★★★ {l['name']}",
+                    label=f"🪩 [160 잔화] ★★★★ {l['name']}",
                     value=f"manifest_lc:{l['id']}",
                     description=f"{l['path_name']} · {l['pool_type']}",
                 ))
@@ -1379,18 +1379,18 @@ class HSRShopView(core.SafeView):
 
         chars_str = ", ".join(f"**{c['name']}**({c['element_emoji']})" for c in cat["chars"]) or "-"
         return discord.Embed(
-            title=f"🛍️ 은하열차 별빛 & 헤르타 상점 ({cat['month']}월)",
+            title=f"🛍️ 은하열차 스타라이트 & 헤르타 상점 ({cat['month']}월)",
             description=(
-                f"• **보유 재화:** 🌟 별빛 **`{u_data.get('starlight', 0):,}`** · 🫧 잔재 **`{u_data.get('embers', 0):,}`** · 🧪 헤르타 채권 **`{u_data.get('herta_bond', 0):,}`**\n"
+                f"• **보유 재화:** 🌟 스타라이트 **`{u_data.get('starlight', 0):,}`** · 🫧 잔화 **`{u_data.get('embers', 0):,}`** · 🧪 헤르타 채권 **`{u_data.get('herta_bond', 0):,}`**\n"
                 f"• **티켓/경험치:** 🎫 전용 `{u_data.get('special_pass', 0):,}` · 🎟️ 티켓 `{u_data.get('standard_pass', 0):,}` · 📘 여행 가이드 `{u_data.get('traveler_guide', 0):,}권`\n\n"
-                f"### 🌟 별빛 교환\n"
-                f"• **이달의 4성 캐릭터 (140 별빛):** {chars_str}\n"
-                f"• **상시 5성 광추 7종 (600 별빛):** 은하철도의 밤 · 아직 전투는 끝나지 않았다 등\n"
-                f"• **별의 궤도 티켓 (20 별빛):** 무제한 교환\n\n"
-                f"### 🧪 헤르타 상점 & 🫧 불멸의 잔재\n"
+                f"### 🌟 스타라이트 교환\n"
+                f"• **이달의 4성 캐릭터 (140 스타라이트):** {chars_str}\n"
+                f"• **상시 5성 광추 7종 (600 스타라이트):** 은하철도의 밤 · 아직 전투는 끝나지 않았다 등\n"
+                f"• **별의 궤도 티켓 (20 스타라이트):** 무제한 교환\n\n"
+                f"### 🧪 헤르타 상점 & 🫧 꺼지지 않은 잔화\n"
                 f"• **헤르타 5성 광추 7종 (8 채권) & 특제 중첩기 (2 채권)** *(10연 워프마다 +1 채권!)*\n"
-                f"• **불멸의 잔재 티켓 (90 잔재):** 전용 `{es}/5회` · 상시 `{et}/5회`\n"
-                f"• **이벤트·망각의정원 ★4 광추 (160 잔재)** · **여행 가이드 ×5 (60 잔재)**"
+                f"• **꺼지지 않은 잔화 티켓 (90 잔화):** 전용 `{es}/5회` · 상시 `{et}/5회`\n"
+                f"• **이벤트·망각의정원 ★4 광추 (160 잔화)** · **여행 가이드 ×5 (60 잔화)**"
             ),
             color=discord.Color.from_rgb(174, 114, 255),
         )
@@ -1830,7 +1830,7 @@ _AC_HSR_RELIC = _make_hsr_autocomplete("hsr_relic_autocomplete", _fallback_hsr_r
 # ==========================================
 # /스타레일 GroupCog (11 Subcommands + Prefix Shortcuts)
 # ==========================================
-class HSRCog(commands.GroupCog, group_name="스타레일", group_description="🚄 붕괴: 스타레일 워프 · 유물 감정 · 아카이브 도감 · 별빛/헤르타 상점 · 편대 시너지"):
+class HSRCog(commands.GroupCog, group_name="스타레일", group_description="🚄 붕괴: 스타레일 워프 · 유물 감정 · 아카이브 도감 · 스타라이트/헤르타 상점 · 편대 시너지"):
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
@@ -1867,7 +1867,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         배너=[
             app_commands.Choice(name="🚆 캐릭터 이벤트 워프 ①", value="char1"),
             app_commands.Choice(name="🌠 캐릭터 이벤트 워프 ②", value="char2"),
-            app_commands.Choice(name="🪩 빛의 자취 (광추 워프)", value="lc"),
+            app_commands.Choice(name="🪩 세월의 응고 (광추 워프)", value="lc"),
             app_commands.Choice(name="🏺 침식된 터널 · 장신구 (유물 워프)", value="relic"),
             app_commands.Choice(name="🌌 뭇별의 워프 (상시)", value="standard"),
         ],
@@ -1895,7 +1895,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
     @app_commands.choices(배너=[
         app_commands.Choice(name="🚆 캐릭터 워프 ①", value="char1"),
         app_commands.Choice(name="🌠 캐릭터 워프 ②", value="char2"),
-        app_commands.Choice(name="🪩 빛의 자취 (광추)", value="lc"),
+        app_commands.Choice(name="🪩 세월의 응고 (광추)", value="lc"),
         app_commands.Choice(name="🏺 침식된 터널 · 장신구 (유물)", value="relic"),
         app_commands.Choice(name="🌌 뭇별의 워프 (상시)", value="standard"),
     ])
@@ -1928,7 +1928,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         v = HSRPokedexView(interaction.guild_id or 0, interaction.user, tab=탭)
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
 
-    @app_commands.command(name="상점", description="🛍️ 스타레일 별빛 교환 (600 별빛 5★ 광추) · 헤르타 상점 (채권) · 불멸의 잔재")
+    @app_commands.command(name="상점", description="🛍️ 스타레일 스타라이트 교환 (600 스타라이트 5★ 광추) · 헤르타 상점 (채권) · 꺼지지 않은 잔화")
     async def shop_cmd(self, interaction: discord.Interaction):
         v = HSRShopView(interaction.guild_id or 0, interaction.user)
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
@@ -2012,7 +2012,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
                 f"• **대표 캐릭터:** {rep_str}\n"
                 f"• **워프 통계:** 누적 `{u_data.get('total_pulls', 0):,}회` · 고유 수집 `{len(items)}종` · 상시 `{u_data.get('standard_total_pulls', 0)}/300`\n"
                 f"• **현재 천장:** 캐릭터 `{u_data.get('pity_char', 0)}/90` ({'확정' if u_data.get('guaranteed_char') else '반천'}) · 광추 `{u_data.get('pity_lc', 0)}/80` · 유물 `{u_data.get('pity_relic', 0)}/50` · 상시 `{u_data.get('pity_standard', 0)}/90`\n"
-                f"• **재화:** 🌟 별빛 `{u_data.get('starlight', 0):,}` · 🫧 잔재 `{u_data.get('embers', 0):,}` · 🧪 채권 `{u_data.get('herta_bond', 0):,}`\n"
+                f"• **재화:** 🌟 스타라이트 `{u_data.get('starlight', 0):,}` · 🫧 잔화 `{u_data.get('embers', 0):,}` · 🧪 채권 `{u_data.get('herta_bond', 0):,}`\n"
                 f"• **주력 동료:** {top3}\n"
                 f"• **편대 전투력:** `{party_ana['total_power']:,}` (시너지 {len(party_ana['synergies'])}개 · `+{party_ana['bonus_pct']}%`)"
             ),

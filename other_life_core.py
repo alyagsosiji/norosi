@@ -140,7 +140,7 @@ ORIGINS: Dict[str, Dict[str, Any]] = {
         "id": "scholar_home",
         "name": "📚 오래된 한옥 서재 집안",
         "place": "한옥 서재 집안",
-        "item": "먹 냄새 배인 만년필과 천문학 노트",
+        "item": "먹 냄새 밴 만년필과 천문학 노트",
         "hook": "천장까지 쌓인 책들 사이에서 높은 기대를 짊어지고 첫 숨을 쉬었다.",
         "stats": {"intellect": 32, "passion": 22, "empathy": 20, "grit": 20, "wealth": 22},
     },
@@ -837,7 +837,7 @@ SEASON_CHALLENGES: List[Dict[str, Any]] = [
     {
         "id": "sc_scholar_guard",
         "title": "⚖️ 서재에서 법정으로",
-        "desc": "한옥 서재 집안 출신으로 수호·정의 진로 엔딩 달성",
+        "desc": "한옥 서재 집안 출신으로 수호·언론인 진로 엔딩 달성",
         "origin_id": "scholar_home",
         "career": "guardian",
         "crystals": 250,

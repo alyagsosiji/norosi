@@ -194,7 +194,7 @@ PETS: Dict[str, Dict[str, Any]] = {
         "currency": "crystal",
         "price": 320,
         "rarity": "희귀",
-        "specialty": "입질 대기·출조 쿨타임을 크게 단축해주는 스피드 파트너",
+        "specialty": "낚시 출조 쿨타임을 크게 단축해주는 스피드 파트너",
         "base_rare": 0.07,
         "rare_per_lvl": 0.01,
         "base_gold": 0.06,
@@ -616,12 +616,12 @@ def get_active_life_buffs(guild_id: int | str, user_id: int | str, data: Optiona
     if pet_summary:
         summary_lines.append(
             f"{pet_summary['emoji']} **{pet_summary['name']} Lv.{pet_summary['level']}** "
-            f"(희귀 `+{int(pet_summary['rare_bonus']*100)}%`, 골드 `+{int(pet_summary['gold_bonus']*100)}%`, 출석 `+{pet_summary['att_bonus']}💎`)"
+            f"(희귀 `+{int(round(pet_summary['rare_bonus']*100))}%`, 골드 `+{int(round(pet_summary['gold_bonus']*100))}%`, 출석 `+{pet_summary['att_bonus']}💎`)"
         )
     if has_guild_farm:
         summary_lines.append(
             f"🌾 **서버 공동 농장 Lv.{gf_lvl}** "
-            f"(희귀 `+{int(gf_rare*100)}%`, 골드 `+{int(gf_gold*100)}%`, 출석 `+{gf_att}💎`)"
+            f"(희귀 `+{int(round(gf_rare*100))}%`, 골드 `+{int(round(gf_gold*100))}%`, 출석 `+{gf_att}💎`)"
         )
     for d in active_dishes:
         summary_lines.append(f"{d.get('emoji', '🍽️')} **{d.get('name')}** (`{d['remain_min']}분 남음`)")
@@ -1034,7 +1034,7 @@ def fertilize_plot(
 
         total_cost = len(eligible) * cost_per_plot
         if gold < total_cost:
-            return False, f"❌ 고급 비료 비용이 부족합니다! (필요: `{total_cost:,}🪙` / 보유: `{gold:,}🪙`)"
+            return False, f"❌ 마력 비료 비용이 부족합니다! (필요: `{total_cost:,}🪙` / 보유: `{gold:,}🪙`)"
 
         _add_guild_gold(data, guild_id, user_id, -total_cost, user_name)
         for idx in eligible:
@@ -1047,7 +1047,7 @@ def fertilize_plot(
             p["bonus_yield"] = _safe_int(p.get("bonus_yield"), 0) + 1
 
         core.save_data(data)
-        return True, f"✨ **{len(eligible)}칸**에 마력 비료를 뿌려 **남은 성장 시간 50% 단축 + 수확량 +1** 효과가 적용되었습니다! (`-{total_cost:,}🪙`)"
+        return True, f"✨ **{len(eligible)}칸**에 마력 비료를 뿌려 **남은 성장 시간 50% 단축(최소 3분 유지) + 수확량 +1** 효과가 적용되었습니다! (`-{total_cost:,}🪙`)"
 
 
 def harvest_plots(guild_id: int | str, user_id: int | str, user_name: str = "") -> Tuple[bool, str, Dict[str, Any]]:
@@ -1267,7 +1267,7 @@ def claim_community_farm_daily(guild_id: int | str, user_id: int | str, user_nam
             return False, "ℹ️ 오늘의 공동 농장 수확 배당금을 이미 수령했습니다! 내일(00:00 KST) 다시 수령할 수 있습니다."
 
         if _safe_int(gf.get("level"), 1) <= 1 and _safe_int(gf.get("exp"), 0) <= 0 and not gf.get("water_log"):
-            return False, "🌱 먼저 서버 공동 농장에 물주기 또는 수확 기여를 1회 이상 진행해 주세요!"
+            return False, "🌱 먼저 서버 공동 농장에 물주기 또는 기부를 1회 이상 진행해 주세요!"
 
         lvl = gf["level"]
         gold_div = 150 + lvl * 80
@@ -1453,7 +1453,7 @@ def play_pet(
         lvl_txt = f" 🎊 **Lv.{new_lvl} 성장!**" if new_lvl > old_lvl else ""
         return (
             True,
-            f"🎾 **{pm['name']}**와(과) 즐겁게 놀아주었습니다! (`{pu['play_count']}/5회` · `+22 EXP` · `+{bonus_gold}🪙`{extra}){lvl_txt}",
+            f"🎾 **{pm['name']}** — 함께 즐겁게 놀아주었습니다! (`{pu['play_count']}/5회` · `+22 EXP` · `+{bonus_gold}🪙`{extra}){lvl_txt}",
         )
 
 

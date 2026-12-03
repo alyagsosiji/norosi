@@ -595,6 +595,49 @@ class TestCoreInvariants(unittest.TestCase):
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
 
+    def test_content_accuracy_invariants(self):
+        import genshin_core
+        import hsr_core
+        import routine_core
+        import cogs.help as help_cog
+
+        # 1) 원신 공식 한국어 용어 검증 (별빛 포착 · 신의 궤도 · 앰버)
+        self.assertIn("별빛 포착", genshin_core.GENSHIN_BANNER_CONFIGS["char1"]["desc"])
+        self.assertIn("신의 궤도", genshin_core.GENSHIN_BANNER_CONFIGS["weapon"]["desc"])
+        self.assertIn("앰버", genshin_core.GENSHIN_BANNER_CONFIGS["standard"]["desc"])
+
+        # 2) 스타레일 공식 한국어 배너명 및 6개월 상점 로테이션 검증
+        self.assertIn("세월의 응고", hsr_core.HSR_BANNER_CONFIGS["lc"]["name"])
+        self.assertEqual(hsr_core.HSR_STARLIGHT_CHAR_ROTATION[0], ("1001", "1202"))  # 1·7월 Mar.7th · 정운
+        self.assertEqual(hsr_core.HSR_STARLIGHT_CHAR_ROTATION[1], ("1109", "1106"))  # 2·8월 후크 · 페라
+        self.assertEqual(hsr_core.HSR_STARLIGHT_CHAR_ROTATION[2], ("1206", "1201"))  # 3·9월 소상 · 청작
+        self.assertEqual(hsr_core.HSR_STARLIGHT_CHAR_ROTATION[3], ("1009", "1008"))  # 4·10월 아스타 · 아를란
+        self.assertEqual(hsr_core.HSR_STARLIGHT_CHAR_ROTATION[4], ("1002", "1103"))  # 5·11월 단항 · 서벌
+        self.assertEqual(hsr_core.HSR_STARLIGHT_CHAR_ROTATION[5], ("1105", "1108"))  # 6·12월 나타샤 · 삼포
+
+        # 3) 프로세카 라이브 악곡 MASTER 레벨 & BPM 정합성
+        songs = {s["id"]: s for s in core.PROSEKA_LIVE_SONGS}
+        self.assertEqual((songs["stella"]["level"], songs["stella"]["bpm"]), (30, 196))
+        self.assertEqual((songs["senbonzakura"]["level"], songs["senbonzakura"]["bpm"]), (32, 154))
+        self.assertEqual((songs["shoushitsu"]["level"], songs["shoushitsu"]["bpm"]), (35, 240))
+
+        # 4) 낚시 겨울 제철 감성돔 & 갑오징어 설명 중복어 제거 검증
+        self.assertIn("sea_black_seabream", fishing_core.SEASONS_META["winter"]["species_ids"])
+        self.assertIn("감성돔", fishing_core.SEASONS_META["winter"]["keywords"])
+        self.assertNotIn("묵직하게 끌려오는 묵직한", fishing_core.FISH_BY_ID["sea_cuttlefish"]["desc"])
+
+        # 5) 초성 퀴즈 및 도움말 핵심 경로 정합성
+        words = [w for _, w in routine_core.CHOSUNG_WORDS]
+        self.assertIn("신의 궤도", words)
+        self.assertIn("돈가스", words)
+        self.assertNotIn("운명의 궤도", words)
+        self.assertNotIn("김밥천국", words)
+
+        help_by_name = {it["name"]: it for it in help_cog.COMMAND_CATALOG}
+        self.assertIn("👤 개인 1p", help_by_name["📊 3대 가챠 성적표 & 🎨 카드 커스텀"]["settings_path"])
+        self.assertIn("👤 개인 3p", help_by_name["🔁 반복 할 일 루틴 & 🔔 개인 알림 설정"]["settings_path"])
+        self.assertIn("👤 개인 4p", help_by_name["🎟️ 주간 무료 행운 추첨"]["settings_path"])
+
 
 if __name__ == "__main__":
     unittest.main()

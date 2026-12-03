@@ -1081,7 +1081,7 @@ class DashboardHSROwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] �
         max_length=80,
     )
     lightcones_5 = discord.ui.TextInput(
-        label="빛의 자취 5성 픽업 광추 (쉼표 구분, 선택)",
+        label="세월의 응고 5성 픽업 광추 (쉼표 구분, 선택)",
         placeholder="예: 꿈이 어디로 돌아가야 하는지, 거울 속 지난날의 나",
         required=False,
         max_length=100,
@@ -3851,7 +3851,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🌠",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_USER,
-                            "desc": "원신 캐릭터 이벤트 기원 10연차 즉시 실행 (90천장·포착된 광휘)",
+                            "desc": "원신 캐릭터 이벤트 기원 10연차 즉시 실행 (90천장·별빛 포착)",
                             "cb": self._act_gi_pull_10,
                         },
                         {
@@ -3891,7 +3891,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🛍️",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_USER,
-                            "desc": "별빛 교환(5성 광추), 헤르타의 상점(채권 광추·중첩기), 잔재 교환",
+                            "desc": "스타라이트 교환(5성 광추), 헤르타의 상점(채권 광추·중첩기), 잔화 교환",
                             "cb": self._act_hsr_shop,
                         },
                     ],
@@ -4019,7 +4019,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🪪",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "프로세카·원신·스타레일·낚시·생활·칭호·배지 고화질 PNG 카드 발급",
+                            "desc": "프로세카·원신·스타레일·낚시·생활·칭호·배지 PNG 카드 발급 · 3대 가챠 성적표 · 카드 커스텀",
                             "cb": self._act_profile_card_png,
                         },
                         {
@@ -4127,7 +4127,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🌱",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "오늘의 할 일(To-Do) 체크리스트 관리 및 최근 7일 은하수 잔디 보드",
+                            "desc": "오늘의 할 일(To-Do) · 반복 할 일 루틴 관리 및 최근 7일 은하수 잔디 보드",
                             "cb": self._act_todo_grass,
                         },
                         {
@@ -4151,7 +4151,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "⏰",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_USER,
-                            "desc": "지정한 시각이나 N분 뒤에 나에게 DM/채널 멘션으로 개인 알림 발송",
+                            "desc": "지정한 시각이나 N분 뒤에 개인 알림 발송 및 통합 개인 DM 알림 설정",
                             "cb": self._act_reminder_hub,
                         },
                         {
@@ -4181,7 +4181,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "☀️",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "출석·낚시 의뢰·농장·공동농장·운명뽑기·목표 한눈에 확인 및 가능 보상 일괄 수령",
+                            "desc": "출석·낚시 의뢰·농장·공동농장·목표 일괄 수령 · 주간추첨 · 개인 알림 설정",
                             "cb": self._act_daily_routine,
                         },
                         {
@@ -4189,7 +4189,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🎯",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_USER,
-                            "desc": "주간 출석·낚시·농장·도감 미션 달성률 확인 및 올클리어 보상 수령",
+                            "desc": "주간 출석·낚시·농장·도감 미션 달성률 확인 및 주간 완주 보너스(3개 이상) 수령",
                             "cb": self._act_weekly_missions,
                         },
                         {
@@ -4901,7 +4901,7 @@ class MasterDashboardView(core.SafeView):
                 ],
             },
             "gi_banner_hub": {
-                "title": "🌠 원신 배너별 기원 · 운명의 궤도 · 리세마라 연습 허브",
+                "title": "🌠 원신 배너별 기원 · 신의 궤도 · 리세마라 연습 허브",
                 "desc": "캐릭터 이벤트 기원 ①/②, 신의 주조(무기), 성유물 기원, 상시 기원 및 무료 리세마라 연습 기원을 실행합니다.",
                 "perm": PERM_USER,
                 "buttons": [
@@ -4912,17 +4912,17 @@ class MasterDashboardView(core.SafeView):
                     ("상시 세상 여행 (10연차)", "🌍", discord.ButtonStyle.secondary, self._make_gi_pull_cb("standard", 10, False)),
                     ("캐릭터 기원 ① (1회 단차)", "💫", discord.ButtonStyle.secondary, self._make_gi_pull_cb("char1", 1, False)),
                     ("리세마라 연습모드 (10연 무료)", "🧪", discord.ButtonStyle.secondary, self._make_gi_pull_cb("char1", 10, True)),
-                    ("운명의 궤도 (무기 정가 지정)", "🧭", discord.ButtonStyle.primary, self._act_gi_fate),
+                    ("신의 궤도 (무기 정가 지정)", "🧭", discord.ButtonStyle.primary, self._act_gi_fate),
                 ],
             },
             "hsr_banner_hub": {
                 "title": "🚄 스타레일 배너별 워프 · 상시 300 선택 · 연습 허브",
-                "desc": "캐릭터 이벤트 워프 ①/②, 빛의 자취(광추), 터널 유물 워프, 상시 워프 및 무료 리세마라 연습 워프를 실행합니다.",
+                "desc": "캐릭터 이벤트 워프 ①/②, 세월의 응고(광추), 터널 유물 워프, 상시 워프 및 무료 리세마라 연습 워프를 실행합니다.",
                 "perm": PERM_USER,
                 "buttons": [
                     ("캐릭터 워프 ① (10연차)", "🚆", discord.ButtonStyle.primary, self._make_hsr_warp_cb("char1", 10, False)),
                     ("캐릭터 워프 ② (10연차)", "🌠", discord.ButtonStyle.primary, self._make_hsr_warp_cb("char2", 10, False)),
-                    ("빛의 자취 광추 (10연차)", "⚔️", discord.ButtonStyle.success, self._make_hsr_warp_cb("lc", 10, False)),
+                    ("세월의 응고 광추 (10연차)", "⚔️", discord.ButtonStyle.success, self._make_hsr_warp_cb("lc", 10, False)),
                     ("터널 유물 워프 (10연차)", "👑", discord.ButtonStyle.secondary, self._make_hsr_warp_cb("relic", 10, False)),
                     ("상시 뭇별의 워프 (10연차)", "🌌", discord.ButtonStyle.secondary, self._make_hsr_warp_cb("standard", 10, False)),
                     ("캐릭터 워프 ① (1회 단차)", "🎫", discord.ButtonStyle.secondary, self._make_hsr_warp_cb("char1", 1, False)),
@@ -4969,7 +4969,7 @@ class MasterDashboardView(core.SafeView):
                     ("원신 4인 파티 편성", "⚔️", discord.ButtonStyle.success, self._act_gi_party),
                     ("원신 여행자 프로필 조회", "🪪", discord.ButtonStyle.primary, self._sub_gi_profile),
                     ("여행자 프로필 설정 (대표캐/문구)", "✏️", discord.ButtonStyle.secondary, self._sub_gi_profile_edit),
-                    ("원신 운명의 궤도", "🧭", discord.ButtonStyle.secondary, self._act_gi_fate),
+                    ("원신 신의 궤도", "🧭", discord.ButtonStyle.secondary, self._act_gi_fate),
                     ("원신 페이몬 상점", "🧚", discord.ButtonStyle.secondary, self._act_gi_shop),
                     ("배너별 기원 & 연습모드", "🌠", discord.ButtonStyle.secondary, self._act_gi_banner_hub),
                 ],
@@ -4984,7 +4984,7 @@ class MasterDashboardView(core.SafeView):
                     ("스타레일 개척자 프로필 조회", "🪪", discord.ButtonStyle.primary, self._sub_hsr_profile),
                     ("개척자 프로필 설정 (대표캐/문구)", "✏️", discord.ButtonStyle.secondary, self._sub_hsr_profile_edit),
                     ("상시 300회 5성 선택", "🎁", discord.ButtonStyle.secondary, self._act_hsr_300),
-                    ("스타레일 별빛·헤르타 상점", "🛍️", discord.ButtonStyle.secondary, self._act_hsr_shop),
+                    ("스타레일 스타라이트·헤르타 상점", "🛍️", discord.ButtonStyle.secondary, self._act_hsr_shop),
                     ("배너별 워프 & 연습모드", "🚆", discord.ButtonStyle.secondary, self._act_hsr_banner_hub),
                 ],
             },
@@ -6434,7 +6434,7 @@ class MasterDashboardView(core.SafeView):
             v = genshin.GenshinFatePathView(interaction.guild_id or 0, interaction.user)
             await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 운명의 궤도 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, f"❌ 신의 궤도 로드 오류: {e}", ephemeral=True)
 
     async def _act_gi_shop(self, interaction: discord.Interaction):
         try:

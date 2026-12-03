@@ -3286,7 +3286,7 @@ class PlaylistSearchModal(core.SafeModal, title="🔍 플레이리스트 곡 검
             if kw in str(t.get("title", "")).lower() or kw in str(t.get("artist", "")).lower() or kw in str(t.get("memo", "")).lower()
         ]
         if not matches:
-            await core.safe_send_response(interaction, f"🔍 `{self.keyword_input.value}`와(과) 일치하는 곡이 없습니다.", ephemeral=True)
+            await core.safe_send_response(interaction, f"🔍 `{self.keyword_input.value}` 검색 결과와 일치하는 곡이 없습니다.", ephemeral=True)
             return
         view = PlaylistSearchResultView(self.studio_view, matches, parent_message=self.parent_message)
         await core.safe_send_response(interaction, view.build_content(self.keyword_input.value), view=view, ephemeral=True)

@@ -3,7 +3,7 @@
 - 그룹 커맨드 `/원신` (11개 서브커맨드)
 - 티바트 성좌 네이비-골드 스타일 UI · 유성 승격 3.5초 연출 · 공유 가챠 쿨타임 (일반 3.5초 / 스킵 5.0초)
 - 시각별 KST 2시간 자동 로테이션 (캐릭터 · 전용 무기 · 비경 성유물 동시 회전)
-- 봇 주인 전용 `/원신 픽업설정` + 운명의 궤도(1/1) + 포착된 광휘 + 페이몬의 상점 + 4인 원소 공명 파티
+- 봇 주인 전용 `/원신 픽업설정` + 신의 궤도(1/1) + 별빛 포착 + 페이몬의 상점 + 4인 원소 공명 파티
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def _build_genshin_intro_embed(result: dict) -> discord.Embed:
         top = sorted(r5, key=lambda x: not x.get("is_pickup"))[0]
         is_rad = any(x.get("is_radiance") for x in r5)
         if is_rad:
-            orb = "🟣 분홍빛 궤적 ➔ 🌟 **포착된 광휘!! 금빛 유성으로 승격!!**"
+            orb = "🟣 분홍빛 궤적 ➔ 🌟 **별빛 포착!! 금빛 유성으로 승격!!**"
             color = discord.Color.from_rgb(255, 130, 210)
         elif result["banner_key"] == "artifact":
             orb = "🌳 고목의 비경 ➔ 🌟 **찬란한 금빛 성유물 출현!!**"
@@ -430,7 +430,7 @@ class GenshinPullAgainView(core.SafeView):
             self.add_item(breal)
 
         if self.banner_key == "weapon":
-            bfate = discord.ui.Button(label="🧭 운명의 궤도 변경", style=discord.ButtonStyle.secondary, row=2)
+            bfate = discord.ui.Button(label="🧭 신의 궤도 변경", style=discord.ButtonStyle.secondary, row=2)
             bfate.callback = self._on_fate_btn
             self.add_item(bfate)
 
@@ -596,12 +596,12 @@ class GenshinFatePathView(core.SafeView):
         fp = int(u_data.get("fate_point", 0))
         w1, w2 = eff.get("weapon_1"), eff.get("weapon_2")
         cur_obj = next((w for w in (w1, w2) if w and w["id"] == ft), None)
-        cur_txt = f"`★★★★★ {cur_obj['name']}` (`명정 포인트 {fp}/1`)" if cur_obj else "미설정 (`0/1`)"
+        cur_txt = f"`★★★★★ {cur_obj['name']}` (`운명 포인트 {fp}/1`)" if cur_obj else "미설정 (`0/1`)"
         return discord.Embed(
-            title="🧭 신의 주조 — 운명의 궤도 정하기",
+            title="🧭 신의 주조 — 신의 궤도 정하기",
             description=(
-                "원하는 픽업 5성 무기를 1종 선택하면, 다른 5성 무기가 나왔을 때 **명정 포인트 1**이 쌓이고\n"
-                "다음 5성 무기는 **100% 정해진 무기**로 확정 획득됩니다! *(궤도 변경 시 명정 포인트는 초기화)*\n\n"
+                "원하는 픽업 5성 무기를 1종 선택하면, 다른 5성 무기가 나왔을 때 **운명 포인트 1**이 쌓이고\n"
+                "다음 5성 무기는 **100% 정해진 무기**로 확정 획득됩니다! *(궤도 변경 시 운명 포인트는 초기화)*\n\n"
                 f"• **현재 정해진 무기:** {cur_txt}\n"
                 f"• **픽업 ①:** `★★★★★ {w1['name'] if w1 else '-'}`\n"
                 f"• **픽업 ②:** `★★★★★ {w2['name'] if w2 else '-'}`"
@@ -1671,8 +1671,8 @@ class GenshinRateView(core.SafeView):
                 f"• **픽업 ★★★★ 캐릭터 (50% 확률업):** `{c4_txt}`\n"
                 f"• **공식 DB 구성:** ★5/★4 캐릭터 · ★4 상시 무기 · ★3 기원 무기 13종 (10회 내 ★4 이상 1회 확정)\n"
                 f"• **기본 5성 확률:** `0.6%` (`74스택`부터 매회 +6% 소프트 천장 · `90스택` 확정)\n"
-                f"• **픽뚫 보정:** 50/50 실패 시 다음 ★5 확정! **포착된 광휘** 시스템 자동 적용 (연속 픽뚫 방지)\n"
-                f"• **공유 규칙:** 캐릭터 이벤트 기원 ①과 ②는 5성 천장·확정·광휘 스택을 공유합니다."
+                f"• **픽뚫 보정:** 50/50 실패 시 다음 ★5 확정! **별빛 포착** 시스템 자동 적용 (연속 픽뚫 방지)\n"
+                f"• **공유 규칙:** 캐릭터 이벤트 기원 ①과 ②는 5성 천장·확정·별빛 포착 스택을 공유합니다."
             )
         elif self.banner_key == "weapon":
             w1, w2 = eff.get("weapon_1"), eff.get("weapon_2")
@@ -1683,7 +1683,7 @@ class GenshinRateView(core.SafeView):
                 f"• **픽업 ★★★★ 무기 (75% 확률업):** `{w4_txt}`\n"
                 f"• **공식 DB 구성:** ★5/★4 무기 · ★4 상시 캐릭터 · ★3 기원 무기 13종 (10회 내 ★4 이상 확정)\n"
                 f"• **기본 5성 확률:** `0.7%` (`63스택`부터 매회 +7% 소프트 천장 · `80스택` 확정)\n"
-                f"• **운명의 궤도 (`0/1 ➔ 1/1`):** 원하는 무기 미획득 시 명정 포인트 1 적립, 다음 ★5는 **100% 목표 무기 확정!** (`/설정` ➔ `🧭 원신 운명의 궤도`)"
+                f"• **신의 궤도 (`0/1 ➔ 1/1`):** 원하는 무기 미획득 시 운명 포인트 1 적립, 다음 ★5는 **100% 목표 무기 확정!** (`/설정` ➔ `🧭 원신 신의 궤도`)"
             )
         elif self.banner_key == "artifact":
             a1, a2 = eff.get("artifact_1"), eff.get("artifact_2")
@@ -1698,7 +1698,7 @@ class GenshinRateView(core.SafeView):
             body = (
                 "• **상시 ★★★★★ 캐릭터(8인):** 진, 다이루크, 치치, 모나, 각청, 타이나리, 데히야, 유메미즈키 미즈키\n"
                 "• **상시 ★★★★★ 무기(10종):** 매의 검, 천공의 검/긍지/마루/두루마리/날개, 늑대의 말로, 화박연, 사풍 원서, 아모스의 활\n"
-                "• **공식 DB 구성:** ★5/★4 상시 캐릭터 & 무기 (엠버·케이아·리사 포함) · ★3 기원 무기 13종\n"
+                "• **공식 DB 구성:** ★5/★4 상시 캐릭터 & 무기 (앰버·케이아·리사 포함) · ★3 기원 무기 13종\n"
                 "• **확률:** `0.6%` (`74스택` 소프트 · `90스택` 확정 · 캐릭터/무기 50:50)"
             )
         emb = discord.Embed(
@@ -1840,7 +1840,7 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
     ):
         await self._handle_wish(interaction, banner_key=배너, count=횟수, practice_mode=연습모드, skip_animation=연출스킵)
 
-    @app_commands.command(name="운명의궤도", description="🧭 신의 주조(무기 이벤트 기원) 운명의 궤도 목표 무기를 선택/해제합니다")
+    @app_commands.command(name="운명의궤도", description="🧭 신의 주조(무기 이벤트 기원) 신의 궤도 목표 무기를 선택/해제합니다")
     async def fate_path_cmd(self, interaction: discord.Interaction):
         v = GenshinFatePathView(interaction.guild_id or 0, interaction.user)
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)

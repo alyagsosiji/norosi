@@ -562,8 +562,11 @@ class FishingCastView(core.SafeView):
         net_lv_tag = f" **`+{enh['net_lv']}`**" if int(enh.get("net_lv", 0)) > 0 else ""
         eff_win = float(reel["window_sec"]) + float(enh.get("window_sec", 0.0))
 
+        rod_lv_val = int(enh.get("rod_lv", 0) or 0)
+        net_lv_val = int(enh.get("net_lv", 0) or 0)
+        eff_net_rare_pct = int(round((float(net["rare_bonus"]) + net_lv_val * 0.04) * 100)) if net else 0
         net_line = (
-            f"• **그물:** {net['emoji']} `{net['name']}`{net_lv_tag} (1회 `{net['min_catch']}~{net['max_catch']}마리` 포획 · 희귀 `+{int(net['rare_bonus']*100)}%`)\n"
+            f"• **그물:** {net['emoji']} `{net['name']}`{net_lv_tag} (1회 `{net['min_catch']}~{net['max_catch']}마리` 포획 · 희귀 `+{eff_net_rare_pct}%`)\n"
             if net
             else "• **그물:** 🚫 `미장착` *(상점 `🕸️ 그물` 탭에서 구매 시 1회 2~10마리 포획!)*\n"
         )
@@ -618,7 +621,7 @@ class FishingCastView(core.SafeView):
             color=color_val,
             timestamp=datetime.datetime.now(core.KST),
         )
-        eff_rare_pct = int(round((float(rod["rare_bonus"]) + float(enh.get("rare_bonus", 0.0))) * 100))
+        eff_rare_pct = int(round((float(rod["rare_bonus"]) + rod_lv_val * 0.06) * 100))
         eff_gold_pct = int(round((float(rod["gold_bonus"]) + float(enh.get("gold_bonus", 0.0))) * 100))
         embed.add_field(
             name="🧰 장착 장비 & 미끼",
@@ -3708,7 +3711,7 @@ class FishingTournamentView(core.SafeView):
                 description=(
                     "현재 진행 중인 대회가 없습니다.\n"
                     "• **🗓️ 주말 정규 토너먼트:** 매주 **토요일 00:00 ~ 일요일 23:59 (KST)** 자동 오픈\n"
-                    "• **🏁 번개 대회:** 30분~2시간 맞춤 대회 개최 가능\n"
+                    "• **🏁 번개 대회:** 10분~24시간(10~1,440분) 맞춤 대회 개최 가능\n"
                     f"• **{season['emoji']} 이번 계절 제철 어종 (+25%🪙 / 대회 1.5x):** {feat_preview}\n\n"
                     "🎁 **시상 보상:** 🥇 `15,000🪙 + 500💎` · 🥈 `8,000🪙 + 300💎` · 🥉 `4,000🪙 + 150💎` · 참가상 `1,000🪙 + 30💎`"
                 )[:4096],
@@ -3997,7 +4000,7 @@ class FishingBossRaidView(core.SafeView):
             cd_min = int(self.status.get("cooldown_rem_min", 0) or 0)
             cd_txt = f"⏳ 다음 보스 소환까지 약 **`{cd_min}분`** 남았습니다." if cd_min > 0 else "🌊 거대 보스를 소환하여 서버 협동 레이드를 시작할 수 있습니다."
             pool_lines = "\n".join(
-                f"• {b['emoji']} **{b['name']}** (HP `{b['max_hp']:,}`) — 보상 풀 `{b['pool_gold']:,}🪙` + `{b['pool_crystals']:,}💎` + 특급 미끼"
+                f"• {b['emoji']} **{b['name']}** (HP `{b['max_hp']:,}`) — 기본 `{b['base_gold']:,}🪙`+`{b['base_crystals']:,}💎` + 기여 풀 `{b['pool_gold']:,}🪙`+`{b['pool_crystals']:,}💎` + 특급 미끼"
                 for b in fishing_core.BOSS_SPECIES_POOL
             )
             return discord.Embed(

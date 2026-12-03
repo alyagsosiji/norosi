@@ -2209,16 +2209,16 @@ ANOTHER_COLOR_VARIANTS = OrderedDict([
 ANOTHER_COLOR_ORDER = ["orig", "pastel", "dark", "gold"]
 
 PROSEKA_LIVE_SONGS = [
-    {"id": "gunjou", "title": "군청 찬가 (群青讃歌)", "unit": "버츄얼 싱어", "attr": "❄️쿨", "level": 28, "bpm": 175},
-    {"id": "stella", "title": "스텔라 (Stella)", "unit": "Leo/need", "attr": "❄️쿨", "level": 28, "bpm": 178},
-    {"id": "more_jump", "title": "모어! 점프! 모어! (MORE! JUMP! MORE!)", "unit": "MORE MORE JUMP!", "attr": "🧡해피", "level": 29, "bpm": 182},
-    {"id": "ready_steady", "title": "레디 스테디 (Ready Steady)", "unit": "Vivid BAD SQUAD", "attr": "🌿퓨어", "level": 27, "bpm": 132},
-    {"id": "sekai_hajimatte", "title": "세카이는 아직 시작조차 하지 않았어", "unit": "원더랜즈×쇼타임", "attr": "🧡해피", "level": 28, "bpm": 190},
-    {"id": "bug", "title": "버그 (Bug)", "unit": "25시, 나이트 코드에서.", "attr": "🌙미스테리어스", "level": 32, "bpm": 185},
-    {"id": "idsmile", "title": "아이디스마일 (IDSMILE)", "unit": "25시, 나이트 코드에서.", "attr": "🌸큐트", "level": 28, "bpm": 152},
-    {"id": "senbonzakura", "title": "천본앵 (千本桜)", "unit": "버츄얼 싱어", "attr": "🌸큐트", "level": 28, "bpm": 154},
-    {"id": "tondemo", "title": "톤데모 원더즈 (Tondemo-Wonderz)", "unit": "원더랜즈×쇼타임", "attr": "🧡해피", "level": 32, "bpm": 178},
-    {"id": "shoushitsu", "title": "하츠네 미쿠의 소실", "unit": "버츄얼 싱어", "attr": "🌙미스테리어스", "level": 33, "bpm": 240},
+    {"id": "gunjou", "title": "군청 찬가 (群青讃歌)", "unit": "버츄얼 싱어", "attr": "❄️쿨", "level": 29, "bpm": 175},
+    {"id": "stella", "title": "스텔라 (Stella)", "unit": "Leo/need", "attr": "❄️쿨", "level": 30, "bpm": 196},
+    {"id": "more_jump", "title": "모어! 점프! 모어! (MORE! JUMP! MORE!)", "unit": "MORE MORE JUMP!", "attr": "🧡해피", "level": 31, "bpm": 192},
+    {"id": "ready_steady", "title": "레디 스테디 (Ready Steady)", "unit": "Vivid BAD SQUAD", "attr": "🌿퓨어", "level": 29, "bpm": 132},
+    {"id": "sekai_hajimatte", "title": "세카이는 아직 시작조차 하지 않았어", "unit": "원더랜즈×쇼타임", "attr": "🧡해피", "level": 30, "bpm": 190},
+    {"id": "bug", "title": "버그 (Bug)", "unit": "25시, 나이트 코드에서.", "attr": "🌙미스테리어스", "level": 32, "bpm": 184},
+    {"id": "idsmile", "title": "아이디스마일 (IDSMILE)", "unit": "25시, 나이트 코드에서.", "attr": "🌸큐트", "level": 29, "bpm": 152},
+    {"id": "senbonzakura", "title": "천본앵 (千本桜)", "unit": "버츄얼 싱어", "attr": "🌸큐트", "level": 32, "bpm": 154},
+    {"id": "tondemo", "title": "톤데모 원더즈 (Tondemo-Wonderz)", "unit": "원더랜즈×쇼타임", "attr": "🧡해피", "level": 32, "bpm": 185},
+    {"id": "shoushitsu", "title": "하츠네 미쿠의 소실", "unit": "버츄얼 싱어", "attr": "🌙미스테리어스", "level": 35, "bpm": 240},
 ]
 
 
@@ -10956,7 +10956,7 @@ GUILD_FEATURE_MODULES: list[dict] = [
         "emoji": "🌠",
         "category": "minigame",
         "default_on": True,
-        "desc": "원신 10회 기원/배너 허브, 운명의 궤도, 페이몬 상점, 원신 보관함/4인 파티/프로필, 티바트 도감/랭킹",
+        "desc": "원신 10회 기원/배너 허브, 신의 궤도, 페이몬 상점, 원신 보관함/4인 파티/프로필, 티바트 도감/랭킹",
     },
     {
         "key": "mod_hsr",
@@ -11267,7 +11267,7 @@ GUILD_FEATURE_CATALOG: list[dict] = [
     {
         "key": "feat_gi_fate",
         "module": "mod_genshin",
-        "label": "원신 운명의 궤도",
+        "label": "원신 신의 궤도",
         "emoji": "🧭",
         "default_on": True,
         "callbacks": ["_act_gi_fate"],
