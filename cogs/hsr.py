@@ -1827,6 +1827,241 @@ _AC_HSR_5STAR_LC = _make_hsr_autocomplete("hsr_5star_lc_autocomplete")
 _AC_HSR_RELIC = _make_hsr_autocomplete("hsr_relic_autocomplete", _fallback_hsr_relic_autocomplete)
 
 
+def _resolve_hsr_owned_char_key(u_items: dict, raw_query: str) -> Optional[str]:
+    """보유 중인 스타레일 캐릭터 키를 정확 일치 우선, 부분 일치 폴백으로 안전 탐색"""
+    q = str(raw_query or "").strip()
+    if not q:
+        return None
+    q_low = q.lower()
+    if isinstance(u_items.get(q), dict) and u_items[q].get("kind") == "char":
+        return q
+    for k, v in u_items.items():
+        if isinstance(v, dict) and v.get("kind") == "char":
+            if str(k).lower() == q_low or str(v.get("name", "")).strip().lower() == q_low:
+                return k
+    for k, v in u_items.items():
+        if isinstance(v, dict) and v.get("kind") == "char":
+            if q_low in str(v.get("name", "")).lower():
+                return k
+    return None
+
+
+def _build_hsr_profile_embed(target: discord.abc.User, u_data: dict) -> discord.Embed:
+    """스타레일 개척자 프로필 Embed 생성 (빈 썸네일 URL 및 누락 필드 안전 처리)"""
+    items = core.as_dict(u_data.get("items"))
+    chars = [v for v in items.values() if isinstance(v, dict) and v.get("kind") == "char"]
+    chars.sort(key=lambda c: (-int(c.get("rank", 4) or 4), -int(c.get("eidolon", 0) or 0), -int(c.get("level", 1) or 1)))
+    p_key = u_data.get("profile_char")
+    rep_char = (
+        items.get(p_key)
+        if p_key and isinstance(items.get(p_key), dict) and items[p_key].get("kind") == "char"
+        else (chars[0] if chars else None)
+    )
+
+    raw_party = u_data.get("party") if isinstance(u_data.get("party"), list) else []
+    party_objs = [items[k] for k in raw_party if isinstance(items.get(k), dict)][:4]
+    party_ana = hsr_core.analyze_hsr_party(party_objs)
+    top3 = ", ".join(f"{c.get('name', '동료')}(E{c.get('eidolon', 0)})" for c in chars[:3]) or "없음"
+    note_str = u_data.get("profile_note") or "은하의 끝까지 개척!"
+    rep_str = (
+        f"{rep_char.get('rarity_label', '★4')} **{rep_char.get('name', '동료')}** (`E{rep_char.get('eidolon', 0)}` · `Lv.{rep_char.get('level', 1)}`)"
+        if rep_char else "미설정"
+    )
+
+    emb = discord.Embed(
+        title=f"🪪 {target.display_name}님의 스타레일 개척자 프로필",
+        description=(
+            f"💬 *\"{note_str}\"*\n\n"
+            f"• **대표 캐릭터:** {rep_str}\n"
+            f"• **워프 통계:** 누적 `{u_data.get('total_pulls', 0):,}회` · 고유 수집 `{len(items)}종` · 상시 `{u_data.get('standard_total_pulls', 0)}/300`\n"
+            f"• **현재 천장:** 캐릭터 `{u_data.get('pity_char', 0)}/90` ({'확정' if u_data.get('guaranteed_char') else '반천'}) · 광추 `{u_data.get('pity_lc', 0)}/80` · 유물 `{u_data.get('pity_relic', 0)}/50` · 상시 `{u_data.get('pity_standard', 0)}/90`\n"
+            f"• **재화:** 🌟 스타라이트 `{u_data.get('starlight', 0):,}` · 🫧 잔화 `{u_data.get('embers', 0):,}` · 🧪 채권 `{u_data.get('herta_bond', 0):,}`\n"
+            f"• **주력 동료:** {top3}\n"
+            f"• **편대 전투력:** `{party_ana['total_power']:,}` (시너지 {len(party_ana['synergies'])}개 · `+{party_ana['bonus_pct']}%`)"
+        ),
+        color=discord.Color.from_rgb(174, 114, 255),
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    thumb_url = ""
+    if rep_char:
+        cand = hsr_core.get_hsr_primary_image_url(rep_char, splash=False) or ""
+        if cand.startswith(("http://", "https://")):
+            thumb_url = cand
+    if not thumb_url:
+        disp_av = getattr(target, "display_avatar", None)
+        if disp_av and getattr(disp_av, "url", None):
+            thumb_url = disp_av.url
+    if thumb_url:
+        emb.set_thumbnail(url=thumb_url)
+    emb.set_footer(text="하단 메뉴에서 다른 개척자 프로필 전환 · 대표캐/상태문구 편집이 가능합니다")
+    return emb
+
+
+class HSRProfileEditModal(core.SafeModal, title="✏️ 스타레일 개척자 프로필 설정"):
+    fav_char = discord.ui.TextInput(
+        label="대표(오시) 스타레일 캐릭터 이름 (선택)",
+        placeholder="예: 반디, 아케론, 카프카, 비소, 로빈",
+        required=False,
+        max_length=40,
+    )
+    bio_text = discord.ui.TextInput(
+        label="개척자 상태 메시지 (선택, 최대 80자)",
+        placeholder="예: 이 여정이 언젠가 뭇별에 닿기를! 🚂",
+        required=False,
+        max_length=80,
+    )
+
+    def __init__(self, parent_view: "HSRProfileView", cur_char_name: str = "", cur_note: str = ""):
+        super().__init__()
+        self.parent_view = parent_view
+        if cur_char_name:
+            self.fav_char.default = cur_char_name[:40]
+        if cur_note:
+            self.bio_text.default = cur_note[:80]
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction, ephemeral=True)
+        guild_id = self.parent_view.guild_id or (interaction.guild_id or 0)
+        fav_raw = (self.fav_char.value or "").strip()
+        bio_raw = (self.bio_text.value or "").strip()
+
+        def _save_profile() -> tuple[dict, str]:
+            warn = ""
+            with core._DATA_LOCK:
+                data = core.load_data()
+                u_data = hsr_core.ensure_hsr_user(data, guild_id, interaction.user.id)
+                u_items = core.as_dict(u_data.get("items"))
+                changed = False
+                if fav_raw:
+                    matched_k = _resolve_hsr_owned_char_key(u_items, fav_raw)
+                    if matched_k:
+                        u_data["profile_char"] = matched_k
+                        changed = True
+                    else:
+                        warn = f"⚠️ 보유 중인 스타레일 캐릭터에서 `{fav_raw}` 항목을 찾지 못해 대표 캐릭터는 유지되었습니다."
+                if bio_raw:
+                    u_data["profile_note"] = bio_raw[:80]
+                    changed = True
+                if changed:
+                    core.save_data(data)
+                return u_data, warn
+
+        u_data, warn = await asyncio.to_thread(_save_profile)
+        self.parent_view.target_user = interaction.user
+        emb = _build_hsr_profile_embed(interaction.user, u_data)
+        if interaction.message is not None:
+            try:
+                await interaction.message.edit(embed=emb, view=self.parent_view)
+            except Exception:
+                pass
+        msg = "✅ 스타레일 개척자 프로필이 업데이트되었습니다!"
+        if warn:
+            msg = f"{msg}\n{warn}"
+        await interaction.followup.send(msg, ephemeral=True)
+
+
+class HSRProfileView(core.SafeView):
+    """스타레일 개척자 프로필 인터랙티브 뷰 (멤버 전환 + 대표캐/상태문구 편집 + 보관함/편대 바로가기)"""
+
+    def __init__(self, guild_id: int = 0, target_user: Optional[discord.abc.User] = None):
+        super().__init__(timeout=600)
+        self.guild_id = int(guild_id or 0)
+        self.target_user = target_user
+
+    async def _render_for(self, interaction: discord.Interaction, target: discord.abc.User):
+        gid = self.guild_id or (interaction.guild_id or 0)
+        self.target_user = target
+
+        def _load_u() -> dict:
+            data = core.load_data()
+            return hsr_core.ensure_hsr_user(data, gid, target.id)
+
+        u_data = await asyncio.to_thread(_load_u)
+        emb = _build_hsr_profile_embed(target, u_data)
+        await core.safe_edit_response(interaction, embed=emb, view=self)
+
+    @discord.ui.select(
+        cls=discord.ui.UserSelect,
+        placeholder="👤 다른 서버 멤버의 스타레일 개척자 프로필로 전환...",
+        min_values=1,
+        max_values=1,
+        row=0,
+        custom_id="norosi:HSRProfileView:switch_member",
+    )
+    async def switch_member_select(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
+        try:
+            if not select.values:
+                await core.safe_send_response(interaction, "❌ 조회할 멤버를 선택해 주세요.", ephemeral=True)
+                return
+            picked = select.values[0]
+            if isinstance(picked, (str, int)):
+                uid = int(picked) if str(picked).isdigit() else 0
+                picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
+                    interaction.client.get_user(uid) if uid else None
+                ) or interaction.user
+            elif interaction.guild and not isinstance(picked, discord.Member):
+                picked = interaction.guild.get_member(picked.id) or picked
+            await core.safe_defer(interaction)
+            await self._render_for(interaction, picked)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 스타레일 프로필 전환 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="✏️ 프로필 설정", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:HSRProfileView:edit")
+    async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            gid = self.guild_id or (interaction.guild_id or 0)
+            data = core.get_cached_data_ro()
+            u_data = hsr_core.ensure_hsr_user(data, gid, interaction.user.id)
+            u_items = core.as_dict(u_data.get("items"))
+            p_key = u_data.get("profile_char")
+            cur_char = str(u_items.get(p_key, {}).get("name", "")) if p_key and isinstance(u_items.get(p_key), dict) else ""
+            cur_note = str(u_data.get("profile_note") or "")
+            await interaction.response.send_modal(HSRProfileEditModal(self, cur_char_name=cur_char, cur_note=cur_note))
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 프로필 편집 창 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🎒 보관함", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:HSRProfileView:inv")
+    async def inv_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            hsr_cog = interaction.client.get_cog("HSRCog")
+            if hsr_cog and hasattr(hsr_cog, "inventory_cmd"):
+                await hsr_cog.inventory_cmd.callback(hsr_cog, interaction, 필터="all")
+            else:
+                await core.safe_send_response(interaction, "❌ 스타레일 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 스타레일 보관함 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="⚔️ 편대 편성", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:HSRProfileView:party")
+    async def party_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            hsr_cog = interaction.client.get_cog("HSRCog")
+            if hsr_cog and hasattr(hsr_cog, "party_cmd"):
+                await hsr_cog.party_cmd.callback(hsr_cog, interaction)
+            else:
+                await core.safe_send_response(interaction, "❌ 스타레일 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 스타레일 편대 편성 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:HSRProfileView:refresh")
+    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            await core.safe_defer(interaction)
+            await self._render_for(interaction, self.target_user or interaction.user)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 스타레일 프로필 새로고침 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🪪 통합 PNG 카드", style=discord.ButtonStyle.success, row=1, custom_id="norosi:HSRProfileView:png_card")
+    async def png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            await core.safe_defer(interaction)
+            from cogs import economy
+            target = self.target_user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            await economy._send_profile_card(interaction.followup.send, target, gid)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
+
+
 # ==========================================
 # /스타레일 GroupCog (11 Subcommands + Prefix Shortcuts)
 # ==========================================
@@ -1975,55 +2210,37 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         if (대표캐릭터 or 상태문구 is not None) and target.id != interaction.user.id:
             return await core.safe_send_response(interaction, "❌ 대표 캐릭터와 상태 문구는 본인 프로필에서만 수정 가능합니다.", ephemeral=True)
 
-        data = await asyncio.to_thread(core.load_data)
-        u_data = hsr_core.ensure_hsr_user(data, interaction.guild_id or 0, target.id)
-        if target.id == interaction.user.id:
-            changed = False
-            u_items = core.as_dict(u_data.get("items"))
-            if 대표캐릭터 and isinstance(u_items.get(대표캐릭터), dict) and u_items[대표캐릭터].get("kind") == "char":
-                u_data["profile_char"] = 대표캐릭터
-                changed = True
-            if 상태문구 is not None:
-                u_data["profile_note"] = 상태문구.strip()[:80]
-                changed = True
-            if changed:
-                await asyncio.to_thread(core.save_data, data)
+        await core.safe_defer(interaction)
+        guild_id = interaction.guild_id or 0
 
-        items = core.as_dict(u_data.get("items"))
-        chars = [v for v in items.values() if isinstance(v, dict) and v.get("kind") == "char"]
-        chars.sort(key=lambda c: (-int(c.get("rank", 4)), -int(c.get("eidolon", 0)), -int(c.get("level", 1))))
-        p_key = u_data.get("profile_char")
-        rep_char = items.get(p_key) if p_key and isinstance(items.get(p_key), dict) and items[p_key].get("kind") == "char" else (chars[0] if chars else None)
+        def _update_and_load() -> tuple[dict, str]:
+            note_warn = ""
+            with core._DATA_LOCK:
+                data = core.load_data()
+                u_data = hsr_core.ensure_hsr_user(data, guild_id, target.id)
+                if target.id == interaction.user.id and (대표캐릭터 or 상태문구 is not None):
+                    changed = False
+                    u_items = core.as_dict(u_data.get("items"))
+                    if 대표캐릭터:
+                        matched_k = _resolve_hsr_owned_char_key(u_items, 대표캐릭터)
+                        if matched_k:
+                            u_data["profile_char"] = matched_k
+                            changed = True
+                        else:
+                            note_warn = f"⚠️ 보유 중인 스타레일 캐릭터에서 `{대표캐릭터}` 항목을 찾지 못해 대표 캐릭터는 유지되었습니다."
+                    if 상태문구 is not None:
+                        u_data["profile_note"] = 상태문구.strip()[:80]
+                        changed = True
+                    if changed:
+                        core.save_data(data)
+                return u_data, note_warn
 
-        raw_party = u_data.get("party") if isinstance(u_data.get("party"), list) else []
-        party_objs = [items[k] for k in raw_party if isinstance(items.get(k), dict)][:4]
-        party_ana = hsr_core.analyze_hsr_party(party_objs)
-        top3 = ", ".join(f"{c['name']}(E{c.get('eidolon', 0)})" for c in chars[:3]) or "없음"
-        note_str = u_data.get("profile_note") or "은하의 끝까지 개척!"
-        rep_str = (
-            f"{rep_char['rarity_label']} **{rep_char['name']}** (`E{rep_char.get('eidolon', 0)}` · `Lv.{rep_char.get('level', 1)}`)"
-            if rep_char else "미설정"
-        )
-
-        emb = discord.Embed(
-            title=f"🪪 {target.display_name}님의 스타레일 개척자 프로필",
-            description=(
-                f"💬 *\"{note_str}\"*\n\n"
-                f"• **대표 캐릭터:** {rep_str}\n"
-                f"• **워프 통계:** 누적 `{u_data.get('total_pulls', 0):,}회` · 고유 수집 `{len(items)}종` · 상시 `{u_data.get('standard_total_pulls', 0)}/300`\n"
-                f"• **현재 천장:** 캐릭터 `{u_data.get('pity_char', 0)}/90` ({'확정' if u_data.get('guaranteed_char') else '반천'}) · 광추 `{u_data.get('pity_lc', 0)}/80` · 유물 `{u_data.get('pity_relic', 0)}/50` · 상시 `{u_data.get('pity_standard', 0)}/90`\n"
-                f"• **재화:** 🌟 스타라이트 `{u_data.get('starlight', 0):,}` · 🫧 잔화 `{u_data.get('embers', 0):,}` · 🧪 채권 `{u_data.get('herta_bond', 0):,}`\n"
-                f"• **주력 동료:** {top3}\n"
-                f"• **편대 전투력:** `{party_ana['total_power']:,}` (시너지 {len(party_ana['synergies'])}개 · `+{party_ana['bonus_pct']}%`)"
-            ),
-            color=discord.Color.from_rgb(174, 114, 255),
-            timestamp=datetime.datetime.now(core.KST),
-        )
-        if rep_char:
-            emb.set_thumbnail(url=hsr_core.get_hsr_primary_image_url(rep_char, splash=False))
-        else:
-            emb.set_thumbnail(url=target.display_avatar.url)
-        await core.safe_send_response(interaction, embed=emb)
+        u_data, warn_note = await asyncio.to_thread(_update_and_load)
+        emb = _build_hsr_profile_embed(target, u_data)
+        view = HSRProfileView(guild_id, target)
+        await interaction.followup.send(embed=emb, view=view)
+        if warn_note:
+            await interaction.followup.send(warn_note, ephemeral=True)
 
     @app_commands.command(name="랭킹", description="🏆 서버 스타레일 수집 랭킹 · 10연 명예의 전당 · 최근 ★5 속보를 확인합니다")
     async def ranking_cmd(self, interaction: discord.Interaction):

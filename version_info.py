@@ -12,6 +12,34 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-02",
+        "title": "전 분야 프로필 조회 오류 전면 수정 & 멤버 전환·크로스 바로가기·커스텀 자동 갱신 UX 대폭 개선",
+        "user_notes": {
+            "fixed": [
+                "상세 멤버 프로필(`/유저정보`)에서 대표 역할 제목에 `<@&숫자>` 코드가 그대로 보이던 표시 오류, 역할이 많을 때 1024자 초과로 전송이 실패하던 문제, 생일 데이터 형식 오류, 실시간 채팅 횟수 미반영, 멤버 전환 시 새 메시지가 계속 쌓이던 불편을 모두 고쳤어요.",
+                "원신·스타레일 프로필 조회 시 3초 응답 지연으로 오류가 나던 문제와 대표 캐릭터 이미지가 없을 때 빈 주소로 전송이 실패하던 오류를 해결하고, 없는 캐릭터 이름을 입력했을 때 조용히 무시되지 않고 안내 메시지를 보여 주도록 개선했어요.",
+                "여러 서버에서 프로세카를 함께 즐길 때 서버별 5인 덱이 0이나 미편성으로 보이던 오류를 바로잡아, 덱 저장과 프로필 카드·상세 프로필·세카이 라이브가 모두 현재 서버 덱을 정확하게 불러오도록 수정했어요.",
+                "낚시 프로필의 특수 낚시터 조회 오류와 하루 요약·버튼 연동에서 낚시 모듈을 찾지 못하던 오류를 해결하고, 프로세카 커스텀 명함(PNG)에도 직접 설정한 배경 HEX 색상이 정상 반영되도록 고쳤어요.",
+            ],
+            "added": [
+                "통합 PNG 프로필 카드 · 상세 멤버 프로필 · 프로세카 · 원신 · 스타레일 · 낚시 프로필 **모든 프로필 화면에 멤버 선택 드롭다운**을 추가해, 메시지 안에서 바로 다른 서버 멤버의 프로필로 전환해 볼 수 있어요.",
+                "상세 멤버 프로필 하단에 **통합 PNG 카드 · 프세카 · 원신 · 스타레일 · 낚시 프로필 원클릭 바로가기 버튼**을 추가해 한 번에 원하는 게임 프로필로 이동할 수 있어요.",
+                "통합 프로필 카드의 `🎨 카드 커스텀`에서 배경 색상이나 대표 게임을 바꾸면 열려 있던 PNG 프로필 카드가 **자동으로 즉시 새로고침**되도록 편의성을 높였고, 원신·스타레일 프로필 화면에서도 바로 대표 캐릭터와 상태 문구(최대 80자)를 편집하고 보관함·파티 편성으로 이동할 수 있어요.",
+            ],
+        },
+        "fixed": [
+            "`cogs/stats.py`: `build_user_profile_embed` 분리 — Embed 필드 제목 `<@&role_id>` 원문 노출 제거(`role.name`), `roles_str` 1024자 방어, 문자열 생일 포맷 안전 파싱, `rarity_birthday` 합산, 인메모리 `_msg_buffer` 실시간 채팅 수 합산(`_get_live_user_msg_bonus`), `UserProfileInspectView` 빈 선택 방어 및 인플레이스 갱신 전환",
+            "`core.py` / `economy_core.py` / `cogs/gacha.py` / `cogs/dashboard.py`: 프로세카 5인 덱 저장 시 전역 `profile['deck']`과 서버별 `gacha_users[guild][user]['deck']` 동시 기록 및 조회 시 서버별 유효 덱 우선·문자열 ID 정규화 적용",
+            "`cogs/genshin.py` / `cogs/hsr.py` / `cogs/dashboard.py`: `profile_cmd`에 `safe_defer` 및 `_DATA_LOCK` 쓰기 보호 적용, 빈 썸네일 URL 방어(아바타 폴백), 미보유 캐릭터 입력 시 명확한 안내 반환 및 상태 문구 모달 `max_length=80` 통일",
+            "`cogs/economy.py` / `cogs/gacha.py`: `pjsk_cuff_btn` / `custom_profile_btn`에 `custom_bg_rgb` 반영 및 예외 처리 보강, `ProfileCardCustomView` 커스텀 변경 시 부모 PNG 프로필 카드 자동 새로고침 연동",
+            "`cogs/fishing.py` / `cogs/dday.py`: `SPECIAL_SPOTS` 키 누락 방어 및 `get_cog('낚시')` Cog 이름 불일치 수정",
+        ],
+        "added": [
+            "`cogs/economy.py` / `cogs/stats.py` / `cogs/gacha.py` / `cogs/genshin.py` / `cogs/hsr.py` / `cogs/fishing.py`: 전 프로필 뷰(`ProfileCardView`, `UserProfileInspectView`, `ProsekaProfileView`, `GenshinProfileView`, `HSRProfileView`, `FishingProfileView`)에 인플레이스 멤버 전환 `UserSelect` 및 원클릭 크로스 프로필·편집·보관함·파티/덱 바로가기 버튼 탑재",
+        ],
+    },
+    {
+        "commit": "81b5e27",
+        "date": "2026-12-02",
         "title": "전 영역 내용·공식 용어·설명 불일치 오류 일괄 교정 (원신·스타레일 공식 한국어 명칭 · 프로세카 악곡 레벨/BPM · 낚시·생활·타인의 삶 설명 정합성 · 도움말/검색 경로 및 README 정비)",
         "user_notes": {
             "fixed": [

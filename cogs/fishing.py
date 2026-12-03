@@ -4398,6 +4398,155 @@ class FishingGiftView(core.SafeView):
         return emb
 
 
+def _build_fishing_profile_embed(guild_id: int, target: discord.abc.User) -> discord.Embed:
+    """낚시꾼 종합 프로필 Embed 생성 (SPECIAL_SPOTS 누락 키 및 아바타 안전 방어)"""
+    summary = fishing_core.get_user_fishing_summary(guild_id, target.id, target.display_name)
+    stats = fishing_core.get_fishing_pokedex_stats(guild_id, target.id)
+    u = summary["user"]
+    rod = summary["rod"]
+    reel = summary["reel"]
+    net = summary.get("net")
+    bait = summary["bait"]
+    enh = summary.get("enhance") or fishing_core.get_gear_enhance_bonuses(u)
+    r_tag = f" `+{enh['rod_lv']}`" if enh.get("rod_lv") else ""
+    rl_tag = f" `+{enh['reel_lv']}`" if enh.get("reel_lv") else ""
+    n_tag = f" `+{enh['net_lv']}`" if enh.get("net_lv") else ""
+    net_txt = (
+        f"{net['emoji']} `{net['name']}`{n_tag} (1회 `{net['min_catch']}~{net['max_catch']}마리`)"
+        if net
+        else "🚫 `미장착` *(상점에서 그물 구매 시 2~10마리 포획)*"
+    )
+
+    pct = (stats["owned_total"] / max(1, stats["total_species"])) * 100
+    by_h = stats["by_habitat"]
+    bag_cap = fishing_core.get_bag_capacity(u)
+    bag_len = len(u.get("bag", []) if isinstance(u.get("bag"), list) else [])
+    wins = int(u.get("tournament_wins", 0) or 0)
+    vc = core.as_dict(stats.get("variant_counts"))
+    spots_unlocked = [s for s in (summary.get("unlocked_spots") or []) if s in fishing_core.SPECIAL_SPOTS]
+    spots_txt = (
+        ", ".join(f"{fishing_core.SPECIAL_SPOTS[s]['emoji']}{fishing_core.SPECIAL_SPOTS[s]['short']}" for s in spots_unlocked)
+        or "아직 해금 없음"
+    )
+
+    embed = discord.Embed(
+        title=f"🎣 {target.display_name}님의 낚시꾼 라이선스 (Lv.{u['level']})",
+        description=(
+            f"• **EXP:** `{summary['rem_exp']} / {summary['need_exp']}`  ·  **누적 포획:** `{u['total_catches']:,}마리` (👑 월척 `{u['total_trophy']:,}` · 🏆 대회 우승 `{wins}`)\n"
+            f"• **🪙 보유 골드:** **`{u['gold']:,}🪙`** (누적 `{u['total_gold_earned']:,}🪙`)  ·  **💎 크리스탈:** **`{summary['crystals']:,}💎`**\n"
+            f"• **⚡ 최고 콤보:** `{u.get('max_combo', 0)}연승`  ·  **🏴‍☠️ 보물 인양:** `{u.get('treasures_found', 0)}회`  ·  **🐙 보스 토벌:** `{u.get('boss_defeats', 0)}회`  ·  **⚔️ 1:1 대결:** `{u.get('duel_wins', 0)}승 {u.get('duel_losses', 0)}패`\n\n"
+            f"• **낚싯대:** {rod['emoji']} `{rod['name']}`{r_tag}  ·  **릴:** {reel['emoji']} `{reel['name']}`{rl_tag}\n"
+            f"• **그물:** {net_txt}  ·  **기본 미끼:** {bait['emoji']} `{bait['name']}`\n"
+            f"• **🗺️ 해금 특수터:** {spots_txt}\n"
+            f"• **📖 도감 수집률:** **`{stats['owned_total']:,}/{stats['total_species']:,}종 ({pct:.2f}%)`** "
+            f"(🏞️ `{by_h['lake']['owned']:,}` · 🌊 `{by_h['river']['owned']:,}` · ⚓ `{by_h['sea']['owned']:,}`)\n"
+            f"• **👑 금관 & 변이:** 🏆 최대금관 `{stats.get('max_crowns', 0)}` · 🥈 최소은관 `{stats.get('min_crowns', 0)}` · ✨ `{vc.get('golden', 0)}` · ❄️ `{vc.get('albino', 0)}` · 🌌 `{vc.get('abyssal', 0)}`\n"
+            f"• **🎒 낚시 가방:** `{bag_len:,}/{bag_cap:,}마리`  ·  **🐠 수족관:** `{len(u.get('tank', [])):,}/{u.get('tank_slots', 4)}칸` (시간당 `+{summary['tank_hourly']:,}🪙`)"
+        )[:4096],
+        color=0x0EA5E9,
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    disp_av = getattr(target, "display_avatar", None)
+    if disp_av and getattr(disp_av, "url", None):
+        embed.set_thumbnail(url=disp_av.url)
+    embed.set_footer(text="하단 메뉴에서 다른 낚시꾼 프로필 전환 및 출조·가방·수족관·도감 바로가기가 가능합니다")
+    return embed
+
+
+class FishingProfileView(core.SafeView):
+    """낚시꾼 라이선스 프로필 인터랙티브 뷰 (멤버 전환 + 출조/가방/수족관/도감/새로고침)"""
+
+    def __init__(self, guild_id: int = 0, target_user: Optional[discord.abc.User] = None):
+        super().__init__(timeout=600)
+        self.guild_id = int(guild_id or 0)
+        self.target_user = target_user
+
+    async def _render_for(self, interaction: discord.Interaction, target: discord.abc.User):
+        gid = self.guild_id or (interaction.guild_id or 0)
+        self.target_user = target
+        embed = await asyncio.to_thread(_build_fishing_profile_embed, gid, target)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+
+    @discord.ui.select(
+        cls=discord.ui.UserSelect,
+        placeholder="👤 다른 서버 멤버의 낚시꾼 프로필로 전환...",
+        min_values=1,
+        max_values=1,
+        row=0,
+        custom_id="norosi:FishingProfileView:switch_member",
+    )
+    async def switch_member_select(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
+        try:
+            if not select.values:
+                await core.safe_send_response(interaction, "❌ 조회할 멤버를 선택해 주세요.", ephemeral=True)
+                return
+            picked = select.values[0]
+            if isinstance(picked, (str, int)):
+                uid = int(picked) if str(picked).isdigit() else 0
+                picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
+                    interaction.client.get_user(uid) if uid else None
+                ) or interaction.user
+            elif interaction.guild and not isinstance(picked, discord.Member):
+                picked = interaction.guild.get_member(picked.id) or picked
+            await core.safe_defer(interaction)
+            await self._render_for(interaction, picked)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 낚시 프로필 전환 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🎣 낚시 출조", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:FishingProfileView:cast")
+    async def cast_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            fish_cog = interaction.client.get_cog("낚시") or interaction.client.get_cog("FishingCog")
+            if fish_cog and hasattr(fish_cog, "fishing_cast_cmd"):
+                await fish_cog.fishing_cast_cmd.callback(fish_cog, interaction)
+            else:
+                await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 낚시 출조 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="👜 낚시 가방", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:FishingProfileView:bag")
+    async def bag_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            fish_cog = interaction.client.get_cog("낚시") or interaction.client.get_cog("FishingCog")
+            if fish_cog and hasattr(fish_cog, "fishing_bag_cmd"):
+                await fish_cog.fishing_bag_cmd.callback(fish_cog, interaction)
+            else:
+                await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 낚시 가방 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🐠 수족관", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:FishingProfileView:tank")
+    async def tank_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            fish_cog = interaction.client.get_cog("낚시") or interaction.client.get_cog("FishingCog")
+            target = self.target_user or interaction.user
+            if fish_cog and hasattr(fish_cog, "fishing_aquarium_cmd"):
+                await fish_cog.fishing_aquarium_cmd.callback(fish_cog, interaction, target)
+            else:
+                await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 수족관 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="📖 도감", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:FishingProfileView:pokedex")
+    async def pokedex_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            fish_cog = interaction.client.get_cog("낚시") or interaction.client.get_cog("FishingCog")
+            if fish_cog and hasattr(fish_cog, "fishing_pokedex_cmd"):
+                await fish_cog.fishing_pokedex_cmd.callback(fish_cog, interaction)
+            else:
+                await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 물고기 도감 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:FishingProfileView:refresh")
+    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            await core.safe_defer(interaction)
+            await self._render_for(interaction, self.target_user or interaction.user)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 낚시 프로필 새로고침 오류: {e}", ephemeral=True)
+
+
 # ==========================================
 # /낚시 GroupCog
 # ==========================================
@@ -4808,52 +4957,12 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
     async def fishing_profile_cmd(self, interaction: discord.Interaction, 유저: Optional[discord.Member] = None):
         await core.safe_defer(interaction)
         target = 유저 or interaction.user
+        if interaction.guild and not isinstance(target, discord.Member):
+            target = interaction.guild.get_member(target.id) or target
         guild_id = interaction.guild_id or 0
-        summary = await asyncio.to_thread(fishing_core.get_user_fishing_summary, guild_id, target.id, target.display_name)
-        stats = await asyncio.to_thread(fishing_core.get_fishing_pokedex_stats, guild_id, target.id)
-        u = summary["user"]
-        rod = summary["rod"]
-        reel = summary["reel"]
-        net = summary.get("net")
-        bait = summary["bait"]
-        enh = summary.get("enhance") or fishing_core.get_gear_enhance_bonuses(u)
-        r_tag = f" `+{enh['rod_lv']}`" if enh.get("rod_lv") else ""
-        rl_tag = f" `+{enh['reel_lv']}`" if enh.get("reel_lv") else ""
-        n_tag = f" `+{enh['net_lv']}`" if enh.get("net_lv") else ""
-        net_txt = (
-            f"{net['emoji']} `{net['name']}`{n_tag} (1회 `{net['min_catch']}~{net['max_catch']}마리`)"
-            if net
-            else "🚫 `미장착` *(상점에서 그물 구매 시 2~10마리 포획)*"
-        )
-
-        pct = (stats["owned_total"] / max(1, stats["total_species"])) * 100
-        by_h = stats["by_habitat"]
-        bag_cap = fishing_core.get_bag_capacity(u)
-        bag_len = len(u.get("bag", []) if isinstance(u.get("bag"), list) else [])
-        wins = int(u.get("tournament_wins", 0) or 0)
-        vc = core.as_dict(stats.get("variant_counts"))
-        spots_unlocked = summary.get("unlocked_spots") or []
-        spots_txt = ", ".join(f"{fishing_core.SPECIAL_SPOTS[s]['emoji']}{fishing_core.SPECIAL_SPOTS[s]['short']}" for s in spots_unlocked) or "아직 해금 없음"
-
-        embed = discord.Embed(
-            title=f"🎣 {target.display_name}님의 낚시꾼 라이선스 (Lv.{u['level']})",
-            description=(
-                f"• **EXP:** `{summary['rem_exp']} / {summary['need_exp']}`  ·  **누적 포획:** `{u['total_catches']:,}마리` (👑 월척 `{u['total_trophy']:,}` · 🏆 대회 우승 `{wins}`)\n"
-                f"• **🪙 보유 골드:** **`{u['gold']:,}🪙`** (누적 `{u['total_gold_earned']:,}🪙`)  ·  **💎 크리스탈:** **`{summary['crystals']:,}💎`**\n"
-                f"• **⚡ 최고 콤보:** `{u.get('max_combo', 0)}연승`  ·  **🏴‍☠️ 보물 인양:** `{u.get('treasures_found', 0)}회`  ·  **🐙 보스 토벌:** `{u.get('boss_defeats', 0)}회`  ·  **⚔️ 1:1 대결:** `{u.get('duel_wins', 0)}승 {u.get('duel_losses', 0)}패`\n\n"
-                f"• **낚싯대:** {rod['emoji']} `{rod['name']}`{r_tag}  ·  **릴:** {reel['emoji']} `{reel['name']}`{rl_tag}\n"
-                f"• **그물:** {net_txt}  ·  **기본 미끼:** {bait['emoji']} `{bait['name']}`\n"
-                f"• **🗺️ 해금 특수터:** {spots_txt}\n"
-                f"• **📖 도감 수집률:** **`{stats['owned_total']:,}/{stats['total_species']:,}종 ({pct:.2f}%)`** "
-                f"(🏞️ `{by_h['lake']['owned']:,}` · 🌊 `{by_h['river']['owned']:,}` · ⚓ `{by_h['sea']['owned']:,}`)\n"
-                f"• **👑 금관 & 변이:** 🏆 최대금관 `{stats.get('max_crowns', 0)}` · 🥈 최소은관 `{stats.get('min_crowns', 0)}` · ✨ `{vc.get('golden', 0)}` · ❄️ `{vc.get('albino', 0)}` · 🌌 `{vc.get('abyssal', 0)}`\n"
-                f"• **🎒 낚시 가방:** `{bag_len:,}/{bag_cap:,}마리`  ·  **🐠 수족관:** `{len(u.get('tank', [])):,}/{u.get('tank_slots', 4)}칸` (시간당 `+{summary['tank_hourly']:,}🪙`)"
-            )[:4096],
-            color=0x0EA5E9,
-            timestamp=datetime.datetime.now(core.KST),
-        )
-        embed.set_thumbnail(url=target.display_avatar.url)
-        await interaction.followup.send(embed=embed)
+        embed = await asyncio.to_thread(_build_fishing_profile_embed, guild_id, target)
+        view = FishingProfileView(guild_id, target)
+        await interaction.followup.send(embed=embed, view=view)
 
     @app_commands.command(name="환경", description="🌤️ 현재 KST 날씨 · 피딩타임 · 어시장 시세 · 서버 보스 레이드 · 추천 어종 예보")
     async def fishing_env_cmd(self, interaction: discord.Interaction):

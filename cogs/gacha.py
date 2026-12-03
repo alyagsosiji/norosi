@@ -1905,34 +1905,371 @@ class SimpleCardIllustToggleView(core.SafeView):
 
     @discord.ui.button(label="🪪 커스텀 프로필 명함(PNG)", style=discord.ButtonStyle.success, row=0)
     async def custom_profile_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        import economy_core
-        await core.safe_defer(interaction)
-        target = self.target_user or interaction.user
-        gid = interaction.guild_id or 0
-        card_override = self.card if (self.card and "id" in self.card) else None
-        stats, png_buf = await economy_core.build_proseka_custom_profile_bytes(
-            target,
-            guild_id=gid,
-            rep_card_override=card_override,
+        try:
+            import economy_core
+            await core.safe_defer(interaction)
+            target = self.target_user or interaction.user
+            gid = interaction.guild_id or 0
+            card_override = self.card if (self.card and "id" in self.card) else None
+            stats, png_buf = await economy_core.build_proseka_custom_profile_bytes(
+                target,
+                guild_id=gid,
+                rep_card_override=card_override,
+            )
+            sek = stats.get("sekai") or {}
+            t_info = stats.get("title") or {}
+            accent_rgb = stats.get("custom_bg_rgb") or stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248))
+            cuff_embed = discord.Embed(
+                title=f"🪪 {t_info.get('emoji', '🎤')} {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
+                description=(
+                    f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
+                    f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`** (`{sek.get('unique_cards', 0)}종`)\n"
+                    f"• **캐랭 칭호 깃발:** `{sek.get('rank_flag_line') or '미장착'}`"
+                ),
+                color=discord.Color.from_rgb(*accent_rgb),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            if png_buf is not None:
+                file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
+                cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
+                await interaction.followup.send(embed=cuff_embed, file=file)
+            else:
+                await interaction.followup.send(embed=cuff_embed)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 프로세카 커스텀 명함 생성 중 오류가 발생했습니다: {e}", ephemeral=True)
+
+
+def _build_proseka_profile_payload(guild_id: int, target_user: discord.abc.User) -> tuple[discord.Embed, Optional[dict]]:
+    """프로세카 상세 프로필 Embed와 대표 카드 딕셔너리를 안전하게 생성 (스레드 실행 권장)"""
+    data = core.load_data()
+    g_key = str(guild_id or 0)
+    u_key = str(target_user.id)
+
+    profile = core.ensure_user_profile(data, u_key, target_user.display_name)
+    u_gacha = core.safe_get_dict(data, "gacha_users", g_key, u_key)
+    oshi_raw = profile.get("oshi")
+    liked_music_count = len(profile.get("liked_music", []))
+    partner_id = profile.get("partner_id")
+    crystals = int(profile.get("crystals", 0) or 0)
+
+    global_att = core.as_dict(profile.get("attendance"))
+    guild_att = core.safe_get_dict(data, "guild_attendance", g_key, u_key)
+
+    g_total = int(guild_att.get("total_days", 0) or 0)
+    g_streak = int(guild_att.get("streak", 0) or 0)
+    all_total = int(global_att.get("total_days", 0) or 0)
+    all_max = max(int(global_att.get("max_streak", 0) or 0), int(guild_att.get("max_streak", 0) or 0))
+
+    grass_bar, _ = core.get_todo_galaxy_grass(profile)
+
+    user_cards_dict = core.as_dict(u_gacha.get("cards"))
+    cards = [c for c in user_cards_dict.values() if isinstance(c, dict)]
+
+    # 서버별 덱을 우선 조회하고 유효 카드가 없을 때만 전역 덱으로 폴백
+    guild_deck = [str(cid) for cid in (u_gacha.get("deck") or []) if str(cid) in user_cards_dict]
+    global_deck = [str(cid) for cid in (profile.get("deck") or []) if str(cid) in user_cards_dict]
+    deck_ids = guild_deck if guild_deck else global_deck
+
+    total_pulls = core.get_proseka_user_total_pulls(u_gacha)
+    total_unique = len(cards)
+    total_db_cards = len(core.PROSEKA_KR_CARDS)
+    collect_rate = (total_unique / total_db_cards * 100) if total_db_cards > 0 else 0.0
+
+    star4_count = sum(int(c.get("count", 1) or 1) for c in cards if c.get("rarity_type") == "rarity_4")
+    bday_count = sum(int(c.get("count", 1) or 1) for c in cards if c.get("rarity_type") == "rarity_birthday")
+    oshi_cards = [c for c in cards if oshi_raw and c.get("char_name") == oshi_raw]
+    oshi_card_count = sum(int(c.get("count", 1) or 1) for c in oshi_cards)
+    oshi_char_id = next((cid for cid, info in core.CHARACTER_MAP.items() if info["name"] == oshi_raw), None)
+    oshi_cos: dict = {}
+    oshi_rk: dict = {"rank": 1}
+    if oshi_char_id:
+        oshi_cos = core.get_user_equipped_costume(guild_id or 0, target_user.id, oshi_char_id) or {}
+        oshi_rk = core.calculate_character_rank(data, guild_id or 0, target_user.id, oshi_char_id) or {"rank": 1}
+
+    equipped_flags = core.get_user_equipped_rank_flags(guild_id or 0, target_user.id, data=data)
+    pity_state = core.get_user_gacha_pity_state(guild_id or 0, target_user.id, data=data)
+
+    embed = discord.Embed(
+        title=f"🌟 {target_user.display_name}님의 norosi 프로필",
+        color=discord.Color.from_rgb(255, 182, 193),
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    disp_av = getattr(target_user, "display_avatar", None)
+    if disp_av and getattr(disp_av, "url", None):
+        embed.set_thumbnail(url=disp_av.url)
+    if oshi_raw:
+        oshi_sub_parts = [f"`{oshi_card_count}장`"]
+        if oshi_char_id:
+            oshi_sub_parts.append(f"🚩 `Rank {oshi_rk.get('rank', 1)}`")
+        oshi_val = f"**{oshi_raw}**\n└ {' · '.join(oshi_sub_parts)}"
+        if oshi_char_id and oshi_cos.get("name"):
+            oshi_val += f"\n└ 👗 `{core.truncate_text(oshi_cos['name'], 22)}`"
+    else:
+        oshi_val = "미설정"
+    embed.add_field(name="👑 나의 오시", value=oshi_val, inline=True)
+    embed.add_field(name="💑 파트너", value=f"<@{partner_id}>" if partner_id else "미등록", inline=True)
+    embed.add_field(name="💎 크리스탈", value=f"**`{crystals:,} 💎`**", inline=True)
+    embed.add_field(name="🎰 누적 뽑기", value=f"**`{total_pulls:,}회`**", inline=True)
+    embed.add_field(name="🌟 ★4 · 🎂 생일", value=f"★4 `{star4_count}장` · 🎂 `{bday_count}장`", inline=True)
+    embed.add_field(name="📚 도감 수집률", value=f"**`{collect_rate:.1f}%`**\n└ `{total_unique:,} / {total_db_cards:,}종`", inline=True)
+
+    if equipped_flags:
+        flags_val = "\n".join(
+            f"• {f['emoji']} **`[{f['title']}]`** (`Rank {f.get('current_rank', f['tier_rank'])}`)"
+            for f in equipped_flags
         )
-        sek = stats.get("sekai") or {}
-        t_info = stats.get("title") or {}
-        cuff_embed = discord.Embed(
-            title=f"🪪 {t_info.get('emoji', '🎤')} {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
-            description=(
-                f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
-                f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`** (`{sek.get('unique_cards', 0)}종`)\n"
-                f"• **캐랭 칭호 깃발:** `{sek.get('rank_flag_line') or '미장착'}`"
+    else:
+        flags_val = "미장착 *(Rank 5+ 달성 시 캐릭터 랭크에서 장착 가능)*"
+    embed.add_field(name="🚩 장착 중인 캐랭 칭호 깃발", value=flags_val, inline=False)
+
+    gauge_text, badge_text = core.format_gacha_pity_display(pity_state, show_zero_tickets=True)
+    embed.add_field(
+        name="⚡ 가챠 보너스 게이지 (50pt ★4·생일 · 100pt 픽업 ★4·생일)",
+        value=gauge_text,
+        inline=False,
+    )
+    embed.add_field(
+        name=f"🏅 가챠 배지 천장 ({pity_state['ceiling_cost']}개)",
+        value=badge_text,
+        inline=False,
+    )
+
+    ms = core.ensure_my_sekai(profile)
+    ms_theme_name = core.MY_SEKAI_THEMES.get(ms.get("theme", "default"), {}).get("name", "🌌 기본 빈 세카이")
+    ms_bonus = core.get_my_sekai_daily_bonus(profile)
+    furn_cnt = len(ms.get("furniture", []))
+    embed.add_field(
+        name="🏠 마이세카이 미니 룸",
+        value=f"**{ms_theme_name}**\n└ 가구 `{furn_cnt}/{len(core.MY_SEKAI_FURNITURE)}개` · 출석 이자 **`+{ms_bonus}💎/일`**",
+        inline=False,
+    )
+    embed.add_field(
+        name="📅 출석 기록 & ❤️ 음악",
+        value=(
+            f"🏠 현재 서버: `{g_total:,}일` (`{g_streak:,}일 연속 🔥`)\n"
+            f"🌍 전체 통합: `{all_total:,}일` *(최고 `{all_max:,}일`)* · ❤️ 음악 `{liked_music_count:,}곡`"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="🌱 최근 7일 은하수 잔디",
+        value=f"{grass_bar}",
+        inline=False,
+    )
+
+    valid_deck_cards = [user_cards_dict[cid] for cid in deck_ids if isinstance(user_cards_dict.get(cid), dict)]
+    if valid_deck_cards:
+        deck_lines = []
+        total_deck_power = 0
+        for idx, c in enumerate(valid_deck_cards, start=1):
+            badge = "👑" if idx == 1 else f"`{idx}.`"
+            lock_tag = " 🔒" if c.get("locked") else ""
+            p_val = core.get_card_power(c)
+            total_deck_power += p_val
+            cur_lvl = c.get("level", 1)
+            mr = int(c.get("master_rank", 0) or 0)
+            mr_tag = f" `✦MR.{mr}`" if mr > 0 else ""
+            deck_lines.append(
+                f"{badge} `{c.get('rarity_label', '★1')}` **{c.get('char_name', '캐릭터')}** [{c.get('prefix', '')}]{lock_tag}\n"
+                f"└ `Lv.{cur_lvl}`{mr_tag} · `⚔️ {p_val:,}`"
+            )
+        embed.add_field(name=f"🎸 5인 유닛 덱 (총 ⚔️ {total_deck_power:,})", value="\n".join(deck_lines)[:1024], inline=False)
+    else:
+        embed.add_field(name="🎸 5인 유닛 덱", value="미편성 *(`/설정` ➔ 프로세카 ➔ 5인 유닛 덱 편성)*", inline=False)
+
+    live_stats = core.as_dict(profile.get("sekai_live"))
+    today_str = core.get_today_str()
+    live_daily = int(live_stats.get("daily_count", 0) or 0) if live_stats.get("last_date") == today_str else 0
+    live_stamps = int(live_stats.get("stamps", 0) or 0)
+    live_best = int(live_stats.get("best_score", 0) or 0)
+    live_clears = int(live_stats.get("rally_clears", 0) or 0)
+    live_total = int(live_stats.get("total_lives", 0) or 0)
+    pr_info = core.get_player_rank_info(u_gacha.get("player_rank_exp", 0))
+    if live_total > 0:
+        embed.add_field(
+            name=f"⚔️ 세카이 라이브 · 🎖️ Rank {pr_info['rank']}",
+            value=(
+                f"최고 **`{live_best:,}점`** · 🎫 스탬프 `{live_stamps}/7` *(완주 `{live_clears}회`)* · 오늘 `{live_daily}/3회`\n"
+                f"└ 전체 플레이어 랭크 **`Rank {pr_info['rank']}`** (`{pr_info['cur_exp']:,} / {pr_info['need_exp']:,} EXP`)"
             ),
-            color=discord.Color.from_rgb(*(stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248)))),
-            timestamp=datetime.datetime.now(core.KST),
+            inline=False,
         )
-        if png_buf is not None:
-            file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
-            cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
-            await interaction.followup.send(embed=cuff_embed, file=file)
-        else:
-            await interaction.followup.send(embed=cuff_embed)
+    else:
+        embed.add_field(
+            name=f"⚔️ 세카이 라이브 · 🎖️ Rank {pr_info['rank']}",
+            value="미플레이 *(`/설정` ➔ 프로세카 ➔ 세카이 라이브)*",
+            inline=False,
+        )
+
+    rep_card = None
+    if oshi_cards:
+        # 1순위: 오시가 본인의 원래 카드 의상을 착용 중인 경우, 그 착용 의상의 카드 일러스트 우선 연동
+        if oshi_char_id and oshi_cos:
+            cos_card_id = oshi_cos.get("card_id")
+            cos_origin_id = oshi_cos.get("origin_char_id")
+            if cos_card_id and cos_card_id > 0 and cos_origin_id == oshi_char_id:
+                matched_cos_card = next((c for c in oshi_cards if c.get("id") == cos_card_id), None)
+                if matched_cos_card:
+                    rep_card = matched_cos_card
+                    cos_name_tag = f" · 👗착용 의상: [{oshi_cos.get('name', '의상')}]"
+                    embed.set_footer(
+                        text=(
+                            f"대표 일러스트: [{rep_card.get('limit_label', '통상')}] "
+                            f"{rep_card.get('rarity_label', '★1')} [{rep_card.get('prefix', '')}] "
+                            f"{rep_card.get('char_name', '')}{cos_name_tag}"
+                        )
+                    )
+
+        # 2순위: 다른 캐릭터의 의상을 착용했거나 기본 의상인 경우 -> 오시 본인의 최고 등급 카드
+        if not rep_card:
+            oshi_cards.sort(
+                key=lambda x: (
+                    -int(x.get("star_num", 1) or 1),
+                    -int(bool(x.get("is_limited", False))),
+                    -int(x.get("count", 1) or 1),
+                    -int(x.get("id", 0) or 0),
+                )
+            )
+            rep_card = oshi_cards[0]
+            cos_name_tag = ""
+            if oshi_char_id and oshi_cos and oshi_cos.get("card_prefix") and oshi_cos.get("card_prefix") != "기본":
+                origin_name = oshi_cos.get("char_name", "")
+                origin_note = f" (원작: {origin_name})" if oshi_cos.get("origin_char_id") != oshi_char_id else ""
+                cos_name_tag = f" · 👗착용 의상: [{oshi_cos.get('name')}]{origin_note}"
+            embed.set_footer(
+                text=(
+                    f"대표 일러스트: [{rep_card.get('limit_label', '통상')}] "
+                    f"{rep_card.get('rarity_label', '★1')} [{rep_card.get('prefix', '')}] "
+                    f"{rep_card.get('char_name', '')}{cos_name_tag}"
+                )
+            )
+    elif valid_deck_cards:
+        rep_card = valid_deck_cards[0]
+        embed.set_footer(
+            text=(
+                f"대표 일러스트 (덱 리더): [{rep_card.get('limit_label', '통상')}] "
+                f"{rep_card.get('rarity_label', '★1')} [{rep_card.get('prefix', '')}] "
+                f"{rep_card.get('char_name', '')}"
+            )
+        )
+    else:
+        embed.set_footer(text="하단 메뉴에서 다른 서버 멤버의 프로세카 프로필을 바로 전환할 수 있습니다")
+
+    return embed, rep_card
+
+
+class ProsekaProfileView(SimpleCardIllustToggleView):
+    """프로세카 상세 프로필 전용 인터랙티브 뷰 (특훈 일러스트 토글 + 멤버 전환 + 빠른 이동)"""
+
+    def __init__(
+        self,
+        card: Optional[dict],
+        *,
+        initial_mode: str = "normal",
+        target_user: Optional[discord.abc.User] = None,
+        guild_id: int = 0,
+    ):
+        super().__init__(card, initial_mode=initial_mode, target_user=target_user)
+        self.guild_id = int(guild_id or 0)
+
+    async def _render_profile_for(self, interaction: discord.Interaction, target: discord.abc.User):
+        gid = self.guild_id or (interaction.guild_id or 0)
+        embed, rep_card = await asyncio.to_thread(_build_proseka_profile_payload, gid, target)
+        self.target_user = target
+        self.card = rep_card
+        self.has_awakening = bool(rep_card and core.can_card_awaken(rep_card))
+        self.current_mode = "normal"
+        self.update_buttons()
+
+        if rep_card:
+            img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, rep_card, "normal")
+            if img_bytes and filename:
+                file = discord.File(io.BytesIO(img_bytes), filename=filename)
+                embed.set_image(url=f"attachment://{filename}")
+                await core.safe_edit_response(interaction, embed=embed, attachments=[file], view=self)
+                return
+            img_url = core.get_proseka_card_image_url(rep_card, "normal")
+            if img_url and img_url.startswith(("http://", "https://")):
+                embed.set_image(url=img_url)
+        await core.safe_edit_response(interaction, embed=embed, attachments=[], view=self)
+
+    @discord.ui.select(
+        cls=discord.ui.UserSelect,
+        placeholder="👤 다른 서버 멤버의 프로세카 프로필로 전환...",
+        min_values=1,
+        max_values=1,
+        row=1,
+        custom_id="norosi:ProsekaProfileView:switch_member",
+    )
+    async def switch_member_select(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
+        try:
+            if not select.values:
+                await core.safe_send_response(interaction, "❌ 조회할 멤버를 선택해 주세요.", ephemeral=True)
+                return
+            picked = select.values[0]
+            if isinstance(picked, (str, int)):
+                uid = int(picked) if str(picked).isdigit() else 0
+                picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
+                    interaction.client.get_user(uid) if uid else None
+                ) or interaction.user
+            elif interaction.guild and not isinstance(picked, discord.Member):
+                picked = interaction.guild.get_member(picked.id) or picked
+            await core.safe_defer(interaction)
+            await self._render_profile_for(interaction, picked)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 멤버 프로세카 프로필 전환 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ProsekaProfileView:refresh")
+    async def refresh_profile_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            await core.safe_defer(interaction)
+            target = self.target_user or interaction.user
+            await self._render_profile_for(interaction, target)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 프로필 새로고침 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🪪 통합 PNG 카드", style=discord.ButtonStyle.primary, row=2, custom_id="norosi:ProsekaProfileView:png_card")
+    async def open_png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            await core.safe_defer(interaction)
+            from cogs import economy
+            target = self.target_user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            await economy._send_profile_card(interaction.followup.send, target, gid)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="💖 오시 설정", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ProsekaProfileView:oshi")
+    async def open_oshi_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            from cogs.dashboard import OshiQuickSelectView
+            u_data = core.safe_get_dict(core.get_cached_data_ro(), "user_profiles", str(interaction.user.id))
+            cur_oshi = u_data.get("oshi") or "미설정"
+            embed = discord.Embed(
+                title="💖 내 최애(오시) 캐릭터 빠른 설정",
+                description=(
+                    f"현재 설정된 최애 캐릭터: **`{cur_oshi}`**\n"
+                    "아래에서 유닛을 고른 뒤 캐릭터를 선택하면 프로필에 즉시 반영됩니다."
+                ),
+                color=0xF472B6,
+            )
+            await core.safe_send_response(interaction, embed=embed, view=OshiQuickSelectView(interaction.user), ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 오시 설정 화면 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🎸 5인 덱 편성", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ProsekaProfileView:deck")
+    async def open_deck_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            from cogs.dashboard import SekaiDeckQuickView
+            view = SekaiDeckQuickView(interaction.client, interaction.user)
+            embed = discord.Embed(
+                title="🎸 5인 유닛 덱 빠른 편성",
+                description="원클릭 최고 종합력 자동 편성 또는 5인 직접 편성을 선택해 주세요.",
+                color=discord.Color.from_rgb(0, 204, 221),
+            )
+            await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 5인 덱 편성 화면 오류: {e}", ephemeral=True)
 
 
 class GachaCeilingExchangeView(core.SafeView):
@@ -7807,6 +8144,8 @@ class GachaCog(commands.Cog):
 
         profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
         profile["deck"] = chosen_ids
+        u_gacha = core.ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_gacha["deck"] = chosen_ids
         await asyncio.to_thread(core.save_data, data)
 
         deck_lines = []
@@ -7845,7 +8184,9 @@ class GachaCog(commands.Cog):
             embed.set_image(url=f"attachment://{filename}")
             await interaction.followup.send(file=file, **send_kw)
         else:
-            embed.set_image(url=core.get_proseka_card_image_url(leader_card, "normal"))
+            img_url = core.get_proseka_card_image_url(leader_card, "normal")
+            if img_url and img_url.startswith(("http://", "https://")):
+                embed.set_image(url=img_url)
             await interaction.followup.send(**send_kw)
 
     @app_commands.command(name="오시설정", description="내 프로필 카드에 표시할 최애(오시) 캐릭터를 설정합니다.")
@@ -7880,189 +8221,17 @@ class GachaCog(commands.Cog):
     async def my_profile_cmd(self, interaction: discord.Interaction, 유저: discord.User = None):
         await core.safe_defer(interaction)
         target_user = 유저 or interaction.user
-        data = await asyncio.to_thread(core.load_data)
-        g_key = str(interaction.guild_id or 0)
-        u_key = str(target_user.id)
+        if interaction.guild and not isinstance(target_user, discord.Member):
+            target_user = interaction.guild.get_member(target_user.id) or target_user
+        guild_id = interaction.guild_id or 0
 
-        profile = core.ensure_user_profile(data, u_key, target_user.display_name)
-        u_gacha = core.safe_get_dict(data, "gacha_users", g_key, u_key)
-        oshi_raw = profile.get("oshi")
-        liked_music_count = len(profile.get("liked_music", []))
-        deck_ids = profile.get("deck") or u_gacha.get("deck") or []
-        partner_id = profile.get("partner_id")
-        crystals = profile.get("crystals", 0)
-
-        global_att = core.as_dict(profile.get("attendance"))
-        guild_att = core.safe_get_dict(data, "guild_attendance", g_key, u_key)
-
-        g_total = guild_att.get("total_days", 0)
-        g_streak = guild_att.get("streak", 0)
-        all_total = global_att.get("total_days", 0)
-        all_max = max(global_att.get("max_streak", 0), guild_att.get("max_streak", 0))
-
-        grass_bar, _ = core.get_todo_galaxy_grass(profile)
-
-        user_cards_dict = core.as_dict(u_gacha.get("cards"))
-        cards = [c for c in user_cards_dict.values() if isinstance(c, dict)]
-
-        total_pulls = core.get_proseka_user_total_pulls(u_gacha)
-        total_unique = len(cards)
-        total_db_cards = len(core.PROSEKA_KR_CARDS)
-        collect_rate = (total_unique / total_db_cards * 100) if total_db_cards > 0 else 0.0
-
-        star4_count = sum(c.get("count", 1) for c in cards if c.get("rarity_type") == "rarity_4")
-        bday_count = sum(c.get("count", 1) for c in cards if c.get("rarity_type") == "rarity_birthday")
-        oshi_cards = [c for c in cards if oshi_raw and c.get("char_name") == oshi_raw]
-        oshi_card_count = sum(c.get("count", 1) for c in oshi_cards)
-        oshi_char_id = next((cid for cid, info in core.CHARACTER_MAP.items() if info["name"] == oshi_raw), None)
-        if oshi_char_id:
-            oshi_cos = core.get_user_equipped_costume(interaction.guild_id or 0, target_user.id, oshi_char_id)
-            oshi_rk = core.calculate_character_rank(data, interaction.guild_id or 0, target_user.id, oshi_char_id)
-
-        equipped_flags = core.get_user_equipped_rank_flags(interaction.guild_id or 0, target_user.id, data=data)
-        pity_state = core.get_user_gacha_pity_state(interaction.guild_id or 0, target_user.id, data=data)
-
-        embed = discord.Embed(
-            title=f"🌟 {target_user.display_name}님의 norosi 프로필",
-            color=discord.Color.from_rgb(255, 182, 193),
-            timestamp=datetime.datetime.now(core.KST)
+        embed, rep_card = await asyncio.to_thread(_build_proseka_profile_payload, guild_id, target_user)
+        prof_view = ProsekaProfileView(
+            rep_card,
+            initial_mode="normal",
+            target_user=target_user,
+            guild_id=guild_id,
         )
-        embed.set_thumbnail(url=target_user.display_avatar.url)
-        if oshi_raw:
-            oshi_sub_parts = [f"`{oshi_card_count}장`"]
-            if oshi_char_id:
-                oshi_sub_parts.append(f"🚩 `Rank {oshi_rk['rank']}`")
-            oshi_val = f"**{oshi_raw}**\n└ {' · '.join(oshi_sub_parts)}"
-            if oshi_char_id:
-                oshi_val += f"\n└ 👗 `{core.truncate_text(oshi_cos['name'], 22)}`"
-        else:
-            oshi_val = "미설정"
-        embed.add_field(name="👑 나의 오시", value=oshi_val, inline=True)
-        embed.add_field(name="💑 파트너", value=f"<@{partner_id}>" if partner_id else "미등록", inline=True)
-        embed.add_field(name="💎 크리스탈", value=f"**`{crystals:,} 💎`**", inline=True)
-        embed.add_field(name="🎰 누적 뽑기", value=f"**`{total_pulls:,}회`**", inline=True)
-        embed.add_field(name="🌟 ★4 · 🎂 생일", value=f"★4 `{star4_count}장` · 🎂 `{bday_count}장`", inline=True)
-        embed.add_field(name="📚 도감 수집률", value=f"**`{collect_rate:.1f}%`**\n└ `{total_unique:,} / {total_db_cards:,}종`", inline=True)
-
-        if equipped_flags:
-            flags_val = "\n".join(
-                f"• {f['emoji']} **`[{f['title']}]`** (`Rank {f.get('current_rank', f['tier_rank'])}`)"
-                for f in equipped_flags
-            )
-        else:
-            flags_val = "미장착 *(Rank 5+ 달성 시 캐릭터 랭크에서 장착 가능)*"
-        embed.add_field(name="🚩 장착 중인 캐랭 칭호 깃발", value=flags_val, inline=False)
-
-        gauge_text, badge_text = core.format_gacha_pity_display(pity_state, show_zero_tickets=True)
-        embed.add_field(
-            name="⚡ 가챠 보너스 게이지 (50pt ★4·생일 · 100pt 픽업 ★4·생일)",
-            value=gauge_text,
-            inline=False,
-        )
-        embed.add_field(
-            name=f"🏅 가챠 배지 천장 ({pity_state['ceiling_cost']}개)",
-            value=badge_text,
-            inline=False,
-        )
-
-        ms = core.ensure_my_sekai(profile)
-        ms_theme_name = core.MY_SEKAI_THEMES.get(ms.get("theme", "default"), {}).get("name", "🌌 기본 빈 세카이")
-        ms_bonus = core.get_my_sekai_daily_bonus(profile)
-        furn_cnt = len(ms.get("furniture", []))
-        embed.add_field(
-            name="🏠 마이세카이 미니 룸",
-            value=f"**{ms_theme_name}**\n└ 가구 `{furn_cnt}/{len(core.MY_SEKAI_FURNITURE)}개` · 출석 이자 **`+{ms_bonus}💎/일`**",
-            inline=False
-        )
-        embed.add_field(
-            name="📅 출석 기록 & ❤️ 음악",
-            value=(
-                f"🏠 현재 서버: `{g_total:,}일` (`{g_streak:,}일 연속 🔥`)\n"
-                f"🌍 전체 통합: `{all_total:,}일` *(최고 `{all_max:,}일`)* · ❤️ 음악 `{liked_music_count:,}곡`"
-            ),
-            inline=False
-        )
-        embed.add_field(
-            name="🌱 최근 7일 은하수 잔디",
-            value=f"{grass_bar}",
-            inline=False
-        )
-
-        valid_deck_cards = [user_cards_dict[cid] for cid in deck_ids if cid in user_cards_dict]
-        if valid_deck_cards:
-            deck_lines = []
-            total_deck_power = 0
-            for idx, c in enumerate(valid_deck_cards, start=1):
-                badge = "👑" if idx == 1 else f"`{idx}.`"
-                lock_tag = " 🔒" if c.get("locked") else ""
-                p_val = core.get_card_power(c)
-                total_deck_power += p_val
-                cur_lvl = c.get("level", 1)
-                mr = int(c.get("master_rank", 0))
-                mr_tag = f" `✦MR.{mr}`" if mr > 0 else ""
-                deck_lines.append(
-                    f"{badge} `{c['rarity_label']}` **{c['char_name']}** [{c['prefix']}]{lock_tag}\n"
-                    f"└ `Lv.{cur_lvl}`{mr_tag} · `⚔️ {p_val:,}`"
-                )
-            embed.add_field(name=f"🎸 5인 유닛 덱 (총 ⚔️ {total_deck_power:,})", value="\n".join(deck_lines)[:1024], inline=False)
-        else:
-            embed.add_field(name="🎸 5인 유닛 덱", value="미편성 *(`/설정` ➔ 5인 유닛 덱 편성)*", inline=False)
-
-        live_stats = core.as_dict(profile.get("sekai_live"))
-        today_str = core.get_today_str()
-        live_daily = int(live_stats.get("daily_count", 0)) if live_stats.get("last_date") == today_str else 0
-        live_stamps = int(live_stats.get("stamps", 0))
-        live_best = int(live_stats.get("best_score", 0))
-        live_clears = int(live_stats.get("rally_clears", 0))
-        live_total = int(live_stats.get("total_lives", 0))
-        pr_info = core.get_player_rank_info(u_gacha.get("player_rank_exp", 0))
-        if live_total > 0:
-            embed.add_field(
-                name=f"⚔️ 세카이 라이브 · 🎖️ Rank {pr_info['rank']}",
-                value=(
-                    f"최고 **`{live_best:,}점`** · 🎫 스탬프 `{live_stamps}/7` *(완주 `{live_clears}회`)* · 오늘 `{live_daily}/3회`\n"
-                    f"└ 전체 플레이어 랭크 **`Rank {pr_info['rank']}`** (`{pr_info['cur_exp']:,} / {pr_info['need_exp']:,} EXP`)"
-                ),
-                inline=False
-            )
-        else:
-            embed.add_field(
-                name=f"⚔️ 세카이 라이브 · 🎖️ Rank {pr_info['rank']}",
-                value="미플레이 *(`/설정` ➔ 세카이 라이브)*",
-                inline=False
-            )
-
-        rep_card = None
-        if oshi_cards:
-            # 1순위: 오시가 본인의 원래 카드 의상을 착용 중인 경우, 그 착용 의상의 카드 일러스트 우선 연동!
-            if oshi_char_id:
-                oshi_cos = core.get_user_equipped_costume(interaction.guild_id or 0, target_user.id, oshi_char_id)
-                cos_card_id = oshi_cos.get("card_id")
-                cos_origin_id = oshi_cos.get("origin_char_id")
-                if cos_card_id and cos_card_id > 0 and cos_origin_id == oshi_char_id:
-                    matched_cos_card = next((c for c in oshi_cards if c.get("id") == cos_card_id), None)
-                    if matched_cos_card:
-                        rep_card = matched_cos_card
-                        cos_name_tag = f" · 👗착용 의상: [{oshi_cos.get('name', '의상')}]"
-                        embed.set_footer(text=f"대표 일러스트: [{rep_card.get('limit_label', '통상')}] {rep_card['rarity_label']} [{rep_card['prefix']}] {rep_card['char_name']}{cos_name_tag}")
-
-            # 2순위: 다른 캐릭터의 의상을 착용했거나 기본 의상인 경우 -> 오시 본인의 최고 등급 카드
-            if not rep_card:
-                oshi_cards.sort(key=lambda x: (-x.get("star_num", 1), -int(x.get("is_limited", False)), -x.get("count", 1), -x.get("id", 0)))
-                rep_card = oshi_cards[0]
-                cos_name_tag = ""
-                if oshi_char_id:
-                    oshi_cos = core.get_user_equipped_costume(interaction.guild_id or 0, target_user.id, oshi_char_id)
-                    if oshi_cos.get("card_prefix") and oshi_cos.get("card_prefix") != "기본":
-                        origin_name = oshi_cos.get("char_name", "")
-                        origin_note = f" (원작: {origin_name})" if oshi_cos.get("origin_char_id") != oshi_char_id else ""
-                        cos_name_tag = f" · 👗착용 의상: [{oshi_cos.get('name')}]{origin_note}"
-                embed.set_footer(text=f"대표 일러스트: [{rep_card.get('limit_label', '통상')}] {rep_card['rarity_label']} [{rep_card['prefix']}] {rep_card['char_name']}{cos_name_tag}")
-        elif valid_deck_cards:
-            rep_card = valid_deck_cards[0]
-            embed.set_footer(text=f"대표 일러스트 (덱 리더): [{rep_card.get('limit_label', '통상')}] {rep_card['rarity_label']} [{rep_card['prefix']}] {rep_card['char_name']}")
-
-        prof_view = SimpleCardIllustToggleView(rep_card, initial_mode="normal", target_user=target_user)
         if rep_card:
             img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, rep_card, "normal")
             send_kw = {"embed": embed, "view": prof_view}
@@ -8071,10 +8240,11 @@ class GachaCog(commands.Cog):
                 embed.set_image(url=f"attachment://{filename}")
                 await interaction.followup.send(file=file, **send_kw)
                 return
-            else:
-                embed.set_image(url=core.get_proseka_card_image_url(rep_card, "normal"))
-                await interaction.followup.send(**send_kw)
-                return
+            img_url = core.get_proseka_card_image_url(rep_card, "normal")
+            if img_url and img_url.startswith(("http://", "https://")):
+                embed.set_image(url=img_url)
+            await interaction.followup.send(**send_kw)
+            return
 
         await interaction.followup.send(embed=embed, view=prof_view)
 

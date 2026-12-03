@@ -2436,14 +2436,27 @@ def execute_sekai_live(guild_id: int, user_id: int, song_id: str | None = None, 
         if not song:
             song = random.choice(PROSEKA_LIVE_SONGS)
 
-        # 2. 5인 덱 구성 (저장된 덱 우선, 없으면 상위 5장 자동 편성)
-        raw_deck = prof.get("deck") or g_user.get("deck") or []
-        saved_deck_ids = raw_deck if isinstance(raw_deck, list) else []
-        deck_cards = [u_cards[str(cid)] for cid in saved_deck_ids if str(cid) in u_cards]
+        # 2. 5인 덱 구성 (현재 서버 저장 덱 우선 -> 전역 덱 폴백 -> 없으면 상위 5장 자동 편성)
+        guild_raw_deck = g_user.get("deck") if isinstance(g_user.get("deck"), list) else []
+        prof_raw_deck = prof.get("deck") if isinstance(prof.get("deck"), list) else []
+        deck_cards = [
+            u_cards[str(cid)]
+            for cid in guild_raw_deck
+            if cid is not None and str(cid) in u_cards and isinstance(u_cards[str(cid)], dict)
+        ]
+        if not deck_cards:
+            deck_cards = [
+                u_cards[str(cid)]
+                for cid in prof_raw_deck
+                if cid is not None and str(cid) in u_cards and isinstance(u_cards[str(cid)], dict)
+            ]
         used_auto_deck = False
         if not deck_cards:
             used_auto_deck = True
-            sorted_cards = sorted(u_cards.values(), key=lambda c: (-get_card_power(c), -c.get("star_num", 1)))
+            sorted_cards = sorted(
+                [c for c in u_cards.values() if isinstance(c, dict)],
+                key=lambda c: (-get_card_power(c), -c.get("star_num", 1)),
+            )
             deck_cards = sorted_cards[:5]
 
         # 3. 종합력 & 시너지 계산

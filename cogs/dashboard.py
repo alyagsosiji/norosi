@@ -726,10 +726,10 @@ class DashboardGenshinProfileModal(core.SafeModal, title="✏️ 원신 여행�
         max_length=40,
     )
     bio_text = discord.ui.TextInput(
-        label="여행자 상태 메시지 (선택, 최대 60자)",
+        label="여행자 상태 메시지 (선택, 최대 80자)",
         placeholder="예: 별과 심연을 향하여! 픽뚫 없는 기원 기원합니다 ✨",
         required=False,
-        max_length=60,
+        max_length=80,
     )
 
     def __init__(self, bot: commands.Bot):
@@ -737,33 +737,22 @@ class DashboardGenshinProfileModal(core.SafeModal, title="✏️ 원신 여행�
         self.bot = bot
 
     async def on_submit(self, interaction: discord.Interaction):
-        gi_cog = self.bot.get_cog("GenshinCog")
-        if gi_cog and hasattr(gi_cog, "profile_cmd"):
-            fav_raw = (self.fav_char.value or "").strip() or None
-            resolved_fav = fav_raw
-            if fav_raw:
-                data = core.get_cached_data()
-                u_data = genshin_core.ensure_genshin_user(data, interaction.guild_id or 0, interaction.user.id)
-                u_items = core.as_dict(u_data.get("items"))
-                matched_k = next(
-                    (
-                        k for k, v in u_items.items()
-                        if isinstance(v, dict)
-                        and v.get("kind") == "char"
-                        and (k == fav_raw or fav_raw.lower() in str(v.get("name", "")).lower())
-                    ),
-                    fav_raw,
+        try:
+            gi_cog = self.bot.get_cog("GenshinCog")
+            if gi_cog and hasattr(gi_cog, "profile_cmd"):
+                fav_raw = (self.fav_char.value or "").strip() or None
+                bio_raw = (self.bio_text.value or "").strip() or None
+                await gi_cog.profile_cmd.callback(
+                    gi_cog,
+                    interaction,
+                    대상=None,
+                    대표캐릭터=fav_raw,
+                    상태문구=bio_raw,
                 )
-                resolved_fav = matched_k
-            await gi_cog.profile_cmd.callback(
-                gi_cog,
-                interaction,
-                대상=None,
-                대표캐릭터=resolved_fav,
-                상태문구=(self.bio_text.value or "").strip() or None,
-            )
-        else:
-            await core.safe_send_response(interaction, "❌ 원신 모듈을 찾을 수 없습니다.", ephemeral=True)
+            else:
+                await core.safe_send_response(interaction, "❌ 원신 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 원신 프로필 설정 중 오류가 발생했습니다: {e}", ephemeral=True)
 
 
 class DashboardHSRProfileModal(core.SafeModal, title="✏️ 스타레일 개척자 프로필 설정"):
@@ -774,10 +763,10 @@ class DashboardHSRProfileModal(core.SafeModal, title="✏️ 스타레일 개척
         max_length=40,
     )
     bio_text = discord.ui.TextInput(
-        label="개척자 상태 메시지 (선택, 최대 60자)",
+        label="개척자 상태 메시지 (선택, 최대 80자)",
         placeholder="예: 이 여정이 언젠가 뭇별에 닿기를! 🚂",
         required=False,
-        max_length=60,
+        max_length=80,
     )
 
     def __init__(self, bot: commands.Bot):
@@ -785,33 +774,22 @@ class DashboardHSRProfileModal(core.SafeModal, title="✏️ 스타레일 개척
         self.bot = bot
 
     async def on_submit(self, interaction: discord.Interaction):
-        hsr_cog = self.bot.get_cog("HSRCog")
-        if hsr_cog and hasattr(hsr_cog, "profile_cmd"):
-            fav_raw = (self.fav_char.value or "").strip() or None
-            resolved_fav = fav_raw
-            if fav_raw:
-                data = core.get_cached_data()
-                u_data = hsr_core.ensure_hsr_user(data, interaction.guild_id or 0, interaction.user.id)
-                u_items = core.as_dict(u_data.get("items"))
-                matched_k = next(
-                    (
-                        k for k, v in u_items.items()
-                        if isinstance(v, dict)
-                        and v.get("kind") == "char"
-                        and (k == fav_raw or fav_raw.lower() in str(v.get("name", "")).lower())
-                    ),
-                    fav_raw,
+        try:
+            hsr_cog = self.bot.get_cog("HSRCog")
+            if hsr_cog and hasattr(hsr_cog, "profile_cmd"):
+                fav_raw = (self.fav_char.value or "").strip() or None
+                bio_raw = (self.bio_text.value or "").strip() or None
+                await hsr_cog.profile_cmd.callback(
+                    hsr_cog,
+                    interaction,
+                    대상=None,
+                    대표캐릭터=fav_raw,
+                    상태문구=bio_raw,
                 )
-                resolved_fav = matched_k
-            await hsr_cog.profile_cmd.callback(
-                hsr_cog,
-                interaction,
-                대상=None,
-                대표캐릭터=resolved_fav,
-                상태문구=(self.bio_text.value or "").strip() or None,
-            )
-        else:
-            await core.safe_send_response(interaction, "❌ 스타레일 모듈을 찾을 수 없습니다.", ephemeral=True)
+            else:
+                await core.safe_send_response(interaction, "❌ 스타레일 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 스타레일 프로필 설정 중 오류가 발생했습니다: {e}", ephemeral=True)
 
 
 class DashboardSekaiOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 프로세카 수동 픽업 배너 설정"):
@@ -1664,6 +1642,8 @@ class SekaiDeckManageView(core.SafeView):
             return
         profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
         profile["deck"] = chosen_ids
+        u_gacha = core.ensure_dict_path(data, "gacha_users", g_key, u_key)
+        u_gacha["deck"] = chosen_ids
         await asyncio.to_thread(core.save_data, data)
 
         total_power = 0
@@ -6760,11 +6740,14 @@ class MasterDashboardView(core.SafeView):
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
 
     async def _act_user_info(self, interaction: discord.Interaction):
-        stats_cog = self._find_cog_with_attr("user_profile_info_cmd")
-        if stats_cog:
-            await stats_cog.user_profile_info_cmd.callback(stats_cog, interaction, interaction.user)
-        else:
-            await core.safe_send_response(interaction, "❌ 유저정보 모듈을 찾을 수 없습니다.", ephemeral=True)
+        try:
+            stats_cog = self._find_cog_with_attr("user_profile_info_cmd")
+            if stats_cog:
+                await stats_cog.user_profile_info_cmd.callback(stats_cog, interaction, interaction.user)
+            else:
+                await core.safe_send_response(interaction, "❌ 유저정보 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 유저정보 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     async def _act_sekai_inv(self, interaction: discord.Interaction):
         try:

@@ -638,6 +638,134 @@ class TestCoreInvariants(unittest.TestCase):
         self.assertIn("👤 개인 3p", help_by_name["🔁 반복 할 일 루틴 & 🔔 개인 알림 설정"]["settings_path"])
         self.assertIn("👤 개인 4p", help_by_name["🎟️ 주간 무료 행운 추첨"]["settings_path"])
 
+    def test_profile_lookup_fixes(self):
+        import datetime
+        import tempfile
+        from types import SimpleNamespace
+        import cogs.stats as stats_cog
+        import cogs.genshin as genshin_cog
+        import cogs.hsr as hsr_cog
+        import cogs.fishing as fishing_cog
+
+        # 1) build_user_profile_embed: 대표 역할 이름(원문 <@& 미노출), 문자열 생일, 실시간 메시지 보너스, 생일 카드 집계
+        fake_avatar = SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png")
+        fake_role_top = SimpleNamespace(name="세카이 마스터", mention="<@&999999>")
+        fake_role_ev = SimpleNamespace(name="@everyone", mention="@everyone")
+        fake_perms = SimpleNamespace(
+            administrator=False, manage_guild=False, manage_channels=False,
+            manage_messages=False, ban_members=False, kick_members=False,
+        )
+        fake_target = SimpleNamespace(
+            id=9001,
+            name="miku_fan",
+            display_name="미쿠팬",
+            mention="<@9001>",
+            bot=False,
+            color=None,
+            created_at=datetime.datetime(2024, 1, 1, 0, 0, tzinfo=datetime.timezone.utc),
+            joined_at=datetime.datetime(2025, 1, 1, 0, 0, tzinfo=datetime.timezone.utc),
+            premium_since=None,
+            roles=[fake_role_ev, fake_role_top],
+            guild_permissions=fake_perms,
+            display_avatar=fake_avatar,
+        )
+        # isinstance(target, discord.Member) 우회 없이도 동작하도록 기본 경로 + 역할/생일/실시간 채팅 검증
+        fake_inter = SimpleNamespace(
+            guild=None,
+            guild_id=100,
+            user=SimpleNamespace(display_name="요청자"),
+        )
+        sample_data = {
+            "user_profiles": {"9001": {"crystals": 1200, "oshi": "하츠네 미쿠"}},
+            "guild_attendance": {"100": {"9001": {"total_days": 5, "streak": 3}}},
+            "gacha_users": {
+                "100": {
+                    "9001": {
+                        "cards": {
+                            "101": {"id": 101, "star_num": 4, "rarity_type": "rarity_4"},
+                            "102": {"id": 102, "star_num": 3, "rarity_type": "rarity_birthday"},
+                        }
+                    }
+                }
+            },
+            "server_stats": {"100": {"active_users": {"9001": 10}}},
+            "birthdays": {"9001": {"month": "3", "day": "9"}},
+        }
+        emb = stats_cog.build_user_profile_embed(fake_inter, fake_target, sample_data, live_msg_bonus=7)
+        role_field = next(f for f in emb.fields if "보유 역할 정보" in f.name)
+        self.assertNotIn("<@&", role_field.name)
+        act_field = next(f for f in emb.fields if "세카이 & 서버 활동 지표" in f.name)
+        self.assertIn("17회", act_field.value)
+        self.assertIn("03월 09일", act_field.value)
+        self.assertIn("★4·생일 `2종`", act_field.value)
+
+        # 2) 다중 서버 환경 프로세카 5인 덱 조회(서버별 덱 우선)
+        d_multi = {
+            "user_profiles": {"9001": {"deck": ["99999"]}},
+            "gacha_users": {
+                "100": {
+                    "9001": {
+                        "deck": [501],
+                        "cards": {
+                            "501": {
+                                "id": 501,
+                                "char_name": "하츠네 미쿠",
+                                "prefix": "테스트",
+                                "rarity_label": "★4",
+                                "rarity_type": "rarity_4",
+                                "star_num": 4,
+                                "level": 60,
+                            }
+                        },
+                    }
+                }
+            },
+        }
+        st_uni = economy_core.collect_user_unified_stats(d_multi, 100, 9001, "미쿠팬")
+        self.assertGreater(st_uni["sekai"]["deck_power"], 0)
+
+        # 3) 원신/스타레일 프로필 빈 이미지 URL 방어 및 정확 일치 우선 탐색
+        u_gi = {
+            "profile_char": "bad_char",
+            "items": {
+                "bad_char": {"kind": "char", "name": "푸리나", "rank": 5, "rarity_label": "★5", "constellation": 2, "level": 90},
+                "other_char": {"kind": "char", "name": "푸리나 얼터", "rank": 5, "rarity_label": "★5"},
+            },
+        }
+        self.assertEqual(genshin_cog._resolve_genshin_owned_char_key(u_gi["items"], "푸리나"), "bad_char")
+        self.assertIsNone(genshin_cog._resolve_genshin_owned_char_key(u_gi["items"], "없는캐릭터"))
+        gi_emb = genshin_cog._build_genshin_profile_embed(fake_target, u_gi)
+        self.assertEqual(gi_emb.thumbnail.url, fake_avatar.url)
+
+        u_hsr = {
+            "profile_char": "bad_hsr",
+            "items": {
+                "bad_hsr": {"kind": "char", "name": "반디", "rank": 5, "rarity_label": "★5", "eidolon": 1, "level": 80},
+                "other_hsr": {"kind": "char", "name": "반디 SP", "rank": 5, "rarity_label": "★5"},
+            },
+        }
+        self.assertEqual(hsr_cog._resolve_hsr_owned_char_key(u_hsr["items"], "반디"), "bad_hsr")
+        self.assertIsNone(hsr_cog._resolve_hsr_owned_char_key(u_hsr["items"], "미보유"))
+        hsr_emb = hsr_cog._build_hsr_profile_embed(fake_target, u_hsr)
+        self.assertEqual(hsr_emb.thumbnail.url, fake_avatar.url)
+
+        # 4) 낚시 프로필 알 수 없는 특수터 키 방어
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+                d_f = core.load_data()
+                fu = fishing_core.ensure_fishing_user(d_f, 100, 9001, "미쿠팬")
+                fu["unlocked_spots"] = ["nonexistent_legacy_spot"]
+                core.save_data(d_f)
+                f_emb = fishing_cog._build_fishing_profile_embed(100, fake_target)
+                self.assertIn("낚시꾼 라이선스", f_emb.title)
+        finally:
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+
 
 if __name__ == "__main__":
     unittest.main()

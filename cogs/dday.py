@@ -510,7 +510,7 @@ class CommandRemoteSelect(discord.ui.Select):
             repull_view = GachaPullAgainView(interaction.user)
             await repull_view._handle_repull(interaction, count)
         elif val == "fishing_cast":
-            fishing_cog = self.bot_instance.get_cog("FishingCog")
+            fishing_cog = self.bot_instance.get_cog("낚시") or self.bot_instance.get_cog("FishingCog")
             if fishing_cog:
                 await fishing_cog._open_cast_hub(interaction)
             else:

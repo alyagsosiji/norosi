@@ -25,10 +25,181 @@ from typing import Optional, List
 import core
 
 
+def build_user_profile_embed(
+    interaction: discord.Interaction,
+    target: discord.abc.User,
+    data: dict,
+    *,
+    live_msg_bonus: int = 0,
+) -> discord.Embed:
+    """멤버의 디스코드 기본 정보·역할·권한·norosi 활동 지표를 안전하게 조립합니다."""
+    now_kst = datetime.datetime.now(core.KST)
+    raw_created = getattr(target, "created_at", None)
+    created_kst = raw_created.astimezone(core.KST) if isinstance(raw_created, datetime.datetime) else now_kst
+    created_days = max(0, (now_kst.date() - created_kst.date()).days)
+    created_str = f"`{created_kst.strftime('%Y-%m-%d %H:%M')}` (`D+{created_days:,}일`)"
+
+    joined_str = "정보 없음 (DM 또는 서버 미소속)"
+    join_rank_str = "-"
+    roles_str = "역할 없음"
+    top_role_name = "없음"
+    boost_str = "미사용"
+    perm_badges: list[str] = []
+
+    if interaction.guild and isinstance(target, discord.Member):
+        if isinstance(getattr(target, "joined_at", None), datetime.datetime):
+            joined_kst = target.joined_at.astimezone(core.KST)
+            joined_days = max(0, (now_kst.date() - joined_kst.date()).days)
+            joined_str = f"`{joined_kst.strftime('%Y-%m-%d %H:%M')}` (`D+{joined_days:,}일`)"
+
+            sorted_members = sorted(
+                [m for m in interaction.guild.members if isinstance(getattr(m, "joined_at", None), datetime.datetime)],
+                key=lambda m: m.joined_at,
+            )
+            rank_idx = next((i for i, m in enumerate(sorted_members, 1) if m.id == target.id), None)
+            if rank_idx is not None:
+                join_rank_str = f"**`#{rank_idx:,}번째`** / 총 `{interaction.guild.member_count or len(sorted_members):,}명`"
+            else:
+                join_rank_str = f"총 `{interaction.guild.member_count or 1:,}명` 중"
+
+        member_roles = [r for r in reversed(getattr(target, "roles", []) or []) if getattr(r, "name", "") != "@everyone"]
+        if member_roles:
+            top_role_name = core.truncate_text(str(member_roles[0].name), 32)
+            shown_roles = [r.mention for r in member_roles[:12]]
+            rem_cnt = len(member_roles) - len(shown_roles)
+            roles_str = (" ".join(shown_roles) + (f" 외 `{rem_cnt}개`" if rem_cnt > 0 else ""))[:1024]
+
+        if isinstance(getattr(target, "premium_since", None), datetime.datetime):
+            b_kst = target.premium_since.astimezone(core.KST)
+            boost_str = f"💎 부스트 중 (`{b_kst.strftime('%Y-%m-%d')}~`)"
+
+        perms = target.guild_permissions
+        if interaction.guild.owner_id == target.id:
+            perm_badges.append("👑 서버 소유자")
+        elif perms.administrator:
+            perm_badges.append("🛡️ 서버 관리자")
+        else:
+            if perms.manage_guild:
+                perm_badges.append("⚙️ 서버 관리")
+            if perms.manage_channels:
+                perm_badges.append("📢 채널 관리")
+            if perms.manage_messages:
+                perm_badges.append("🧹 메시지 관리")
+            if perms.ban_members or perms.kick_members:
+                perm_badges.append("🔨 멤버 추방/차단")
+
+    perm_summary = ", ".join(perm_badges) if perm_badges else "일반 멤버"
+
+    u_key = str(target.id)
+    g_key = str(interaction.guild_id or 0)
+    profile = core.ensure_user_profile(data, u_key, target.display_name)
+    try:
+        crystals = max(0, int(profile.get("crystals", 0) or 0))
+    except (TypeError, ValueError):
+        crystals = 0
+    oshi_name = profile.get("oshi") or "미설정"
+    partner_id = profile.get("partner_id")
+    partner_str = f"<@{partner_id}>" if partner_id else "없음"
+
+    guild_att = core.safe_get_dict(data, "guild_attendance", g_key, u_key)
+    try:
+        att_total = max(0, int(guild_att.get("total_days", 0) or 0))
+        att_streak = max(0, int(guild_att.get("streak", 0) or 0))
+    except (TypeError, ValueError):
+        att_total, att_streak = 0, 0
+
+    gacha_cards = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
+    unique_cards = len(gacha_cards)
+    star4_cards = sum(
+        1 for c in gacha_cards.values()
+        if isinstance(c, dict)
+        and (c.get("rarity_type") in ("rarity_4", "rarity_birthday") or int(c.get("star_num", 1) or 1) >= 4)
+    )
+
+    raw_msg_cnt = core.safe_get_dict(data, "server_stats", g_key, "active_users").get(u_key, 0)
+    try:
+        msg_count = max(0, int(raw_msg_cnt or 0)) + max(0, int(live_msg_bonus or 0))
+    except (TypeError, ValueError):
+        msg_count = max(0, int(live_msg_bonus or 0))
+
+    bday_info = core.as_dict(data.get("birthdays")).get(u_key)
+    bday_str = "미등록 (`/설정` ➔ `👤 개인 3p` ➔ `💑 내 생일 & 파트너`)"
+    if isinstance(bday_info, dict) and "month" in bday_info and "day" in bday_info:
+        try:
+            bm = int(bday_info["month"])
+            bd = int(bday_info["day"])
+            if 1 <= bm <= 12 and 1 <= bd <= 31:
+                bday_str = f"`{bm:02d}월 {bd:02d}일` 🎂"
+        except (TypeError, ValueError):
+            pass
+
+    t_color = getattr(target, "color", None)
+    embed_color = t_color if isinstance(t_color, discord.Colour) and t_color != discord.Color.default() else discord.Color.from_rgb(0, 204, 221)
+    bot_badge = " 🤖 [BOT]" if getattr(target, "bot", False) else ""
+
+    embed = discord.Embed(
+        title=f"🪪 {target.display_name}{bot_badge}님의 상세 멤버 프로필",
+        description=(
+            f"👤 **유저 멘션:** {target.mention} (`{target.name}`)\n"
+            f"🆔 **고유 ID:** `{target.id}` · **권한 등급:** `{perm_summary}`"
+        ),
+        color=embed_color,
+        timestamp=now_kst,
+    )
+    disp_av = getattr(target, "display_avatar", None)
+    if disp_av and getattr(disp_av, "url", None):
+        embed.set_thumbnail(url=disp_av.url)
+
+    embed.add_field(
+        name="📅 계정 및 서버 가입 이력",
+        value=(
+            f"• **디스코드 가입일:** {created_str}\n"
+            f"• **현재 서버 입장일:** {joined_str}\n"
+            f"• **서버 입장 순번:** {join_rank_str}\n"
+            f"• **서버 부스트:** {boost_str}"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name=f"🛡️ 보유 역할 정보 (대표: {top_role_name})",
+        value=roles_str,
+        inline=False,
+    )
+    embed.add_field(
+        name="🌟 세카이 & 서버 활동 지표",
+        value=(
+            f"• **서버 출석:** 누적 `{att_total:,}일` (연속 `{att_streak:,}일 🔥`)\n"
+            f"• **보유 크리스탈:** `💎 {crystals:,}개` · **채팅 활동:** `{msg_count:,}회`\n"
+            f"• **수집 캐릭터:** 총 `{unique_cards:,}종` (★4·생일 `{star4_cards:,}종`)\n"
+            f"• **내 오시:** `{oshi_name}` · **파트너:** {partner_str} · **생일:** {bday_str}"
+        ),
+        inline=False,
+    )
+    embed.set_footer(text=f"요청자: {interaction.user.display_name} · 하단 메뉴로 다른 멤버 전환 및 게임별 프로필 바로가기 지원")
+    return embed
+
+
 class UserProfileInspectView(core.SafeView):
-    def __init__(self, author_id: int = 0):
+    def __init__(self, author_id: int = 0, target_user: Optional[discord.abc.User] = None):
         super().__init__(timeout=600)
         self.author_id = author_id
+        self.target_user = target_user
+
+    def _resolve_target(self, interaction: discord.Interaction) -> discord.abc.User:
+        if self.target_user is not None:
+            return self.target_user
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            desc = str(getattr(embeds[0], "description", "") or "")
+            m_id = re.search(r"고유 ID:\*\*\s*`(\d+)`", desc)
+            if m_id:
+                uid = int(m_id.group(1))
+                found = (interaction.guild.get_member(uid) if interaction.guild else None) or interaction.client.get_user(uid)
+                if found:
+                    self.target_user = found
+                    return found
+        return interaction.user
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -44,26 +215,95 @@ class UserProfileInspectView(core.SafeView):
 
     @discord.ui.select(
         cls=discord.ui.UserSelect,
-        placeholder="🪪 다른 서버 멤버의 상세 프로필 조회하기...",
+        placeholder="🪪 다른 서버 멤버의 상세 프로필로 전환하기...",
         min_values=1,
         max_values=1,
         row=0,
         custom_id="norosi:UserProfileInspectView:select_member",
     )
     async def select_member(self, sel_inter: discord.Interaction, select: discord.ui.UserSelect):
-        picked = select.values[0]
-        if isinstance(picked, (str, int)):
-            uid = int(picked) if str(picked).isdigit() else 0
-            picked = (sel_inter.guild.get_member(uid) if sel_inter.guild and uid else None) or (
-                sel_inter.client.get_user(uid) if uid else None
-            ) or sel_inter.user
-        elif sel_inter.guild and not isinstance(picked, discord.Member):
-            picked = sel_inter.guild.get_member(picked.id) or picked
-        stats_cog = next((c for c in sel_inter.client.cogs.values() if hasattr(c, "user_profile_info_cmd")), None)
-        if stats_cog:
-            await stats_cog.user_profile_info_cmd.callback(stats_cog, sel_inter, 유저=picked)
-        else:
-            await core.safe_send_response(sel_inter, "❌ 유저정보 모듈을 찾을 수 없습니다.", ephemeral=True)
+        try:
+            if not select.values:
+                await core.safe_send_response(sel_inter, "❌ 조회할 멤버를 선택해 주세요.", ephemeral=True)
+                return
+            picked = select.values[0]
+            if isinstance(picked, (str, int)):
+                uid = int(picked) if str(picked).isdigit() else 0
+                picked = (sel_inter.guild.get_member(uid) if sel_inter.guild and uid else None) or (
+                    sel_inter.client.get_user(uid) if uid else None
+                ) or sel_inter.user
+            elif sel_inter.guild and not isinstance(picked, discord.Member):
+                picked = sel_inter.guild.get_member(picked.id) or picked
+
+            await core.safe_defer(sel_inter)
+            self.target_user = picked
+            data = await asyncio.to_thread(core.load_data)
+            stats_cog = sel_inter.client.get_cog("StatsCog")
+            live_bonus = 0
+            if stats_cog and hasattr(stats_cog, "_get_live_user_msg_bonus"):
+                live_bonus = stats_cog._get_live_user_msg_bonus(sel_inter.guild_id or 0, picked.id)
+            embed = build_user_profile_embed(sel_inter, picked, data, live_msg_bonus=live_bonus)
+            await core.safe_edit_response(sel_inter, embed=embed, view=self)
+        except Exception as e:
+            await core.safe_send_response(sel_inter, f"❌ 멤버 프로필 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🪪 통합 PNG 카드", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:UserProfileInspectView:png_card")
+    async def btn_png_card(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            await core.safe_defer(interaction)
+            from cogs import economy
+            target = self._resolve_target(interaction)
+            await economy._send_profile_card(interaction.followup.send, target, interaction.guild_id or 0)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🎸 프세카 프로필", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:sekai")
+    async def btn_sekai_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            gacha_cog = interaction.client.get_cog("GachaCog")
+            target = self._resolve_target(interaction)
+            if gacha_cog and hasattr(gacha_cog, "my_profile_cmd"):
+                await gacha_cog.my_profile_cmd.callback(gacha_cog, interaction, target)
+            else:
+                await core.safe_send_response(interaction, "❌ 프로세카 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 프로세카 프로필 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🌠 원신 프로필", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:genshin")
+    async def btn_gi_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            gi_cog = interaction.client.get_cog("GenshinCog")
+            target = self._resolve_target(interaction)
+            if gi_cog and hasattr(gi_cog, "profile_cmd"):
+                await gi_cog.profile_cmd.callback(gi_cog, interaction, 대상=target, 대표캐릭터=None, 상태문구=None)
+            else:
+                await core.safe_send_response(interaction, "❌ 원신 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 원신 프로필 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🚄 스타레일 프로필", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:hsr")
+    async def btn_hsr_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            hsr_cog = interaction.client.get_cog("HSRCog")
+            target = self._resolve_target(interaction)
+            if hsr_cog and hasattr(hsr_cog, "profile_cmd"):
+                await hsr_cog.profile_cmd.callback(hsr_cog, interaction, 대상=target, 대표캐릭터=None, 상태문구=None)
+            else:
+                await core.safe_send_response(interaction, "❌ 스타레일 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 스타레일 프로필 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🎣 낚시 프로필", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:fishing")
+    async def btn_fish_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            fish_cog = interaction.client.get_cog("낚시") or interaction.client.get_cog("FishingCog")
+            target = self._resolve_target(interaction)
+            if fish_cog and hasattr(fish_cog, "fishing_profile_cmd"):
+                await fish_cog.fishing_profile_cmd.callback(fish_cog, interaction, 유저=target)
+            else:
+                await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 낚시 프로필 조회 오류: {e}", ephemeral=True)
 
 
 def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = "daily", mode: str = "summary") -> discord.Embed:
@@ -2993,6 +3233,21 @@ class StatsCog(commands.Cog):
         view = GuildDataDeleteView(interaction.user, interaction.guild.id, interaction.guild.name)
         await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
 
+    def _get_live_user_msg_bonus(self, guild_id: int, user_id: int) -> int:
+        """아직 디스크에 플러시되지 않은 인메모리 메시지 버퍼 카운트를 실시간 합산"""
+        g_key = str(guild_id or 0)
+        u_key = str(user_id or 0)
+        total = 0
+        for (bg_key, _), bucket in list(self._msg_buffer.items()):
+            if bg_key == g_key and isinstance(bucket, dict):
+                users_map = bucket.get("users")
+                if isinstance(users_map, dict):
+                    try:
+                        total += int(users_map.get(u_key, 0) or 0)
+                    except (TypeError, ValueError):
+                        pass
+        return total
+
     # ==========================================
     # 카테고리 5 - 4: /유저정보 (멤버 상세 프로필 조회기)
     # ==========================================
@@ -3005,135 +3260,16 @@ class StatsCog(commands.Cog):
     ):
         await core.safe_defer(interaction, ephemeral=False)
         target = 유저 or interaction.user
+        if interaction.guild and not isinstance(target, discord.Member):
+            target = interaction.guild.get_member(target.id) or target
         data = await asyncio.to_thread(core.load_data)
-
-        now_kst = datetime.datetime.now(core.KST)
-        raw_created = getattr(target, "created_at", None)
-        created_kst = raw_created.astimezone(core.KST) if isinstance(raw_created, datetime.datetime) else now_kst
-        created_days = max(0, (now_kst.date() - created_kst.date()).days)
-        created_str = f"`{created_kst.strftime('%Y-%m-%d %H:%M')}` (`D+{created_days:,}일`)"
-
-        joined_str = "정보 없음 (DM)"
-        join_rank_str = "-"
-        roles_str = "역할 없음"
-        top_role_str = "없음"
-        boost_str = "미사용"
-        perm_badges = []
-
-        if interaction.guild and isinstance(target, discord.Member):
-            if isinstance(getattr(target, "joined_at", None), datetime.datetime):
-                joined_kst = target.joined_at.astimezone(core.KST)
-                joined_days = max(0, (now_kst.date() - joined_kst.date()).days)
-                joined_str = f"`{joined_kst.strftime('%Y-%m-%d %H:%M')}` (`D+{joined_days:,}일`)"
-
-                # 서버 입장 순번 계산
-                sorted_members = sorted(
-                    [m for m in interaction.guild.members if isinstance(getattr(m, "joined_at", None), datetime.datetime)],
-                    key=lambda m: m.joined_at
-                )
-                try:
-                    rank_idx = sorted_members.index(target) + 1
-                    join_rank_str = f"**`#{rank_idx:,}번째`** / 총 `{interaction.guild.member_count or len(sorted_members):,}명`"
-                except ValueError:
-                    join_rank_str = f"총 `{interaction.guild.member_count or 1:,}명` 중"
-
-            # 역할 목록 (@everyone 제외)
-            member_roles = [r for r in reversed(target.roles) if r.name != "@everyone"]
-            if member_roles:
-                top_role_str = member_roles[0].mention
-                shown_roles = [r.mention for r in member_roles[:12]]
-                rem_cnt = len(member_roles) - len(shown_roles)
-                roles_str = " ".join(shown_roles) + (f" 외 `{rem_cnt}개`" if rem_cnt > 0 else "")
-
-            if isinstance(getattr(target, "premium_since", None), datetime.datetime):
-                b_kst = target.premium_since.astimezone(core.KST)
-                boost_str = f"💎 부스트 중 (`{b_kst.strftime('%Y-%m-%d')}~`)"
-
-            perms = target.guild_permissions
-            if interaction.guild.owner_id == target.id:
-                perm_badges.append("👑 서버 소유자")
-            elif perms.administrator:
-                perm_badges.append("🛡️ 서버 관리자")
-            else:
-                if perms.manage_guild:
-                    perm_badges.append("⚙️ 서버 관리")
-                if perms.manage_channels:
-                    perm_badges.append("📢 채널 관리")
-                if perms.manage_messages:
-                    perm_badges.append("🧹 메시지 관리")
-                if perms.ban_members or perms.kick_members:
-                    perm_badges.append("🔨 멤버 추방/차단")
-
-        perm_summary = ", ".join(perm_badges) if perm_badges else "일반 멤버"
-
-        # norosi 봇 내부 활동 데이터 연동
-        u_key = str(target.id)
-        g_key = str(interaction.guild_id or 0)
-        profile = core.ensure_user_profile(data, u_key, target.display_name)
-        crystals = profile.get("crystals", 0)
-        oshi_name = profile.get("oshi") or "미설정"
-        partner_id = profile.get("partner_id")
-        partner_str = f"<@{partner_id}>" if partner_id else "없음"
-
-        guild_att = core.safe_get_dict(data, "guild_attendance", g_key, u_key)
-        att_total = guild_att.get("total_days", 0)
-        att_streak = guild_att.get("streak", 0)
-
-        gacha_cards = core.safe_get_dict(data, "gacha_users", g_key, u_key, "cards")
-        unique_cards = len(gacha_cards)
-        star4_cards = sum(1 for c in gacha_cards.values() if isinstance(c, dict) and c.get("star_num", 1) >= 4)
-
-        msg_count = core.safe_get_dict(data, "server_stats", g_key, "active_users").get(u_key, 0)
-        bday_info = core.as_dict(data.get("birthdays")).get(u_key)
-        bday_str = f"`{bday_info['month']:02d}월 {bday_info['day']:02d}일` 🎂" if isinstance(bday_info, dict) and "month" in bday_info else "미등록 (`/설정` ➔ `🎂 생일 등록`)"
-
-        t_color = getattr(target, "color", None)
-        embed_color = t_color if isinstance(t_color, discord.Colour) and t_color != discord.Color.default() else discord.Color.from_rgb(0, 204, 221)
-        bot_badge = " 🤖 [BOT]" if getattr(target, "bot", False) else ""
-
-        embed = discord.Embed(
-            title=f"🪪 {target.display_name}{bot_badge}님의 상세 멤버 프로필",
-            description=(
-                f"👤 **유저 멘션:** {target.mention} (`{target.name}`)\n"
-                f"🆔 **고유 ID:** `{target.id}` · **권한 등급:** `{perm_summary}`"
-            ),
-            color=embed_color,
-            timestamp=now_kst
+        live_bonus = self._get_live_user_msg_bonus(interaction.guild_id or 0, target.id)
+        embed = build_user_profile_embed(interaction, target, data, live_msg_bonus=live_bonus)
+        await interaction.followup.send(
+            embed=embed,
+            view=UserProfileInspectView(interaction.user.id, target_user=target),
+            wait=True,
         )
-        if hasattr(target, "display_avatar") and target.display_avatar:
-            embed.set_thumbnail(url=target.display_avatar.url)
-
-        embed.add_field(
-            name="📅 계정 및 서버 가입 이력",
-            value=(
-                f"• **디스코드 가입일:** {created_str}\n"
-                f"• **현재 서버 입장일:** {joined_str}\n"
-                f"• **서버 입장 순번:** {join_rank_str}\n"
-                f"• **서버 부스트:** {boost_str}"
-            ),
-            inline=False
-        )
-
-        embed.add_field(
-            name=f"🛡️ 보유 역할 정보 (대표: {top_role_str})",
-            value=roles_str,
-            inline=False
-        )
-
-        embed.add_field(
-            name="🌟 세카이 & 서버 활동 지표",
-            value=(
-                f"• **서버 출석:** 누적 `{att_total:,}일` (연속 `{att_streak:,}일 🔥`)\n"
-                f"• **보유 크리스탈:** `💎 {crystals:,}개` · **채팅 활동:** `{msg_count:,}회`\n"
-                f"• **수집 캐릭터:** 총 `{unique_cards:,}종` (★4·생일 `{star4_cards:,}종`)\n"
-                f"• **내 오시:** `{oshi_name}` · **파트너:** {partner_str} · **생일:** {bday_str}"
-            ),
-            inline=False
-        )
-
-        embed.set_footer(text=f"요청자: {interaction.user.display_name}")
-
-        await interaction.followup.send(embed=embed, view=UserProfileInspectView(interaction.user.id), wait=True)
 
     # ==========================================
     # 카테고리 4 - 2: /날씨 (초정밀 실시간 기상 & 미세먼지 & 시간별 강수 예보)

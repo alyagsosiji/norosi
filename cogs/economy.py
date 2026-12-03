@@ -124,15 +124,7 @@ class ProfileCardView(core.SafeView):
         self.user = user
         self.guild_id = guild_id
 
-    @discord.ui.button(
-        label="🔄 카드 새로고침",
-        style=discord.ButtonStyle.primary,
-        row=0,
-        custom_id="norosi:ProfileCardView:refresh",
-    )
-    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        target = self.user or interaction.user
+    async def _render_and_edit_card(self, interaction: discord.Interaction, target: discord.abc.User):
         gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
         stats, png_buf = await economy_core.build_unified_profile_card_bytes(target, guild_id=gid)
         embed = build_profile_card_embed(stats, target)
@@ -141,7 +133,21 @@ class ProfileCardView(core.SafeView):
             embed.set_image(url="attachment://profile_card.png")
             await core.safe_edit_response(interaction, embed=embed, attachments=[file], view=self)
         else:
-            await core.safe_edit_response(interaction, embed=embed, view=self)
+            await core.safe_edit_response(interaction, embed=embed, attachments=[], view=self)
+
+    @discord.ui.button(
+        label="🔄 카드 새로고침",
+        style=discord.ButtonStyle.primary,
+        row=0,
+        custom_id="norosi:ProfileCardView:refresh",
+    )
+    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        try:
+            await core.safe_defer(interaction)
+            target = self.user or interaction.user
+            await self._render_and_edit_card(interaction, target)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 프로필 카드 새로고침 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
         label="🏷️ 칭호·테마 스튜디오",
@@ -150,17 +156,20 @@ class ProfileCardView(core.SafeView):
         custom_id="norosi:ProfileCardView:titles",
     )
     async def title_shop_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        gid = interaction.guild.id if interaction.guild else self.guild_id
-        stats = await asyncio.to_thread(
-            economy_core.get_title_shop_state,
-            gid,
-            interaction.user.id,
-            interaction.user.display_name,
-        )
-        view = TitleStudioView(interaction.user, gid, stats=stats)
-        embed = view.build_embed()
-        await interaction.followup.send(embed=embed, view=view)
+        try:
+            await core.safe_defer(interaction)
+            gid = interaction.guild.id if interaction.guild else self.guild_id
+            stats = await asyncio.to_thread(
+                economy_core.get_title_shop_state,
+                gid,
+                interaction.user.id,
+                interaction.user.display_name,
+            )
+            view = TitleStudioView(interaction.user, gid, stats=stats)
+            embed = view.build_embed()
+            await interaction.followup.send(embed=embed, view=view)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 칭호·테마 스튜디오를 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
         label="💖 최애(오시) 설정",
@@ -169,24 +178,27 @@ class ProfileCardView(core.SafeView):
         custom_id="norosi:ProfileCardView:oshi",
     )
     async def oshi_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        from cogs.dashboard import OshiQuickSelectView
-        uid_str = str(interaction.user.id)
-        u_data = core.safe_get_dict(core.get_cached_data_ro(), "user_profiles", uid_str)
-        cur_oshi = u_data.get("oshi") or "미설정"
-        embed = discord.Embed(
-            title="💖 내 최애(오시) 캐릭터 빠른 설정",
-            description=(
-                f"현재 설정된 최애 캐릭터: **`{cur_oshi}`**\n"
-                "아래에서 유닛을 고른 뒤 캐릭터를 선택하면 프로필 카드와 마이세카이에 즉시 반영됩니다."
-            ),
-            color=0xF472B6,
-        )
-        await core.safe_send_response(
-            interaction,
-            embed=embed,
-            view=OshiQuickSelectView(interaction.user),
-            ephemeral=True,
-        )
+        try:
+            from cogs.dashboard import OshiQuickSelectView
+            uid_str = str(interaction.user.id)
+            u_data = core.safe_get_dict(core.get_cached_data_ro(), "user_profiles", uid_str)
+            cur_oshi = u_data.get("oshi") or "미설정"
+            embed = discord.Embed(
+                title="💖 내 최애(오시) 캐릭터 빠른 설정",
+                description=(
+                    f"현재 설정된 최애 캐릭터: **`{cur_oshi}`**\n"
+                    "아래에서 유닛을 고른 뒤 캐릭터를 선택하면 프로필 카드와 마이세카이에 즉시 반영됩니다."
+                ),
+                color=0xF472B6,
+            )
+            await core.safe_send_response(
+                interaction,
+                embed=embed,
+                view=OshiQuickSelectView(interaction.user),
+                ephemeral=True,
+            )
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 최애(오시) 설정 화면을 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
         label="🎸 프세카 상세 프로필",
@@ -195,12 +207,15 @@ class ProfileCardView(core.SafeView):
         custom_id="norosi:ProfileCardView:sekai_prof",
     )
     async def sekai_prof_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        gacha_cog = interaction.client.get_cog("GachaCog")
-        target = self.user or interaction.user
-        if gacha_cog and hasattr(gacha_cog, "my_profile_cmd"):
-            await gacha_cog.my_profile_cmd.callback(gacha_cog, interaction, target)
-        else:
-            await core.safe_send_response(interaction, "❌ 프로세카 모듈을 불러올 수 없습니다.", ephemeral=True)
+        try:
+            gacha_cog = interaction.client.get_cog("GachaCog")
+            target = self.user or interaction.user
+            if gacha_cog and hasattr(gacha_cog, "my_profile_cmd"):
+                await gacha_cog.my_profile_cmd.callback(gacha_cog, interaction, target)
+            else:
+                await core.safe_send_response(interaction, "❌ 프로세카 모듈을 불러올 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 프로세카 프로필 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
         label="🏆 수집품 쇼케이스",
@@ -209,13 +224,16 @@ class ProfileCardView(core.SafeView):
         custom_id="norosi:ProfileCardView:showcase",
     )
     async def showcase_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        from cogs import routine
-        target = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
-        view = routine.ShowcaseView(target, gid)
-        embed = view.build_embed()
-        await interaction.followup.send(embed=embed, view=view)
+        try:
+            await core.safe_defer(interaction)
+            from cogs import routine
+            target = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+            view = routine.ShowcaseView(target, gid)
+            embed = view.build_embed()
+            await interaction.followup.send(embed=embed, view=view)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 수집품 쇼케이스 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
         label="🎁 일일미션 패스 보상",
@@ -224,24 +242,20 @@ class ProfileCardView(core.SafeView):
         custom_id="norosi:ProfileCardView:daily_pass",
     )
     async def daily_pass_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
-        ok, msg, _ = await asyncio.to_thread(
-            economy_core.claim_daily_mission_pass_reward,
-            gid,
-            interaction.user.id,
-            interaction.user.display_name,
-        )
-        if ok and (self.user is None or self.user.id == interaction.user.id):
-            stats, png_buf = await economy_core.build_unified_profile_card_bytes(interaction.user, guild_id=gid)
-            embed = build_profile_card_embed(stats, interaction.user)
-            if png_buf is not None:
-                file = discord.File(fp=png_buf, filename="profile_card.png")
-                embed.set_image(url="attachment://profile_card.png")
-                await core.safe_edit_response(interaction, embed=embed, attachments=[file], view=self)
-            else:
-                await core.safe_edit_response(interaction, embed=embed, view=self)
-        await interaction.followup.send(msg, ephemeral=True)
+        try:
+            await core.safe_defer(interaction)
+            gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+            ok, msg, _ = await asyncio.to_thread(
+                economy_core.claim_daily_mission_pass_reward,
+                gid,
+                interaction.user.id,
+                interaction.user.display_name,
+            )
+            if ok and (self.user is None or self.user.id == interaction.user.id):
+                await self._render_and_edit_card(interaction, interaction.user)
+            await interaction.followup.send(msg, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 일일미션 패스 보상 수령 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
         label="🪪 프세카 커스텀명함(PNG)",
@@ -250,28 +264,32 @@ class ProfileCardView(core.SafeView):
         custom_id="norosi:ProfileCardView:pjsk_cuff",
     )
     async def pjsk_cuff_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        target = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
-        stats, png_buf = await economy_core.build_proseka_custom_profile_bytes(target, guild_id=gid)
-        sek = stats.get("sekai") or {}
-        t_info = stats.get("title") or {}
-        cuff_embed = discord.Embed(
-            title=f"🪪 {t_info.get('emoji', '🎤')} {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
-            description=(
-                f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
-                f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`** (`{sek.get('unique_cards', 0)}종`)\n"
-                f"• **캐랭 칭호 깃발:** `{sek.get('rank_flag_line') or '미장착'}`"
-            ),
-            color=discord.Color.from_rgb(*(stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248)))),
-            timestamp=datetime.datetime.now(core.KST),
-        )
-        if png_buf is not None:
-            file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
-            cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
-            await interaction.followup.send(embed=cuff_embed, file=file)
-        else:
-            await interaction.followup.send(embed=cuff_embed)
+        try:
+            await core.safe_defer(interaction)
+            target = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+            stats, png_buf = await economy_core.build_proseka_custom_profile_bytes(target, guild_id=gid)
+            sek = stats.get("sekai") or {}
+            t_info = stats.get("title") or {}
+            accent_rgb = stats.get("custom_bg_rgb") or stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248))
+            cuff_embed = discord.Embed(
+                title=f"🪪 {t_info.get('emoji', '🎤')} {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
+                description=(
+                    f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
+                    f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`** (`{sek.get('unique_cards', 0)}종`)\n"
+                    f"• **캐랭 칭호 깃발:** `{sek.get('rank_flag_line') or '미장착'}`"
+                ),
+                color=discord.Color.from_rgb(*accent_rgb),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            if png_buf is not None:
+                file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
+                cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
+                await interaction.followup.send(embed=cuff_embed, file=file)
+            else:
+                await interaction.followup.send(embed=cuff_embed)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 프로세카 커스텀 명함 생성 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
         label="🖼️ 대표 쇼케이스 전환",
@@ -280,27 +298,23 @@ class ProfileCardView(core.SafeView):
         custom_id="norosi:ProfileCardView:cycle_showcase",
     )
     async def cycle_showcase_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.user and interaction.user.id != self.user.id:
-            await core.safe_send_response(interaction, "❌ 본인의 프로필 대표 쇼케이스만 전환할 수 있습니다.", ephemeral=True)
-            return
-        await core.safe_defer(interaction)
-        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
-        _, msg = await asyncio.to_thread(
-            economy_core.cycle_user_showcase_mode,
-            gid,
-            interaction.user.id,
-            None,
-            interaction.user.display_name,
-        )
-        stats, png_buf = await economy_core.build_unified_profile_card_bytes(interaction.user, guild_id=gid)
-        embed = build_profile_card_embed(stats, interaction.user)
-        if png_buf is not None:
-            file = discord.File(fp=png_buf, filename="profile_card.png")
-            embed.set_image(url="attachment://profile_card.png")
-            await core.safe_edit_response(interaction, embed=embed, attachments=[file], view=self)
-        else:
-            await core.safe_edit_response(interaction, embed=embed, view=self)
-        await interaction.followup.send(msg, ephemeral=True)
+        try:
+            if self.user and interaction.user.id != self.user.id:
+                await core.safe_send_response(interaction, "❌ 본인의 프로필 대표 쇼케이스만 전환할 수 있습니다.", ephemeral=True)
+                return
+            await core.safe_defer(interaction)
+            gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+            _, msg = await asyncio.to_thread(
+                economy_core.cycle_user_showcase_mode,
+                gid,
+                interaction.user.id,
+                None,
+                interaction.user.display_name,
+            )
+            await self._render_and_edit_card(interaction, interaction.user)
+            await interaction.followup.send(msg, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 대표 쇼케이스 전환 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
         label="📊 가챠 성적표",
@@ -309,13 +323,16 @@ class ProfileCardView(core.SafeView):
         custom_id="norosi:ProfileCardView:gacha_report",
     )
     async def gacha_report_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction, ephemeral=True)
-        target = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
-        data = await asyncio.to_thread(core.load_data)
-        report = economy_core.build_gacha_report_stats(data, gid, target.id, target.display_name)
-        rv = GachaReportView(target, gid, report=report)
-        await interaction.followup.send(embed=rv.build_embed(), view=rv, ephemeral=True)
+        try:
+            await core.safe_defer(interaction, ephemeral=True)
+            target = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+            data = await asyncio.to_thread(core.load_data)
+            report = economy_core.build_gacha_report_stats(data, gid, target.id, target.display_name)
+            rv = GachaReportView(target, gid, report=report)
+            await interaction.followup.send(embed=rv.build_embed(), view=rv, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 가챠 성적표 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
         label="🎨 카드 커스텀",
@@ -324,22 +341,54 @@ class ProfileCardView(core.SafeView):
         custom_id="norosi:ProfileCardView:card_custom",
     )
     async def card_custom_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.user and interaction.user.id != self.user.id:
-            await core.safe_send_response(interaction, "❌ 본인의 프로필 카드만 커스텀할 수 있습니다.", ephemeral=True)
-            return
-        await core.safe_defer(interaction, ephemeral=True)
-        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
-        data = await asyncio.to_thread(core.load_data)
-        u_prof = core.safe_get_dict(data, "user_profiles", str(interaction.user.id))
-        cv = ProfileCardCustomView(
-            interaction.user,
-            gid,
-            cur_hex=str(u_prof.get("profile_custom_bg_hex") or ""),
-            cur_game=str(u_prof.get("profile_primary_game") or "sekai"),
-            parent_card_view=self,
-            parent_message=interaction.message,
-        )
-        await interaction.followup.send(embed=cv.build_embed(), view=cv, ephemeral=True)
+        try:
+            if self.user and interaction.user.id != self.user.id:
+                await core.safe_send_response(interaction, "❌ 본인의 프로필 카드만 커스텀할 수 있습니다.", ephemeral=True)
+                return
+            await core.safe_defer(interaction, ephemeral=True)
+            gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+            data = await asyncio.to_thread(core.load_data)
+            u_prof = core.safe_get_dict(data, "user_profiles", str(interaction.user.id))
+            cv = ProfileCardCustomView(
+                interaction.user,
+                gid,
+                cur_hex=str(u_prof.get("profile_custom_bg_hex") or ""),
+                cur_game=str(u_prof.get("profile_primary_game") or "sekai"),
+                parent_card_view=self,
+                parent_message=interaction.message,
+            )
+            await interaction.followup.send(embed=cv.build_embed(), view=cv, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 카드 커스텀 화면을 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
+
+    @discord.ui.select(
+        cls=discord.ui.UserSelect,
+        placeholder="👤 다른 서버 멤버의 통합 PNG 프로필 카드로 전환...",
+        min_values=1,
+        max_values=1,
+        row=2,
+        custom_id="norosi:ProfileCardView:switch_member",
+    )
+    async def switch_member_select(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
+        try:
+            if not select.values:
+                await core.safe_send_response(interaction, "❌ 조회할 멤버를 선택해 주세요.", ephemeral=True)
+                return
+            picked = select.values[0]
+            if isinstance(picked, (str, int)):
+                uid = int(picked) if str(picked).isdigit() else 0
+                picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
+                    interaction.client.get_user(uid) if uid else None
+                ) or interaction.user
+            elif interaction.guild and not isinstance(picked, discord.Member):
+                picked = interaction.guild.get_member(picked.id) or picked
+            await core.safe_defer(interaction)
+            self.user = picked
+            if not self.guild_id and interaction.guild:
+                self.guild_id = interaction.guild.id
+            await self._render_and_edit_card(interaction, picked)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 멤버 프로필 카드 전환 중 오류가 발생했습니다: {e}", ephemeral=True)
 
 
 class GachaReportView(core.SafeView):
@@ -475,7 +524,9 @@ class ProfileCustomHexModal(core.SafeModal, title="🎨 프로필 카드 배경 
         self.custom_view.cur_hex = f"#{raw.lstrip('#').upper()}" if raw else ""
         self.custom_view._rebuild()
         await core.safe_edit_response(interaction, embed=self.custom_view.build_embed(), view=self.custom_view)
-        await interaction.followup.send(msg + "\n💡 프로필 카드에서 `[🔄 카드 새로고침]`을 누르면 즉시 반영됩니다!", ephemeral=True)
+        refreshed = await self.custom_view._refresh_parent_card(interaction.user)
+        suffix = "\n✨ 프로필 카드 PNG도 자동으로 새로고침되었습니다!" if refreshed else "\n💡 프로필 카드에서 `[🔄 카드 새로고침]`을 누르면 즉시 반영됩니다!"
+        await interaction.followup.send(msg + suffix, ephemeral=True)
 
 
 class ProfileCardCustomView(core.SafeView):
@@ -499,6 +550,25 @@ class ProfileCardCustomView(core.SafeView):
         self.parent_message = parent_message
         self._rebuild()
 
+    async def _refresh_parent_card(self, target_user: discord.abc.User) -> bool:
+        """커스텀 변경 직후 원래 통합 PNG 프로필 카드 메시지를 자동 갱신"""
+        if self.parent_message is None:
+            return False
+        try:
+            stats, png_buf = await economy_core.build_unified_profile_card_bytes(
+                target_user, guild_id=self.guild_id
+            )
+            embed = build_profile_card_embed(stats, target_user)
+            if png_buf is not None:
+                file = discord.File(fp=png_buf, filename="profile_card.png")
+                embed.set_image(url="attachment://profile_card.png")
+                await self.parent_message.edit(embed=embed, attachments=[file], view=self.parent_card_view)
+            else:
+                await self.parent_message.edit(embed=embed, view=self.parent_card_view)
+            return True
+        except Exception:
+            return False
+
     def _rebuild(self):
         self.clear_items()
         grad_opts = [
@@ -513,6 +583,9 @@ class ProfileCardCustomView(core.SafeView):
 
         async def _on_grad(interaction: discord.Interaction):
             await core.safe_defer(interaction, ephemeral=True)
+            if not sel_grad.values:
+                await interaction.followup.send("❌ 배경 프리셋을 선택해 주세요.", ephemeral=True)
+                return
             chosen_key = sel_grad.values[0]
             new_hex = economy_core.PROFILE_CUSTOM_GRADIENTS[chosen_key]["hex"]
             ok, msg = await asyncio.to_thread(
@@ -525,6 +598,8 @@ class ProfileCardCustomView(core.SafeView):
                 self.cur_hex = new_hex
                 self._rebuild()
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                if await self._refresh_parent_card(interaction.user):
+                    msg += "\n✨ 프로필 카드 PNG도 자동으로 새로고침되었습니다!"
             await interaction.followup.send(msg, ephemeral=True)
 
         sel_grad.callback = _on_grad
@@ -542,6 +617,9 @@ class ProfileCardCustomView(core.SafeView):
 
         async def _on_game(interaction: discord.Interaction):
             await core.safe_defer(interaction, ephemeral=True)
+            if not sel_game.values:
+                await interaction.followup.send("❌ 대표 게임을 선택해 주세요.", ephemeral=True)
+                return
             chosen_g = sel_game.values[0]
             ok, msg = await asyncio.to_thread(
                 economy_core.set_profile_card_custom,
@@ -553,6 +631,8 @@ class ProfileCardCustomView(core.SafeView):
                 self.cur_game = chosen_g
                 self._rebuild()
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                if await self._refresh_parent_card(interaction.user):
+                    msg += "\n✨ 프로필 카드 PNG도 자동으로 새로고침되었습니다!"
             await interaction.followup.send(msg, ephemeral=True)
 
         sel_game.callback = _on_game
@@ -582,6 +662,8 @@ class ProfileCardCustomView(core.SafeView):
                 self.cur_game = "sekai"
                 self._rebuild()
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                if await self._refresh_parent_card(interaction.user):
+                    msg += "\n✨ 프로필 카드 PNG도 자동으로 새로고침되었습니다!"
             await interaction.followup.send(msg, ephemeral=True)
 
         btn_reset.callback = _on_reset
@@ -595,7 +677,7 @@ class ProfileCardCustomView(core.SafeView):
             description=(
                 f"• **배경 그라데이션 색상:** **`{self.cur_hex or '테마/칭호 자동'}`**\n"
                 f"• **좌상단 대표 게임 패널:** **`{g_lbl}`**\n\n"
-                "💡 변경 후 프로필 카드의 **`[🔄 카드 새로고침]`** 버튼을 누르면 즉시 새 PNG로 렌더링됩니다!"
+                "💡 변경하면 열려 있는 프로필 카드 PNG가 자동으로 새로고침됩니다!"
             ),
             color=discord.Color.from_rgb(*(rgb or (56, 189, 248))),
             timestamp=datetime.datetime.now(core.KST),

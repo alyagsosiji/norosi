@@ -315,8 +315,11 @@ def collect_user_unified_stats(
                 sekai_bday += 1
             elif r_type == "rarity_4" or _safe_int(c_obj.get("star_num"), 0) >= 5:
                 sekai_star4 += 1
-    raw_deck = prof.get("deck") or g_user.get("deck") or []
-    deck_ids = [str(cid) for cid in raw_deck if cid is not None] if isinstance(raw_deck, list) else []
+    g_deck_raw = g_user.get("deck") if isinstance(g_user.get("deck"), list) else []
+    p_deck_raw = prof.get("deck") if isinstance(prof.get("deck"), list) else []
+    deck_ids = [str(cid) for cid in g_deck_raw if cid is not None and str(cid) in cards_map and isinstance(cards_map.get(str(cid)), dict)]
+    if not deck_ids:
+        deck_ids = [str(cid) for cid in p_deck_raw if cid is not None and str(cid) in cards_map and isinstance(cards_map.get(str(cid)), dict)]
     deck_power = 0
     for cid in deck_ids[:5]:
         c_obj = cards_map.get(cid)
