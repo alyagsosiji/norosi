@@ -2916,7 +2916,10 @@ class GuildFeatureToggleView(core.SafeView):
 
     async def _on_back_to_dashboard(self, interaction: discord.Interaction):
         data = await asyncio.to_thread(core.load_data)
-        if self.parent_view is not None:
+        pv = self.parent_view
+        if pv is not None and getattr(pv, "message", None) and interaction.message and pv.message.id != interaction.message.id:
+            pv = None
+        if pv is not None:
             self.parent_view.data = data
             self.parent_view.refresh_components()
             await core.safe_edit_response(
@@ -5342,6 +5345,21 @@ class MasterDashboardView(core.SafeView):
         return embed
 
     async def _enter_sub_mode(self, interaction: discord.Interaction, mode_key: str):
+        if self.message and interaction.message and self.message.id != interaction.message.id:
+            # 다른(임시) 메시지에서 호출된 경우 원본 대시보드를 건드리지 않고 새 인스턴스로 표시
+            fresh = MasterDashboardView(
+                bot=self.bot or interaction.client,
+                user=interaction.user,
+                guild=interaction.guild or self.guild,
+                data=self.data,
+            )
+            fresh.current_category = self.current_category
+            fresh.current_page = self.current_page
+            fresh.message = interaction.message
+            fresh.sub_mode = mode_key
+            fresh.refresh_components()
+            await core.safe_edit_response(interaction, embed=fresh.build_current_embed(), view=fresh)
+            return
         if self.sub_mode != mode_key:
             self._push_nav_history()
         self.sub_mode = mode_key
@@ -7637,12 +7655,21 @@ class OwnerBlacklistModal(core.SafeModal):
     def __init__(self, parent_view: "OwnerBlacklistManageView", target_kind: str, block: bool):
         kind_lbl = "유저" if target_kind == "user" else "서버"
         act_lbl = "차단 등록" if block else "차단 해제"
-        super().__init__(title=f"🚫 {kind_lbl} {act_lbl}")
+        super().__init__(title=f"🚫 {kind_lbl} {act_lbl}"[:45])
         self.parent_view = parent_view
         self.target_kind = target_kind
         self.block = block
 
     async def on_submit(self, interaction: discord.Interaction):
+        bot_ref = interaction.client
+        is_owner = (
+            await bot_ref.is_bot_owner_user(interaction.user)
+            if hasattr(bot_ref, "is_bot_owner_user")
+            else bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
+        )
+        if not is_owner:
+            await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
+            return
         raw_id = (self.target_id_input.value or "").strip()
         if not raw_id.isdigit():
             await core.safe_send_response(interaction, "❌ 숫자 형태의 Discord ID만 입력해 주세요.", ephemeral=True)
@@ -7656,12 +7683,11 @@ class OwnerBlacklistModal(core.SafeModal):
             kind_lbl = "서버"
         act_txt = f"차단 등록 완료 (`{reason}`)" if self.block else "차단 해제 완료"
         embed = await asyncio.to_thread(self.parent_view.build_embed)
-        await core.safe_send_response(
+        await core.safe_edit_response(
             interaction,
             content=f"✅ **{kind_lbl} `{raw_id}`** {act_txt}",
             embed=embed,
             view=self.parent_view,
-            ephemeral=True,
         )
 
 

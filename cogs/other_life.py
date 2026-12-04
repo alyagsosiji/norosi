@@ -550,9 +550,12 @@ class OtherLifeCollectionView(core.SafeView):
                         if getattr(opt, "default", False) and getattr(opt, "value", None):
                             self.origin_filter = str(opt.value)
         embeds = getattr(msg, "embeds", None) or []
-        if embeds and getattr(embeds[0], "description", None):
+        if embeds:
             import re
-            m = re.search(r"페이지\s*`?(\d+)\s*/\s*(\d+)`?", embeds[0].description)
+            footer_text = getattr(getattr(embeds[0], "footer", None), "text", None) or ""
+            m = re.search(r"(\d+)\s*/\s*(\d+)\s*페이지", footer_text)
+            if not m and getattr(embeds[0], "description", None):
+                m = re.search(r"페이지\s*`?(\d+)\s*/\s*(\d+)`?", embeds[0].description)
             if m:
                 self.page = max(0, int(m.group(1)) - 1)
         self._rebuild()

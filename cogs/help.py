@@ -2037,6 +2037,47 @@ class HelpCategoryView(core.SafeView):
             return math.ceil(len(COMMAND_CATALOG) / HELP_PER_PAGE)
         return max(0, math.ceil(len(self._get_filtered()) / HELP_PER_PAGE) - 1)
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        """봇 재시작 후 메시지 컴포넌트(카테고리·권한 필터·페이지 표시)에서 상태를 복원합니다."""
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        perm_map = {
+            self.perm_all_btn.label: "all",
+            self.perm_user_btn.label: "user",
+            self.perm_admin_btn.label: "admin",
+            self.perm_owner_btn.label: "owner",
+        }
+        indicator = ""
+        try:
+            for row in msg.components:
+                for comp in getattr(row, "children", []) or []:
+                    opts = getattr(comp, "options", None)
+                    if opts:
+                        for o in opts:
+                            if getattr(o, "default", False) and o.value in {opt.value for opt in self.category_select.options}:
+                                self.category = o.value
+                    label = getattr(comp, "label", None) or ""
+                    if label in perm_map and getattr(comp, "style", None) == discord.ButtonStyle.primary:
+                        self.perm_filter = perm_map[label]
+                    if label.startswith("🏠 ") or label.startswith("📄 "):
+                        indicator = label
+        except Exception:
+            return
+        is_all_home_capable = (self.category == "all" and not self.search_kw.strip() and self.perm_filter == "all")
+        m = re.search(r"📄\s*(\d+)\s*/", indicator)
+        if indicator.startswith("🏠"):
+            self.page = 0
+        elif m:
+            n = int(m.group(1))
+            self.page = n if is_all_home_capable else max(0, n - 1)
+        self.page = max(0, min(self.page, self._max_page()))
+        try:
+            self.category_select.refresh_options()
+        except Exception:
+            pass
+        self.update_buttons()
+
     def update_buttons(self):
         max_p = self._max_page()
         total_p = self._total_pages()

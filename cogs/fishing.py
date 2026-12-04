@@ -1208,7 +1208,7 @@ class FishingCastView(core.SafeView):
         else:
             uids = [f["uid"] for f in pending]
             ok, msg, _, _, rem_uids = await asyncio.to_thread(
-                fishing_core.sell_fishes_by_uids, self.guild_id, self.user.id, uids
+                fishing_core.sell_fishes_by_uids, self.guild_id, self.user.id, uids, skip_locked=True
             )
             if ok:
                 rem_set = set(rem_uids)
@@ -1516,7 +1516,7 @@ class FishingBagView(core.SafeView):
         embeds = getattr(msg, "embeds", None) or []
         if embeds and getattr(embeds[0], "description", None):
             import re as _re
-            m = _re.search(r"페이지:\s*`?(\d+)\s*/\s*(\d+)`?", embeds[0].description)
+            m = _re.search(r"페이지:\**\s*`?(\d+)\s*/\s*(\d+)`?", embeds[0].description)
             if m:
                 self.page = max(0, int(m.group(1)) - 1)
         self.sync_controls()
@@ -2149,7 +2149,7 @@ class FishingPokedexView(core.SafeView):
                 self.tab = "all"
             if getattr(embeds[0], "description", None):
                 import re as _re
-                m = _re.search(r"페이지:\s*`?([\d,]+)\s*/\s*[\d,]+`?", embeds[0].description)
+                m = _re.search(r"페이지:\**\s*`?([\d,]+)\s*/\s*[\d,]+`?", embeds[0].description)
                 if m:
                     self.page = max(0, int(m.group(1).replace(",", "")) - 1)
         self.sync_buttons()

@@ -638,14 +638,14 @@ class RecruitEditModal(core.SafeModal, title="✏️ 파티 모집 정보 수정
     def __init__(self, lobby_view: "RecruitLobbyView"):
         super().__init__()
         self.lobby_view = lobby_view
-        self.game_input.default = lobby_view.game
+        self.game_input.default = (lobby_view.game or "")[:40]
         self.capacity_input.default = str(lobby_view.capacity)
-        self.goal_input.default = lobby_view.goal
-        self.departure_input.default = lobby_view.departure_time or ""
+        self.goal_input.default = (lobby_view.goal or "")[:60]
+        self.departure_input.default = (lobby_view.departure_time or "")[:50]
         self.memo_input.default = (
             f"방코드: {lobby_view.room_code}\n{lobby_view.memo or ''}".strip()
             if lobby_view.room_code else (lobby_view.memo or "")
-        )
+        )[:300]
 
     async def on_submit(self, interaction: discord.Interaction):
         lv = self.lobby_view
@@ -668,6 +668,7 @@ class RecruitEditModal(core.SafeModal, title="✏️ 파티 모집 정보 수정
                 rest_memo = "\n".join(lines[1:]).strip()
                 lv.memo = rest_memo or None
             else:
+                lv.room_code = None
                 lv.memo = raw_memo
         else:
             lv.room_code = None
@@ -1382,6 +1383,8 @@ class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭
             return
         uid = int(digits)
         self.parent_view.target_user_id = uid
+        _u_obj = interaction.client.get_user(uid) if interaction.client else None
+        self.parent_view.target_user_name = (_u_obj.display_name if _u_obj else "")
 
         raw_title = (self.custom_title_input.value or "").strip()
         raw_t_emoji = (self.custom_title_emoji_input.value or "").strip()
@@ -1746,6 +1749,7 @@ class SupporterManageView(core.SafeView):
             return
         self.target_user_id = int(val)
         st = await asyncio.to_thread(core.get_user_supporter_status, self.target_user_id)
+        self.target_user_name = str(st.get("user_name") or "")
         if st.get("tier_key") in core.SUPPORTER_TITLE_KEYS:
             self.selected_title_id = st["tier_key"]
         await self.refresh_message(
@@ -3902,6 +3906,7 @@ class WordChainGameView(core.SafeView):
     @discord.ui.button(label="🏳️ 기권", style=discord.ButtonStyle.danger, row=0)
     async def surrender_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.finished:
+            await core.safe_send_response(interaction, "ℹ️ 이미 종료된 게임입니다.", ephemeral=True)
             return
         allowed_ids = {self.host_user.id}
         if self.opponent:
@@ -3911,7 +3916,10 @@ class WordChainGameView(core.SafeView):
             return
 
         await core.safe_defer(interaction)
-        self.finished = True
+        async with self.get_action_lock():
+            if self.finished:
+                return
+            self.finished = True
         self.input_btn.disabled = True
         self.surrender_btn.disabled = True
 
@@ -4308,7 +4316,7 @@ class SuggestionSubmitModal(core.SafeModal):
         attachment_name: str = None
     ):
         mode_str = "익명 건의" if is_anonymous else "계정 공개 건의"
-        super().__init__(title=f"📝 norosi {mode_str} 작성")
+        super().__init__(title=f"📝 norosi {mode_str} 작성"[:45])
         self.bot = bot
         self.is_anonymous = is_anonymous
         self.attachment_url = attachment_url
@@ -4317,7 +4325,7 @@ class SuggestionSubmitModal(core.SafeModal):
         self.sugg_title = discord.ui.TextInput(
             label="건의 제목 (한줄 요약)",
             placeholder="예: 음악 추천 기능에 J-POP / 보컬로이드 태그 추가해 주세요",
-            default=initial_title,
+            default=(initial_title or "")[:80],
             min_length=2,
             max_length=80,
             required=True

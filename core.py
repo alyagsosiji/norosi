@@ -1227,9 +1227,7 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
             elif name == "studio_view":
                 if view_cls.__name__ == "ReactionRoleBuilderView":
                     import cogs.roles
-                    kwargs[name] = cogs.roles.ReactionRoleStudioView(
-                        orig_user, interaction.guild.id if interaction.guild else 0
-                    )
+                    kwargs[name] = cogs.roles.ReactionRoleStudioView(interaction.guild, orig_user)
                 else:
                     import cogs.music
                     kwargs[name] = cogs.music.PlaylistStudioView(orig_user, interaction.user, _data())
@@ -1246,6 +1244,14 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
                     "url": "https://www.youtube.com",
                     "platform": "YouTube",
                 }
+            elif name == "prefs" and view_cls.__name__ == "PersonalNotifySettingsView":
+                kwargs[name] = None
+            elif name == "recurring":
+                uid_s = str(getattr(orig_user, "id", 0))
+                rec = as_dict(safe_get_dict(_data(), "user_profiles", uid_s).get("todo")).get("recurring")
+                kwargs[name] = rec if isinstance(rec, list) else []
+            elif name == "challenger":
+                kwargs[name] = orig_user
             elif name == "prefs":
                 kwargs[name] = as_dict(_data().get("music_prefs")) or DEFAULT_CONFIG["music_prefs"]
             elif name == "playlist_data":
@@ -1279,8 +1285,10 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
                 kwargs[name] = "pl_1"
             elif name == "description":
                 kwargs[name] = "원하는 역할의 버튼을 눌러 역할을 받거나 해제하세요!"
-            elif name == "mode":
+            elif name == "mode" and view_cls.__name__ == "ReactionRoleBuilderView":
                 kwargs[name] = "multiple"
+            elif name == "mode" and p.default is not inspect.Parameter.empty:
+                kwargs[name] = p.default
             elif name == "query":
                 kwargs[name] = "서울"
             elif name == "weather_info":

@@ -234,6 +234,13 @@ def _has_log_admin_perm(interaction: discord.Interaction) -> bool:
     bot = getattr(interaction, "client", None)
     if bot and hasattr(bot, "is_bot_owner_id") and bot.is_bot_owner_id(interaction.user.id):
         return True
+    owner_ids = set(getattr(bot, "owner_ids", None) or ())
+    if getattr(bot, "owner_id", None):
+        owner_ids.add(bot.owner_id)
+    if getattr(core, "BOT_OWNER_ID", None):
+        owner_ids.add(core.BOT_OWNER_ID)
+    if interaction.user.id in owner_ids:
+        return True
     return False
 
 
@@ -4727,7 +4734,11 @@ class AnnouncementPreviewView(core.SafeView):
 
         embed = self.build_embed()
         try:
-            sent_msg = await target_ch.send(content=mention_content, embed=embed)
+            sent_msg = await target_ch.send(
+                content=mention_content,
+                embed=embed,
+                allowed_mentions=discord.AllowedMentions(everyone=bool(mention_content), roles=False, users=False),
+            )
             for item in self.children:
                 item.disabled = True
             await core.safe_edit_response(interaction, content=(

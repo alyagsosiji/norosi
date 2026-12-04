@@ -13,6 +13,10 @@ import traceback
 import aiohttp
 import discord
 from discord.ext import commands, tasks
+
+# 진입점 실행 시 `import bot`이 봇을 중복 생성하지 않도록 현재 모듈을 등록
+if __name__ == "__main__":
+    sys.modules.setdefault("bot", sys.modules[__name__])
 from discord import app_commands
 from typing import Optional, Any
 from collections import OrderedDict, deque

@@ -2558,6 +2558,8 @@ def sell_fish_by_uid(guild_id: int | str, user_id: int | str, uid: str) -> Tuple
         market = get_current_fish_market()
         for idx, item in enumerate(bag):
             if isinstance(item, dict) and item.get("uid") == uid:
+                if item.get("locked", False):
+                    return False, "🔒 잠금된 물고기는 판매할 수 없습니다. 잠금을 먼저 해제해 주세요.", 0
                 base_g = _safe_int(item.get("gold"), 15)
                 gold, mult, tags = compute_market_sell_price(item, market)
                 name = item.get("name", "물고기")

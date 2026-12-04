@@ -534,6 +534,8 @@ class StickyDetailConfigView(core.SafeView):
 
         self.btn_embed_mode.label = "🪪 임베드: ON" if use_embed else "📝 임베드: OFF (일반채팅)"
         self.btn_embed_mode.style = discord.ButtonStyle.success if use_embed else discord.ButtonStyle.secondary
+        for _sel in (self.mode_select, self.interval_select, self.delay_select, self.color_select):
+            _sel.disabled = False
 
         if self.cfg:
             self.btn_toggle.disabled = False
