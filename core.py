@@ -218,11 +218,6 @@ except ImportError:
 _FOUND_ENV_FILES = []
 _PARSED_ENV_KEYS = []
 
-async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item):
-        import traceback
-        print(f"⚠️ [UI View 버튼 오류] {type(error).__name__} | {item}: {error}", flush=True)
-        traceback.print_exc()
-        # 아래 기존 분기 코드는 그대로 두세요.
 
 def _load_env_file():
     """
@@ -754,14 +749,11 @@ async def safe_send_response(
             return _bind_view_msg(await interaction.followup.send(**followup_kwargs))
         except Exception:
             pass
-    except Exception as e:
-        if "40060" in str(e) or "already been acknowledged" in str(e):
-            try:
-                return _bind_view_msg(await interaction.followup.send(**followup_kwargs))
-            except Exception:
-                pass
-        elif "10062" not in str(e):
-            print(f"⚠️ [safe_send_response 예외] {e}", flush=True)
+    except Exception as cb_err:
+        import traceback
+        core.record_runtime_error(f"{view_name}.{item_name}", cb_err)
+        print(f"⚠️ [norosi 버튼 콜백 실행 예외] {view_name}.{item_name}: {type(cb_err).__name__}: {cb_err}", flush=True)
+        traceback.print_exc()
     return None
 
 
