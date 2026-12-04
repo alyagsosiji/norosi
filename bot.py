@@ -129,6 +129,15 @@ def append_recent_terminal_log(text: str) -> None:
 # ==========================================
 # 메인 봇 클라이언트 및 스케줄러 (norosi)
 # ==========================================
+class NorosiCommandTree(app_commands.CommandTree):
+    """모든 슬래시(/) 및 컨텍스트 메뉴 명령어 실행 전 점검 모드·블랙리스트를 검사하는 커스텀 CommandTree (봇 주인은 항상 통과)"""
+    async def interaction_check(self, interaction: discord.Interaction, /) -> bool:
+        checker = getattr(self.client, "_global_tree_interaction_check", None)
+        if callable(checker):
+            return await checker(interaction)
+        return True
+
+
 class NorosiBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
@@ -144,6 +153,7 @@ class NorosiBot(commands.Bot):
             command_prefix="!",
             intents=intents,
             help_command=None,
+            tree_cls=NorosiCommandTree,
             allowed_mentions=discord.AllowedMentions(everyone=False),
         )
         self.start_time = datetime.datetime.now(core.KST)
@@ -162,6 +172,14 @@ class NorosiBot(commands.Bot):
         self._critical_alert_cooldowns: dict[str, float] = {}
         self._hot_reload_in_progress: bool = False
 
+        # 글로벌 슬래시 및 프리픽스(!) 명령어 가드 즉시 바인딩
+        try:
+            self.tree.on_error = self.on_app_command_error
+            self.tree.interaction_check = self._global_tree_interaction_check
+            self.add_check(self._global_prefix_command_check)
+        except Exception:
+            pass
+
     def setup_terminal_log_capture(self):
         """VM 터미널로 출력되는 stdout, stderr, logging 스트림을 가로채어 큐에 적재"""
         if self._terminal_hooked:
@@ -175,23 +193,36 @@ class NorosiBot(commands.Bot):
         logging.getLogger().addHandler(self._log_handler)
         self._terminal_hooked = True
 
+    def is_bot_owner_id(self, user_id: Any) -> bool:
+        if core.is_bot_owner_id(user_id):
+            return True
+        try:
+            uid = int(str(user_id).strip())
+        except Exception:
+            return False
+        if getattr(self, "owner_id", None) and uid == int(self.owner_id):
+            core.register_bot_owner_ids(uid)
+            return True
+        owner_ids = getattr(self, "owner_ids", None)
+        if isinstance(owner_ids, (set, list, tuple)) and uid in owner_ids:
+            core.register_bot_owner_ids(uid)
+            return True
+        return False
+
     async def is_bot_owner_user(self, user: discord.abc.User) -> bool:
         if not user:
             return False
-        if core.BOT_OWNER_ID and user.id == core.BOT_OWNER_ID:
+        uid = getattr(user, "id", 0) or 0
+        if uid and self.is_bot_owner_id(uid):
             return True
-        extra_owners = os.getenv("BOT_OWNER_IDS", "")
-        if extra_owners:
-            try:
-                owner_id_list = [int(i.strip()) for i in extra_owners.split(",") if i.strip().isdigit()]
-                if user.id in owner_id_list:
-                    return True
-            except Exception:
-                pass
         try:
-            return await self.is_owner(user)
+            if await self.is_owner(user):
+                if uid:
+                    core.register_bot_owner_ids(uid)
+                return True
         except Exception:
-            return False
+            pass
+        return False
 
     async def handle_health_check(self, request):
         return web.Response(text="norosi Bot is running 24/7!")
@@ -524,13 +555,38 @@ class NorosiBot(commands.Bot):
         await super().add_cog(cog, override=override, **kwargs)
         self.prune_slash_tree_to_core()
 
+    async def _global_prefix_command_check(self, ctx: commands.Context) -> bool:
+        """모든 프리픽스(!) 명령어 실행 전 점검 모드·블랙리스트를 검사합니다 (봇 주인은 항상 통과)."""
+        try:
+            author = getattr(ctx, "author", None)
+            uid = getattr(author, "id", 0) or 0
+            gid = getattr(getattr(ctx, "guild", None), "id", 0) or 0
+            if await self.is_bot_owner_user(author):
+                return True
+            if uid and core.is_user_blacklisted(uid):
+                return False
+            if gid and core.is_guild_blacklisted(gid):
+                return False
+            if getattr(self, "_hot_reload_in_progress", False):
+                await ctx.send(
+                    "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 시도해 주세요!",
+                    delete_after=8,
+                )
+                return False
+            maint = core.get_maintenance_mode()
+            if maint.get("enabled"):
+                await ctx.send(core.build_maintenance_block_message(maint), delete_after=10)
+                return False
+        except Exception:
+            pass
+        return True
+
     async def _global_tree_interaction_check(self, interaction: discord.Interaction) -> bool:
+        """모든 슬래시(/) 및 컨텍스트 메뉴 명령어 실행 전 점검 모드·블랙리스트를 검사합니다 (봇 주인은 항상 통과)."""
         try:
             uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
             gid = getattr(interaction, "guild_id", 0) or 0
-            is_owner = bool(uid and core.BOT_OWNER_ID and int(uid) == int(core.BOT_OWNER_ID))
-            if not is_owner and uid:
-                is_owner = await self.is_bot_owner_user(interaction.user)
+            is_owner = await self.is_bot_owner_user(interaction.user)
             if uid and not is_owner:
                 if core.is_user_blacklisted(uid):
                     await core.safe_send_response(
@@ -557,12 +613,7 @@ class NorosiBot(commands.Bot):
                 if maint.get("enabled"):
                     await core.safe_send_response(
                         interaction,
-                        (
-                            "🚧 **현재 봇 점검 및 업데이트 중입니다.**\n"
-                            f"• **사유:** `{maint.get('reason', '시스템 점검 및 업데이트')}`\n"
-                            f"• **예상 완료:** `{maint.get('eta', '잠시 후')}`\n"
-                            "-# 점검 완료 후 다시 이용해 주세요!"
-                        ),
+                        core.build_maintenance_block_message(maint),
                         ephemeral=True,
                     )
                     return False
@@ -1077,17 +1128,14 @@ class NorosiBot(commands.Bot):
         except Exception:
             pass
 
-        if interaction.type == discord.InteractionType.component:
+        if interaction.type in (discord.InteractionType.component, discord.InteractionType.modal_submit):
             # 1. 이미 응답 완료되었거나 유효하지 않은 인터랙션 즉시 패스
             if interaction.response.is_done():
                 return
 
             # 1-2. 점검 모드 및 실시간 핫리로드 가드 (봇 주인은 항상 통과)
             try:
-                c_uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
-                is_owner = bool(c_uid and core.BOT_OWNER_ID and int(c_uid) == int(core.BOT_OWNER_ID))
-                if not is_owner and c_uid:
-                    is_owner = await self.is_bot_owner_user(interaction.user)
+                is_owner = await self.is_bot_owner_user(interaction.user)
                 if not is_owner:
                     if getattr(self, "_hot_reload_in_progress", False):
                         await core.safe_send_response(
@@ -1100,17 +1148,15 @@ class NorosiBot(commands.Bot):
                     if maint.get("enabled"):
                         await core.safe_send_response(
                             interaction,
-                            (
-                                "🚧 **현재 봇 점검 및 업데이트 중입니다.**\n"
-                                f"• **사유:** `{maint.get('reason', '시스템 점검 및 업데이트')}`\n"
-                                f"• **예상 완료:** `{maint.get('eta', '잠시 후')}`\n"
-                                "-# 점검 완료 후 다시 이용해 주세요!"
-                            ),
+                            core.build_maintenance_block_message(maint),
                             ephemeral=True,
                         )
                         return
             except Exception:
                 pass
+
+            if interaction.type != discord.InteractionType.component:
+                return
 
             # 2. 동일한 인터랙션 중복 실행 방지 (Snowflake id 기반)
             i_id = getattr(interaction, "id", None)
@@ -1655,6 +1701,23 @@ class NorosiBot(commands.Bot):
         await super().close()
 
     async def on_ready(self):
+        try:
+            if getattr(self, "owner_id", None):
+                core.register_bot_owner_ids(self.owner_id)
+            if getattr(self, "owner_ids", None):
+                core.register_bot_owner_ids(*self.owner_ids)
+            app_info = getattr(self, "application", None)
+            if app_info is None and not core.BOT_OWNER_ID:
+                app_info = await self.application_info()
+            if app_info is not None:
+                if getattr(app_info, "owner", None) and getattr(app_info.owner, "id", None):
+                    core.register_bot_owner_ids(app_info.owner.id)
+                if getattr(app_info, "team", None) and getattr(app_info.team, "members", None):
+                    for tm in app_info.team.members:
+                        if getattr(tm, "id", None):
+                            core.register_bot_owner_ids(tm.id)
+        except Exception:
+            pass
         fb_status = "연동됨" if core.get_firebase_endpoint() else "로컬 + 인메모리 캐시 모드"
         print(f"✅ 로그인 완료: {self.user} (이름: norosi | ID: {self.user.id}) | 저장소: {fb_status}", flush=True)
 
@@ -3193,8 +3256,10 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
     except Exception:
         pass
     bot._hot_reload_in_progress = True
+    reloaded_cores: list[str] = []
+    reloaded_cogs: list[str] = []
+    failed_cogs: list[str] = []
     try:
-        reloaded_cores: list[str] = []
         for mod_name in (
             "core",
             "economy_core",
@@ -3223,6 +3288,8 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
                         saved_ops_recent = getattr(core, "_OPS_RECENT_ERRORS", None)
                         saved_ops_hydrated = getattr(core, "_OPS_HYDRATED_FROM_DB", False)
                         saved_ops_lock = getattr(core, "_OPS_LOCK", None)
+                        saved_owner_id = getattr(core, "BOT_OWNER_ID", 0)
+                        saved_runtime_owners = set(getattr(core, "_RUNTIME_OWNER_IDS", set()))
                         importlib.reload(sys.modules[mod_name])
                         if saved_cache is not None:
                             core._DATA_CACHE = saved_cache
@@ -3241,26 +3308,33 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
                         core._OPS_HYDRATED_FROM_DB = saved_ops_hydrated
                         if saved_ops_lock is not None:
                             core._OPS_LOCK = saved_ops_lock
+                        if saved_owner_id:
+                            core.register_bot_owner_ids(saved_owner_id)
+                        if saved_runtime_owners:
+                            core.register_bot_owner_ids(*saved_runtime_owners)
                     else:
                         importlib.reload(sys.modules[mod_name])
                     if f"{mod_name}.py" in changed_files:
                         reloaded_cores.append(mod_name)
                 except Exception as e:
                     print(f"⚠️ [{mod_name}] 코어 모듈 리로드 오류: {e}", flush=True)
+
+        ext_keys = [e for e in bot.extensions.keys() if e != "cogs.dashboard"]
+        if "cogs.dashboard" in bot.extensions:
+            ext_keys.append("cogs.dashboard")
+        for ext in ext_keys:
+            try:
+                await bot.reload_extension(ext)
+                reloaded_cogs.append(ext)
+            except Exception as e:
+                failed_cogs.append(f"`{ext}`: {e}")
+        try:
+            bot.tree.on_error = bot.on_app_command_error
+            bot.tree.interaction_check = bot._global_tree_interaction_check
+        except Exception:
+            pass
     finally:
         bot._hot_reload_in_progress = False
-
-    reloaded_cogs: list[str] = []
-    failed_cogs: list[str] = []
-    ext_keys = [e for e in bot.extensions.keys() if e != "cogs.dashboard"]
-    if "cogs.dashboard" in bot.extensions:
-        ext_keys.append("cogs.dashboard")
-    for ext in ext_keys:
-        try:
-            await bot.reload_extension(ext)
-            reloaded_cogs.append(ext)
-        except Exception as e:
-            failed_cogs.append(f"`{ext}`: {e}")
 
     # 핫리로드 후 기존에 열려 있던 구버전 View 인스턴스를 ViewStore에서 정리하여
     # 기존 패널의 버튼/드롭다운을 눌러도 즉시 최신 코드의 View 클래스로 자동 업그레이드되도록 보장
@@ -5291,6 +5365,8 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError):
         return
     if isinstance(error, commands.NotOwner):
         await ctx.send("❌ 이 명령어는 봇 소유자 전용입니다.", delete_after=5)
+        return
+    if isinstance(error, commands.CheckFailure):
         return
     if isinstance(error, commands.CommandOnCooldown):
         await ctx.send(f"⏳ **쿨다운 중:** {error.retry_after:.1f}초 후에 다시 시도해 주세요.", delete_after=6)

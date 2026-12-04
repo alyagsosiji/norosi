@@ -334,6 +334,89 @@ _load_env_file()
 TOKEN = get_token()
 PORT = int(os.getenv("PORT", "10000") or "10000")
 BOT_OWNER_ID = int(os.getenv("BOT_OWNER_ID", "0") or "0")
+_RUNTIME_OWNER_IDS: set[int] = {BOT_OWNER_ID} if BOT_OWNER_ID > 0 else set()
+for _raw_oid in (os.getenv("BOT_OWNER_IDS", "") or "").split(","):
+    if _raw_oid.strip().isdigit() and int(_raw_oid.strip()) > 0:
+        _RUNTIME_OWNER_IDS.add(int(_raw_oid.strip()))
+if not BOT_OWNER_ID and _RUNTIME_OWNER_IDS:
+    BOT_OWNER_ID = next(iter(_RUNTIME_OWNER_IDS))
+
+
+def register_bot_owner_ids(*uids: Any) -> None:
+    """런타임에 감지된 봇 소유자 ID(Discord 애플리케이션/팀 소유자 포함)를 전역 소유자 캐시에 등록합니다."""
+    global BOT_OWNER_ID
+    for raw in uids:
+        try:
+            val = int(str(raw).strip())
+            if val > 0:
+                _RUNTIME_OWNER_IDS.add(val)
+                if not BOT_OWNER_ID:
+                    BOT_OWNER_ID = val
+        except Exception:
+            pass
+
+
+def is_bot_owner_id(user_id: Any) -> bool:
+    """주어진 유저 ID가 봇 주인(BOT_OWNER_ID, BOT_OWNER_IDS 또는 런타임 등록 소유자)인지 동기적으로 판별합니다."""
+    if not user_id:
+        return False
+    try:
+        uid = int(str(user_id).strip())
+    except Exception:
+        return False
+    if uid <= 0:
+        return False
+    if BOT_OWNER_ID and uid == int(BOT_OWNER_ID):
+        return True
+    if uid in _RUNTIME_OWNER_IDS:
+        return True
+    extra = os.getenv("BOT_OWNER_IDS", "")
+    if extra:
+        for part in extra.split(","):
+            if part.strip().isdigit() and int(part.strip()) == uid:
+                _RUNTIME_OWNER_IDS.add(uid)
+                return True
+    return False
+
+
+async def is_bot_owner_interaction(interaction: discord.Interaction) -> bool:
+    """인터랙션 호출자가 봇 주인인지 판별하고, 맞다면 런타임 소유자 캐시에 등록합니다."""
+    user = getattr(interaction, "user", None)
+    uid = getattr(user, "id", 0) or 0
+    if not uid:
+        return False
+    if is_bot_owner_id(uid):
+        return True
+    client = getattr(interaction, "client", None)
+    if client is not None:
+        checker = getattr(client, "is_bot_owner_user", None)
+        if callable(checker):
+            try:
+                if await checker(user):
+                    register_bot_owner_ids(uid)
+                    return True
+            except Exception:
+                pass
+        is_owner_fn = getattr(client, "is_owner", None)
+        if callable(is_owner_fn):
+            try:
+                if await is_owner_fn(user):
+                    register_bot_owner_ids(uid)
+                    return True
+            except Exception:
+                pass
+    return False
+
+
+def build_maintenance_block_message(maint: Optional[dict[str, Any]] = None) -> str:
+    """점검 모드 중 일반 이용자에게 안내할 공통 차단 메시지를 생성합니다."""
+    m = maint if isinstance(maint, dict) else get_maintenance_mode()
+    return (
+        "🚧 **현재 봇 점검 및 테스트 중입니다.**\n"
+        f"• **사유:** `{m.get('reason', '시스템 점검 및 업데이트')}`\n"
+        f"• **예상 완료:** `{m.get('eta', '잠시 후')}`\n"
+        "-# 점검 시간 동안에는 봇 소유자만 테스트 명령어를 사용할 수 있습니다. 점검 완료 후 다시 이용해 주세요!"
+    )
 
 # 🔥 Firebase Realtime Database 설정 (.env)
 # 권장: FIREBASE_CREDENTIALS (서비스 계정 JSON 경로 또는 JSON 문자열)
@@ -948,19 +1031,37 @@ class SafeView(discord.ui.View):
         return super().add_item(item)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        """버튼/드롭다운 조작 시 뷰가 붙어 있는 메시지와 최근 인터랙션을 기억하고 블랙리스트를 검사합니다."""
+        """버튼/드롭다운 조작 시 뷰가 붙어 있는 메시지와 최근 인터랙션을 기억하고 블랙리스트·점검 모드를 검사합니다 (봇 주인은 항상 통과)."""
         self._last_interaction = interaction
         if self.message is None and getattr(interaction, "message", None) is not None:
             self.message = interaction.message
-        uid = getattr(interaction.user, "id", 0)
+        uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
         gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)
-        if uid != BOT_OWNER_ID and (is_user_blacklisted(uid) or (gid and is_guild_blacklisted(gid))):
-            await safe_send_response(
-                interaction,
-                "🚫 운영 정책 위반으로 봇 이용이 제한된 계정 또는 서버입니다.",
-                ephemeral=True,
-            )
-            return False
+        is_owner = await is_bot_owner_interaction(interaction)
+        if not is_owner:
+            if is_user_blacklisted(uid) or (gid and is_guild_blacklisted(gid)):
+                await safe_send_response(
+                    interaction,
+                    "🚫 운영 정책 위반으로 봇 이용이 제한된 계정 또는 서버입니다.",
+                    ephemeral=True,
+                )
+                return False
+            client = getattr(interaction, "client", None)
+            if getattr(client, "_hot_reload_in_progress", False):
+                await safe_send_response(
+                    interaction,
+                    "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 버튼을 눌러 주세요!",
+                    ephemeral=True,
+                )
+                return False
+            maint = get_maintenance_mode()
+            if maint.get("enabled"):
+                await safe_send_response(
+                    interaction,
+                    build_maintenance_block_message(maint),
+                    ephemeral=True,
+                )
+                return False
         return True
 
     def get_action_lock(self) -> asyncio.Lock:
@@ -1436,7 +1537,37 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
 
 
 class SafeModal(discord.ui.Modal):
-    """'애플리케이션 응답 없음' 먹통 방지 커스텀 UI Modal 래퍼"""
+    """'애플리케이션 응답 없음' 먹통 방지 및 점검 모드 가드가 내장된 커스텀 UI Modal 래퍼"""
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
+        gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)
+        is_owner = await is_bot_owner_interaction(interaction)
+        if not is_owner:
+            if is_user_blacklisted(uid) or (gid and is_guild_blacklisted(gid)):
+                await safe_send_response(
+                    interaction,
+                    "🚫 운영 정책 위반으로 봇 이용이 제한된 계정 또는 서버입니다.",
+                    ephemeral=True,
+                )
+                return False
+            client = getattr(interaction, "client", None)
+            if getattr(client, "_hot_reload_in_progress", False):
+                await safe_send_response(
+                    interaction,
+                    "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 제출해 주세요!",
+                    ephemeral=True,
+                )
+                return False
+            maint = get_maintenance_mode()
+            if maint.get("enabled"):
+                await safe_send_response(
+                    interaction,
+                    build_maintenance_block_message(maint),
+                    ephemeral=True,
+                )
+                return False
+        return True
+
     async def on_error(self, interaction: discord.Interaction, error: Exception):
         print(f"⚠️ [UI Modal 입력 오류]: {error}", flush=True)
         if isinstance(error, discord.Forbidden):
@@ -1449,7 +1580,7 @@ class SafeModal(discord.ui.Modal):
             else:
                 msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
         else:
-            record_runtime_error()
+            record_runtime_error("SafeModal", error)
             safe_err = redact_secrets(str(error))[:160]
             msg = f"⚠️ 모달 제출 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`"
         try:

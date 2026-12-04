@@ -1032,6 +1032,8 @@ class TestCoreInvariants(unittest.TestCase):
         orig_users = {k: set(v) for k, v in core._OPS_ACTIVE_USERS.items()}
         orig_recent = list(core._OPS_RECENT_ERRORS)
         orig_hydrated = core._OPS_HYDRATED_FROM_DB
+        orig_owner_id = core.BOT_OWNER_ID
+        orig_runtime_owners = set(core._RUNTIME_OWNER_IDS)
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
@@ -1070,11 +1072,66 @@ class TestCoreInvariants(unittest.TestCase):
                 rep_after_clear = core.build_owner_ops_report(core.load_data(), bot_guilds=[])
                 self.assertEqual(len(rep_after_clear["recent_errors"]), 0)
 
-                # 2) Maintenance mode toggle
+                # 2) Maintenance mode toggle + owner allowed / regular user blocked across slash, prefix, SafeView, SafeModal
                 self.assertFalse(core.get_maintenance_mode()["enabled"])
                 m_on = core.set_maintenance_mode(True, "DB 스키마 점검", "10분 후")
                 self.assertTrue(m_on["enabled"])
                 self.assertEqual(m_on["reason"], "DB 스키마 점검")
+
+                import asyncio
+                core.register_bot_owner_ids(999999)
+                sent_notices: list[str] = []
+
+                class _RespStub:
+                    def is_done(self):
+                        return False
+
+                    async def send_message(self, content="", **kw):
+                        sent_notices.append(str(content))
+
+                owner_inter = SimpleNamespace(
+                    user=SimpleNamespace(id=999999),
+                    guild_id=100,
+                    guild=SimpleNamespace(id=100),
+                    client=bot_mod.bot,
+                    message=None,
+                    response=_RespStub(),
+                )
+                user_inter = SimpleNamespace(
+                    user=SimpleNamespace(id=123456),
+                    guild_id=100,
+                    guild=SimpleNamespace(id=100),
+                    client=bot_mod.bot,
+                    message=None,
+                    response=_RespStub(),
+                )
+
+                async def _fake_ctx_send(msg="", **kw):
+                    sent_notices.append(str(msg))
+
+                owner_ctx = SimpleNamespace(author=SimpleNamespace(id=999999), guild=SimpleNamespace(id=100), send=_fake_ctx_send)
+                user_ctx = SimpleNamespace(author=SimpleNamespace(id=123456), guild=SimpleNamespace(id=100), send=_fake_ctx_send)
+
+                async def _verify_maint_guards():
+                    # Bot owner passes all checks during maintenance
+                    self.assertTrue(await bot_mod.bot._global_tree_interaction_check(owner_inter))
+                    self.assertTrue(await bot_mod.bot._global_prefix_command_check(owner_ctx))
+                    self.assertTrue(await core.SafeView(timeout=60).interaction_check(owner_inter))
+                    self.assertTrue(await core.SafeModal(title="점검테스트").interaction_check(owner_inter))
+                    self.assertEqual(len(sent_notices), 0)
+
+                    # Regular user is blocked on all checks during maintenance
+                    self.assertFalse(await bot_mod.bot._global_tree_interaction_check(user_inter))
+                    self.assertFalse(await bot_mod.bot._global_prefix_command_check(user_ctx))
+                    self.assertFalse(await core.SafeView(timeout=60).interaction_check(user_inter))
+                    self.assertFalse(await core.SafeModal(title="점검테스트").interaction_check(user_inter))
+                    self.assertEqual(len(sent_notices), 4)
+                    for notice in sent_notices:
+                        self.assertIn("점검", notice)
+                        self.assertIn("DB 스키마 점검", notice)
+
+                asyncio.run(_verify_maint_guards())
+
                 m_off = core.set_maintenance_mode(False)
                 self.assertFalse(m_off["enabled"])
 
@@ -1149,6 +1206,9 @@ class TestCoreInvariants(unittest.TestCase):
             core._OPS_RECENT_ERRORS.clear()
             core._OPS_RECENT_ERRORS.extend(orig_recent)
             core._OPS_HYDRATED_FROM_DB = orig_hydrated
+            core.BOT_OWNER_ID = orig_owner_id
+            core._RUNTIME_OWNER_IDS.clear()
+            core._RUNTIME_OWNER_IDS.update(orig_runtime_owners)
 
 
 if __name__ == "__main__":
