@@ -218,6 +218,12 @@ except ImportError:
 _FOUND_ENV_FILES = []
 _PARSED_ENV_KEYS = []
 
+async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item):
+        import traceback
+        print(f"⚠️ [UI View 버튼 오류] {type(error).__name__} | {item}: {error}", flush=True)
+        traceback.print_exc()
+        # 아래 기존 분기 코드는 그대로 두세요.
+
 def _load_env_file():
     """
     로컬, GCP VM, Render, 도커 등 어떤 환경에서도 .env 파일을 자동으로 감지하여
