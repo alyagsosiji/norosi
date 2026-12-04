@@ -11,6 +11,7 @@ import asyncio
 import copy
 import datetime
 import io
+import re
 from typing import Optional
 
 import discord
@@ -380,6 +381,28 @@ class HSRWarpAgainView(core.SafeView):
         self._lock = asyncio.Lock()
         self._build_items()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                for opt in getattr(comp, "options", []) or []:
+                    if getattr(opt, "default", False):
+                        val = str(getattr(opt, "value", "") or "")
+                        if val in hsr_core.HSR_BANNER_CONFIGS:
+                            self.banner_key = val
+                lbl = str(getattr(comp, "label", "") or "")
+                if "실전 모드 전환" in lbl:
+                    self.practice = True
+                elif "연습 모드 전환" in lbl:
+                    self.practice = False
+                elif "연출 스킵 ON" in lbl:
+                    self.skip_anim = True
+                elif "연출 보기" in lbl:
+                    self.skip_anim = False
+        self._build_items()
+
     def _build_items(self):
         self.clear_items()
         data = core.get_cached_data()
@@ -412,6 +435,14 @@ class HSRWarpAgainView(core.SafeView):
         binv = discord.ui.Button(label="🎒 보관함", style=discord.ButtonStyle.secondary, row=2)
         binv.callback = self._on_inv
         self.add_item(binv)
+
+        bparty = discord.ui.Button(label="⚔️ 파티 편성", style=discord.ButtonStyle.secondary, row=2)
+        bparty.callback = self._on_party
+        self.add_item(bparty)
+
+        bdex = discord.ui.Button(label="📖 도감", style=discord.ButtonStyle.secondary, row=2)
+        bdex.callback = self._on_dex
+        self.add_item(bdex)
 
         bshop = discord.ui.Button(label="🛍️ 스타라이트·헤르타 상점", style=discord.ButtonStyle.secondary, row=2)
         bshop.callback = self._on_shop
@@ -1083,6 +1114,40 @@ class HSRPokedexView(core.SafeView):
         self._per_page = 12
         self._build()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        tab_map = {"✅ 보유 목록": "owned", "🔒 미보유 목록": "unowned", "📋 전체 도감": "all"}
+        kf_map = {
+            "전체": "all",
+            "🧑 캐릭터": "char",
+            "🎴 광추": "lc",
+            "🏺 유물": "relic",
+            "★5": "r5",
+            "★4": "r4",
+            "★3": "r3",
+        }
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                lbl = str(getattr(comp, "label", "") or "")
+                style = getattr(comp, "style", None)
+                if lbl in tab_map and style == discord.ButtonStyle.primary:
+                    self.tab = tab_map[lbl]
+                elif lbl in kf_map and style == discord.ButtonStyle.success:
+                    self.kind_filter = kf_map[lbl]
+        if getattr(msg, "embeds", None):
+            emb = msg.embeds[0]
+            desc = str(getattr(emb, "description", "") or "")
+            m_kw = re.search(r"검색 필터:\*\*\s*`([^`]+)`", desc)
+            if m_kw:
+                self.search_keyword = m_kw.group(1).strip()
+            footer_txt = str(getattr(getattr(emb, "footer", None), "text", "") or "")
+            m_pg = re.search(r"페이지\s*(\d+)\s*/\s*(\d+)", footer_txt)
+            if m_pg:
+                self.page = max(0, int(m_pg.group(1)) - 1)
+        self._build()
+
     def _get_list(self) -> tuple[dict, list[dict]]:
         uid = self.user.id if self.user else 0
         stats = hsr_core.get_hsr_pokedex_stats(self.guild_id, uid)
@@ -1589,6 +1654,18 @@ class HSRRankingView(core.SafeView):
         self.mode = mode
         self._build()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        mode_map = {"🏆 서버 컬렉션 랭킹": "ranking", "🌟 10연 워프 명예의 전당": "hof", "⚡ 최근 ★5 속보": "recent"}
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                lbl = str(getattr(comp, "label", "") or "")
+                if lbl in mode_map and getattr(comp, "style", None) == discord.ButtonStyle.primary:
+                    self.mode = mode_map[lbl]
+        self._build()
+
     def _build(self):
         self.clear_items()
         for lbl, m in [("🏆 서버 컬렉션 랭킹", "ranking"), ("🌟 10연 워프 명예의 전당", "hof"), ("⚡ 최근 ★5 속보", "recent")]:
@@ -1675,6 +1752,18 @@ class HSRRateView(core.SafeView):
     def __init__(self, banner_key: str = "char1"):
         super().__init__(timeout=600)
         self.banner_key = banner_key
+        self._build()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        short_to_key = {cfg["short_name"]: k for k, cfg in hsr_core.HSR_BANNER_CONFIGS.items()}
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                lbl = str(getattr(comp, "label", "") or "")
+                if lbl in short_to_key and getattr(comp, "style", None) == discord.ButtonStyle.primary:
+                    self.banner_key = short_to_key[lbl]
         self._build()
 
     def _build(self):

@@ -2588,6 +2588,23 @@ class MoodRadioView(core.SafeView):
         self.shuffle_on = bool(shuffle_on)
         self._rebuild_items()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
+                lbl = str(getattr(comp, "label", "") or "")
+                style = getattr(comp, "style", None)
+                if cid.startswith("norosi:MoodRadioView:mood_") and style == discord.ButtonStyle.primary:
+                    mk = cid.split("mood_", 1)[1]
+                    if mk in MOOD_RADIO_MAP:
+                        self.selected_mood = mk
+                elif cid == "norosi:MoodRadioView:shuffle" or "셔플:" in lbl:
+                    self.shuffle_on = "ON" in lbl
+        self._rebuild_items()
+
     def _rebuild_items(self):
         self.clear_items()
         # Row 0 & Row 1: 6대 무드 스테이션 (각 줄 3개씩 균일 배치)

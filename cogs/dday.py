@@ -945,20 +945,23 @@ class RecurringTodoManageView(core.SafeView):
 
     def __init__(
         self,
-        user: discord.abc.User,
-        recurring: list[dict],
+        user: discord.abc.User | None = None,
+        recurring: list[dict] | None = None,
         parent_todo_view: "TodoTrackerView | None" = None,
         parent_message: discord.Message | None = None,
     ):
         super().__init__(timeout=300)
         self.user = user
-        self.recurring = recurring
+        if recurring is None and user is not None:
+            self.recurring = core.get_user_recurring_todos(core.get_cached_data(), user.id)
+        else:
+            self.recurring = list(recurring or [])
         self.parent_todo_view = parent_todo_view
         self.parent_message = parent_message
         self._rebuild()
 
     async def _refresh_parent_board(self):
-        if self.parent_todo_view is None or self.parent_message is None:
+        if self.parent_todo_view is None or self.parent_message is None or self.user is None:
             return
         try:
             data = await asyncio.to_thread(core.load_data)
@@ -979,7 +982,12 @@ class RecurringTodoManageView(core.SafeView):
                 )
                 for it in self.recurring[:25]
             ]
-            sel = discord.ui.Select(placeholder="🗑️ 삭제할 반복 루틴 선택...", options=opts, row=0)
+            sel = discord.ui.Select(
+                placeholder="🗑️ 삭제할 반복 루틴 선택...",
+                options=opts,
+                row=0,
+                custom_id="norosi:RecurringTodoManageView:del_select",
+            )
 
             async def _on_del(interaction: discord.Interaction):
                 await core.safe_defer(interaction, ephemeral=True)
@@ -994,7 +1002,12 @@ class RecurringTodoManageView(core.SafeView):
             sel.callback = _on_del
             self.add_item(sel)
 
-        btn_add = discord.ui.Button(label="➕ 반복 루틴 추가", style=discord.ButtonStyle.success, row=1)
+        btn_add = discord.ui.Button(
+            label="➕ 반복 루틴 추가",
+            style=discord.ButtonStyle.success,
+            row=1,
+            custom_id="norosi:RecurringTodoManageView:add_btn",
+        )
 
         async def _on_add(interaction: discord.Interaction):
             await interaction.response.send_modal(RecurringTodoAddModal(self))

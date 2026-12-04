@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import io
+import re
 from typing import Optional
 
 import discord
@@ -396,6 +397,28 @@ class GenshinPullAgainView(core.SafeView):
         self.practice = practice
         self.last_count = last_count
         self._lock = asyncio.Lock()
+        self._build_items()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                for opt in getattr(comp, "options", []) or []:
+                    if getattr(opt, "default", False):
+                        val = str(getattr(opt, "value", "") or "")
+                        if val in genshin_core.GENSHIN_BANNER_CONFIGS:
+                            self.banner_key = val
+                lbl = str(getattr(comp, "label", "") or "")
+                if "실전 모드 전환" in lbl:
+                    self.practice = True
+                elif "연습 모드 전환" in lbl:
+                    self.practice = False
+                elif "연출 스킵 ON" in lbl:
+                    self.skip_anim = True
+                elif "연출 보기" in lbl:
+                    self.skip_anim = False
         self._build_items()
 
     def _build_items(self):
@@ -1123,6 +1146,40 @@ class GenshinPokedexView(core.SafeView):
         self._per_page = 12
         self._build()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        tab_map = {"✅ 보유 목록": "owned", "🔒 미보유 목록": "unowned", "📋 전체 도감": "all"}
+        kf_map = {
+            "전체": "all",
+            "🧑 캐릭터": "char",
+            "🗡️ 무기": "weapon",
+            "🏺 성유물": "artifact",
+            "★5": "r5",
+            "★4": "r4",
+            "★3": "r3",
+        }
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                lbl = str(getattr(comp, "label", "") or "")
+                style = getattr(comp, "style", None)
+                if lbl in tab_map and style == discord.ButtonStyle.primary:
+                    self.tab = tab_map[lbl]
+                elif lbl in kf_map and style == discord.ButtonStyle.success:
+                    self.kind_filter = kf_map[lbl]
+        if getattr(msg, "embeds", None):
+            emb = msg.embeds[0]
+            desc = str(getattr(emb, "description", "") or "")
+            m_kw = re.search(r"검색 필터:\*\*\s*`([^`]+)`", desc)
+            if m_kw:
+                self.search_keyword = m_kw.group(1).strip()
+            footer_txt = str(getattr(getattr(emb, "footer", None), "text", "") or "")
+            m_pg = re.search(r"페이지\s*(\d+)\s*/\s*(\d+)", footer_txt)
+            if m_pg:
+                self.page = max(0, int(m_pg.group(1)) - 1)
+        self._build()
+
     def _get_list(self) -> tuple[dict, list[dict]]:
         uid = self.user.id if self.user else 0
         stats = genshin_core.get_genshin_pokedex_stats(self.guild_id, uid)
@@ -1560,6 +1617,18 @@ class GenshinRankingView(core.SafeView):
         self.mode = mode
         self._build()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        mode_map = {"🏆 서버 컬렉션 랭킹": "ranking", "🌟 10연 명예의 전당": "hof", "⚡ 최근 ★5 속보": "recent"}
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                lbl = str(getattr(comp, "label", "") or "")
+                if lbl in mode_map and getattr(comp, "style", None) == discord.ButtonStyle.primary:
+                    self.mode = mode_map[lbl]
+        self._build()
+
     def _build(self):
         self.clear_items()
         for lbl, m in [("🏆 서버 컬렉션 랭킹", "ranking"), ("🌟 10연 명예의 전당", "hof"), ("⚡ 최근 ★5 속보", "recent")]:
@@ -1646,6 +1715,18 @@ class GenshinRateView(core.SafeView):
     def __init__(self, banner_key: str = "char1"):
         super().__init__(timeout=600)
         self.banner_key = banner_key
+        self._build()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        short_to_key = {cfg["short_name"]: k for k, cfg in genshin_core.GENSHIN_BANNER_CONFIGS.items()}
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                lbl = str(getattr(comp, "label", "") or "")
+                if lbl in short_to_key and getattr(comp, "style", None) == discord.ButtonStyle.primary:
+                    self.banner_key = short_to_key[lbl]
         self._build()
 
     def _build(self):

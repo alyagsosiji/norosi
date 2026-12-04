@@ -770,6 +770,18 @@ class CookingView(core.SafeView):
         )
         self._rebuild()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
+                lbl = str(getattr(comp, "label", "") or "")
+                if cid == "norosi:CookingView:toggle_auto_eat" or "즉시 취식:" in lbl or "보관 모드" in lbl:
+                    self.auto_eat = ": ON" in lbl
+        self._rebuild()
+
     async def refresh(self):
         uid = self.user.id if self.user else 0
         uname = self.user.display_name if self.user else "주민"

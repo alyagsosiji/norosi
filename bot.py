@@ -1052,7 +1052,14 @@ class NorosiBot(commands.Bot):
                             if not target_item:
                                 for child in view.children:
                                     cb_name = getattr(getattr(child, "callback", None), "__name__", "")
-                                    if cb_name and (cb_name == item_name or item_name.startswith(f"{cb_name}_r")):
+                                    if (
+                                        cb_name
+                                        and cb_name not in ("callback", "_ViewCallback")
+                                        and (cb_name == item_name or item_name.startswith(f"{cb_name}_r"))
+                                    ):
+                                        target_item = child
+                                        break
+                                    if type(child).__name__ == item_name:
                                         target_item = child
                                         break
                                     if getattr(child, "label", None) == item_name:
@@ -1073,22 +1080,51 @@ class NorosiBot(commands.Bot):
                                     ):
                                         target_item = child
                                         break
-                            if not target_item and interaction.data.get("component_type") in (3, 5, 6, 7, 8):
-                                select_children = [
+                            comp_type = interaction.data.get("component_type")
+                            if not target_item and comp_type in (3, 5, 6, 7, 8):
+                                _COMP_TYPE_CLS = {
+                                    3: discord.ui.Select,
+                                    5: discord.ui.UserSelect,
+                                    6: discord.ui.RoleSelect,
+                                    7: discord.ui.MentionableSelect,
+                                    8: discord.ui.ChannelSelect,
+                                }
+                                exact_cls = _COMP_TYPE_CLS.get(comp_type)
+                                typed_children = [
                                     c for c in view.children
-                                    if isinstance(
-                                        c,
-                                        (
-                                            discord.ui.Select,
-                                            discord.ui.UserSelect,
-                                            discord.ui.RoleSelect,
-                                            discord.ui.ChannelSelect,
-                                            discord.ui.MentionableSelect,
-                                        ),
-                                    )
+                                    if exact_cls is not None and isinstance(c, exact_cls)
                                 ]
-                                if len(select_children) == 1:
-                                    target_item = select_children[0]
+                                if len(typed_children) == 1:
+                                    target_item = typed_children[0]
+                                elif comp_type == 3 and len(typed_children) > 1:
+                                    submitted_vals = {
+                                        str(v) for v in (interaction.data.get("values") or []) if v is not None
+                                    }
+                                    if submitted_vals:
+                                        for cand in typed_children:
+                                            opt_vals = {
+                                                str(getattr(o, "value", ""))
+                                                for o in (getattr(cand, "options", None) or [])
+                                            }
+                                            if submitted_vals.issubset(opt_vals):
+                                                target_item = cand
+                                                break
+                                if not target_item:
+                                    select_children = [
+                                        c for c in view.children
+                                        if isinstance(
+                                            c,
+                                            (
+                                                discord.ui.Select,
+                                                discord.ui.UserSelect,
+                                                discord.ui.RoleSelect,
+                                                discord.ui.ChannelSelect,
+                                                discord.ui.MentionableSelect,
+                                            ),
+                                        )
+                                    ]
+                                    if len(select_children) == 1:
+                                        target_item = select_children[0]
                             if not target_item and callable(getattr(view, "_page_num_on_select", None)):
                                 m_page = re.search(r":(?:pnum|p|catpage_[a-z]+):(\d+)$", custom_id)
                                 if m_page:
@@ -3375,7 +3411,7 @@ class OwnerVersionChangelogView(core.SafeView):
     async def _on_select(self, interaction: discord.Interaction):
         val = (interaction.data or {}).get("values", ["0"])[0]
         if str(val).isdigit():
-            self.index = max(0, min(int(val), len(self.entries) - 1))
+            self.index = max(0, min(int(val), max(0, len(self.entries) - 1)))
         self._rebuild_items()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -3385,7 +3421,7 @@ class OwnerVersionChangelogView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_next(self, interaction: discord.Interaction):
-        self.index = min(len(self.entries) - 1, self.index + 1)
+        self.index = min(max(0, len(self.entries) - 1), self.index + 1)
         self._rebuild_items()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 

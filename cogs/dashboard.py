@@ -2034,6 +2034,26 @@ class HomeShortcutEditView(core.SafeView):
         )
         self._rebuild_items()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        restored: List[str] = []
+        found_options = False
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                opts = getattr(comp, "options", None)
+                if opts:
+                    found_options = True
+                    for opt in opts:
+                        if getattr(opt, "default", False):
+                            val = str(getattr(opt, "value", "") or "")
+                            if val in HOME_SHORTCUT_KEYS and val not in restored:
+                                restored.append(val)
+        if found_options:
+            self.selected_keys = restored[:5]
+            self._rebuild_items()
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False

@@ -1,4 +1,5 @@
 import io
+import re
 import copy
 import random
 import asyncio
@@ -772,7 +773,13 @@ class DuplicateConvertConfirmView(core.SafeView):
         super().__init__(timeout=600)
         self.guild_id = guild_id
         self.user = user
-        self.preview_info = preview_info or {}
+        if not preview_info and user is not None:
+            try:
+                self.preview_info = core.preview_duplicate_cards(self.guild_id, user.id)
+            except Exception:
+                self.preview_info = {}
+        else:
+            self.preview_info = preview_info or {}
         self.parent_inventory_view = parent_inventory_view
         self.parent_inventory_message = parent_inventory_message
         self.parent_menu_view = parent_menu_view
@@ -784,6 +791,26 @@ class DuplicateConvertConfirmView(core.SafeView):
         self.selected_ids: set[str] = set()
         self.status_note: str = ""
         self._init_default_selection()
+        self._refresh_components()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
+                opts = getattr(comp, "options", None)
+                if opts:
+                    for opt in opts:
+                        if getattr(opt, "default", False):
+                            val = str(getattr(opt, "value", "") or "")
+                            if "filter" in cid or val in ("ALL", "SELECTED", "LOW_ONLY", "R3_DOWN", "MR5_ONLY", "R4_BDAY", "R3_ONLY"):
+                                self.filter_mode = val
+                lbl = str(getattr(comp, "label", "") or "")
+                m_page = re.search(r"(\d+)\s*/\s*(\d+)p", lbl)
+                if m_page:
+                    self.page = max(0, int(m_page.group(1)) - 1)
         self._refresh_components()
 
     def _get_all_cards(self) -> list[dict]:
@@ -6394,6 +6421,28 @@ class EventForecastView(core.SafeView):
         self.year = year or now.year
         self.month = month or now.month
         self.selected_event_id = selected_event_id
+        self.update_components()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        if getattr(msg, "embeds", None):
+            emb = msg.embeds[0]
+            text_blob = f"{getattr(emb, 'title', '') or ''} {getattr(emb, 'description', '') or ''}"
+            for f in getattr(emb, "fields", []) or []:
+                text_blob += f" {getattr(f, 'name', '') or ''}"
+            m_ym = re.search(r"(\d{4})년\s*(\d{1,2})월", text_blob)
+            if m_ym:
+                self.year = int(m_ym.group(1))
+                self.month = max(1, min(12, int(m_ym.group(2))))
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                for opt in getattr(comp, "options", []) or []:
+                    if getattr(opt, "default", False):
+                        val = str(getattr(opt, "value", "") or "")
+                        if val.isdigit():
+                            self.selected_event_id = int(val)
         self.update_components()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:

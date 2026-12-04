@@ -296,6 +296,7 @@ class ServerLogCategoryFocusSelect(discord.ui.Select):
             max_values=1,
             options=options,
             row=0,
+            custom_id="norosi:ServerLogHubView:focus_cat",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -325,6 +326,7 @@ class ServerLogChannelPicker(discord.ui.ChannelSelect):
             min_values=1,
             max_values=1,
             row=1,
+            custom_id="norosi:ServerLogHubView:channel_picker",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -387,6 +389,7 @@ class ServerLogCategorySelect(discord.ui.Select):
             max_values=len(LOG_CATEGORY_META),
             options=options,
             row=2,
+            custom_id="norosi:ServerLogHubView:cat_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -452,6 +455,7 @@ class ServerLogSubEventSelect(discord.ui.Select):
             options=options,
             disabled=(not cat_on),
             row=2,
+            custom_id="norosi:ServerLogHubView:sub_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -598,6 +602,41 @@ class ServerLogHubView(core.SafeView):
         self.rebuild_components()
 
     def refresh_select_options(self):
+        self.rebuild_components()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if self.guild is None and interaction.guild is not None:
+            self.guild = interaction.guild
+        msg = getattr(interaction, "message", None)
+        restored_cat: str | None = None
+        if msg:
+            for row in getattr(msg, "components", []) or []:
+                for comp in getattr(row, "children", []) or []:
+                    opts = getattr(comp, "options", None) or []
+                    for opt in opts:
+                        val = str(getattr(opt, "value", "") or "")
+                        if getattr(opt, "default", False) and val in LOG_CATEGORY_MAP:
+                            restored_cat = val
+                            break
+                    if restored_cat:
+                        break
+                    if opts and not restored_cat:
+                        opt_vals = {str(getattr(o, "value", "") or "") for o in opts}
+                        for cat_k, sub_list in LOG_SUB_EVENTS_META.items():
+                            sub_keys = {sk for sk, _, _, _ in sub_list}
+                            if sub_keys and opt_vals.issubset(sub_keys):
+                                restored_cat = cat_k
+                                break
+                if restored_cat:
+                    break
+            if not restored_cat and getattr(msg, "embeds", None):
+                title = getattr(msg.embeds[0], "title", "") or ""
+                for cat_k, (cat_lbl, _) in LOG_CATEGORY_MAP.items():
+                    if cat_lbl in title:
+                        restored_cat = cat_k
+                        break
+        if restored_cat in LOG_CATEGORY_MAP:
+            self.selected_category = restored_cat
         self.rebuild_components()
 
     def _format_channel_label(self, ch_id: int | None) -> str:

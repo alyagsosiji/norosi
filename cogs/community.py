@@ -789,6 +789,7 @@ class LinkPreviewChannelIgnoreSelect(discord.ui.ChannelSelect):
             min_values=1,
             max_values=1,
             row=2,
+            custom_id="norosi:LinkPreviewConfigView:ignore_channel_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -1065,6 +1066,7 @@ class RaidAlertChannelSelect(discord.ui.ChannelSelect):
             min_values=1,
             max_values=1,
             row=2,
+            custom_id="norosi:RaidDefenseConfigView:alert_channel_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -1096,6 +1098,7 @@ class RaidQuarantineRoleSelect(discord.ui.RoleSelect):
             min_values=1,
             max_values=1,
             row=3,
+            custom_id="norosi:RaidDefenseConfigView:quarantine_role_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -1133,7 +1136,12 @@ class RaidActionSelect(discord.ui.Select):
             discord.SelectOption(label="즉시 추방 (Kick)", value="kick", emoji="👢"),
             discord.SelectOption(label="격리 역할 부여", value="quarantine", emoji="🔒"),
         ]
-        super().__init__(placeholder="⚔️ 감지·비상모드 시 자동 대응 방식 선택", options=options, row=1)
+        super().__init__(
+            placeholder="⚔️ 감지·비상모드 시 자동 대응 방식 선택",
+            options=options,
+            row=1,
+            custom_id="norosi:RaidDefenseConfigView:action_select",
+        )
 
     async def callback(self, interaction: discord.Interaction):
         view: "RaidDefenseConfigView" = self.view
@@ -2056,6 +2064,7 @@ class TempVoiceCategorySelect(discord.ui.ChannelSelect):
             min_values=1,
             max_values=1,
             row=1,
+            custom_id="norosi:TempVoiceSetupView:category_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -2093,6 +2102,7 @@ class TempVoiceGeneratorSelect(discord.ui.ChannelSelect):
             min_values=1,
             max_values=1,
             row=2,
+            custom_id="norosi:TempVoiceSetupView:generator_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -2146,6 +2156,7 @@ class TempVoiceGeneratorRemoveSelect(discord.ui.Select):
             max_values=1,
             options=options,
             row=4,
+            custom_id="norosi:TempVoiceSetupView:generator_remove_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -2932,7 +2943,23 @@ class EventHubView(core.SafeView):
         super().__init__(timeout=None)
         self.guild = guild
         self.user = user
-        self.events: list[dict] = list(events) if events is not None else []
+        if events is None and guild is not None:
+            self.events: list[dict] = community_core.get_guild_events(
+                core.get_cached_data(), guild.id, include_closed=False
+            )
+        else:
+            self.events = list(events) if events is not None else []
+        self._rebuild_items()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if self.guild is None and interaction.guild is not None:
+            self.guild = interaction.guild
+        if self.user is None:
+            self.user = interaction.user
+        if self.guild and not self.events:
+            self.events = community_core.get_guild_events(
+                core.get_cached_data(), self.guild.id, include_closed=False
+            )
         self._rebuild_items()
 
     def _rebuild_items(self):
@@ -3135,6 +3162,7 @@ class WelcomeChannelSelect(discord.ui.ChannelSelect):
             min_values=1,
             max_values=1,
             row=1,
+            custom_id="norosi:WelcomeConfigView:welcome_channel_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -3171,6 +3199,7 @@ class GoodbyeChannelSelect(discord.ui.ChannelSelect):
             min_values=1,
             max_values=1,
             row=2,
+            custom_id="norosi:WelcomeConfigView:goodbye_channel_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -3204,6 +3233,7 @@ class WelcomeAutoRoleSelect(discord.ui.RoleSelect):
             min_values=1,
             max_values=10,
             row=3,
+            custom_id="norosi:WelcomeConfigView:auto_role_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -3953,6 +3983,7 @@ class CountdownTargetChannelSelect(discord.ui.ChannelSelect):
             min_values=1,
             max_values=1,
             row=1,
+            custom_id="norosi:CountdownStudioView:target_channel_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -3971,6 +4002,7 @@ class CountdownMentionRoleSelect(discord.ui.RoleSelect):
             min_values=1,
             max_values=1,
             row=2,
+            custom_id="norosi:CountdownStudioView:mention_role_select",
         )
 
     async def callback(self, interaction: discord.Interaction):
@@ -4015,6 +4047,7 @@ class CountdownTimerManageSelect(discord.ui.Select):
             max_values=1,
             options=options[:25],
             row=4,
+            custom_id="norosi:CountdownStudioView:timer_manage_select",
         )
 
     async def callback(self, interaction: discord.Interaction):

@@ -1264,6 +1264,10 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
             elif name == "preview_info" and view_cls.__name__ == "DuplicateConvertConfirmView":
                 gid = interaction.guild.id if interaction.guild else 0
                 kwargs[name] = preview_duplicate_cards(gid, getattr(orig_user, "id", 0))
+            elif name == "events" and view_cls.__name__ == "EventHubView":
+                import community_core
+                gid = interaction.guild.id if interaction.guild else 0
+                kwargs[name] = community_core.get_guild_events(_data(), gid, include_closed=False) if gid else []
             elif name in (
                 "user_cfg", "config", "card",
                 "preview_info", "hall_of_fame", "req_card", "tgt_card", "req_cards", "tgt_cards",
@@ -1325,7 +1329,7 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
     if not msg:
         return
 
-    # 1. 활성 페이지 번호 버튼(:pnum: 또는 ● Np) 또는 임베드 페이지 표기로부터 page / current_page 복원
+    # 1. 활성 페이지 번호 버튼(:pnum: 또는 ● Np 또는 📄 X/Y) 또는 임베드 페이지 표기로부터 page / current_page 복원
     restored_page_0: Optional[int] = None
     for row in getattr(msg, "components", []) or []:
         for comp in getattr(row, "children", []) or []:
@@ -1336,6 +1340,11 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
                 m_num = re.search(r"(\d+)p", lbl)
                 if m_num:
                     restored_page_0 = max(0, int(m_num.group(1)) - 1)
+                    break
+            elif is_dis and ("/" in lbl):
+                m_sl = re.search(r"(\d+)\s*/\s*(\d+)", lbl)
+                if m_sl:
+                    restored_page_0 = max(0, int(m_sl.group(1)) - 1)
                     break
         if restored_page_0 is not None:
             break
@@ -1388,10 +1397,35 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
                 inst.selected_char_id = int(val) if str(val).isdigit() else val
             elif "cat" in cid and hasattr(inst, "category"):
                 inst.category = val
+            elif "focus_cat" in cid and hasattr(inst, "selected_category"):
+                inst.selected_category = None if val == "__overview__" else val
             elif "filter" in cid and hasattr(inst, "filter_val"):
                 inst.filter_val = val
+            elif "filter" in cid and hasattr(inst, "filter_mode"):
+                inst.filter_mode = val
+            elif "banner" in cid and hasattr(inst, "banner_key"):
+                inst.banner_key = val
+            elif "event_select" in cid and hasattr(inst, "selected_event_id"):
+                inst.selected_event_id = int(val) if str(val).isdigit() else val
 
-    for rebuild_fn in ("_rebuild_items", "_update_buttons", "update_buttons", "refresh_components"):
+    for rebuild_fn in (
+        "_rebuild_items",
+        "_rebuild",
+        "rebuild_components",
+        "_build",
+        "_build_items",
+        "_build_components",
+        "_build_buttons",
+        "update_components",
+        "_refresh_components",
+        "_update_buttons",
+        "update_buttons",
+        "refresh_components",
+        "sync_controls",
+        "sync_buttons",
+        "_sync_buttons",
+        "_sync_styles",
+    ):
         fn = getattr(inst, rebuild_fn, None)
         if callable(fn):
             try:

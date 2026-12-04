@@ -905,6 +905,121 @@ class TestCoreInvariants(unittest.TestCase):
         d2 = core.normalize_data(copy.deepcopy(d))
         self.assertEqual(d2["gacha_users"][core.GLOBAL_GACHA_BUCKET]["7"]["cards"]["1"]["count"], 3)
 
+    def test_persistent_view_restoration_and_hsr_warp_buttons(self):
+        from types import SimpleNamespace
+        import discord
+        import cogs.logger as logger_cog
+        import cogs.hsr as hsr_cog
+        import cogs.genshin as genshin_cog
+        import cogs.gacha as gacha_cog
+        import cogs.music as music_cog
+        import cogs.life as life_cog
+
+        # 1) HSRWarpAgainView row 2 contains 파티 편성 & 도감 buttons
+        w_view = hsr_cog.HSRWarpAgainView(banner_key="char1", skip_anim=True, practice=True)
+        labels = [getattr(c, "label", "") for c in w_view.children]
+        self.assertIn("⚔️ 파티 편성", labels)
+        self.assertIn("📖 도감", labels)
+
+        # 2) ServerLogHubView restores selected_category from embed title and rebuilds sub_select
+        fake_msg_log = SimpleNamespace(
+            embeds=[SimpleNamespace(title="📂 [💬 Messages] 카테고리 상세 설정", description="")],
+            components=[],
+        )
+        fake_inter_log = SimpleNamespace(
+            user=SimpleNamespace(id=1, display_name="관리자"),
+            guild=SimpleNamespace(id=100),
+            guild_id=100,
+            message=fake_msg_log,
+        )
+        log_view = core.reconstruct_safe_view(logger_cog.ServerLogHubView, fake_inter_log)
+        self.assertIsNotNone(log_view)
+        self.assertEqual(log_view.selected_category, "messages")
+        cids = [getattr(c, "custom_id", "") for c in log_view.children]
+        self.assertIn("norosi:ServerLogHubView:sub_select", cids)
+
+        # 3) GenshinPokedexView & HSRPokedexView restore tab, kind_filter, search_keyword, page
+        fake_msg_dex = SimpleNamespace(
+            embeds=[
+                SimpleNamespace(
+                    title="📖 도감",
+                    description="🔍 **검색 필터:** `번개`",
+                    footer=SimpleNamespace(text="페이지 3/5 • 보유율 50%"),
+                )
+            ],
+            components=[
+                SimpleNamespace(
+                    children=[
+                        SimpleNamespace(label="🔒 미보유 목록", style=discord.ButtonStyle.primary),
+                        SimpleNamespace(label="🗡️ 무기", style=discord.ButtonStyle.success),
+                    ]
+                )
+            ],
+        )
+        gi_dex = genshin_cog.GenshinPokedexView(guild_id=100)
+        gi_dex._restore_from_message(SimpleNamespace(message=fake_msg_dex))
+        self.assertEqual(gi_dex.tab, "unowned")
+        self.assertEqual(gi_dex.kind_filter, "weapon")
+        self.assertEqual(gi_dex.search_keyword, "번개")
+
+        # 4) EventForecastView restores year, month, and selected_event_id
+        fake_msg_fc = SimpleNamespace(
+            embeds=[SimpleNamespace(title="🔮 2026년 5월 한섭 미래시 달력", description="", fields=[])],
+            components=[
+                SimpleNamespace(
+                    children=[
+                        SimpleNamespace(options=[SimpleNamespace(default=True, value="200")])
+                    ]
+                )
+            ],
+        )
+        fc_view = gacha_cog.EventForecastView()
+        fc_view._restore_from_message(SimpleNamespace(message=fake_msg_fc))
+        self.assertEqual(fc_view.year, 2026)
+        self.assertEqual(fc_view.month, 5)
+        self.assertEqual(fc_view.selected_event_id, 200)
+
+        # 5) MoodRadioView & CookingView restore toggle states
+        fake_msg_mood = SimpleNamespace(
+            components=[
+                SimpleNamespace(
+                    children=[
+                        SimpleNamespace(
+                            custom_id="norosi:MoodRadioView:mood_cafe",
+                            label="카페피아노",
+                            style=discord.ButtonStyle.primary,
+                        ),
+                        SimpleNamespace(
+                            custom_id="norosi:MoodRadioView:shuffle",
+                            label="셔플: OFF",
+                            style=discord.ButtonStyle.secondary,
+                        ),
+                    ]
+                )
+            ]
+        )
+        mr_view = music_cog.MoodRadioView()
+        mr_view._restore_from_message(SimpleNamespace(message=fake_msg_mood))
+        self.assertEqual(mr_view.selected_mood, "cafe")
+        self.assertFalse(mr_view.shuffle_on)
+
+        fake_msg_cook = SimpleNamespace(
+            components=[
+                SimpleNamespace(
+                    children=[
+                        SimpleNamespace(
+                            custom_id="norosi:CookingView:toggle_auto_eat",
+                            label="⚡ 조리 후 즉시 취식: ON",
+                        )
+                    ]
+                )
+            ]
+        )
+        ck_view = life_cog.CookingView(guild_id=100)
+        ck_view._restore_from_message(SimpleNamespace(message=fake_msg_cook))
+        self.assertTrue(ck_view.auto_eat)
+
 
 if __name__ == "__main__":
     unittest.main()
+

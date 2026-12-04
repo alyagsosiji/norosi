@@ -25,10 +25,11 @@ VERSION_HISTORY: list[dict[str, Any]] = [
                 "모집 수정 창과 건의 작성 창이 긴 내용 때문에 열리지 않던 문제, 모집에서 방코드 줄을 지워도 남던 문제를 고쳤어요.",
                 "끝말잇기 기권 버튼이 종료 후 응답 없이 실패하거나 동시에 눌려 꼬이던 문제를 고쳤어요.",
                 "서버 공지 미리보기에서 전체 멘션이 울리지 않던 문제와 봇 주인의 로그 설정 권한 확인 오류를 고쳤어요.",
+                "스타레일 워프 결과 화면에 파티 편성·도감 바로가기 버튼이 빠졌던 문제를 고치고, 봇 재시작 후 로그 상세 설정·이벤트 허브·미래시 달력·원신/스타레일 도감·무드 라디오·요리 화면의 선택 상태가 풀리던 문제를 고쳤어요.",
             ],
         },
         "fixed": [
-            "bot.py __main__ 모듈 별칭 등록, StickyDetailConfigView select 활성화, sell_fish_by_uid 잠금 검사/skip_locked, reconstruct_safe_view mode·recurring·challenger·prefs·ReactionRoleStudio 인자 수정, HelpCategoryView 복원, 페이지 정규식, MasterDashboardView 교차 메시지 분리, Supporter 이름 동기화, 모달 기본값 길이 제한, 끝말잇기 기권 락",
+            "bot.py __main__ 모듈 별칭 등록, StickyDetailConfigView select 활성화, sell_fish_by_uid 잠금 검사/skip_locked, reconstruct_safe_view mode·recurring·challenger·prefs·ReactionRoleStudio·EventHubView 인자 수정, HelpCategoryView/ServerLogHubView/EventForecastView/Genshin·HSR Pokedex·Pull·Ranking·Rate/HomeShortcutEditView/CookingView/MoodRadioView 상태 복원, HSRWarpAgainView 파티·도감 버튼 연결, 다중 Select component_type·옵션값 분기 매칭",
         ],
     },
     {
