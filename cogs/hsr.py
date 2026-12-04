@@ -346,6 +346,10 @@ async def send_hsr_warp_result(
             embeds.append(sp_emb)
             splash_pairs.append((sp_emb, it))
 
+    if hasattr(view, "last_res"):
+        view.last_res = result
+    if hasattr(view, "last_file_specs"):
+        view.last_file_specs = list(file_specs)
     files = [discord.File(io.BytesIO(b), filename=fn) for b, fn in file_specs]
     if edit_in_place or in_place_edited:
         try:
@@ -429,6 +433,59 @@ class _HSRBannerSelect(discord.ui.Select):
         await view._run_rewarp_with_cooldown(interaction, view.last_count, edit_in_place=True)
 
 
+async def return_to_hsr_warp_view(
+    interaction: discord.Interaction,
+    parent_gacha_view: Optional["HSRWarpAgainView"] = None,
+    guild_id: int = 0,
+    user: Optional[discord.abc.User] = None,
+):
+    """스타레일 워프 서브 화면(보관함·파티 편성·도감·상점·상시 300 선택)에서 스타레일 워프 화면으로 즉시 복귀"""
+    target_user = user or (getattr(parent_gacha_view, "user", None) if parent_gacha_view else None) or interaction.user
+    gid = guild_id or (interaction.guild_id or 0)
+    data = await asyncio.to_thread(core.load_data)
+    u_state = hsr_core.ensure_hsr_user(data, gid, target_user.id)
+
+    if parent_gacha_view is not None and getattr(parent_gacha_view, "last_res", None):
+        res = dict(parent_gacha_view.last_res)
+        res["user_state"] = u_state
+        parent_gacha_view._build_items()
+        await send_hsr_warp_result(
+            interaction,
+            res,
+            view=parent_gacha_view,
+            skip_anim=True,
+            edit_in_place=True,
+        )
+        return
+
+    rewarp_view = parent_gacha_view or HSRWarpAgainView(user=target_user)
+    rewarp_view.user = target_user
+    rewarp_view._build_items()
+
+    b_key = rewarp_view.banner_key if rewarp_view.banner_key in hsr_core.HSR_BANNER_CONFIGS else "char1"
+    b_cfg = hsr_core.HSR_BANNER_CONFIGS[b_key]
+    pity_line = (
+        f"• **워프 스택:** 캐릭터 `{u_state.get('pity_char', 0)}/90` · 광추 `{u_state.get('pity_lc', 0)}/80`"
+        f" · 유물 `{u_state.get('pity_relic', 0)}/50` · 상시 `{u_state.get('pity_standard', 0)}/90` *(누적 300: `{u_state.get('standard_total_pulls', 0)}/300`)*"
+    )
+    wallet_line = (
+        f"• **보유 재화:** 🌟 스타라이트 `{u_state.get('starlight', 0):,}` · 🫧 잔화 `{u_state.get('embers', 0):,}`"
+        f" · 🪙 헤르타채권 `{u_state.get('herta_bond', 0):,}` · 🎫 특별티켓 `{u_state.get('special_pass', 0):,}`"
+    )
+    embed = discord.Embed(
+        title=f"🌌 붕괴: 스타레일 은하열차 워프 — {b_cfg['name']}",
+        description=(
+            f"👤 **{target_user.display_name}**님의 워프 대기 화면입니다.\n"
+            f"└ 하단 **`[🚆 10회 워프]`** 또는 **`[🎫 1회 워프]`** 버튼으로 바로 도약할 수 있습니다!"
+        ),
+        color=discord.Color.from_rgb(174, 114, 255),
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    embed.add_field(name="🧭 워프 스택 & 재화 현황", value=f"{pity_line}\n{wallet_line}", inline=False)
+    embed.set_footer(text=f"하단 버튼으로 현재 창에서 즉시 재워프·배너 전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
+    await core.safe_edit_response(interaction, content=None, embeds=[embed], attachments=[], view=rewarp_view)
+
+
 class HSRWarpAgainView(core.SafeView):
     def __init__(
         self,
@@ -445,6 +502,8 @@ class HSRWarpAgainView(core.SafeView):
         self.skip_anim = bool(skip_anim) if skip_anim is not None else bool(core.get_user_ui_pref(uid, 'hsr_skip_anim', False))
         self.practice = practice
         self.last_count = last_count
+        self.last_res: dict | None = None
+        self.last_file_specs: list = []
         self._lock = asyncio.Lock()
         self._build_items()
 
@@ -594,43 +653,44 @@ class HSRWarpAgainView(core.SafeView):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
-        v = HSRInventoryView(interaction.guild_id or 0, interaction.user)
+        v = HSRInventoryView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
         await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_shop(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
-        v = HSRShopView(interaction.guild_id or 0, interaction.user)
+        v = HSRShopView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
         await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_party(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
-        v = HSRPartyView(interaction.guild_id or 0, interaction.user)
+        v = HSRPartyView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
         await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_dex(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
-        v = HSRPokedexView(interaction.guild_id or 0, interaction.user, tab="owned")
+        v = HSRPokedexView(interaction.guild_id or 0, interaction.user, tab="owned", parent_gacha_view=self)
         await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_300(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
-        v = HSRStandard300View(interaction.guild_id or 0, interaction.user)
+        v = HSRStandard300View(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
         await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
 
 class HSRStandard300View(core.SafeView):
-    def __init__(self, guild_id: int = 0, user: discord.User | None = None):
+    def __init__(self, guild_id: int = 0, user: discord.User | None = None, parent_gacha_view=None):
         super().__init__(timeout=600)
         self.guild_id = guild_id
         self.user = user
+        self.parent_gacha_view = parent_gacha_view
         self._build()
 
     def _build(self):
@@ -659,10 +719,25 @@ class HSRStandard300View(core.SafeView):
         sel.callback = self._on_pick
         self.add_item(sel)
 
+        b_back = discord.ui.Button(
+            label="↩️ 워프로 돌아가기",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+            custom_id="norosi:HSRStandard300View:back_to_gacha",
+        )
+        b_back.callback = self._on_back_to_gacha
+        self.add_item(b_back)
+
+    async def _on_back_to_gacha(self, interaction: discord.Interaction):
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+        await core.safe_defer(interaction)
+        await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+
     async def _on_pick(self, interaction: discord.Interaction):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인만 선택할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction, ephemeral=True)
+        await core.safe_defer(interaction)
         if self.user is None:
             self.user = interaction.user
         gid = self.guild_id or (interaction.guild_id or 0)
@@ -717,13 +792,22 @@ class HSRInventorySearchModal(core.SafeModal, title="🔍 스타레일 보관함
 
 
 class HSRInventoryView(core.SafeView):
-    def __init__(self, guild_id: int = 0, user: discord.User | None = None, filter_mode: str = "all", page: int = 0, search_keyword: str = ""):
+    def __init__(
+        self,
+        guild_id: int = 0,
+        user: discord.User | None = None,
+        filter_mode: str = "all",
+        page: int = 0,
+        search_keyword: str = "",
+        parent_gacha_view=None,
+    ):
         super().__init__(timeout=300)
         self.guild_id = guild_id
         self.user = user
         self.filter_mode = filter_mode
         self.page = page
         self.search_keyword = str(search_keyword or "").strip()
+        self.parent_gacha_view = parent_gacha_view
         self._per_page = 10
         self._build()
 
@@ -853,6 +937,15 @@ class HSRInventoryView(core.SafeView):
             b_clear.callback = self._on_clear_search
             self.add_item(b_clear)
 
+        b_back = discord.ui.Button(
+            label="↩️ 워프로 돌아가기",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:HSRInventoryView:back_to_gacha",
+        )
+        b_back.callback = self._on_back_to_gacha
+        self.add_item(b_back)
+
         core.sync_page_number_buttons(
             self,
             current_page=self.page,
@@ -864,6 +957,12 @@ class HSRInventoryView(core.SafeView):
             active_style=discord.ButtonStyle.primary,
             custom_id_prefix="norosi:HSRInv:p",
         )
+
+    async def _on_back_to_gacha(self, interaction: discord.Interaction):
+        if not await self._guard(interaction):
+            return
+        await core.safe_defer(interaction)
+        await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def _on_search(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
@@ -1186,6 +1285,7 @@ class HSRPokedexView(core.SafeView):
         kind_filter: str = "all",
         page: int = 0,
         search_keyword: str = "",
+        parent_gacha_view=None,
     ):
         super().__init__(timeout=300)
         self.guild_id = guild_id
@@ -1194,6 +1294,7 @@ class HSRPokedexView(core.SafeView):
         self.kind_filter = kind_filter
         self.page = page
         self.search_keyword = str(search_keyword or "").strip()
+        self.parent_gacha_view = parent_gacha_view
         self._per_page = 12
         self._build()
 
@@ -1369,6 +1470,17 @@ class HSRPokedexView(core.SafeView):
         self.add_item(b_prev)
         self.add_item(b_next)
 
+        b_back = discord.ui.Button(label="↩️ 워프로 돌아가기", style=discord.ButtonStyle.secondary, row=2)
+
+        async def _back_gacha(interaction: discord.Interaction):
+            if self.user and interaction.user.id != self.user.id:
+                return await core.safe_send_response(interaction, "❌ 본인 도감 화면만 조작 가능합니다.", ephemeral=True)
+            await core.safe_defer(interaction)
+            await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+
+        b_back.callback = _back_gacha
+        self.add_item(b_back)
+
     def build_embed(self) -> discord.Embed:
         stats, items = self._get_list()
         max_page = max(1, (len(items) + self._per_page - 1) // self._per_page)
@@ -1410,11 +1522,12 @@ class HSRPokedexView(core.SafeView):
 
 
 class HSRShopView(core.SafeView):
-    def __init__(self, guild_id: int = 0, user: discord.User | None = None, shop_tab: str = "starlight"):
+    def __init__(self, guild_id: int = 0, user: discord.User | None = None, shop_tab: str = "starlight", parent_gacha_view=None):
         super().__init__(timeout=300)
         self.guild_id = guild_id
         self.user = user
         self.shop_tab = shop_tab
+        self.parent_gacha_view = parent_gacha_view
         self._build()
 
     def _restore_from_message(self, interaction: discord.Interaction):
@@ -1456,6 +1569,15 @@ class HSRShopView(core.SafeView):
 
             b.callback = _cb
             self.add_item(b)
+
+        b_back = discord.ui.Button(
+            label="↩️ 워프로 돌아가기",
+            style=discord.ButtonStyle.secondary,
+            row=0,
+            custom_id="norosi:HSRShopView:back_to_gacha",
+        )
+        b_back.callback = self._on_back_to_gacha
+        self.add_item(b_back)
 
         opts = []
         if self.shop_tab == "starlight":
@@ -1510,6 +1632,12 @@ class HSRShopView(core.SafeView):
             sel.callback = self._on_buy
             self.add_item(sel)
 
+    async def _on_back_to_gacha(self, interaction: discord.Interaction):
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 상점만 이용할 수 있습니다.", ephemeral=True)
+        await core.safe_defer(interaction)
+        await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+
     async def _on_buy(self, interaction: discord.Interaction):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인 상점만 이용할 수 있습니다.", ephemeral=True)
@@ -1556,10 +1684,11 @@ class HSRShopView(core.SafeView):
 
 
 class HSRPartyView(core.SafeView):
-    def __init__(self, guild_id: int = 0, user: discord.User | None = None):
+    def __init__(self, guild_id: int = 0, user: discord.User | None = None, parent_gacha_view=None):
         super().__init__(timeout=300)
         self.guild_id = guild_id
         self.user = user
+        self.parent_gacha_view = parent_gacha_view
         self._build()
 
     def _build(self):
@@ -1617,6 +1746,21 @@ class HSRPartyView(core.SafeView):
         )
         b_clr.callback = self._on_clear
         self.add_item(b_clr)
+
+        b_back = discord.ui.Button(
+            label="↩️ 워프로 돌아가기",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+            custom_id="norosi:HSRPartyView:back_to_gacha",
+        )
+        b_back.callback = self._on_back_to_gacha
+        self.add_item(b_back)
+
+    async def _on_back_to_gacha(self, interaction: discord.Interaction):
+        if not await self._guard(interaction):
+            return
+        await core.safe_defer(interaction)
+        await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def _guard(self, interaction: discord.Interaction) -> bool:
         if self.user and interaction.user.id != self.user.id:

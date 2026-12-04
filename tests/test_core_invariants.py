@@ -1296,6 +1296,63 @@ class TestCoreInvariants(unittest.TestCase):
         self.assertIn("edit_in_place", inspect.signature(genshin_mod.send_genshin_pull_result).parameters)
         self.assertIn("edit_in_place", inspect.signature(hsr_mod.send_hsr_warp_result).parameters)
 
+    def test_gacha_subviews_include_back_to_gacha_button(self):
+        from types import SimpleNamespace
+        import cogs.gacha as gacha_mod
+        import cogs.genshin as genshin_mod
+        import cogs.hsr as hsr_mod
+
+        fake_user = SimpleNamespace(id=777, display_name="테스터")
+
+        # 1) Proseka Gacha subviews
+        proseka_views = [
+            gacha_mod.DuplicateConvertConfirmView(100, fake_user),
+            gacha_mod.GachaCeilingExchangeView(100, fake_user),
+            gacha_mod.SelectListGachaView(100, fake_user),
+            gacha_mod.CharacterRankView(100, fake_user),
+            gacha_mod.CharacterCostumeWardrobeView(100, fake_user),
+            gacha_mod.MyInventoryView(100, fake_user, []),
+            gacha_mod.CardPokedexView(100, fake_user, [], []),
+            gacha_mod.MasterRankView(100, fake_user, []),
+            gacha_mod.SekaiLiveView(100, fake_user),
+        ]
+        for v in proseka_views:
+            labels = [getattr(c, "label", "") or "" for c in v.children]
+            self.assertTrue(
+                any("돌아가기" in lbl for lbl in labels),
+                f"{type(v).__name__} missing 돌아가기 button (found: {labels})",
+            )
+
+        # 2) Genshin Gacha subviews
+        genshin_views = [
+            genshin_mod.GenshinFatePathView(100, fake_user),
+            genshin_mod.GenshinInventoryView(100, fake_user),
+            genshin_mod.GenshinPokedexView(100, fake_user),
+            genshin_mod.GenshinShopView(100, fake_user),
+            genshin_mod.GenshinPartyView(100, fake_user),
+        ]
+        for v in genshin_views:
+            labels = [getattr(c, "label", "") or "" for c in v.children]
+            self.assertTrue(
+                any("돌아가기" in lbl for lbl in labels),
+                f"{type(v).__name__} missing 돌아가기 button (found: {labels})",
+            )
+
+        # 3) HSR Warp subviews
+        hsr_views = [
+            hsr_mod.HSRStandard300View(100, fake_user),
+            hsr_mod.HSRInventoryView(100, fake_user),
+            hsr_mod.HSRPokedexView(100, fake_user),
+            hsr_mod.HSRShopView(100, fake_user),
+            hsr_mod.HSRPartyView(100, fake_user),
+        ]
+        for v in hsr_views:
+            labels = [getattr(c, "label", "") or "" for c in v.children]
+            self.assertTrue(
+                any("돌아가기" in lbl for lbl in labels),
+                f"{type(v).__name__} missing 돌아가기 button (found: {labels})",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
