@@ -1306,15 +1306,15 @@ class TestCoreInvariants(unittest.TestCase):
 
         # 1) Proseka Gacha subviews
         proseka_views = [
-            gacha_mod.DuplicateConvertConfirmView(100, fake_user),
-            gacha_mod.GachaCeilingExchangeView(100, fake_user),
-            gacha_mod.SelectListGachaView(100, fake_user),
-            gacha_mod.CharacterRankView(100, fake_user),
-            gacha_mod.CharacterCostumeWardrobeView(100, fake_user),
-            gacha_mod.MyInventoryView(100, fake_user, []),
-            gacha_mod.CardPokedexView(100, fake_user, [], []),
-            gacha_mod.MasterRankView(100, fake_user, []),
-            gacha_mod.SekaiLiveView(100, fake_user),
+            gacha_mod.DuplicateConvertConfirmView(guild_id=100, user=fake_user),
+            gacha_mod.GachaCeilingExchangeView(user=fake_user, guild_id=100),
+            gacha_mod.SelectListGachaView(user=fake_user, guild_id=100),
+            gacha_mod.CharacterRankView(user=fake_user, guild_id=100),
+            gacha_mod.CharacterCostumeWardrobeView(user=fake_user, guild_id=100),
+            gacha_mod.MyInventoryView(user=fake_user, card_list=[], guild_id=100),
+            gacha_mod.CardPokedexView(user=fake_user, stats={}, guild_id=100),
+            gacha_mod.MasterRankView(user=fake_user, guild_id=100),
+            gacha_mod.SekaiLiveView(user=fake_user, guild_id=100),
         ]
         for v in proseka_views:
             labels = [getattr(c, "label", "") or "" for c in v.children]
@@ -1325,11 +1325,11 @@ class TestCoreInvariants(unittest.TestCase):
 
         # 2) Genshin Gacha subviews
         genshin_views = [
-            genshin_mod.GenshinFatePathView(100, fake_user),
-            genshin_mod.GenshinInventoryView(100, fake_user),
-            genshin_mod.GenshinPokedexView(100, fake_user),
-            genshin_mod.GenshinShopView(100, fake_user),
-            genshin_mod.GenshinPartyView(100, fake_user),
+            genshin_mod.GenshinFatePathView(guild_id=100, user=fake_user),
+            genshin_mod.GenshinInventoryView(guild_id=100, user=fake_user),
+            genshin_mod.GenshinPokedexView(guild_id=100, user=fake_user),
+            genshin_mod.GenshinShopView(guild_id=100, user=fake_user),
+            genshin_mod.GenshinPartyView(guild_id=100, user=fake_user),
         ]
         for v in genshin_views:
             labels = [getattr(c, "label", "") or "" for c in v.children]
@@ -1340,11 +1340,11 @@ class TestCoreInvariants(unittest.TestCase):
 
         # 3) HSR Warp subviews
         hsr_views = [
-            hsr_mod.HSRStandard300View(100, fake_user),
-            hsr_mod.HSRInventoryView(100, fake_user),
-            hsr_mod.HSRPokedexView(100, fake_user),
-            hsr_mod.HSRShopView(100, fake_user),
-            hsr_mod.HSRPartyView(100, fake_user),
+            hsr_mod.HSRStandard300View(guild_id=100, user=fake_user),
+            hsr_mod.HSRInventoryView(guild_id=100, user=fake_user),
+            hsr_mod.HSRPokedexView(guild_id=100, user=fake_user),
+            hsr_mod.HSRShopView(guild_id=100, user=fake_user),
+            hsr_mod.HSRPartyView(guild_id=100, user=fake_user),
         ]
         for v in hsr_views:
             labels = [getattr(c, "label", "") or "" for c in v.children]

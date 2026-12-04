@@ -10,9 +10,11 @@ import ast
 import asyncio
 import os
 import pathlib
-import py_compile
+import shutil
 import sys
 from unittest.mock import AsyncMock, MagicMock
+
+sys.dont_write_bytecode = True
 
 BASE_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
@@ -20,17 +22,20 @@ if str(BASE_DIR) not in sys.path:
 
 
 def check_syntax_and_ast() -> None:
+    for pycache_dir in BASE_DIR.rglob("__pycache__"):
+        shutil.rmtree(pycache_dir, ignore_errors=True)
     files = (
         sorted(BASE_DIR.glob("*.py"))
         + sorted((BASE_DIR / "cogs").glob("*.py"))
         + sorted((BASE_DIR / "deploy").glob("*.py"))
         + sorted((BASE_DIR / "scripts").glob("*.py"))
+        + sorted((BASE_DIR / "tests").glob("*.py"))
     )
     errors: list[str] = []
     for p in files:
-        py_compile.compile(str(p), doraise=True)
         src = p.read_text(encoding="utf-8")
         tree = ast.parse(src, filename=str(p))
+        compile(tree, filename=str(p), mode="exec")
 
         for node in ast.walk(tree):
             # 1. threading.Lock held across await (deadlock)
