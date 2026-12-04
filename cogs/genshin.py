@@ -558,11 +558,21 @@ class GenshinPullAgainView(core.SafeView):
         eff = genshin_core.resolve_effective_genshin_pickup(data.get("genshin_pickup"))
         self.add_item(_GenshinBannerSelect(self.banner_key, eff))
 
-        b10 = discord.ui.Button(label="🌠 10회 기원", style=discord.ButtonStyle.primary, row=1)
+        b10 = discord.ui.Button(
+            label="🌠 10회 기원",
+            style=discord.ButtonStyle.primary,
+            row=1,
+            custom_id="norosi:GenshinPullAgainView:pull_10",
+        )
         b10.callback = self._on_10
         self.add_item(b10)
 
-        b1 = discord.ui.Button(label="✨ 1회 기원", style=discord.ButtonStyle.secondary, row=1)
+        b1 = discord.ui.Button(
+            label="✨ 1회 기원",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+            custom_id="norosi:GenshinPullAgainView:pull_1",
+        )
         b1.callback = self._on_1
         self.add_item(b1)
 
@@ -570,37 +580,73 @@ class GenshinPullAgainView(core.SafeView):
             label="⏩ 연출 스킵 ON" if self.skip_anim else "🎬 연출 보기 (3.5초)",
             style=discord.ButtonStyle.success if self.skip_anim else discord.ButtonStyle.secondary,
             row=1,
+            custom_id="norosi:GenshinPullAgainView:toggle_skip",
         )
         bskip.callback = self._on_toggle_skip
         self.add_item(bskip)
 
         if not self.practice:
-            bprac = discord.ui.Button(label="🧪 연습 모드 전환", style=discord.ButtonStyle.secondary, row=1)
+            bprac = discord.ui.Button(
+                label="🧪 연습 모드 전환",
+                style=discord.ButtonStyle.secondary,
+                row=1,
+                custom_id="norosi:GenshinPullAgainView:toggle_practice",
+            )
             bprac.callback = self._on_toggle_practice
             self.add_item(bprac)
         else:
-            breal = discord.ui.Button(label="⭐ 실전 모드 전환", style=discord.ButtonStyle.success, row=1)
+            breal = discord.ui.Button(
+                label="⭐ 실전 모드 전환",
+                style=discord.ButtonStyle.success,
+                row=1,
+                custom_id="norosi:GenshinPullAgainView:toggle_practice",
+            )
             breal.callback = self._on_toggle_practice
             self.add_item(breal)
 
         if self.banner_key == "weapon":
-            bfate = discord.ui.Button(label="🧭 신의 궤도 변경", style=discord.ButtonStyle.secondary, row=2)
+            bfate = discord.ui.Button(
+                label="🧭 신의 궤도 변경",
+                style=discord.ButtonStyle.secondary,
+                row=2,
+                custom_id="norosi:GenshinPullAgainView:fate_btn",
+            )
             bfate.callback = self._on_fate_btn
             self.add_item(bfate)
 
-        binv = discord.ui.Button(label="🎒 보관함", style=discord.ButtonStyle.secondary, row=2)
+        binv = discord.ui.Button(
+            label="🎒 보관함",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:GenshinPullAgainView:inv",
+        )
         binv.callback = self._on_inv
         self.add_item(binv)
 
-        bshop = discord.ui.Button(label="🛍️ 페이몬 상점", style=discord.ButtonStyle.secondary, row=2)
+        bshop = discord.ui.Button(
+            label="🛍️ 페이몬 상점",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:GenshinPullAgainView:shop",
+        )
         bshop.callback = self._on_shop
         self.add_item(bshop)
 
-        bparty = discord.ui.Button(label="⚔️ 파티 편성", style=discord.ButtonStyle.secondary, row=2)
+        bparty = discord.ui.Button(
+            label="⚔️ 파티 편성",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:GenshinPullAgainView:party",
+        )
         bparty.callback = self._on_party
         self.add_item(bparty)
 
-        bdex = discord.ui.Button(label="📖 도감", style=discord.ButtonStyle.secondary, row=2)
+        bdex = discord.ui.Button(
+            label="📖 도감",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:GenshinPullAgainView:dex",
+        )
         bdex.callback = self._on_dex
         self.add_item(bdex)
 
@@ -662,6 +708,7 @@ class GenshinPullAgainView(core.SafeView):
     async def _on_toggle_skip(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         self.skip_anim = not self.skip_anim
         await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, "gi_skip_anim", self.skip_anim)
         self._build_items()
@@ -670,6 +717,7 @@ class GenshinPullAgainView(core.SafeView):
     async def _on_toggle_practice(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         self.practice = not self.practice
         self._build_items()
         await core.safe_edit_response(interaction, view=self)
@@ -679,35 +727,35 @@ class GenshinPullAgainView(core.SafeView):
             return
         await core.safe_defer(interaction)
         v = GenshinFatePathView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_inv(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
         v = GenshinInventoryView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_shop(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
         v = GenshinShopView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_party(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
         v = GenshinPartyView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_dex(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
         v = GenshinPokedexView(interaction.guild_id or 0, interaction.user, tab="owned", parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
 
 class GenshinFatePathView(core.SafeView):
@@ -725,7 +773,7 @@ class GenshinFatePathView(core.SafeView):
         u_data = genshin_core.ensure_genshin_user(data, self.guild_id, self.user.id if self.user else 0)
         cur_id = u_data.get("fate_target_id")
 
-        for w in (eff.get("weapon_1"), eff.get("weapon_2")):
+        for idx, w in enumerate((eff.get("weapon_1"), eff.get("weapon_2")), start=1):
             if not w:
                 continue
             is_sel = (cur_id == w["id"])
@@ -733,6 +781,7 @@ class GenshinFatePathView(core.SafeView):
                 label=f"🧭 {w['name']}"[:80],
                 style=discord.ButtonStyle.success if is_sel else discord.ButtonStyle.primary,
                 row=0,
+                custom_id=f"norosi:GenshinFatePathView:weapon_{idx}",
             )
             wid = w["id"]
 
@@ -742,7 +791,12 @@ class GenshinFatePathView(core.SafeView):
             btn.callback = _cb
             self.add_item(btn)
 
-        b_clear = discord.ui.Button(label="❌ 궤도 해제", style=discord.ButtonStyle.danger, row=0)
+        b_clear = discord.ui.Button(
+            label="❌ 궤도 해제",
+            style=discord.ButtonStyle.danger,
+            row=0,
+            custom_id="norosi:GenshinFatePathView:clear",
+        )
 
         async def _cb_clr(interaction: discord.Interaction):
             await self._select(interaction, "NONE")
@@ -750,7 +804,12 @@ class GenshinFatePathView(core.SafeView):
         b_clear.callback = _cb_clr
         self.add_item(b_clear)
 
-        b_back = discord.ui.Button(label="↩️ 기원으로 돌아가기", style=discord.ButtonStyle.secondary, row=0)
+        b_back = discord.ui.Button(
+            label="↩️ 기원으로 돌아가기",
+            style=discord.ButtonStyle.secondary,
+            row=0,
+            custom_id="norosi:GenshinFatePathView:back_to_gacha",
+        )
         b_back.callback = self._on_back_to_gacha
         self.add_item(b_back)
 
@@ -1073,13 +1132,22 @@ class GenshinInventoryView(core.SafeView):
         if not await self._guard(interaction):
             return
         ikey = interaction.data["values"][0]
-        await core.safe_defer(interaction, ephemeral=True)
-        v = GenshinItemDetailView(self.guild_id, interaction.user, ikey)
+        await core.safe_defer(interaction)
+        v = GenshinItemDetailView(
+            self.guild_id,
+            interaction.user,
+            ikey,
+            parent_inventory_view=self,
+            parent_gacha_view=self.parent_gacha_view,
+        )
         emb, f = await v.build_embed_and_file()
-        if f:
-            await interaction.followup.send(embed=emb, file=f, view=v, ephemeral=True, wait=True)
-        else:
-            await interaction.followup.send(embed=emb, view=v, ephemeral=True, wait=True)
+        await core.safe_edit_response(
+            interaction,
+            content=None,
+            embed=emb,
+            attachments=[f] if f else [],
+            view=v,
+        )
 
     def build_embed(self) -> discord.Embed:
         u_data, items = self._get_filtered_items()
@@ -1121,11 +1189,20 @@ class GenshinInventoryView(core.SafeView):
 
 
 class GenshinItemDetailView(core.SafeView):
-    def __init__(self, guild_id: int = 0, user: discord.User | None = None, item_key: str = ""):
+    def __init__(
+        self,
+        guild_id: int = 0,
+        user: discord.User | None = None,
+        item_key: str = "",
+        parent_inventory_view=None,
+        parent_gacha_view=None,
+    ):
         super().__init__(timeout=600)
         self.guild_id = guild_id
         self.user = user
         self.item_key = item_key
+        self.parent_inventory_view = parent_inventory_view
+        self.parent_gacha_view = parent_gacha_view or getattr(parent_inventory_view, "parent_gacha_view", None)
         self._build()
 
     def _restore_from_message(self, interaction: discord.Interaction):
@@ -1159,6 +1236,7 @@ class GenshinItemDetailView(core.SafeView):
             label="🔓 잠금 해제" if locked else "🔒 잠금 설정",
             style=discord.ButtonStyle.secondary if locked else discord.ButtonStyle.primary,
             row=0,
+            custom_id="norosi:GenshinItemDetailView:lock",
         )
         b_lock.callback = self._on_lock
         self.add_item(b_lock)
@@ -1169,6 +1247,7 @@ class GenshinItemDetailView(core.SafeView):
                 style=discord.ButtonStyle.success,
                 disabled=(int(it.get("level", 1)) >= 90),
                 row=0,
+                custom_id="norosi:GenshinItemDetailView:lvup",
             )
             b_lv.callback = self._on_lvup
             self.add_item(b_lv)
@@ -1179,9 +1258,54 @@ class GenshinItemDetailView(core.SafeView):
                 style=discord.ButtonStyle.success,
                 disabled=(art_lv >= 20),
                 row=0,
+                custom_id="norosi:GenshinItemDetailView:art_lvup",
             )
             b_alv.callback = self._on_art_lvup
             self.add_item(b_alv)
+
+        b_inv = discord.ui.Button(
+            label="↩️ 보관함으로",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+            custom_id="norosi:GenshinItemDetailView:back_to_inv",
+        )
+        b_inv.callback = self._on_back_to_inv
+        self.add_item(b_inv)
+
+        b_gacha = discord.ui.Button(
+            label="↩️ 기원으로 돌아가기",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+            custom_id="norosi:GenshinItemDetailView:back_to_gacha",
+        )
+        b_gacha.callback = self._on_back_to_gacha
+        self.add_item(b_gacha)
+
+    async def _on_back_to_inv(self, interaction: discord.Interaction):
+        self._restore_from_message(interaction)
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+        await core.safe_defer(interaction)
+        inv_view = self.parent_inventory_view or GenshinInventoryView(
+            self.guild_id or (interaction.guild_id or 0),
+            self.user or interaction.user,
+            parent_gacha_view=self.parent_gacha_view,
+        )
+        inv_view._build()
+        await core.safe_edit_response(
+            interaction,
+            content=None,
+            embed=inv_view.build_embed(),
+            attachments=[],
+            view=inv_view,
+        )
+
+    async def _on_back_to_gacha(self, interaction: discord.Interaction):
+        self._restore_from_message(interaction)
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+        await core.safe_defer(interaction)
+        await return_to_genshin_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def build_embed_and_file(self) -> tuple[discord.Embed, discord.File | None]:
         genshin_core.load_genshin_kr_db()
@@ -1327,15 +1451,28 @@ class GenshinPokedexView(core.SafeView):
         msg = getattr(interaction, "message", None)
         if not msg:
             return
-        tab_map = {"✅ 보유 목록": "owned", "🔒 미보유 목록": "unowned", "📋 전체 도감": "all"}
+        tab_map = {
+            "✅ 보유 목록": "owned",
+            "✨ 보유 목록": "owned",
+            "🔒 미보유 목록": "unowned",
+            "❔ 미보유": "unowned",
+            "📋 전체 도감": "all",
+            "📖 전체 도감": "all",
+        }
         kf_map = {
             "전체": "all",
             "🧑 캐릭터": "char",
+            "캐릭터": "char",
             "🗡️ 무기": "weapon",
+            "무기": "weapon",
             "🏺 성유물": "artifact",
+            "성유물": "artifact",
             "★5": "r5",
+            "★5만": "r5",
             "★4": "r4",
+            "★4만": "r4",
             "★3": "r3",
+            "★3이하": "r3",
         }
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []) or []:
@@ -1393,11 +1530,17 @@ class GenshinPokedexView(core.SafeView):
         self.page = max(0, min(self.page, max_page))
 
         for lbl, key in [("✨ 보유 목록", "owned"), ("❔ 미보유", "unowned"), ("📖 전체 도감", "all")]:
-            b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.primary if self.tab == key else discord.ButtonStyle.secondary, row=0)
+            b = discord.ui.Button(
+                label=lbl,
+                style=discord.ButtonStyle.primary if self.tab == key else discord.ButtonStyle.secondary,
+                row=0,
+                custom_id=f"norosi:GenshinPokedexView:tab_{key}",
+            )
 
             async def _cb(interaction: discord.Interaction, t=key):
                 if self.user and interaction.user.id != self.user.id:
                     return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 전환 가능합니다.", ephemeral=True)
+                await core.safe_defer(interaction)
                 self.user = self.user or interaction.user
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
                 self.tab = t
@@ -1412,6 +1555,7 @@ class GenshinPokedexView(core.SafeView):
             label="🔍 도감 검색" if not self.search_keyword else f"🔍 '{self.search_keyword[:8]}'",
             style=discord.ButtonStyle.primary if self.search_keyword else discord.ButtonStyle.secondary,
             row=0,
+            custom_id="norosi:GenshinPokedexView:search",
         )
 
         async def _on_search(interaction: discord.Interaction):
@@ -1425,11 +1569,17 @@ class GenshinPokedexView(core.SafeView):
         self.add_item(b_search)
 
         if self.search_keyword:
-            b_clear = discord.ui.Button(label="✖️ 검색 해제", style=discord.ButtonStyle.danger, row=0)
+            b_clear = discord.ui.Button(
+                label="✖️ 검색 해제",
+                style=discord.ButtonStyle.danger,
+                row=0,
+                custom_id="norosi:GenshinPokedexView:clear_search",
+            )
 
             async def _on_clear(interaction: discord.Interaction):
                 if self.user and interaction.user.id != self.user.id:
                     return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 조작할 수 있습니다.", ephemeral=True)
+                await core.safe_defer(interaction)
                 self.search_keyword = ""
                 self.page = 0
                 self._build()
@@ -1439,11 +1589,17 @@ class GenshinPokedexView(core.SafeView):
             self.add_item(b_clear)
 
         for lbl, kf in [("전체", "all"), ("캐릭터", "char"), ("무기", "weapon"), ("성유물", "artifact"), ("★5만", "r5")]:
-            b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary, row=1)
+            b = discord.ui.Button(
+                label=lbl,
+                style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary,
+                row=1,
+                custom_id=f"norosi:GenshinPokedexView:filter_{kf}",
+            )
 
             async def _cb_k(interaction: discord.Interaction, k=kf):
                 if self.user and interaction.user.id != self.user.id:
                     return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 전환 가능합니다.", ephemeral=True)
+                await core.safe_defer(interaction)
                 self.user = self.user or interaction.user
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
                 self.kind_filter = k
@@ -1455,11 +1611,17 @@ class GenshinPokedexView(core.SafeView):
             self.add_item(b)
 
         for lbl, kf in [("★4만", "r4"), ("★3이하", "r3")]:
-            b_rk = discord.ui.Button(label=lbl, style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary, row=2)
+            b_rk = discord.ui.Button(
+                label=lbl,
+                style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary,
+                row=2,
+                custom_id=f"norosi:GenshinPokedexView:filter_{kf}",
+            )
 
             async def _cb_rk(interaction: discord.Interaction, k=kf):
                 if self.user and interaction.user.id != self.user.id:
                     return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 전환 가능합니다.", ephemeral=True)
+                await core.safe_defer(interaction)
                 self.user = self.user or interaction.user
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
                 self.kind_filter = k if self.kind_filter != k else "all"
@@ -1470,12 +1632,25 @@ class GenshinPokedexView(core.SafeView):
             b_rk.callback = _cb_rk
             self.add_item(b_rk)
 
-        b_prev = discord.ui.Button(label="◀ 이전", style=discord.ButtonStyle.secondary, disabled=(self.page <= 0), row=2)
-        b_next = discord.ui.Button(label="다음 ▶", style=discord.ButtonStyle.secondary, disabled=(self.page >= max_page), row=2)
+        b_prev = discord.ui.Button(
+            label="◀ 이전",
+            style=discord.ButtonStyle.secondary,
+            disabled=(self.page <= 0),
+            row=2,
+            custom_id="norosi:GenshinPokedexView:prev",
+        )
+        b_next = discord.ui.Button(
+            label="다음 ▶",
+            style=discord.ButtonStyle.secondary,
+            disabled=(self.page >= max_page),
+            row=2,
+            custom_id="norosi:GenshinPokedexView:next",
+        )
 
         async def _prev(interaction: discord.Interaction):
             if self.user and interaction.user.id != self.user.id:
                 return await core.safe_send_response(interaction, "❌ 본인 도감 화면만 조작 가능합니다.", ephemeral=True)
+            await core.safe_defer(interaction)
             self.user = self.user or interaction.user
             self.guild_id = self.guild_id or (interaction.guild_id or 0)
             self.page = max(0, self.page - 1)
@@ -1485,6 +1660,7 @@ class GenshinPokedexView(core.SafeView):
         async def _next(interaction: discord.Interaction):
             if self.user and interaction.user.id != self.user.id:
                 return await core.safe_send_response(interaction, "❌ 본인 도감 화면만 조작 가능합니다.", ephemeral=True)
+            await core.safe_defer(interaction)
             self.user = self.user or interaction.user
             self.guild_id = self.guild_id or (interaction.guild_id or 0)
             self.page += 1
@@ -1496,7 +1672,12 @@ class GenshinPokedexView(core.SafeView):
         self.add_item(b_prev)
         self.add_item(b_next)
 
-        b_back = discord.ui.Button(label="↩️ 기원으로 돌아가기", style=discord.ButtonStyle.secondary, row=2)
+        b_back = discord.ui.Button(
+            label="↩️ 기원으로 돌아가기",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:GenshinPokedexView:back_to_gacha",
+        )
 
         async def _back_gacha(interaction: discord.Interaction):
             if self.user and interaction.user.id != self.user.id:

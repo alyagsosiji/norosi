@@ -1312,6 +1312,7 @@ class TestCoreInvariants(unittest.TestCase):
             gacha_mod.CharacterRankView(user=fake_user, guild_id=100),
             gacha_mod.CharacterCostumeWardrobeView(user=fake_user, guild_id=100),
             gacha_mod.MyInventoryView(user=fake_user, card_list=[], guild_id=100),
+            gacha_mod.CardIllustToggleView(card={}, guild_id=100, owner_id=777),
             gacha_mod.CardPokedexView(user=fake_user, stats={}, guild_id=100),
             gacha_mod.MasterRankView(user=fake_user, guild_id=100),
             gacha_mod.SekaiLiveView(user=fake_user, guild_id=100),
@@ -1327,6 +1328,7 @@ class TestCoreInvariants(unittest.TestCase):
         genshin_views = [
             genshin_mod.GenshinFatePathView(guild_id=100, user=fake_user),
             genshin_mod.GenshinInventoryView(guild_id=100, user=fake_user),
+            genshin_mod.GenshinItemDetailView(guild_id=100, user=fake_user),
             genshin_mod.GenshinPokedexView(guild_id=100, user=fake_user),
             genshin_mod.GenshinShopView(guild_id=100, user=fake_user),
             genshin_mod.GenshinPartyView(guild_id=100, user=fake_user),
@@ -1342,6 +1344,7 @@ class TestCoreInvariants(unittest.TestCase):
         hsr_views = [
             hsr_mod.HSRStandard300View(guild_id=100, user=fake_user),
             hsr_mod.HSRInventoryView(guild_id=100, user=fake_user),
+            hsr_mod.HSRItemDetailView(guild_id=100, user=fake_user),
             hsr_mod.HSRPokedexView(guild_id=100, user=fake_user),
             hsr_mod.HSRShopView(guild_id=100, user=fake_user),
             hsr_mod.HSRPartyView(guild_id=100, user=fake_user),
@@ -1352,6 +1355,41 @@ class TestCoreInvariants(unittest.TestCase):
                 any("돌아가기" in lbl for lbl in labels),
                 f"{type(v).__name__} missing 돌아가기 button (found: {labels})",
             )
+
+        # 4) Verify safe_edit_response revives a stopped view and re-registers it in _view_store
+        async def _verify_revive():
+            gacha_view = gacha_mod.GachaPullAgainView(user=fake_user, guild_id=100)
+            gacha_view.stop()
+            self.assertTrue(gacha_view.is_finished())
+
+            added_views = []
+
+            class DummyViewStore:
+                def add_view(self, v, mid):
+                    added_views.append((v, mid))
+
+            class DummyResponse:
+                def is_done(self):
+                    return True
+
+            fake_msg = SimpleNamespace(id=987654321, flags=SimpleNamespace(ephemeral=False))
+
+            async def _edit_orig(**kwargs):
+                return fake_msg
+
+            fake_inter = SimpleNamespace(
+                message=fake_msg,
+                response=DummyResponse(),
+                edit_original_response=_edit_orig,
+                _state=SimpleNamespace(_view_store=DummyViewStore()),
+            )
+            await core.safe_edit_response(fake_inter, view=gacha_view)
+            self.assertFalse(gacha_view.is_finished(), "safe_edit_response must revive a stopped view")
+            self.assertEqual(len(added_views), 1)
+            self.assertIs(added_views[0][0], gacha_view)
+            self.assertEqual(added_views[0][1], 987654321)
+
+        asyncio.run(_verify_revive())
 
 
 if __name__ == "__main__":

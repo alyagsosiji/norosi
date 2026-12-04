@@ -1087,6 +1087,7 @@ class NorosiBot(commands.Bot):
         메모리 유실된 뷰를 디스코드 ViewStore에 안전하게 등록합니다.
         timeout 유무와 무관하게 message_id에 바인딩하여 후속 클릭이 네이티브로 동작하게 합니다.
         """
+        core.revive_view_if_stopped(view)
         try:
             vs = getattr(getattr(self, "_connection", None), "_view_store", None)
             if vs and message_id is not None:
@@ -1251,6 +1252,13 @@ class NorosiBot(commands.Bot):
                                         view_name == "Settings"
                                         and (item_name == "nav_back" or item_name.startswith("nav_back:"))
                                         and child_cid.startswith("norosi:Settings:nav_back")
+                                    ):
+                                        target_item = child
+                                        break
+                                    if (
+                                        view_name == "CharacterCostumeWardrobeView"
+                                        and item_name in ("btn_stage_normal", "btn_stage_trained")
+                                        and child_cid.endswith(":btn_stage_toggle")
                                     ):
                                         target_item = child
                                         break

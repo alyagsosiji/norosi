@@ -1250,6 +1250,7 @@ class DuplicateConvertConfirmView(core.SafeView):
         daily_cap = int(res.get("daily_cap", core.DUPLICATE_CONVERT_DAILY_CRYSTAL_CAP) or core.DUPLICATE_CONVERT_DAILY_CRYSTAL_CAP)
         if res["converted_count"] <= 0:
             self.clear_items()
+            self.add_item(self.back_to_gacha_btn)
             if res.get("capped"):
                 cap_embed = discord.Embed(
                     title="⏳ 오늘의 중복 카드 환전 한도에 도달했습니다",
@@ -1259,11 +1260,13 @@ class DuplicateConvertConfirmView(core.SafeView):
                     ),
                     color=discord.Color.orange(),
                 )
-                await core.safe_edit_response(interaction, embed=cap_embed, view=self)
+                await core.safe_edit_response(interaction, content=None, embed=cap_embed, attachments=[], view=self)
             else:
                 await core.safe_edit_response(
                     interaction,
+                    content=None,
                     embed=discord.Embed(title="ℹ️ 변환할 중복 카드가 없습니다.", color=discord.Color.dark_grey()),
+                    attachments=[],
                     view=self
                 )
             return
@@ -1289,7 +1292,7 @@ class DuplicateConvertConfirmView(core.SafeView):
                         c["count"] = rem_counts[cid_str]
                     elif not c.get("locked", False) and c.get("count", 1) > 1 and cid_str in converted_id_set:
                         c["count"] = 1
-            if self.parent_inventory_message:
+            if self.parent_inventory_message and self.parent_inventory_message != getattr(interaction, "message", None):
                 try:
                     await self.parent_inventory_message.edit(
                         embed=self.parent_inventory_view.build_embed(),
@@ -1337,7 +1340,7 @@ class DuplicateConvertConfirmView(core.SafeView):
             done_embed.add_field(name="📋 변환 내역 요약", value="\n".join(detail_lines)[:1024], inline=False)
         self.clear_items()
         self.add_item(self.back_to_gacha_btn)
-        await core.safe_edit_response(interaction, embed=done_embed, view=self)
+        await core.safe_edit_response(interaction, content=None, embed=done_embed, attachments=[], view=self)
 
     @discord.ui.button(label="💎 선택 카드 변환", style=discord.ButtonStyle.success, row=3)
     async def convert_selected_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1354,14 +1357,17 @@ class DuplicateConvertConfirmView(core.SafeView):
     async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
-        if self.parent_gacha_view is not None:
-            await core.safe_defer(interaction)
-            await return_to_proseka_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+        await core.safe_defer(interaction)
+        if self.parent_inventory_view is not None:
+            await core.safe_edit_response(
+                interaction,
+                content=None,
+                embed=self.parent_inventory_view.build_embed(),
+                attachments=[],
+                view=self.parent_inventory_view,
+            )
             return
-        await core.safe_edit_response(interaction, 
-            embed=discord.Embed(title="✅ 중복 카드 변환이 취소되었습니다.", color=discord.Color.blue()),
-            view=None
-        )
+        await return_to_proseka_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     @discord.ui.button(label="↩️ 가챠로 돌아가기", style=discord.ButtonStyle.secondary, row=3)
     async def back_to_gacha_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1466,12 +1472,12 @@ async def return_to_proseka_gacha_view(
         parent_gacha_view._cached_grid_pair = grid_pair
         files = [discord.File(io.BytesIO(b), filename=fn) for b, fn in file_specs]
         try:
-            await core.safe_edit_response(interaction, embeds=embeds, attachments=files, view=parent_gacha_view, raise_on_error=True)
+            await core.safe_edit_response(interaction, content=None, embeds=embeds, attachments=files, view=parent_gacha_view, raise_on_error=True)
             return
         except discord.HTTPException:
             for c_emb, c, f_mode in card_embed_pairs:
                 c_emb.set_image(url=core.get_proseka_card_image_url(c, f_mode))
-            await core.safe_edit_response(interaction, embeds=embeds, attachments=[], view=parent_gacha_view)
+            await core.safe_edit_response(interaction, content=None, embeds=embeds, attachments=[], view=parent_gacha_view)
             return
 
     repull_view = parent_gacha_view or GachaPullAgainView(
@@ -1484,6 +1490,8 @@ async def return_to_proseka_gacha_view(
     repull_view.guild_id = gid
     repull_view.banner_type = active_banner
     repull_view.pity_info = pity_info
+    repull_view._bound = True
+    repull_view.drawn_cards = []
     repull_view._refresh_components()
 
     b_info = core.BANNER_CONFIGS.get(active_banner, core.BANNER_CONFIGS["normal"])
@@ -1510,7 +1518,7 @@ async def return_to_proseka_gacha_view(
     embed.add_field(name=f"🏅 가챠 배지 천장 ({pity_info['ceiling_cost']}개)", value=badge_text, inline=False)
     embed.add_field(name="⚡ 가챠 보너스 게이지", value=gauge_text, inline=False)
     embed.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
-    await core.safe_edit_response(interaction, embeds=[embed], attachments=[], view=repull_view)
+    await core.safe_edit_response(interaction, content=None, embeds=[embed], attachments=[], view=repull_view)
 
 
 class GachaPullAgainView(core.SafeView):
@@ -1581,10 +1589,15 @@ class GachaPullAgainView(core.SafeView):
         msg = getattr(interaction, "message", None)
         embeds = getattr(msg, "embeds", None) or []
         blob = "\n".join(
-            f"{getattr(e, 'title', '') or ''}\n{getattr(getattr(e, 'footer', None), 'text', '') or ''}"
+            f"{getattr(e, 'title', '') or ''}\n{getattr(e, 'description', '') or ''}\n{getattr(getattr(e, 'footer', None), 'text', '') or ''}"
             for e in embeds
         )
-        if "✨ [특훈 후]" in blob or "✨ 특훈 후 일러스트" in blob or "After Training" in blob:
+        if "가챠 대기 화면입니다" in blob:
+            self._bound = True
+            self.drawn_cards = []
+        if "🖼️ [특훈 전·후]" in blob or "특훈 전·후 동시" in blob:
+            self.illust_mode = "dual"
+        elif "✨ [특훈 후]" in blob or "✨ 특훈 후 일러스트" in blob or "After Training" in blob:
             self.illust_mode = "after_training"
         else:
             self.illust_mode = "normal"
@@ -1746,50 +1759,67 @@ class GachaPullAgainView(core.SafeView):
         self._refresh_components()
         await core.safe_edit_response(interaction, view=self)
 
+    def _is_owner_pull(self, interaction: discord.Interaction) -> bool:
+        return (not self.user) or (interaction.user.id == self.user.id)
+
+    async def _defer_for_subview(self, interaction: discord.Interaction) -> bool:
+        is_owner = self._is_owner_pull(interaction)
+        if is_owner:
+            if not self.user:
+                self.user = interaction.user
+            await core.safe_defer(interaction)
+        else:
+            await core.safe_defer(interaction, ephemeral=True)
+        return is_owner
+
     async def _edit_or_send_subview(
         self,
         interaction: discord.Interaction,
         embed: discord.Embed,
         view: discord.ui.View,
         file_obj: Optional[discord.File] = None,
+        *,
+        is_owner_pull: Optional[bool] = None,
     ):
-        is_owner_pull = (not self.user) or (interaction.user.id == self.user.id)
+        if is_owner_pull is None:
+            is_owner_pull = self._is_owner_pull(interaction)
         if is_owner_pull:
             await core.safe_edit_response(
                 interaction,
+                content=None,
                 embeds=[embed],
                 attachments=[file_obj] if file_obj else [],
                 view=view,
             )
         else:
             if file_obj:
-                await interaction.followup.send(embed=embed, file=file_obj, view=view, ephemeral=True, wait=True)
+                await core.safe_send_response(interaction, embed=embed, file=file_obj, view=view, ephemeral=True)
             else:
-                await interaction.followup.send(embed=embed, view=view, ephemeral=True, wait=True)
+                await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
 
     @discord.ui.button(label="🏅 천장교환(200)", style=discord.ButtonStyle.secondary, row=0)
     async def open_ceiling_exchange(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
+        is_owner = await self._defer_for_subview(interaction)
         guild_id = interaction.guild_id or 0
-        parent_ref = self if (not self.user or interaction.user.id == self.user.id) else None
+        parent_ref = self if is_owner else None
         view = GachaCeilingExchangeView(interaction.user, guild_id=guild_id, parent_gacha_view=parent_ref)
-        await self._edit_or_send_subview(interaction, view.build_embed(), view)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view, is_owner_pull=is_owner)
 
     @discord.ui.button(label="🎟️ 셀렉트리스트", style=discord.ButtonStyle.secondary, row=0)
     async def open_select_list(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
+        is_owner = await self._defer_for_subview(interaction)
         guild_id = interaction.guild_id or 0
-        parent_ref = self if (not self.user or interaction.user.id == self.user.id) else None
+        parent_ref = self if is_owner else None
         view = SelectListGachaView(interaction.user, guild_id=guild_id, skip_anim=self.skip_anim, parent_gacha_view=parent_ref)
-        await self._edit_or_send_subview(interaction, view.build_embed(), view)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view, is_owner_pull=is_owner)
 
     @discord.ui.button(label="🎒 보관함", style=discord.ButtonStyle.secondary, row=1)
     async def open_inventory(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
+        is_owner = await self._defer_for_subview(interaction)
         data = await asyncio.to_thread(core.load_data)
         u_key = str(interaction.user.id)
         user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
-        parent_ref = self if (not self.user or interaction.user.id == self.user.id) else None
+        parent_ref = self if is_owner else None
         view = MyInventoryView(
             interaction.user,
             list(user_cards_dict.values()),
@@ -1797,41 +1827,41 @@ class GachaPullAgainView(core.SafeView):
             guild_id=interaction.guild_id or 0,
             parent_gacha_view=parent_ref,
         )
-        await self._edit_or_send_subview(interaction, view.build_embed(), view)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view, is_owner_pull=is_owner)
 
     @discord.ui.button(label="💎 중복변환", style=discord.ButtonStyle.secondary, row=1)
     async def open_duplicate_converter(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
+        is_owner = await self._defer_for_subview(interaction)
         guild_id = interaction.guild_id or 0
         preview = await asyncio.to_thread(core.preview_duplicate_cards, guild_id, interaction.user.id)
-        parent_ref = self if (not self.user or interaction.user.id == self.user.id) else None
+        parent_ref = self if is_owner else None
         view = DuplicateConvertConfirmView(guild_id, interaction.user, preview, parent_gacha_view=parent_ref)
-        await self._edit_or_send_subview(interaction, view.build_preview_embed(), view)
+        await self._edit_or_send_subview(interaction, view.build_preview_embed(), view, is_owner_pull=is_owner)
 
     @discord.ui.button(label="📖 도감", style=discord.ButtonStyle.secondary, row=1)
     async def open_pokedex(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
+        is_owner = await self._defer_for_subview(interaction)
         guild_id = interaction.guild_id or 0
         stats = await asyncio.to_thread(core.get_card_pokedex_stats, guild_id, interaction.user.id)
-        parent_ref = self if (not self.user or interaction.user.id == self.user.id) else None
+        parent_ref = self if is_owner else None
         view = CardPokedexView(interaction.user, stats, guild_id=guild_id, parent_gacha_view=parent_ref)
-        await self._edit_or_send_subview(interaction, view.build_embed(), view)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view, is_owner_pull=is_owner)
 
     @discord.ui.button(label="🚩 캐랭·깃발", style=discord.ButtonStyle.secondary, row=1)
     async def open_character_rank(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
+        is_owner = await self._defer_for_subview(interaction)
         guild_id = interaction.guild_id or 0
-        parent_ref = self if (not self.user or interaction.user.id == self.user.id) else None
+        parent_ref = self if is_owner else None
         view = CharacterRankView(interaction.user, guild_id=guild_id, parent_gacha_view=parent_ref)
         embed, file_obj = await view.build_embed_and_file()
-        await self._edit_or_send_subview(interaction, embed, view, file_obj=file_obj)
+        await self._edit_or_send_subview(interaction, embed, view, file_obj=file_obj, is_owner_pull=is_owner)
 
     @discord.ui.button(label="🏆 MR돌파", style=discord.ButtonStyle.secondary, row=1)
     async def open_master_rank(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        parent_ref = self if (not self.user or interaction.user.id == self.user.id) else None
+        is_owner = await self._defer_for_subview(interaction)
+        parent_ref = self if is_owner else None
         view = MasterRankView(interaction.user, guild_id=interaction.guild_id or 0, parent_gacha_view=parent_ref)
-        await self._edit_or_send_subview(interaction, view.build_embed(), view)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view, is_owner_pull=is_owner)
 
     @discord.ui.select(
         placeholder="🔒 [봇주인 전용] 전역 프로세카 가챠 배너 변경 (일반 / 컬러풀 페스티벌 / 생일)...",
@@ -1866,20 +1896,29 @@ class GachaPullAgainView(core.SafeView):
 
     @discord.ui.button(label="⚔️ 라이브", style=discord.ButtonStyle.primary, row=3)
     async def open_sekai_live(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        parent_ref = self if (not self.user or interaction.user.id == self.user.id) else None
+        is_owner = await self._defer_for_subview(interaction)
+        parent_ref = self if is_owner else None
         view = SekaiLiveView(interaction.user, guild_id=interaction.guild_id or 0, parent_gacha_view=parent_ref)
-        await self._edit_or_send_subview(interaction, view.build_embed(), view)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view, is_owner_pull=is_owner)
 
     @discord.ui.button(label="👗 의상실", style=discord.ButtonStyle.secondary, row=3)
     async def open_wardrobe(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        parent_ref = self if (not self.user or interaction.user.id == self.user.id) else None
+        is_owner = await self._defer_for_subview(interaction)
+        parent_ref = self if is_owner else None
         view = CharacterCostumeWardrobeView(interaction.user, guild_id=interaction.guild_id or 0, parent_gacha_view=parent_ref)
-        await self._edit_or_send_subview(interaction, view.build_embed(), view)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view, is_owner_pull=is_owner)
 
     @discord.ui.button(label="🎂 생일 무료 단차!", style=discord.ButtonStyle.danger, row=3)
     async def birthday_free_pull(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.user and interaction.user.id != self.user.id:
+            await core.safe_send_response(
+                interaction,
+                "❌ 가챠를 실행한 본인만 생일 단차를 사용할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        if not self.user:
+            self.user = interaction.user
         if not await ensure_proseka_registered(interaction):
             return
         await core.safe_defer(interaction)
@@ -1915,6 +1954,11 @@ class GachaPullAgainView(core.SafeView):
 
 
     async def _switch_result_illust(self, interaction: discord.Interaction, target_mode: str):
+        if self.user and interaction.user.id != self.user.id:
+            await core.safe_send_response(interaction, "❌ 가챠를 실행한 본인만 일러스트 모드를 전환할 수 있습니다.", ephemeral=True)
+            return
+        if not self.user:
+            self.user = interaction.user
         await core.safe_defer(interaction)
         if target_mode == "dual":
             self.illust_mode = "dual"
@@ -4618,7 +4662,8 @@ class CardIllustToggleView(core.SafeView):
         guild_id: int = 0,
         owner_id: int = 0,
         parent_inventory_view=None,
-        parent_inventory_message=None
+        parent_inventory_message=None,
+        parent_gacha_view=None,
     ):
         super().__init__(timeout=600)
         self.card = dict(card or {})
@@ -4626,6 +4671,7 @@ class CardIllustToggleView(core.SafeView):
         self.owner_id = owner_id
         self.parent_inventory_view = parent_inventory_view
         self.parent_inventory_message = parent_inventory_message
+        self.parent_gacha_view = parent_gacha_view or getattr(parent_inventory_view, "parent_gacha_view", None)
         self.has_awakening = core.can_card_awaken(self.card) if self.card else False
         if self.has_awakening and initial_mode == "after_training":
             self.current_mode = "after_training"
@@ -4874,8 +4920,60 @@ class CardIllustToggleView(core.SafeView):
         await core.safe_defer(interaction)
         gid = self.guild_id or (interaction.guild_id or 0)
         cid_str = str(self.card.get("id")) if self.card and self.card.get("id") is not None else None
-        mr_view = MasterRankView(interaction.user, guild_id=gid, initial_card_id=cid_str)
-        await interaction.followup.send(embed=mr_view.build_embed(), view=mr_view, wait=True)
+        mr_view = MasterRankView(
+            interaction.user,
+            guild_id=gid,
+            initial_card_id=cid_str,
+            parent_gacha_view=self.parent_gacha_view,
+        )
+        await core.safe_edit_response(
+            interaction,
+            content=None,
+            embed=mr_view.build_embed(),
+            attachments=[],
+            view=mr_view,
+        )
+
+    @discord.ui.button(label="↩️ 보관함으로", style=discord.ButtonStyle.secondary, row=2)
+    async def back_to_inventory_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.owner_id and interaction.user.id != self.owner_id:
+            await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        if self.parent_inventory_view is not None:
+            await core.safe_edit_response(
+                interaction,
+                content=None,
+                embed=self.parent_inventory_view.build_embed(),
+                attachments=[],
+                view=self.parent_inventory_view,
+            )
+            return
+        data = await asyncio.to_thread(core.load_data)
+        u_key = str(self.owner_id or interaction.user.id)
+        user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
+        inv_view = MyInventoryView(
+            interaction.user,
+            list(user_cards_dict.values()),
+            items_per_page=10,
+            guild_id=self.guild_id or (interaction.guild_id or 0),
+            parent_gacha_view=self.parent_gacha_view,
+        )
+        await core.safe_edit_response(
+            interaction,
+            content=None,
+            embed=inv_view.build_embed(),
+            attachments=[],
+            view=inv_view,
+        )
+
+    @discord.ui.button(label="↩️ 가챠로 돌아가기", style=discord.ButtonStyle.secondary, row=2)
+    async def back_to_gacha_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.owner_id and interaction.user.id != self.owner_id:
+            await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        await return_to_proseka_gacha_view(interaction, self.parent_gacha_view, self.guild_id, interaction.user)
 
 
 class CharacterCostumeWardrobeView(core.SafeView):
@@ -5974,7 +6072,7 @@ class MyInventoryView(core.SafeView):
         if interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인의 보관함에서만 중복 카드를 변환할 수 있습니다.", ephemeral=True)
             return
-        await core.safe_defer(interaction, ephemeral=True)
+        await core.safe_defer(interaction)
         gid = self.guild_id or (interaction.guild_id or 0)
         preview = await asyncio.to_thread(core.preview_duplicate_cards, gid, self.user.id)
         view = DuplicateConvertConfirmView(
@@ -5985,7 +6083,7 @@ class MyInventoryView(core.SafeView):
             parent_inventory_message=interaction.message,
             parent_gacha_view=self.parent_gacha_view,
         )
-        await core.safe_send_response(interaction, embed=view.build_preview_embed(), view=view, ephemeral=True)
+        await core.safe_edit_response(interaction, content=None, embed=view.build_preview_embed(), attachments=[], view=view)
 
     @discord.ui.button(label="↩️ 가챠로 돌아가기", style=discord.ButtonStyle.secondary, row=0)
     async def back_to_gacha_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -6047,13 +6145,17 @@ class MyInventoryView(core.SafeView):
             guild_id=self.guild_id or (interaction.guild_id or 0),
             owner_id=self.user.id if self.user else interaction.user.id,
             parent_inventory_view=self,
-            parent_inventory_message=interaction.message
+            parent_inventory_message=interaction.message,
+            parent_gacha_view=self.parent_gacha_view,
         )
         embeds, files = await toggle_view.build_embeds_and_files()
-        if files:
-            await interaction.followup.send(embeds=embeds, files=files, view=toggle_view, wait=True)
-        else:
-            await interaction.followup.send(embeds=embeds, view=toggle_view, wait=True)
+        await core.safe_edit_response(
+            interaction,
+            content=None,
+            embeds=embeds,
+            attachments=files,
+            view=toggle_view,
+        )
 
     @discord.ui.select(
         placeholder="🏷️ 유닛별 필터...",

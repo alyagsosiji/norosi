@@ -759,6 +759,22 @@ async def safe_send_response(
     return None
 
 
+def revive_view_if_stopped(view: Any) -> None:
+    """
+    discord.ui.View가 이전 애니메이션 단계(view=None)나 서브뷰 전환 과정에서 stop()되어
+    is_finished() == True 상태가 된 경우, 다시 메시지에 바인딩될 때 ViewStore가 등록을 거부하지 않도록
+    내부 stopped Future를 안전하게 초기화합니다.
+    """
+    if view is None or not isinstance(view, discord.ui.View):
+        return
+    try:
+        if view.is_finished():
+            loop = asyncio.get_running_loop()
+            view._View__stopped = loop.create_future()
+    except Exception:
+        pass
+
+
 async def safe_edit_response(
     interaction: discord.Interaction,
     embed=discord.utils.MISSING,
@@ -783,6 +799,7 @@ async def safe_edit_response(
     if content is not _MISSING:
         kwargs["content"] = redact_secrets(content) if isinstance(content, str) else content
     if view is not _MISSING:
+        revive_view_if_stopped(view)
         kwargs["view"] = view
     if attachments is not _MISSING:
         kwargs["attachments"] = attachments
@@ -790,17 +807,23 @@ async def safe_edit_response(
     msg = getattr(interaction, "message", None) if interaction else None
     is_eph_msg = bool(getattr(getattr(msg, "flags", None), "ephemeral", False))
 
-    # 동일 메시지에 다른 View 인스턴스로 교체하거나 View를 제거(view=None)하는 경우,
-    # 이전 View의 타임아웃 remove_view가 새 View의 동일 custom_id 엔트리를 덮어쓰거나 삭제하지 않도록 사전에 안전 정리합니다.
-    if view is not _MISSING and msg is not None and interaction is not None:
-        try:
-            vs = getattr(getattr(interaction, "_state", None), "_view_store", None)
-            if vs is not None:
-                old_view = getattr(vs, "_synced_message_views", {}).get(msg.id)
-                if old_view is not None and old_view is not view and not old_view.is_finished():
-                    old_view.stop()
-        except Exception:
-            pass
+    def _sync_edited_view(edited_msg: Any = None):
+        target_msg = edited_msg if edited_msg is not None else msg
+        if view is not _MISSING and isinstance(view, discord.ui.View):
+            revive_view_if_stopped(view)
+            if target_msg is not None and getattr(view, "message", None) is None:
+                try:
+                    view.message = target_msg
+                except Exception:
+                    pass
+            try:
+                vs = getattr(getattr(interaction, "_state", None), "_view_store", None)
+                if vs is not None:
+                    mid = getattr(target_msg, "id", None) or getattr(msg, "id", None)
+                    vs.add_view(view, mid)
+            except Exception:
+                pass
+        return edited_msg
 
     def _rewind_attachments():
         atts = kwargs.get("attachments")
@@ -817,12 +840,12 @@ async def safe_edit_response(
         if msg is not None and not is_eph_msg:
             _rewind_attachments()
             try:
-                return await msg.edit(**kwargs)
+                return _sync_edited_view(await msg.edit(**kwargs))
             except Exception:
                 ch = getattr(interaction, "channel", None)
                 if ch is not None and hasattr(ch, "get_partial_message"):
                     _rewind_attachments()
-                    return await ch.get_partial_message(msg.id).edit(**kwargs)
+                    return _sync_edited_view(await ch.get_partial_message(msg.id).edit(**kwargs))
                 raise
         raise RuntimeError("No non-ephemeral message to fallback edit")
 
@@ -836,9 +859,9 @@ async def safe_edit_response(
 
     try:
         if interaction and getattr(interaction, "response", None) and interaction.response.is_done():
-            return await interaction.edit_original_response(**kwargs)
+            return _sync_edited_view(await interaction.edit_original_response(**kwargs))
         elif interaction and getattr(interaction, "response", None):
-            return await interaction.response.edit_message(**kwargs)
+            return _sync_edited_view(await interaction.response.edit_message(**kwargs))
     except (discord.InteractionResponded, discord.HTTPException) as e:
         err_code = getattr(e, "code", None)
         if err_code == 10062:
@@ -856,7 +879,7 @@ async def safe_edit_response(
                     raise e from fb_err
                 return None
         try:
-            return await interaction.edit_original_response(**kwargs)
+            return _sync_edited_view(await interaction.edit_original_response(**kwargs))
         except Exception as inner_e:
             try:
                 return await _fallback_msg_edit()
@@ -866,7 +889,7 @@ async def safe_edit_response(
     except Exception as e:
         if "40060" in str(e) or "already been acknowledged" in str(e):
             try:
-                return await interaction.edit_original_response(**kwargs)
+                return _sync_edited_view(await interaction.edit_original_response(**kwargs))
             except Exception as inner_e:
                 try:
                     return await _fallback_msg_edit()

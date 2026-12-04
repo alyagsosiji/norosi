@@ -535,11 +535,21 @@ class HSRWarpAgainView(core.SafeView):
         eff = hsr_core.resolve_effective_hsr_pickup(data.get("hsr_pickup"))
         self.add_item(_HSRBannerSelect(self.banner_key, eff))
 
-        b10 = discord.ui.Button(label="🚆 10회 워프", style=discord.ButtonStyle.primary, row=1)
+        b10 = discord.ui.Button(
+            label="🚆 10회 워프",
+            style=discord.ButtonStyle.primary,
+            row=1,
+            custom_id="norosi:HSRWarpAgainView:warp_10",
+        )
         b10.callback = self._on_10
         self.add_item(b10)
 
-        b1 = discord.ui.Button(label="🎫 1회 워프", style=discord.ButtonStyle.secondary, row=1)
+        b1 = discord.ui.Button(
+            label="🎫 1회 워프",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+            custom_id="norosi:HSRWarpAgainView:warp_1",
+        )
         b1.callback = self._on_1
         self.add_item(b1)
 
@@ -547,35 +557,71 @@ class HSRWarpAgainView(core.SafeView):
             label="⏩ 연출 스킵 ON" if self.skip_anim else "🎬 연출 보기 (3.5초)",
             style=discord.ButtonStyle.success if self.skip_anim else discord.ButtonStyle.secondary,
             row=1,
+            custom_id="norosi:HSRWarpAgainView:toggle_skip",
         )
         bskip.callback = self._on_toggle_skip
         self.add_item(bskip)
 
         if not self.practice:
-            bp = discord.ui.Button(label="🧪 연습 모드 전환", style=discord.ButtonStyle.secondary, row=1)
+            bp = discord.ui.Button(
+                label="🧪 연습 모드 전환",
+                style=discord.ButtonStyle.secondary,
+                row=1,
+                custom_id="norosi:HSRWarpAgainView:toggle_practice",
+            )
         else:
-            bp = discord.ui.Button(label="⭐ 실전 모드 전환", style=discord.ButtonStyle.success, row=1)
+            bp = discord.ui.Button(
+                label="⭐ 실전 모드 전환",
+                style=discord.ButtonStyle.success,
+                row=1,
+                custom_id="norosi:HSRWarpAgainView:toggle_practice",
+            )
         bp.callback = self._on_toggle_practice
         self.add_item(bp)
 
-        binv = discord.ui.Button(label="🎒 보관함", style=discord.ButtonStyle.secondary, row=2)
+        binv = discord.ui.Button(
+            label="🎒 보관함",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:HSRWarpAgainView:inv",
+        )
         binv.callback = self._on_inv
         self.add_item(binv)
 
-        bparty = discord.ui.Button(label="⚔️ 파티 편성", style=discord.ButtonStyle.secondary, row=2)
+        bparty = discord.ui.Button(
+            label="⚔️ 파티 편성",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:HSRWarpAgainView:party",
+        )
         bparty.callback = self._on_party
         self.add_item(bparty)
 
-        bdex = discord.ui.Button(label="📖 도감", style=discord.ButtonStyle.secondary, row=2)
+        bdex = discord.ui.Button(
+            label="📖 도감",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:HSRWarpAgainView:dex",
+        )
         bdex.callback = self._on_dex
         self.add_item(bdex)
 
-        bshop = discord.ui.Button(label="🛍️ 스타라이트·헤르타 상점", style=discord.ButtonStyle.secondary, row=2)
+        bshop = discord.ui.Button(
+            label="🛍️ 스타라이트·헤르타 상점",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:HSRWarpAgainView:shop",
+        )
         bshop.callback = self._on_shop
         self.add_item(bshop)
 
         if self.banner_key == "standard":
-            b300 = discord.ui.Button(label="🎁 상시 300 선택", style=discord.ButtonStyle.success, row=2)
+            b300 = discord.ui.Button(
+                label="🎁 상시 300 선택",
+                style=discord.ButtonStyle.success,
+                row=2,
+                custom_id="norosi:HSRWarpAgainView:std_300",
+            )
             b300.callback = self._on_300
             self.add_item(b300)
 
@@ -637,6 +683,7 @@ class HSRWarpAgainView(core.SafeView):
     async def _on_toggle_skip(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         self.skip_anim = not self.skip_anim
         await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, "hsr_skip_anim", self.skip_anim)
         self._build_items()
@@ -645,6 +692,7 @@ class HSRWarpAgainView(core.SafeView):
     async def _on_toggle_practice(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         self.practice = not self.practice
         self._build_items()
         await core.safe_edit_response(interaction, view=self)
@@ -654,35 +702,35 @@ class HSRWarpAgainView(core.SafeView):
             return
         await core.safe_defer(interaction)
         v = HSRInventoryView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_shop(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
         v = HSRShopView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_party(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
         v = HSRPartyView(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_dex(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
         v = HSRPokedexView(interaction.guild_id or 0, interaction.user, tab="owned", parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_300(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
         await core.safe_defer(interaction)
         v = HSRStandard300View(interaction.guild_id or 0, interaction.user, parent_gacha_view=self)
-        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
+        await core.safe_edit_response(interaction, content=None, embeds=[v.build_embed()], attachments=[], view=v)
 
 
 class HSRStandard300View(core.SafeView):
@@ -1049,14 +1097,23 @@ class HSRInventoryView(core.SafeView):
         if not await self._guard(interaction):
             return
         ikey = interaction.data["values"][0]
-        await core.safe_defer(interaction, ephemeral=True)
+        await core.safe_defer(interaction)
         gid = self.guild_id or interaction.guild_id or 0
-        v = HSRItemDetailView(gid, interaction.user, ikey)
+        v = HSRItemDetailView(
+            gid,
+            interaction.user,
+            ikey,
+            parent_inventory_view=self,
+            parent_gacha_view=self.parent_gacha_view,
+        )
         emb, f = await v.build_embed_and_file()
-        if f:
-            await interaction.followup.send(embed=emb, file=f, view=v, ephemeral=True, wait=True)
-        else:
-            await interaction.followup.send(embed=emb, view=v, ephemeral=True, wait=True)
+        await core.safe_edit_response(
+            interaction,
+            content=None,
+            embed=emb,
+            attachments=[f] if f else [],
+            view=v,
+        )
 
     def build_embed(self) -> discord.Embed:
         u_data, items = self._get_filtered_items()
@@ -1098,11 +1155,20 @@ class HSRInventoryView(core.SafeView):
 
 
 class HSRItemDetailView(core.SafeView):
-    def __init__(self, guild_id: int = 0, user: discord.User | None = None, item_key: str = ""):
+    def __init__(
+        self,
+        guild_id: int = 0,
+        user: discord.User | None = None,
+        item_key: str = "",
+        parent_inventory_view=None,
+        parent_gacha_view=None,
+    ):
         super().__init__(timeout=600)
         self.guild_id = guild_id
         self.user = user
         self.item_key = item_key
+        self.parent_inventory_view = parent_inventory_view
+        self.parent_gacha_view = parent_gacha_view or getattr(parent_inventory_view, "parent_gacha_view", None)
         self._build()
 
     def _restore_from_message(self, interaction: discord.Interaction):
@@ -1132,7 +1198,12 @@ class HSRItemDetailView(core.SafeView):
         it = raw_it if isinstance(raw_it, dict) else None
         locked = bool(it.get("locked")) if it else False
 
-        b_lk = discord.ui.Button(label="🔓 잠금 해제" if locked else "🔒 잠금 설정", style=discord.ButtonStyle.secondary if locked else discord.ButtonStyle.primary, row=0)
+        b_lk = discord.ui.Button(
+            label="🔓 잠금 해제" if locked else "🔒 잠금 설정",
+            style=discord.ButtonStyle.secondary if locked else discord.ButtonStyle.primary,
+            row=0,
+            custom_id="norosi:HSRItemDetailView:lock",
+        )
         b_lk.callback = self._on_lock
         self.add_item(b_lk)
 
@@ -1142,6 +1213,7 @@ class HSRItemDetailView(core.SafeView):
                 style=discord.ButtonStyle.success,
                 disabled=(int(it.get("level", 1)) >= 80),
                 row=0,
+                custom_id="norosi:HSRItemDetailView:lvup",
             )
             b_lv.callback = self._on_lvup
             self.add_item(b_lv)
@@ -1152,9 +1224,54 @@ class HSRItemDetailView(core.SafeView):
                 style=discord.ButtonStyle.success,
                 disabled=(rel_lv >= 15),
                 row=0,
+                custom_id="norosi:HSRItemDetailView:rel_lvup",
             )
             b_rlv.callback = self._on_rel_lvup
             self.add_item(b_rlv)
+
+        b_inv = discord.ui.Button(
+            label="↩️ 보관함으로",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+            custom_id="norosi:HSRItemDetailView:back_to_inv",
+        )
+        b_inv.callback = self._on_back_to_inv
+        self.add_item(b_inv)
+
+        b_gacha = discord.ui.Button(
+            label="↩️ 워프로 돌아가기",
+            style=discord.ButtonStyle.secondary,
+            row=1,
+            custom_id="norosi:HSRItemDetailView:back_to_gacha",
+        )
+        b_gacha.callback = self._on_back_to_gacha
+        self.add_item(b_gacha)
+
+    async def _on_back_to_inv(self, interaction: discord.Interaction):
+        self._restore_from_message(interaction)
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+        await core.safe_defer(interaction)
+        inv_view = self.parent_inventory_view or HSRInventoryView(
+            self.guild_id or (interaction.guild_id or 0),
+            self.user or interaction.user,
+            parent_gacha_view=self.parent_gacha_view,
+        )
+        inv_view._build()
+        await core.safe_edit_response(
+            interaction,
+            content=None,
+            embed=inv_view.build_embed(),
+            attachments=[],
+            view=inv_view,
+        )
+
+    async def _on_back_to_gacha(self, interaction: discord.Interaction):
+        self._restore_from_message(interaction)
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+        await core.safe_defer(interaction)
+        await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def build_embed_and_file(self) -> tuple[discord.Embed, discord.File | None]:
         hsr_core.load_hsr_kr_db()
@@ -1302,15 +1419,28 @@ class HSRPokedexView(core.SafeView):
         msg = getattr(interaction, "message", None)
         if not msg:
             return
-        tab_map = {"✅ 보유 목록": "owned", "🔒 미보유 목록": "unowned", "📋 전체 도감": "all"}
+        tab_map = {
+            "✅ 보유 목록": "owned",
+            "✨ 보유 목록": "owned",
+            "🔒 미보유 목록": "unowned",
+            "❔ 미보유": "unowned",
+            "📋 전체 도감": "all",
+            "📖 전체 도감": "all",
+        }
         kf_map = {
             "전체": "all",
             "🧑 캐릭터": "char",
+            "캐릭터": "char",
             "🎴 광추": "lc",
+            "광추": "lc",
             "🏺 유물": "relic",
+            "유물": "relic",
             "★5": "r5",
+            "★5만": "r5",
             "★4": "r4",
+            "★4만": "r4",
             "★3": "r3",
+            "★3만": "r3",
         }
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []) or []:
@@ -1367,11 +1497,17 @@ class HSRPokedexView(core.SafeView):
         self.page = max(0, min(self.page, max_page))
 
         for lbl, key in [("✨ 보유 목록", "owned"), ("❔ 미보유", "unowned"), ("📖 전체 도감", "all")]:
-            b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.primary if self.tab == key else discord.ButtonStyle.secondary, row=0)
+            b = discord.ui.Button(
+                label=lbl,
+                style=discord.ButtonStyle.primary if self.tab == key else discord.ButtonStyle.secondary,
+                row=0,
+                custom_id=f"norosi:HSRPokedexView:tab_{key}",
+            )
 
             async def _cb(interaction: discord.Interaction, t=key):
                 if self.user and interaction.user.id != self.user.id:
                     return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 전환 가능합니다.", ephemeral=True)
+                await core.safe_defer(interaction)
                 self.user = self.user or interaction.user
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
                 self.tab = t
@@ -1386,6 +1522,7 @@ class HSRPokedexView(core.SafeView):
             label="🔍 도감 검색" if not self.search_keyword else f"🔍 '{self.search_keyword[:8]}'",
             style=discord.ButtonStyle.primary if self.search_keyword else discord.ButtonStyle.secondary,
             row=0,
+            custom_id="norosi:HSRPokedexView:search",
         )
 
         async def _on_search(interaction: discord.Interaction):
@@ -1399,11 +1536,17 @@ class HSRPokedexView(core.SafeView):
         self.add_item(b_search)
 
         if self.search_keyword:
-            b_clear = discord.ui.Button(label="✖️ 검색 해제", style=discord.ButtonStyle.danger, row=0)
+            b_clear = discord.ui.Button(
+                label="✖️ 검색 해제",
+                style=discord.ButtonStyle.danger,
+                row=0,
+                custom_id="norosi:HSRPokedexView:clear_search",
+            )
 
             async def _on_clear(interaction: discord.Interaction):
                 if self.user and interaction.user.id != self.user.id:
                     return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 조작할 수 있습니다.", ephemeral=True)
+                await core.safe_defer(interaction)
                 self.search_keyword = ""
                 self.page = 0
                 self._build()
@@ -1413,11 +1556,17 @@ class HSRPokedexView(core.SafeView):
             self.add_item(b_clear)
 
         for lbl, kf in [("전체", "all"), ("캐릭터", "char"), ("광추", "lc"), ("유물", "relic"), ("★5만", "r5")]:
-            b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary, row=1)
+            b = discord.ui.Button(
+                label=lbl,
+                style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary,
+                row=1,
+                custom_id=f"norosi:HSRPokedexView:filter_{kf}",
+            )
 
             async def _cb_k(interaction: discord.Interaction, k=kf):
                 if self.user and interaction.user.id != self.user.id:
                     return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 전환 가능합니다.", ephemeral=True)
+                await core.safe_defer(interaction)
                 self.user = self.user or interaction.user
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
                 self.kind_filter = k
@@ -1429,11 +1578,17 @@ class HSRPokedexView(core.SafeView):
             self.add_item(b)
 
         for lbl, kf in [("★4만", "r4"), ("★3만", "r3")]:
-            b_rk = discord.ui.Button(label=lbl, style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary, row=2)
+            b_rk = discord.ui.Button(
+                label=lbl,
+                style=discord.ButtonStyle.success if self.kind_filter == kf else discord.ButtonStyle.secondary,
+                row=2,
+                custom_id=f"norosi:HSRPokedexView:filter_{kf}",
+            )
 
             async def _cb_rk(interaction: discord.Interaction, k=kf):
                 if self.user and interaction.user.id != self.user.id:
                     return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 전환 가능합니다.", ephemeral=True)
+                await core.safe_defer(interaction)
                 self.user = self.user or interaction.user
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
                 self.kind_filter = k if self.kind_filter != k else "all"
@@ -1444,12 +1599,25 @@ class HSRPokedexView(core.SafeView):
             b_rk.callback = _cb_rk
             self.add_item(b_rk)
 
-        b_prev = discord.ui.Button(label="◀ 이전", style=discord.ButtonStyle.secondary, disabled=(self.page <= 0), row=2)
-        b_next = discord.ui.Button(label="다음 ▶", style=discord.ButtonStyle.secondary, disabled=(self.page >= max_page), row=2)
+        b_prev = discord.ui.Button(
+            label="◀ 이전",
+            style=discord.ButtonStyle.secondary,
+            disabled=(self.page <= 0),
+            row=2,
+            custom_id="norosi:HSRPokedexView:prev",
+        )
+        b_next = discord.ui.Button(
+            label="다음 ▶",
+            style=discord.ButtonStyle.secondary,
+            disabled=(self.page >= max_page),
+            row=2,
+            custom_id="norosi:HSRPokedexView:next",
+        )
 
         async def _prev(interaction: discord.Interaction):
             if self.user and interaction.user.id != self.user.id:
                 return await core.safe_send_response(interaction, "❌ 본인 도감 화면만 조작 가능합니다.", ephemeral=True)
+            await core.safe_defer(interaction)
             self.user = self.user or interaction.user
             self.guild_id = self.guild_id or (interaction.guild_id or 0)
             self.page = max(0, self.page - 1)
@@ -1459,6 +1627,7 @@ class HSRPokedexView(core.SafeView):
         async def _next(interaction: discord.Interaction):
             if self.user and interaction.user.id != self.user.id:
                 return await core.safe_send_response(interaction, "❌ 본인 도감 화면만 조작 가능합니다.", ephemeral=True)
+            await core.safe_defer(interaction)
             self.user = self.user or interaction.user
             self.guild_id = self.guild_id or (interaction.guild_id or 0)
             self.page += 1
@@ -1470,7 +1639,12 @@ class HSRPokedexView(core.SafeView):
         self.add_item(b_prev)
         self.add_item(b_next)
 
-        b_back = discord.ui.Button(label="↩️ 워프로 돌아가기", style=discord.ButtonStyle.secondary, row=2)
+        b_back = discord.ui.Button(
+            label="↩️ 워프로 돌아가기",
+            style=discord.ButtonStyle.secondary,
+            row=2,
+            custom_id="norosi:HSRPokedexView:back_to_gacha",
+        )
 
         async def _back_gacha(interaction: discord.Interaction):
             if self.user and interaction.user.id != self.user.id:
