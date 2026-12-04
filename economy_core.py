@@ -402,7 +402,7 @@ def collect_user_unified_stats(
             }
 
     # 4. 낚시 & 생활 라이프
-    fish_user = core.safe_get_dict(data, "fishing_users", g_key, u_key)
+    fish_user = core.safe_get_dict(data, "fishing_users", core.GLOBAL_GACHA_BUCKET, u_key) or core.safe_get_dict(data, "fishing_users", g_key, u_key)
     fish_gold = _safe_int(fish_user.get("gold"), 0)
     fish_lvl = max(1, _safe_int(fish_user.get("level"), 1))
     fish_catches = _safe_int(fish_user.get("total_catches"), 0)
@@ -1239,7 +1239,7 @@ def get_economy_leaderboard(guild_id: int | str) -> Dict[str, Any]:
     data = core.get_cached_data_ro()
     g_key = str(guild_id or 0)
     profiles = core.as_dict(data.get("user_profiles"))
-    f_users = core.safe_get_dict(data, "fishing_users", g_key)
+    f_users = core.safe_get_dict(data, "fishing_users", core.GLOBAL_GACHA_BUCKET) or core.safe_get_dict(data, "fishing_users", g_key)
 
     rows: List[Dict[str, Any]] = []
     for uid_s, prof in profiles.items():

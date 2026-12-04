@@ -402,7 +402,8 @@ def _calc_guild_farm_level(exp: int) -> Tuple[int, int, int]:
 
 
 def _get_guild_gold(data: dict, guild_id: int | str, user_id: int | str, user_name: str = "") -> int:
-    f_g_map = core.ensure_dict_path(data, "fishing_users", str(guild_id or 0))
+    f_key = core.ensure_unified_fishing_in_place(data)
+    f_g_map = core.ensure_dict_path(data, "fishing_users", f_key)
     fu = f_g_map.get(str(user_id))
     if not isinstance(fu, dict):
         fu = {"name": user_name or f"낚시꾼({str(user_id)[:4]})", "gold": 300}
@@ -412,7 +413,8 @@ def _get_guild_gold(data: dict, guild_id: int | str, user_id: int | str, user_na
 
 
 def _add_guild_gold(data: dict, guild_id: int | str, user_id: int | str, delta: int, user_name: str = "") -> int:
-    f_g_map = core.ensure_dict_path(data, "fishing_users", str(guild_id or 0))
+    f_key = core.ensure_unified_fishing_in_place(data)
+    f_g_map = core.ensure_dict_path(data, "fishing_users", f_key)
     fu = f_g_map.get(str(user_id))
     if not isinstance(fu, dict):
         fu = {"name": user_name or f"낚시꾼({str(user_id)[:4]})", "gold": 300}
@@ -721,7 +723,8 @@ def get_life_overview(guild_id: int | str, user_id: int | str, user_name: str = 
         buffs = get_active_life_buffs(guild_id, user_id, data=data)
 
         # 가방 내 요리 가능(미잠금 ★1~★2) 물고기 집계
-        bag = core.coerce_list_like(core.safe_get_dict(data, "fishing_users", g_key, u_key).get("bag"))
+        f_key = core.ensure_unified_fishing_in_place(data)
+        bag = core.coerce_list_like(core.safe_get_dict(data, "fishing_users", f_key, u_key).get("bag"))
         cookable_r1 = sum(1 for it in bag if isinstance(it, dict) and not it.get("locked", False) and _safe_int(it.get("rarity"), 1) == 1)
         cookable_r2 = sum(1 for it in bag if isinstance(it, dict) and not it.get("locked", False) and _safe_int(it.get("rarity"), 1) == 2)
 
@@ -1388,7 +1391,8 @@ def feed_pet(
         gain_int = 0
 
         if feed_source == "fish":
-            bag = core.safe_get_dict(data, "fishing_users", str(guild_id or 0), str(user_id)).get("bag")
+            f_key = core.ensure_unified_fishing_in_place(data)
+            bag = core.safe_get_dict(data, "fishing_users", f_key, str(user_id)).get("bag")
             if not isinstance(bag, list):
                 return False, "❌ 낚시 가방에 먹이로 줄 미잠금 ★1~★2 물고기가 없습니다!"
             picked_idx = None
@@ -1484,7 +1488,8 @@ def cook_recipe(
     with _LIFE_LOCK:
         data = core.load_data()
         lu = ensure_life_user(data, guild_id, user_id, user_name)
-        f_g_map = core.ensure_dict_path(data, "fishing_users", str(guild_id or 0))
+        f_key = core.ensure_unified_fishing_in_place(data)
+        f_g_map = core.ensure_dict_path(data, "fishing_users", f_key)
         fu = f_g_map.get(str(user_id))
         bag = fu.get("bag") if isinstance(fu, dict) and isinstance(fu.get("bag"), list) else []
 

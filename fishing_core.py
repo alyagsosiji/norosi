@@ -1517,7 +1517,7 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
 
 
 def ensure_fishing_user(data: dict, guild_id: int | str, user_id: int | str, user_name: str = "") -> Dict[str, Any]:
-    g_key = str(guild_id or 0)
+    g_key = core.ensure_unified_fishing_in_place(data)
     u_key = str(user_id)
     g_map = core.ensure_dict_path(data, "fishing_users", g_key)
 
@@ -1716,7 +1716,7 @@ def get_tank_pending_gold(u: Dict[str, Any], now: Optional[datetime.datetime] = 
 def get_user_fishing_summary(guild_id: int | str, user_id: int | str, user_name: str = "") -> Dict[str, Any]:
     with _FISHING_LOCK:
         data = core.load_data()
-        g_key = str(guild_id or 0)
+        g_key = core.ensure_unified_fishing_in_place(data)
         u_key = str(user_id)
         had_u = isinstance(core.safe_get_dict(data, "fishing_users", g_key).get(u_key), dict)
         had_prof = isinstance(core.safe_get_dict(data, "user_profiles").get(u_key), dict)
@@ -2164,7 +2164,7 @@ def finalize_fish_catch(
             bag = []
             u["bag"] = bag
 
-        g_key = str(guild_id or 0)
+        g_key = core.ensure_unified_fishing_in_place(data)
         g_rec_map = core.ensure_dict_path(data, "fishing_records", g_key)
         caught_at = env["now"].strftime("%Y-%m-%d %H:%M")
 
@@ -3802,9 +3802,11 @@ _TOTAL_BY_RARITY: Dict[int, int] = {
 def get_fishing_pokedex_stats(guild_id: int | str, user_id: int | str) -> Dict[str, Any]:
     with _FISHING_LOCK:
         data = core.get_cached_data_ro()
-        g_key = str(guild_id or 0)
         u_key = str(user_id)
-        pd = copy.deepcopy(core.safe_get_dict(data, "fishing_users", g_key, u_key, "pokedex"))
+        pd_ro = core.safe_get_dict(data, "fishing_users", core.GLOBAL_GACHA_BUCKET, u_key, "pokedex")
+        if not pd_ro:
+            pd_ro = core.safe_get_dict(data, "fishing_users", str(guild_id or 0), u_key, "pokedex")
+        pd = copy.deepcopy(pd_ro)
 
     owned_by_hab = {"lake": 0, "river": 0, "sea": 0}
     owned_by_zone: Dict[Tuple[str, str], int] = {}
@@ -3878,8 +3880,8 @@ def get_fishing_pokedex_stats(guild_id: int | str, user_id: int | str) -> Dict[s
 def get_fishing_leaderboard(guild_id: int | str, habitat_filter: str = "all") -> Dict[str, Any]:
     data = core.get_cached_data_ro()
     g_key = str(guild_id or 0)
-    rec_map = core.safe_get_dict(data, "fishing_records", g_key)
-    u_map = core.safe_get_dict(data, "fishing_users", g_key)
+    rec_map = core.safe_get_dict(data, "fishing_records", core.GLOBAL_GACHA_BUCKET) or core.safe_get_dict(data, "fishing_records", g_key)
+    u_map = core.safe_get_dict(data, "fishing_users", core.GLOBAL_GACHA_BUCKET) or core.safe_get_dict(data, "fishing_users", g_key)
 
     len_records: List[Dict[str, Any]] = []
     wt_records: List[Dict[str, Any]] = []

@@ -5350,6 +5350,203 @@ def _unify_gacha_hof_map(clean_hof: dict, is_proseka: bool = False) -> dict:
         }
 
 
+def fishing_bucket_key(_guild_id: int | str | None = None) -> str:
+    """낚시 데이터도 프로세카/원신/스타레일과 동일하게 전 서버 단일 'global' 버킷을 사용합니다."""
+    return GLOBAL_GACHA_BUCKET
+
+
+def _merge_fishing_user(dst: dict, src: dict) -> dict:
+    """여러 서버에 분산되어 있던 낚시 유저 데이터를 손실 없이 하나로 병합합니다."""
+    if not isinstance(dst, dict):
+        return copy.deepcopy(src) if isinstance(src, dict) else {}
+    if not isinstance(src, dict):
+        return dst
+
+    # 1) 골드: 초기 기본 지급분(300G) 중복 가산 방지하면서 추가 획득 골드는 모두 합산
+    d_gold = _safe_card_int(dst.get("gold"), 0)
+    s_gold = _safe_card_int(src.get("gold"), 0)
+    if "gold" in dst or "gold" in src:
+        dst["gold"] = max(d_gold, s_gold) + max(0, min(d_gold, s_gold) - 300)
+
+    # 2) 누적 횟수 및 경험치 합산
+    for sum_k in ("total_catches", "exp", "tournament_wins"):
+        if sum_k in dst or sum_k in src:
+            dst[sum_k] = _safe_card_int(dst.get(sum_k), 0) + _safe_card_int(src.get(sum_k), 0)
+
+    # 3) 레벨/강화/용량 등 최대치 유지
+    for max_k in ("level", "bag_capacity", "tank_capacity", "streak"):
+        if max_k in dst or max_k in src:
+            dst[max_k] = max(_safe_card_int(dst.get(max_k), 0), _safe_card_int(src.get(max_k), 0))
+
+    # 4) 장비 강화 수치(rod/reel/net) 최대치 병합
+    s_enh = coerce_dict_like(src.get("gear_enhance"))
+    if s_enh:
+        d_enh = ensure_dict_path(dst, "gear_enhance")
+        for ek, ev in s_enh.items():
+            d_enh[str(ek)] = max(_safe_card_int(d_enh.get(str(ek)), 0), _safe_card_int(ev, 0))
+
+    # 5) 보유 낚싯대·릴·배·뜰채·특수 해금 낚시터·칭호 합집합
+    for list_k in ("owned_rods", "owned_reels", "owned_boats", "owned_nets", "unlocked_spots", "titles"):
+        s_list = src.get(list_k)
+        if isinstance(s_list, list) and s_list:
+            d_list = dst.get(list_k) if isinstance(dst.get(list_k), list) else []
+            for item in s_list:
+                if item and item not in d_list:
+                    d_list.append(copy.deepcopy(item))
+            dst[list_k] = d_list
+
+    # 6) 미끼 수량 병합 (기본 지렁이 worm 5개 초기 지급분 중복 가산 방지)
+    s_baits = coerce_dict_like(src.get("baits"))
+    if s_baits:
+        d_baits = ensure_dict_path(dst, "baits")
+        for bk, bv in s_baits.items():
+            bk_s = str(bk)
+            dv = _safe_card_int(d_baits.get(bk_s), 0)
+            sv = _safe_card_int(bv, 0)
+            if bk_s == "worm" and bk_s in d_baits:
+                d_baits[bk_s] = max(dv, sv) + max(0, min(dv, sv) - 5)
+            else:
+                d_baits[bk_s] = dv + sv
+
+    # 7) 어류 도감(pokedex) 병합: 마릿수 합산, 최대/최소 크기·무게 갱신, 변종(variants) 및 금관/최소관 합집합
+    s_dex = coerce_dict_like(src.get("pokedex"))
+    if s_dex:
+        d_dex = ensure_dict_path(dst, "pokedex")
+        for fid, s_entry in s_dex.items():
+            if not isinstance(s_entry, dict):
+                continue
+            fid_s = str(fid)
+            if fid_s not in d_dex or not isinstance(d_dex.get(fid_s), dict):
+                d_dex[fid_s] = copy.deepcopy(s_entry)
+            else:
+                de = d_dex[fid_s]
+                de["count"] = _safe_card_int(de.get("count"), 0) + _safe_card_int(s_entry.get("count"), 0)
+                d_max_cm = float(de.get("max_cm", 0.0) or 0.0)
+                s_max_cm = float(s_entry.get("max_cm", 0.0) or 0.0)
+                if s_max_cm > d_max_cm:
+                    de["max_cm"] = s_max_cm
+                d_min_cm = float(de.get("min_cm", 0.0) or 0.0)
+                s_min_cm = float(s_entry.get("min_cm", 0.0) or 0.0)
+                if s_min_cm > 0 and (d_min_cm <= 0 or s_min_cm < d_min_cm):
+                    de["min_cm"] = s_min_cm
+                d_max_kg = float(de.get("max_kg", 0.0) or 0.0)
+                s_max_kg = float(s_entry.get("max_kg", 0.0) or 0.0)
+                if s_max_kg > d_max_kg:
+                    de["max_kg"] = s_max_kg
+                de["max_crown"] = bool(de.get("max_crown")) or bool(s_entry.get("max_crown"))
+                de["min_crown"] = bool(de.get("min_crown")) or bool(s_entry.get("min_crown"))
+                d_vars = list(de.get("variants")) if isinstance(de.get("variants"), list) else []
+                s_vars = list(s_entry.get("variants")) if isinstance(s_entry.get("variants"), list) else []
+                for v in s_vars:
+                    if v and v not in d_vars:
+                        d_vars.append(v)
+                if d_vars:
+                    de["variants"] = d_vars
+
+    # 8) 가방(bag) & 수족관(tank) 물고기 목록 병합 (uid 기준 중복 방지)
+    for inv_k, cap_k, default_cap in (("bag", "bag_capacity", 60), ("tank", "tank_capacity", 10)):
+        s_inv = src.get(inv_k)
+        if isinstance(s_inv, list) and s_inv:
+            d_inv = dst.get(inv_k) if isinstance(dst.get(inv_k), list) else []
+            seen_uids = {str(x.get("uid")) for x in d_inv if isinstance(x, dict) and x.get("uid")}
+            for item in s_inv:
+                if not isinstance(item, dict):
+                    continue
+                u_val = str(item.get("uid") or "")
+                if u_val and u_val in seen_uids:
+                    continue
+                if u_val:
+                    seen_uids.add(u_val)
+                d_inv.append(copy.deepcopy(item))
+            dst[inv_k] = d_inv
+            cur_cap = max(_safe_card_int(dst.get(cap_k), default_cap), default_cap)
+            if len(d_inv) > cur_cap:
+                dst[cap_k] = len(d_inv)
+
+    # 9) 기타 누락 필드 보존
+    for k, v in src.items():
+        if k not in dst or dst[k] in (None, "", [], {}):
+            dst[k] = copy.deepcopy(v)
+    return dst
+
+
+def _unify_fishing_users_map(raw_map: dict) -> dict:
+    """서버별로 나뉘어 있던 fishing_users를 단일 'global' 버킷으로 멱등 통합합니다."""
+    if not isinstance(raw_map, dict) or not raw_map:
+        return {}
+    legacy_keys = [k for k in raw_map.keys() if str(k) != GLOBAL_GACHA_BUCKET]
+    if not legacy_keys:
+        g_bucket = raw_map.get(GLOBAL_GACHA_BUCKET)
+        return {GLOBAL_GACHA_BUCKET: g_bucket} if isinstance(g_bucket, dict) else {}
+
+    unified: dict[str, dict] = {}
+    ordered_keys = ([GLOBAL_GACHA_BUCKET] if GLOBAL_GACHA_BUCKET in raw_map else []) + sorted(legacy_keys, key=str)
+    for g_key in ordered_keys:
+        g_map = raw_map.get(g_key)
+        if not isinstance(g_map, dict):
+            continue
+        for u_key, u_info in g_map.items():
+            if not isinstance(u_info, dict):
+                continue
+            uid_s = str(u_key)
+            if uid_s not in unified:
+                unified[uid_s] = copy.deepcopy(u_info)
+            else:
+                unified[uid_s] = _merge_fishing_user(unified[uid_s], u_info)
+    return {GLOBAL_GACHA_BUCKET: unified} if unified else {}
+
+
+def _unify_fishing_records_map(raw_rec: dict) -> dict:
+    """서버별로 나뉘어 있던 fishing_records(어종별 최고 크기·무게 기록)를 단일 'global' 버킷으로 멱등 통합합니다."""
+    if not isinstance(raw_rec, dict) or not raw_rec:
+        return {}
+    legacy_keys = [k for k in raw_rec.keys() if str(k) != GLOBAL_GACHA_BUCKET]
+    if not legacy_keys:
+        g_bucket = raw_rec.get(GLOBAL_GACHA_BUCKET)
+        return {GLOBAL_GACHA_BUCKET: g_bucket} if isinstance(g_bucket, dict) else {}
+
+    unified_rec: dict[str, dict] = {}
+    ordered_keys = ([GLOBAL_GACHA_BUCKET] if GLOBAL_GACHA_BUCKET in raw_rec else []) + sorted(legacy_keys, key=str)
+    for g_key in ordered_keys:
+        g_rec = raw_rec.get(g_key)
+        if not isinstance(g_rec, dict):
+            continue
+        for fid, f_obj in g_rec.items():
+            if not isinstance(f_obj, dict):
+                continue
+            fid_s = str(fid)
+            if fid_s not in unified_rec or not isinstance(unified_rec.get(fid_s), dict):
+                unified_rec[fid_s] = copy.deepcopy(f_obj)
+            else:
+                dst_f = unified_rec[fid_s]
+                for metric_k in ("max_cm", "max_kg"):
+                    s_m = f_obj.get(metric_k)
+                    d_m = dst_f.get(metric_k)
+                    if isinstance(s_m, dict):
+                        s_val = float(s_m.get("val", 0.0) or 0.0)
+                        d_val = float(d_m.get("val", 0.0) or 0.0) if isinstance(d_m, dict) else -1.0
+                        if s_val > d_val:
+                            dst_f[metric_k] = copy.deepcopy(s_m)
+    return {GLOBAL_GACHA_BUCKET: unified_rec} if unified_rec else {}
+
+
+def ensure_unified_fishing_in_place(data: dict) -> str:
+    """인메모리 dict에 구버전 서버별 fishing_users/fishing_records 키가 남아 있으면 즉시 'global' 버킷으로 병합하고 버킷 키('global')를 반환합니다."""
+    if not isinstance(data, dict):
+        return GLOBAL_GACHA_BUCKET
+    raw_fu = data.get("fishing_users")
+    if isinstance(raw_fu, dict):
+        if any(str(k) != GLOBAL_GACHA_BUCKET for k in raw_fu.keys()):
+            data["fishing_users"] = _unify_fishing_users_map(raw_fu)
+    else:
+        data["fishing_users"] = {}
+    raw_fr = data.get("fishing_records")
+    if isinstance(raw_fr, dict) and any(str(k) != GLOBAL_GACHA_BUCKET for k in raw_fr.keys()):
+        data["fishing_records"] = _unify_fishing_records_map(raw_fr)
+    ensure_dict_path(data, "fishing_users", GLOBAL_GACHA_BUCKET)
+    return GLOBAL_GACHA_BUCKET
+
+
 def normalize_data(data):
     today_str = get_today_str()
     if not isinstance(data, dict):
@@ -5477,6 +5674,7 @@ def normalize_data(data):
         data[hof_key] = _unify_gacha_hof_map(clean_hof, is_proseka=False)
 
     f_users = _normalize_guild_user_map(data.get("fishing_users"))
+    f_users = _unify_fishing_users_map(f_users)
     for _g_key, g_map in f_users.items():
         for _u_key, fu in g_map.items():
             if not isinstance(fu.get("baits"), dict):
@@ -5511,7 +5709,7 @@ def normalize_data(data):
             if isinstance(sp_rec, dict):
                 clean_species_map[str(fid)] = sp_rec
         clean_f_rec[str(g_key)] = clean_species_map
-    data["fishing_records"] = clean_f_rec
+    data["fishing_records"] = _unify_fishing_records_map(clean_f_rec)
 
     if "user_profiles" not in data or not isinstance(data["user_profiles"], dict):
         data["user_profiles"] = coerce_dict_like(data.get("user_profiles"))
@@ -5771,19 +5969,23 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
         if g_key not in merged["fishing_users"] or not isinstance(merged["fishing_users"].get(g_key), dict):
             merged["fishing_users"][g_key] = copy.deepcopy(local_f_users)
         elif isinstance(local_f_users, dict):
-            rem_g = ensure_dict_path(merged, "fishing_users", g_key)
+            rem_g = ensure_dict_path(merged, "fishing_users", GLOBAL_GACHA_BUCKET)
             for u_key, local_fu in local_f_users.items():
                 if not isinstance(local_fu, dict):
                     continue
                 rem_fu = rem_g.get(u_key)
-                if not isinstance(rem_fu, dict) or int(local_fu.get("total_catches", 0) or 0) > int(rem_fu.get("total_catches", 0) or 0):
+                if not isinstance(rem_fu, dict):
                     rem_g[u_key] = copy.deepcopy(local_fu)
+                elif int(local_fu.get("total_catches", 0) or 0) > int(rem_fu.get("total_catches", 0) or 0):
+                    rem_g[u_key] = _merge_fishing_user(copy.deepcopy(local_fu), rem_fu)
+                else:
+                    rem_g[u_key] = _merge_fishing_user(rem_fu, local_fu)
 
     for g_key, local_f_rec in as_dict(local_norm.get("fishing_records")).items():
         if g_key not in merged["fishing_records"] or not isinstance(merged["fishing_records"].get(g_key), dict):
             merged["fishing_records"][g_key] = copy.deepcopy(local_f_rec)
         elif isinstance(local_f_rec, dict):
-            rem_rec = ensure_dict_path(merged, "fishing_records", g_key)
+            rem_rec = ensure_dict_path(merged, "fishing_records", GLOBAL_GACHA_BUCKET)
             for fid, l_obj in local_f_rec.items():
                 if not isinstance(l_obj, dict):
                     continue

@@ -4804,6 +4804,386 @@ class OwnerOpsConsoleView(core.SafeView):
         self._sync_button_styles(report)
         await interaction.response.edit_message(embed=build_owner_ops_report_embed(report), view=self)
 
+    @discord.ui.button(label="📖 !명령어 도움말", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_open_prefix_help(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        v = OwnerPrefixHelpView(category="overview")
+        emb = await asyncio.to_thread(build_owner_prefix_help_embed, "overview")
+        await core.safe_send_response(interaction, embed=emb, view=v, ephemeral=True)
+
+
+_OWNER_PREFIX_HELP_CATEGORIES: tuple[tuple[str, str, str], ...] = (
+    ("overview", "📋 전체 요약", "👑 [봇 주인 전용] `!` 프리픽스 명령어 통합 매뉴얼 (전체 요약)"),
+    ("ops", "🛠️ 운영·점검·백업", "🛠️ [1/4] 운영 콘솔 · 점검 모드 · DB 스냅샷 · 시스템 진단"),
+    ("deploy", "🚀 버전·업데이트·Sync", "🚀 [2/4] 버전 확인 · 무중단 업데이트 · 슬래시 동기화"),
+    ("notice", "📢 업뎃공지 가이드", "📢 [3/4] 업데이트 공지 작성 · 미리보기 편집 · 버전별 발송"),
+    ("member", "💖 후원자·차단 관리", "💖 [4/4] 후원자 칭호·배지 관리 및 악성 유저·서버 블랙리스트"),
+)
+
+
+def resolve_owner_prefix_help_category(query: str = "") -> str:
+    """`!도움말 [검색어]` 입력 시 가장 알맞은 카테고리 탭으로 자동 라우팅합니다."""
+    q = (query or "").strip().lower().lstrip("!")
+    if not q:
+        return "overview"
+    if any(k in q for k in ("운영", "리포트", "통계", "콘솔", "점검", "백업", "스냅샷", "복원", "봇상태", "상태", "ops")):
+        return "ops"
+    if any(k in q for k in ("버전", "현재버전", "업데이트", "업뎃", "sync", "싱크", "동기화", "리로드", "deploy")):
+        if "공지" in q:
+            return "notice"
+        return "deploy"
+    if any(k in q for k in ("공지", "업뎃공지", "업데이트공지", "notice")):
+        return "notice"
+    if any(k in q for k in ("후원", "칭호", "배지", "차단", "블랙", "유저", "서버", "member")):
+        return "member"
+    return "overview"
+
+
+def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -> discord.Embed:
+    """봇 주인 전용 `!` 프리픽스 명령어 상세 사용 방식·옵션·예시·실시간 운영 현황 임베드를 생성합니다."""
+    cat_key = category if any(c[0] == category for c in _OWNER_PREFIX_HELP_CATEGORIES) else "overview"
+    title_map = {c[0]: c[2] for c in _OWNER_PREFIX_HELP_CATEGORIES}
+
+    data = core.get_cached_data_ro()
+    raw_guilds = getattr(bot, "guilds", None)
+    guilds_list = list(raw_guilds) if isinstance(raw_guilds, (list, tuple, set)) else []
+    report = core.build_owner_ops_report(data, bot_guilds=guilds_list)
+    maint = report.get("maintenance") or core.get_maintenance_mode(data)
+    if maint.get("enabled"):
+        maint_badge = f"🚧 **점검 모드 ON** (`{maint.get('reason', '시스템 점검')}` · 완료예정: `{maint.get('eta', '잠시 후')}`)"
+    else:
+        maint_badge = "🟢 **정상 운영 중** (전체 이용자 명령어 허용)"
+
+    header_block = (
+        f"• **현재 상태:** {maint_badge}\n"
+        f"• **운영 현황:** 🏰 서버 `{len(guilds_list)}곳` · 👥 등록 유저 `{report.get('total_users', 0):,}명` · "
+        f"📦 스냅샷 `{report.get('snapshot_count', 0)}개` · 📊 7일 호출 `{report.get('total_calls_7d', 0):,}회` (오류 `{report.get('total_errors_7d', 0)}건`)\n"
+        "-# 💡 모든 `!` 명령어는 **봇 주인만** 실행할 수 있으며, 점검 모드가 켜져 있어도 봇 주인은 모든 `/` 및 `!` 명령어를 자유롭게 테스트할 수 있습니다."
+    )
+
+    emb = discord.Embed(
+        title=title_map.get(cat_key, "👑 [봇 주인 전용] `!` 프리픽스 명령어 통합 매뉴얼"),
+        description=header_block,
+        color=0xF59E0B if maint.get("enabled") else 0x5865F2,
+        timestamp=datetime.datetime.now(core.KST),
+    )
+
+    if cat_key == "overview":
+        emb.add_field(
+            name="🛠️ 1. 운영 · 점검 · 백업 · 상태 진단 (4종)",
+            value=(
+                "• **`!운영리포트`** *(별칭: `!운영`, `!운영콘솔`, `!사용량`)* ➔ 7일 통계·오류 조회 및 **통합 운영 콘솔(버튼형)** 오픈\n"
+                "• **`!점검 [켜기|끄기] [예상시간] [사유]`** *(별칭: `!점검모드`)* ➔ 일반 유저 명령 차단 & **봇주 단독 테스트 모드** 전환\n"
+                "• **`!백업 [생성|목록|복원 <파일명>]`** *(별칭: `!스냅샷`)* ➔ 압축 DB(`.json.gz`) 즉시 백업·다운로드·시점 복원\n"
+                "• **`!봇상태 [상세|요약]`** ➔ 호스트 VM CPU·RAM·디스크·업타임·최근 터미널 로그 진단"
+            ),
+            inline=False,
+        )
+        emb.add_field(
+            name="🚀 2. 버전 · 무중단 업데이트 · 슬래시 동기화 (4종)",
+            value=(
+                "• **`!현재버전`** ➔ 현재 실행 중인 Git 커밋과 GitHub 최신 원격 커밋 비교\n"
+                "• **`!버전 [커밋해시]`** ➔ 각 버전별 상세 변경점·패치노트 탐색기 오픈\n"
+                "• **`!업데이트 [재시작]`** ➔ 자동 백업 후 GitHub 최신 커밋 Pull & 18개 코그 무중단 핫리로드\n"
+                "• **`!sync [길드|정리|리로드]`** ➔ 슬래시(`/`) 명령어 글로벌 단일화 또는 현재 서버 즉시 등록"
+            ),
+            inline=False,
+        )
+        emb.add_field(
+            name="📢 3. 업데이트 공지 & 💖 4. 후원자 · 블랙리스트 (7종)",
+            value=(
+                "• **`!업뎃공지 [개수|커밋해시|수정|초기화]`** *(별칭: `!업데이트공지`)* ➔ 패치노트 자동 생성·편집·채널 발송\n"
+                "• **`!후원자-관리 [@유저] [부여|칭호|배지|회수]`** *(별칭: `!후원자관리`)* ➔ 후원자 등급·칭호·배지 통합 대시보드\n"
+                "• **`!후원자등록 <유저ID>`** / **`!후원자해제 <유저ID>`** ➔ 기본 후원자 칭호·로즈골드 배지 즉시 부여/회수\n"
+                "• **`!차단유저 <유저ID> [사유]`** / **`!차단해제유저 <유저ID>`** ➔ 악성 유저 글로벌 블랙리스트 등록/해제\n"
+                "• **`!차단서버 <서버ID> [사유]`** / **`!차단해제서버 <서버ID>`** ➔ 악성 서버 즉시 강제 퇴장 및 영구 차단/해제"
+            ),
+            inline=False,
+        )
+        emb.add_field(
+            name="🧭 추천 점검 · 업데이트 표준 워크플로우",
+            value=(
+                "`1단계` **`!점검 켜기 10분후 신규 기능 업데이트`** ➔ 일반 유저 명령/버튼 안전 차단\n"
+                "`2단계` **`!업데이트`** ➔ 사전 DB 자동 스냅샷(`pre_update`) + 최신 GitHub 코드 무중단 반영\n"
+                "`3단계` **봇 주인 계정으로 `/가챠`, `/낚시`, `/설정` 등 정상 작동 테스트**\n"
+                "`4단계` **`!점검 끄기`** ➔ 점검 해제 후 **`!업뎃공지 수정`** 으로 패치노트 검수 및 공지 발송"
+            ),
+            inline=False,
+        )
+    elif cat_key == "ops":
+        emb.add_field(
+            name="📊 `!운영리포트` (별칭: `!운영`, `!운영콘솔`, `!사용량`, `!운영통계`)",
+            value=(
+                "• **사용법:** `!운영리포트`\n"
+                "• **세부 기능:**\n"
+                "  - 최근 7일 일별 명령어 호출 추이, 인기 기능 TOP 10, 최근 런타임 오류 발생 위치·시각 조회\n"
+                "  - **[🚧 점검 모드 ON/OFF]** 버튼으로 사유·예상 시간 입력 후 즉시 점검 전환\n"
+                "  - **[📦 DB 스냅샷 생성·다운로드]** 및 **[♻️ 스냅샷 목록 · 복원]** 원클릭 실행\n"
+                "  - **[💎 유저 재화 지급·차감]** 모달로 특정 유저에게 크리스탈(💎) 또는 낚시 골드(🪙) 지급/회수\n"
+                "  - **[🏰 참여 서버 & 차단 관리]** 및 **[🧹 오류 기록 초기화]**"
+            ),
+            inline=False,
+        )
+        emb.add_field(
+            name="🚧 `!점검` (별칭: `!점검모드`)",
+            value=(
+                "• **사용법:**\n"
+                "  - `!점검` : 현재 점검 모드 상태를 즉시 반전(ON ↔ OFF) 토글\n"
+                "  - `!점검 켜기 [예상완료시간] [점검사유]` : 지정한 예상 시간과 사유로 점검 모드 활성화\n"
+                "  - `!점검 끄기` (또는 `!점검 해제`, `!점검 off`) : 점검 모드 즉시 종료\n"
+                "• **입력 예시:**\n"
+                "  - `!점검 켜기 15분후 데이터베이스 최적화 및 신규 기능 테스트`\n"
+                "  - `!점검 끄기`\n"
+                "• **특징:** 점검 중 일반 이용자는 모든 슬래시(`/`), 프리픽스(`!`), 버튼·드롭다운·모달이 차단되지만 **봇 주인은 모든 명령어와 버튼을 평소처럼 테스트**할 수 있습니다."
+            ),
+            inline=False,
+        )
+        emb.add_field(
+            name="📦 `!백업` (별칭: `!스냅샷`) & 🖥️ `!봇상태`",
+            value=(
+                "• **`!백업` 사용법:**\n"
+                "  - `!백업` (또는 `!백업 생성`) : 즉시 압축 스냅샷(`ddays_YYYY-MM-DD_manual.json.gz`) 생성 및 파일 첨부\n"
+                "  - `!백업 목록` : 최근 10일 자동/수동 보관된 스냅샷 리스트 및 복원 드롭다운 패널 표시\n"
+                "  - `!백업 복원 <파일명>` : 복원 직전 현재 상태를 `pre_restore`로 자동 백업한 뒤 지정 스냅샷으로 즉시 복원\n"
+                "• **`!봇상태` 사용법:**\n"
+                "  - `!봇상태` (상세 모드) / `!봇상태 요약` (간략 모드) : CPU·메모리·디스크·서버 목록·터미널 로그 조회"
+            ),
+            inline=False,
+        )
+    elif cat_key == "deploy":
+        emb.add_field(
+            name="🔍 `!현재버전` & 📜 `!버전`",
+            value=(
+                "• **`!현재버전` 사용법:** `!현재버전`\n"
+                "  - 현재 봇 프로세스에 적용된 로컬 Git 커밋과 GitHub `origin` 최신 커밋을 비교하여 미반영 커밋 개수와 목록을 보여줍니다.\n"
+                "• **`!버전` 사용법:** `!버전` 또는 `!버전 <커밋해시7자리>`\n"
+                "  - **입력 예시:** `!버전` · `!버전 7a8b9c0`\n"
+                "  - 버전별 패치 내역(이용자 안내 노츠 + 기술 변경점)을 이전/다음 버튼으로 넘겨볼 수 있습니다."
+            ),
+            inline=False,
+        )
+        emb.add_field(
+            name="🚀 `!업데이트` (GitHub 원격 커밋 반영 & 핫리로드)",
+            value=(
+                "• **사용법:**\n"
+                "  - `!업데이트` : `git pull` 후 코어 모듈 14종 + 코그 18종을 봇 종료 없이 **무중단 핫리로드**합니다. (`bot.py` 본체 변경 감지 시에만 자동 재기동)\n"
+                "  - `!업데이트 재시작` (또는 `!업데이트 restart`) : 코드 반영 후 봇 프로세스를 무조건 클린 재기동(`os.execv`)합니다.\n"
+                "• **안전 장치:** 업데이트 직전 `pre_update` DB 압축 스냅샷을 자동 생성하며, 리로드 중 수 초간 핫리로드 가드가 작동해 데이터 충돌을 방지합니다."
+            ),
+            inline=False,
+        )
+        emb.add_field(
+            name="⚡ `!sync` (슬래시 명령어 트리 동기화 마스터)",
+            value=(
+                "• **사용법 및 모드 옵션:**\n"
+                "  - `!sync` : 현재 서버의 중복 길드 커맨드 캐시를 비우고 **글로벌 핵심 슬래시 명령어 7종**으로 단일화 동기화\n"
+                "  - `!sync 길드` (또는 `!sync 서버`) : 글로벌 반영 대기 없이 **현재 서버에 즉시 길드 전용 슬래시 명령어 등록**\n"
+                "  - `!sync 정리` (또는 `!sync 초기화`) : 현재 서버에 남아 있는 구버전 길드 명령어 캐시 강제 삭제\n"
+                "  - `!sync 리로드` : 전체 18개 Cog를 먼저 리로드한 뒤 슬래시 명령어를 동기화"
+            ),
+            inline=False,
+        )
+    elif cat_key == "notice":
+        emb.add_field(
+            name="📢 `!업뎃공지` (별칭: `!업데이트공지`) 기본 발송 방식",
+            value=(
+                "• **`!업뎃공지`** *(인자 없음)*\n"
+                "  - 해당 채널(또는 서버)에 마지막으로 공지했던 커밋 이후 쌓인 **미공지 업데이트 전체**를 자동 선별하여 이용자 친화적 문구로 즉시 발송합니다.\n"
+                "• **`!업뎃공지 <개수>`** *(예: `!업뎃공지 3`)*\n"
+                "  - 이전 공지 여부와 무관하게 **최근 N개(1~10개) 버전**의 업데이트 내역을 통합 발송합니다.\n"
+                "• **`!업뎃공지 <커밋해시>`** *(예: `!업뎃공지 a1b2c3d`)*\n"
+                "  - 지정한 **특정 커밋 버전 1건**의 패치노트만 현재 채널에 즉시 발송합니다."
+            ),
+            inline=False,
+        )
+        emb.add_field(
+            name="✏️ `!업뎃공지 수정` & 🔄 `!업뎃공지 초기화` (미리보기 · 커스텀 편집)",
+            value=(
+                "• **`!업뎃공지 수정`** 또는 **`!업뎃공지 수정 <커밋해시>`**\n"
+                "  - 공지를 채널에 바로 올리지 않고 **편집 대시보드 뷰**를 엽니다.\n"
+                "  - 드롭다운으로 통합 공지 또는 개별 버전을 골라 **[✏️ 공지 내용 수정]** 모달에서 문구를 자유롭게 다듬고 저장할 수 있습니다.\n"
+                "  - 대시보드 내 **[📢 현재 채널에 발송]** 또는 **[🌐 등록된 전체 공지 채널 일괄 발송]** 버튼으로 원하는 곳에 전송하세요.\n"
+                "• **`!업뎃공지 초기화`** 또는 **`!업뎃공지 초기화 <커밋해시>`**\n"
+                "  - 수동 편집해 둔 커스텀 공지 문구를 지우고 `version_info.py` 기반 자동 생성 문구로 되돌립니다."
+            ),
+            inline=False,
+        )
+    elif cat_key == "member":
+        emb.add_field(
+            name="💖 후원자 등급 · 전용 칭호 · 프로필 배지 관리",
+            value=(
+                "• **`!후원자-관리`** *(별칭: `!후원자관리`, 슬래시 `/후원자-관리` 와 동일)*\n"
+                "  - `!후원자-관리` : 전체 후원자 명단(등급·장착 칭호·배지·메모)을 페이지별로 조회하고 관리하는 **대화형 대시보드** 오픈\n"
+                "  - `!후원자-관리 <@유저|유저ID> [부여|칭호|배지|토글|회수]` : 특정 유저에게 즉시 후원자 혜택을 적용한 뒤 대시보드 오픈\n"
+                "  - **예시:** `!후원자-관리 @아시 부여` · `!후원자-관리 123456789012345678 회수`\n"
+                "• **`!후원자등록 <유저ID>`** / **`!후원자해제 <유저ID>`**\n"
+                "  - **예시:** `!후원자등록 123456789012345678`\n"
+                "  - 유저 ID만으로 기본 `💖 [봉화 후원자]` 칭호와 로즈골드 프로필 배지를 원클릭 부여하거나 해제합니다."
+            ),
+            inline=False,
+        )
+        emb.add_field(
+            name="🛡️ 악성 유저 · 악성 서버 글로벌 블랙리스트 관리",
+            value=(
+                "• **`!차단유저 <유저ID> [사유]`** / **`!차단해제유저 <유저ID>`**\n"
+                "  - **예시:** `!차단유저 123456789012345678 매크로 및 비정상 요청 반복`\n"
+                "  - 차단된 유저는 모든 서버에서 슬래시 명령어(`/`), 프리픽스 명령어(`!`), 버튼·모달 조작이 전면 차단됩니다.\n"
+                "• **`!차단서버 <서버ID> [사유]`** / **`!차단해제서버 <서버ID>`**\n"
+                "  - **예시:** `!차단서버 987654321098765432 운영 정책 위반 서버`\n"
+                "  - 해당 서버를 블랙리스트에 등록함과 동시에 **봇이 즉시 서버에서 퇴장**하며, 재초대 시에도 자동으로 퇴장합니다."
+            ),
+            inline=False,
+        )
+
+    footer_extra = f" • 검색어: '{query}'" if query else ""
+    emb.set_footer(text=f"[봇 주인 전용 매뉴얼] 하단 탭으로 분류별 상세 사용법을 전환하거나 빠른 실행 버튼을 누르세요{footer_extra}")
+    return emb
+
+
+class OwnerPrefixHelpView(core.SafeView):
+    """봇 주인 전용 `!도움말` 대화형 카테고리 탭 및 원클릭 운영 도구 실행 뷰"""
+
+    def __init__(self, category: str = "overview"):
+        super().__init__(timeout=600)
+        self.category = category if any(c[0] == category for c in _OWNER_PREFIX_HELP_CATEGORIES) else "overview"
+        self._sync_tab_styles()
+
+    def _restore_from_message(self, interaction: discord.Interaction) -> None:
+        try:
+            msg = getattr(interaction, "message", None)
+            if msg and getattr(msg, "embeds", None):
+                t = str(msg.embeds[0].title or "")
+                for cat_key, _lbl, cat_title in _OWNER_PREFIX_HELP_CATEGORIES:
+                    if cat_title in t:
+                        self.category = cat_key
+                        break
+            self._sync_tab_styles()
+        except Exception:
+            pass
+
+    def _sync_tab_styles(self) -> None:
+        try:
+            tab_map = {
+                "overview": self.btn_tab_overview,
+                "ops": self.btn_tab_ops,
+                "deploy": self.btn_tab_deploy,
+                "notice": self.btn_tab_notice,
+                "member": self.btn_tab_member,
+            }
+            for key, btn in tab_map.items():
+                btn.style = discord.ButtonStyle.primary if key == self.category else discord.ButtonStyle.secondary
+
+            maint = core.get_maintenance_mode()
+            if maint.get("enabled"):
+                self.btn_quick_maint.label = "🟢 점검 모드 해제"
+                self.btn_quick_maint.style = discord.ButtonStyle.danger
+            else:
+                self.btn_quick_maint.label = "🚧 점검 모드 켜기"
+                self.btn_quick_maint.style = discord.ButtonStyle.secondary
+        except Exception:
+            pass
+
+    async def _check_owner(self, interaction: discord.Interaction) -> bool:
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(
+                interaction,
+                "❌ 이 패널은 **👑 봇 주인(소유자)** 만 조작할 수 있습니다.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def _switch_tab(self, interaction: discord.Interaction, target_cat: str) -> None:
+        if not await self._check_owner(interaction):
+            return
+        self.category = target_cat
+        self._sync_tab_styles()
+        emb = await asyncio.to_thread(build_owner_prefix_help_embed, self.category)
+        await interaction.response.edit_message(embed=emb, view=self)
+
+    @discord.ui.button(label="📋 전체 요약", style=discord.ButtonStyle.primary, row=0)
+    async def btn_tab_overview(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._switch_tab(interaction, "overview")
+
+    @discord.ui.button(label="🛠️ 운영·점검·백업", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_tab_ops(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._switch_tab(interaction, "ops")
+
+    @discord.ui.button(label="🚀 버전·업데이트·Sync", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_tab_deploy(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._switch_tab(interaction, "deploy")
+
+    @discord.ui.button(label="📢 업뎃공지 가이드", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_tab_notice(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._switch_tab(interaction, "notice")
+
+    @discord.ui.button(label="💖 후원자·차단 관리", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_tab_member(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._switch_tab(interaction, "member")
+
+    @discord.ui.button(label="📊 통합 운영 콘솔 열기", style=discord.ButtonStyle.success, row=1)
+    async def btn_quick_ops_console(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        data = await asyncio.to_thread(core.load_data)
+        report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
+        view = OwnerOpsConsoleView(report=report)
+        await core.safe_send_response(interaction, embed=build_owner_ops_report_embed(report), view=view, ephemeral=True)
+
+    @discord.ui.button(label="🚧 점검 모드 켜기", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_quick_maint(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        maint = core.get_maintenance_mode()
+        if maint.get("enabled"):
+            await asyncio.to_thread(core.set_maintenance_mode, False)
+            self._sync_tab_styles()
+            emb = await asyncio.to_thread(build_owner_prefix_help_embed, self.category)
+            await interaction.response.edit_message(embed=emb, view=self)
+        else:
+            await interaction.response.send_modal(OwnerMaintenanceModal())
+
+    @discord.ui.button(label="📦 DB 즉시 백업", style=discord.ButtonStyle.primary, row=1)
+    async def btn_quick_backup(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        res = await asyncio.to_thread(core.create_daily_db_snapshot, "manual")
+        if not res.get("ok"):
+            await interaction.followup.send(f"❌ 스냅샷 생성 실패: `{res.get('error')}`", ephemeral=True)
+            return
+        file_obj = discord.File(res["path"], filename=res["filename"]) if os.path.isfile(res["path"]) else None
+        await interaction.followup.send(
+            f"📦 **압축 DB 스냅샷 생성 완료:** **`{res['filename']}`** (`{res['size_kb']}KB` · 총 `{res['total_snapshots']}개` 보관 중)",
+            file=file_obj,
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="🔍 현재 버전·커밋 확인", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_quick_version(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        embed, info = await build_git_version_embed_and_info()
+        view = OwnerVersionUpdateView(has_pending=(info.get("behind_cnt", 0) > 0))
+        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+
+
+@bot.command(name="도움말", aliases=["주인도움말", "봇주도움말", "오너도움말", "명령어", "ownerhelp"])
+async def owner_prefix_help_command(ctx: commands.Context, *, query: str = ""):
+    """[봇 주인 전용] !로 사용할 수 있는 모든 봇 주인 전용 명령어의 사용 방식·옵션·예시 및 빠른 실행 패널을 엽니다."""
+    if not await bot.is_bot_owner_user(ctx.author):
+        await ctx.send(
+            "❌ `!도움말`은 **👑 봇 주인(소유자)** 전용 명령어 매뉴얼입니다. 일반 이용자 도움말은 **`/도움말`** 슬래시 명령어를 이용해 주세요!",
+            delete_after=6,
+        )
+        return
+    target_cat = resolve_owner_prefix_help_category(query)
+    view = OwnerPrefixHelpView(category=target_cat)
+    embed = await asyncio.to_thread(build_owner_prefix_help_embed, target_cat, (query or "").strip())
+    await ctx.send(embed=embed, view=view)
+
 
 @bot.command(name="운영리포트", aliases=["사용량", "운영통계", "운영", "운영콘솔"])
 async def owner_ops_report_command(ctx: commands.Context):

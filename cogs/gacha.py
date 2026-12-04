@@ -408,6 +408,29 @@ def build_gacha_pull_embed(
 
     embed.add_field(name="📊 뽑기 요약", value=summary_val, inline=False)
 
+    high_pulled = [
+        c for c in drawn
+        if c.get("star_num", 0) >= 4 or c.get("rarity_type") == "rarity_birthday"
+    ]
+    if high_pulled:
+        hl_lines = []
+        for hc in high_pulled[:6]:
+            hb = "🎂 `생일`" if hc.get("rarity_type") == "rarity_birthday" else "🌟 `★4`"
+            htags = []
+            if hc.get("is_pickup"):
+                htags.append("🎯픽업")
+            if hc.get("is_new"):
+                htags.append("✨NEW")
+            htag_str = f" ({'·'.join(htags)})" if htags else ""
+            hl_lines.append(f"• {hb} **{hc.get('char_name', '')}** `[{hc.get('prefix', '')}]`{htag_str}")
+        if len(high_pulled) > 6:
+            hl_lines.append(f"└ 외 `{len(high_pulled) - 6}장` 추가 획득")
+        embed.add_field(
+            name=f"🌟 최고 등급 획득 하이라이트 ({len(high_pulled)}장)",
+            value="\n".join(hl_lines),
+            inline=False,
+        )
+
     if pity_info:
         gauge_text, badge_text = core.format_gacha_pity_display(pity_info)
         embed.add_field(
@@ -427,7 +450,7 @@ def build_gacha_pull_embed(
         author_icon = user.display_avatar.url if hasattr(user, "display_avatar") else None
         embed.set_author(name=f"{user.display_name}님의 가챠 결과", icon_url=author_icon)
 
-    embed.set_footer(text=f"{b_cfg['short_name']} • {pull_lbl} • {core.FAN_SIMULATOR_DISCLAIMER}")
+    embed.set_footer(text=f"{b_cfg['short_name']} • {pull_lbl} • 하단 버튼으로 현재 창에서 즉시 재뽑기·전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
     return embed, has_4star
 
 
@@ -676,8 +699,9 @@ async def send_gacha_pull_result(
     mode_note: str | None = None,
     grid_tag: str = "",
     pity_info: dict | None = None,
+    edit_in_place: bool = False,
 ):
-    """뽑기 결과 전송: 기본은 ★3·★4·생일 모든 주요 카드 일러스트를 출력하며 버튼으로 특훈 전·후·동시 및 ★3 일러 ON/OFF를 전환할 수 있습니다."""
+    """뽑기 결과 전송/제자리 갱신: 기본은 ★3·★4·생일 모든 주요 카드 일러스트를 출력하며 재뽑기·전환 시 기존 메시지를 수정합니다."""
     eff_3star = bool(show_3star_illust) if show_3star_illust is not None else bool(getattr(view, "show_3star_illust", True))
     init_illust_mode = getattr(view, "illust_mode", "normal") or "normal"
     payload_task = asyncio.create_task(
@@ -696,6 +720,7 @@ async def send_gacha_pull_result(
     )
 
     intro_msg = None
+    in_place_edited = False
     try:
         if not skip_anim:
             stages = build_gacha_animation_stages(
@@ -703,7 +728,19 @@ async def send_gacha_pull_result(
             )
             core.extend_gacha_cooldown(interaction.user.id, sum(w for _, w in stages) + 0.5)
             for s_idx, (stage_embed, wait_sec) in enumerate(stages):
-                if s_idx == 0:
+                if edit_in_place:
+                    try:
+                        await core.safe_edit_response(
+                            interaction,
+                            embeds=[stage_embed],
+                            attachments=[],
+                            view=None,
+                            raise_on_error=True,
+                        )
+                        in_place_edited = True
+                    except Exception:
+                        pass
+                elif s_idx == 0:
                     try:
                         intro_msg = await interaction.followup.send(embed=stage_embed, wait=True)
                     except Exception:
@@ -734,6 +771,35 @@ async def send_gacha_pull_result(
 
     def _build_files(specs: list[tuple[bytes, str]]) -> list[discord.File]:
         return [discord.File(io.BytesIO(b), filename=fn) for b, fn in specs]
+
+    if edit_in_place or in_place_edited:
+        try:
+            await core.safe_edit_response(
+                interaction,
+                embeds=embeds,
+                attachments=_build_files(file_specs),
+                view=view,
+                raise_on_error=True,
+            )
+            return
+        except discord.HTTPException:
+            if embeds:
+                embeds[0].set_image(url=None)
+            for c_emb, c, f_mode in card_embed_pairs:
+                c_emb.set_image(url=core.get_proseka_card_image_url(c, f_mode))
+            try:
+                await core.safe_edit_response(
+                    interaction,
+                    embeds=embeds,
+                    attachments=[],
+                    view=view,
+                    raise_on_error=True,
+                )
+                return
+            except Exception:
+                pass
+        except Exception:
+            pass
 
     if intro_msg is not None:
         try:
@@ -1552,24 +1618,19 @@ class GachaPullAgainView(core.SafeView):
             await interaction.followup.send("❌ 한국 서버 캐릭터 DB를 불러오지 못했습니다.", ephemeral=True)
             return
 
-        new_view = GachaPullAgainView(
-            interaction.user,
-            banner_type=effective_banner,
-            skip_anim=self.skip_anim,
-            show_3star_illust=self.show_3star_illust,
-            guild_id=guild_id,
-            pity_info=pity_info,
-        )
+        self.guild_id = guild_id
+        self.pity_info = pity_info
         await send_gacha_pull_result(
             interaction,
             drawn,
             pickup_cfg,
             pull_count,
-            new_view,
+            self,
             banner_type=effective_banner,
             skip_anim=self.skip_anim,
             show_3star_illust=self.show_3star_illust,
             pity_info=pity_info,
+            edit_in_place=True,
         )
 
     @discord.ui.button(label="🎵 1회 뽑기", style=discord.ButtonStyle.primary, row=0)
@@ -1592,22 +1653,41 @@ class GachaPullAgainView(core.SafeView):
         await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, 'pjsk_skip_anim', self.skip_anim)
         self._refresh_components()
         await core.safe_edit_response(interaction, view=self)
-        state_txt = "**ON (결과 즉시 표시)**" if self.skip_anim else "**OFF (다단계 승격 & 대사 선공개 연출 보기)**"
-        await core.safe_send_response(interaction, f"⚙️ 뽑기 연출 스킵 설정 변경: {state_txt}", ephemeral=True)
+
+    async def _edit_or_send_subview(
+        self,
+        interaction: discord.Interaction,
+        embed: discord.Embed,
+        view: discord.ui.View,
+        file_obj: Optional[discord.File] = None,
+    ):
+        is_owner_pull = (not self.user) or (interaction.user.id == self.user.id)
+        if is_owner_pull:
+            await core.safe_edit_response(
+                interaction,
+                embeds=[embed],
+                attachments=[file_obj] if file_obj else [],
+                view=view,
+            )
+        else:
+            if file_obj:
+                await interaction.followup.send(embed=embed, file=file_obj, view=view, ephemeral=True, wait=True)
+            else:
+                await interaction.followup.send(embed=embed, view=view, ephemeral=True, wait=True)
 
     @discord.ui.button(label="🏅 천장교환(200)", style=discord.ButtonStyle.secondary, row=0)
     async def open_ceiling_exchange(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         guild_id = interaction.guild_id or 0
         view = GachaCeilingExchangeView(interaction.user, guild_id=guild_id)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view)
 
     @discord.ui.button(label="🎟️ 셀렉트리스트", style=discord.ButtonStyle.secondary, row=0)
     async def open_select_list(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         guild_id = interaction.guild_id or 0
         view = SelectListGachaView(interaction.user, guild_id=guild_id, skip_anim=self.skip_anim)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view)
 
     @discord.ui.button(label="🎒 보관함", style=discord.ButtonStyle.secondary, row=1)
     async def open_inventory(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1616,7 +1696,7 @@ class GachaPullAgainView(core.SafeView):
         u_key = str(interaction.user.id)
         user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         view = MyInventoryView(interaction.user, list(user_cards_dict.values()), items_per_page=10, guild_id=interaction.guild_id or 0)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view)
 
     @discord.ui.button(label="💎 중복변환", style=discord.ButtonStyle.secondary, row=1)
     async def open_duplicate_converter(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1632,7 +1712,7 @@ class GachaPullAgainView(core.SafeView):
         guild_id = interaction.guild_id or 0
         stats = await asyncio.to_thread(core.get_card_pokedex_stats, guild_id, interaction.user.id)
         view = CardPokedexView(interaction.user, stats, guild_id=guild_id)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view)
 
     @discord.ui.button(label="🚩 캐랭·깃발", style=discord.ButtonStyle.secondary, row=1)
     async def open_character_rank(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1640,16 +1720,13 @@ class GachaPullAgainView(core.SafeView):
         guild_id = interaction.guild_id or 0
         view = CharacterRankView(interaction.user, guild_id=guild_id)
         embed, file_obj = await view.build_embed_and_file()
-        if file_obj:
-            await interaction.followup.send(embed=embed, file=file_obj, view=view, wait=True)
-        else:
-            await interaction.followup.send(embed=embed, view=view, wait=True)
+        await self._edit_or_send_subview(interaction, embed, view, file_obj=file_obj)
 
     @discord.ui.button(label="🏆 MR돌파", style=discord.ButtonStyle.secondary, row=1)
     async def open_master_rank(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         view = MasterRankView(interaction.user, guild_id=interaction.guild_id or 0)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view)
 
     @discord.ui.select(
         placeholder="🔒 [봇주인 전용] 전역 프로세카 가챠 배너 변경 (일반 / 컬러풀 페스티벌 / 생일)...",
@@ -1680,25 +1757,19 @@ class GachaPullAgainView(core.SafeView):
         await asyncio.to_thread(_update_global_banner)
         self.banner_type = new_banner
         self._refresh_components()
-        b_cfg = core.BANNER_CONFIGS.get(self.banner_type, core.BANNER_CONFIGS["normal"])
         await core.safe_edit_response(interaction, view=self)
-        await core.safe_send_response(
-            interaction,
-            f"🎰 **[봇주인] 전역 프로세카 배너 변경 완료:** **`{b_cfg['name']}`**\n└ *{b_cfg['desc']}* (전체 유저의 뽑기 및 확률표에 즉시 적용되었습니다)",
-            ephemeral=True
-        )
 
     @discord.ui.button(label="⚔️ 라이브", style=discord.ButtonStyle.primary, row=3)
     async def open_sekai_live(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         view = SekaiLiveView(interaction.user, guild_id=interaction.guild_id or 0)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view)
 
     @discord.ui.button(label="👗 의상실", style=discord.ButtonStyle.secondary, row=3)
     async def open_wardrobe(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         view = CharacterCostumeWardrobeView(interaction.user, guild_id=interaction.guild_id or 0)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await self._edit_or_send_subview(interaction, view.build_embed(), view)
 
     @discord.ui.button(label="🎂 생일 무료 단차!", style=discord.ButtonStyle.danger, row=3)
     async def birthday_free_pull(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1718,25 +1789,21 @@ class GachaPullAgainView(core.SafeView):
         pity_info["added_badges"] = len(drawn)
         is_owner = await _is_interaction_bot_owner(interaction)
         next_banner = self.banner_type if is_owner else core.get_active_proseka_banner(pickup_cfg)
-        new_view = GachaPullAgainView(
-            interaction.user,
-            banner_type=next_banner,
-            skip_anim=self.skip_anim,
-            show_3star_illust=self.show_3star_illust,
-            guild_id=guild_id,
-            pity_info=pity_info,
-        )
+        self.banner_type = next_banner
+        self.guild_id = guild_id
+        self.pity_info = pity_info
         await send_gacha_pull_result(
             interaction,
             drawn,
             pickup_cfg,
             1,
-            new_view,
+            self,
             banner_type="birthday",
             skip_anim=self.skip_anim,
             show_3star_illust=self.show_3star_illust,
             mode_note=msg,
             pity_info=pity_info,
+            edit_in_place=True,
         )
 
 
@@ -1811,8 +1878,6 @@ class GachaPullAgainView(core.SafeView):
             await self._switch_result_illust(interaction, self.illust_mode)
             return
         await core.safe_edit_response(interaction, view=self)
-        state_txt = "**ON (★3 카드도 ★4와 동일하게 일러스트 표시 · 기본)**" if self.show_3star_illust else "**OFF (★4·생일 카드 우선 일러스트 표시)**"
-        await core.safe_send_response(interaction, f"🖼️ ★3 일러스트 표시 설정 변경: {state_txt}", ephemeral=True)
 
     @discord.ui.button(label="🌸 특훈 전", style=discord.ButtonStyle.secondary, row=3)
     async def normal_illust_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2907,7 +2972,6 @@ class SelectListGachaView(core.SafeView):
 
             self.status_note = f"🎉 셀렉트 리스트 10연차 완료! (남은 특수 티켓: `{pity_info.get('remaining_tickets', 0)}장`)"
             await asyncio.to_thread(self._reload_state)
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
             data = await asyncio.to_thread(core.load_data)
             pickup_cfg = core.as_dict(data.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
@@ -2930,6 +2994,7 @@ class SelectListGachaView(core.SafeView):
                 mode_note=f"🎟️ **[셀렉트 리스트 가챠!]** 직접 선택한 ★4 10장 중 최소 1장 확정 출현! (남은 티켓: `{pity_info.get('remaining_tickets', 0)}장`)",
                 grid_tag="셀렉트 리스트",
                 pity_info=pity_info,
+                edit_in_place=True,
             )
 
     @discord.ui.button(label="🧹 선택 초기화", style=discord.ButtonStyle.danger, row=3)
@@ -3937,7 +4002,6 @@ class DestinyRerollView(core.SafeView):
             )
             pity_info = await asyncio.to_thread(core.get_user_gacha_pity_state, self.guild_id, self.user.id)
             pity_info["added_badges"] = len(chosen_cards)
-            await self._render_current(interaction)
 
             repull_view = GachaPullAgainView(
                 self.user, banner_type=self.banner_type, skip_anim=True, guild_id=self.guild_id, pity_info=pity_info
@@ -3953,6 +4017,7 @@ class DestinyRerollView(core.SafeView):
                 mode_note=f"🔮 **운명 다시 뽑기 확정 수령** — 총 {len(self.sets)}세트 중 **{chosen_idx + 1}세트** 저장 완료!",
                 grid_tag=f"운명 확정 ({chosen_idx + 1}세트)",
                 pity_info=pity_info,
+                edit_in_place=True,
             )
 
 

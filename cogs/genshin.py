@@ -182,21 +182,49 @@ def _build_genshin_result_embed(result: dict, user: discord.abc.User | None) -> 
     stat_bar = f"★★★★★ `{len(r5)}` · ★★★★ `{len(r4)}` · ★★★ `{len(r3)}` · 🎯픽업 `{len(pickups)}`{rew_sum}"
 
     header = f"{mode_banner}🎰 **기원:** `{b_cfg['name']}`{rot_tag}\n🎯 **현재 픽업:** `{feat_str}`\n\n"
-    footer_block = f"\n\n{stat_bar}\n{pity_line}"
     body = "\n".join(lines)
-    max_b = max(200, 4040 - len(header) - len(footer_block))
+    max_b = max(200, 4040 - len(header))
     if len(body) > max_b:
         body = body[:max_b - 14].rstrip() + "\n...*(생략)*"
 
     embed = discord.Embed(
         title=f"🌠 원신 {len(drawn)}회 기원 결과 ({b_cfg['short_name']})" + (" 🎊 ★5 등장!" if r5 else ""),
-        description=(header + body + footer_block)[:4090],
+        description=(header + body)[:4090],
         color=color,
         timestamp=datetime.datetime.now(core.KST),
     )
+    embed.add_field(name="📊 이번 기원 요약", value=stat_bar, inline=False)
+    if r5 or r4:
+        hl_items = (r5 + r4)[:6]
+        hl_lines = []
+        for hi in hl_items:
+            h_badge = "🌟 `★5`" if hi["rank"] == 5 else "💜 `★4`"
+            h_tags = []
+            if hi.get("is_radiance"):
+                h_tags.append("🌈별빛포착")
+            if hi.get("is_fate_guaranteed"):
+                h_tags.append("🧭궤도확정")
+            if hi.get("is_pickup"):
+                h_tags.append("🎯픽업")
+            if hi.get("is_new"):
+                h_tags.append("✨NEW")
+            h_tag_str = f" ({'·'.join(h_tags)})" if h_tags else ""
+            hl_lines.append(f"• {h_badge} **{hi['name']}**{h_tag_str}")
+        if len(r5) + len(r4) > 6:
+            hl_lines.append(f"└ 외 `{len(r5) + len(r4) - 6}개` 추가 획득")
+        embed.add_field(
+            name=f"🌟 주요 획득 하이라이트 (★5 {len(r5)} · ★4 {len(r4)})",
+            value="\n".join(hl_lines),
+            inline=False,
+        )
+    wallet_line = (
+        f"• **보유 재화:** ✨ 스타라이트 `{u_state.get('starglitter', 0):,}` · 💠 스타더스트 `{u_state.get('stardust', 0):,}`"
+        f" · 🌈 뒤얽힌 인연 `{u_state.get('intertwined_fate', 0):,}` · 💫 만남의 인연 `{u_state.get('acquaint_fate', 0):,}`"
+    )
+    embed.add_field(name="🧭 천장 스택 & 재화 현황", value=f"{pity_line}\n{wallet_line}", inline=False)
     if user:
         embed.set_author(name=f"{user.display_name}님의 티바트 기원", icon_url=user.display_avatar.url)
-    embed.set_footer(text=f"보유 스타라이트 {u_state.get('starglitter', 0):,} · 스타더스트 {u_state.get('stardust', 0):,} • {core.FAN_SIMULATOR_DISCLAIMER}")
+    embed.set_footer(text=f"하단 버튼으로 현재 창에서 즉시 재기원·배너 전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
 
     high_items = [it for it in drawn if it["rank"] >= 5]
     if not high_items and len(drawn) == 1:
@@ -211,6 +239,7 @@ async def send_genshin_pull_result(
     result: dict,
     view: discord.ui.View,
     skip_anim: bool = False,
+    edit_in_place: bool = False,
 ):
     drawn = result["drawn"]
     banner_key = result["banner_key"]
@@ -239,12 +268,26 @@ async def send_genshin_pull_result(
     )
 
     intro_msg = None
+    in_place_edited = False
     if not skip_anim:
         intro_embed = await asyncio.to_thread(_build_genshin_intro_embed, result)
-        try:
-            intro_msg = await interaction.followup.send(embed=intro_embed, wait=True)
-        except Exception:
-            intro_msg = None
+        if edit_in_place:
+            try:
+                await core.safe_edit_response(
+                    interaction,
+                    embeds=[intro_embed],
+                    attachments=[],
+                    view=None,
+                    raise_on_error=True,
+                )
+                in_place_edited = True
+            except Exception:
+                pass
+        else:
+            try:
+                intro_msg = await interaction.followup.send(embed=intro_embed, wait=True)
+            except Exception:
+                intro_msg = None
         img_results, det_results, grid_res, _ = await asyncio.gather(img_coro, det_coro, grid_coro, asyncio.sleep(3.5))
     else:
         img_results, det_results, grid_res = await asyncio.gather(img_coro, det_coro, grid_coro)
@@ -326,6 +369,34 @@ async def send_genshin_pull_result(
             splash_pairs.append((sp_embed, it))
 
     files = [discord.File(io.BytesIO(b), filename=fn) for b, fn in file_specs]
+    if edit_in_place or in_place_edited:
+        try:
+            await core.safe_edit_response(
+                interaction,
+                embeds=embeds,
+                attachments=files,
+                view=view,
+                raise_on_error=True,
+            )
+            return
+        except discord.HTTPException:
+            main_embed.set_image(url=None)
+            for sp_e, sp_it in splash_pairs:
+                sp_e.set_image(url=genshin_core.get_genshin_primary_image_url(sp_it, True))
+            try:
+                await core.safe_edit_response(
+                    interaction,
+                    embeds=embeds,
+                    attachments=[],
+                    view=view,
+                    raise_on_error=True,
+                )
+                return
+            except Exception:
+                pass
+        except Exception:
+            pass
+
     if intro_msg is not None:
         try:
             await intro_msg.edit(embeds=embeds, attachments=files, view=view)
@@ -377,7 +448,7 @@ class _GenshinBannerSelect(discord.ui.Select):
         if not await view._check_owner(interaction):
             return
         view.banner_key = self.values[0]
-        await view._run_repull_with_cooldown(interaction, view.last_count)
+        await view._run_repull_with_cooldown(interaction, view.last_count, edit_in_place=True)
 
 
 class GenshinPullAgainView(core.SafeView):
@@ -481,7 +552,12 @@ class GenshinPullAgainView(core.SafeView):
             self.user = interaction.user
         return True
 
-    async def _run_repull_with_cooldown(self, interaction: discord.Interaction, count: int):
+    async def _run_repull_with_cooldown(
+        self,
+        interaction: discord.Interaction,
+        count: int,
+        edit_in_place: bool = False,
+    ):
         if self._lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 눌러 주세요.", ephemeral=True)
             return
@@ -505,17 +581,23 @@ class GenshinPullAgainView(core.SafeView):
                 count,
                 self.practice,
             )
-            await send_genshin_pull_result(interaction, res, view=self, skip_anim=self.skip_anim)
+            await send_genshin_pull_result(
+                interaction,
+                res,
+                view=self,
+                skip_anim=self.skip_anim,
+                edit_in_place=edit_in_place,
+            )
 
     async def _on_10(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
-        await self._run_repull_with_cooldown(interaction, 10)
+        await self._run_repull_with_cooldown(interaction, 10, edit_in_place=True)
 
     async def _on_1(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
-        await self._run_repull_with_cooldown(interaction, 1)
+        await self._run_repull_with_cooldown(interaction, 1, edit_in_place=True)
 
     async def _on_toggle_skip(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
@@ -535,32 +617,37 @@ class GenshinPullAgainView(core.SafeView):
     async def _on_fate_btn(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         v = GenshinFatePathView(interaction.guild_id or 0, interaction.user)
-        await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
+        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_inv(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         v = GenshinInventoryView(interaction.guild_id or 0, interaction.user)
-        await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
+        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_shop(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         v = GenshinShopView(interaction.guild_id or 0, interaction.user)
-        await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
+        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_party(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         v = GenshinPartyView(interaction.guild_id or 0, interaction.user)
-        await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
+        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
     async def _on_dex(self, interaction: discord.Interaction):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         v = GenshinPokedexView(interaction.guild_id or 0, interaction.user, tab="owned")
-        await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
+        await core.safe_edit_response(interaction, embeds=[v.build_embed()], attachments=[], view=v)
 
 
 class GenshinFatePathView(core.SafeView):

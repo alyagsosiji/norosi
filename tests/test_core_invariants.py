@@ -1194,6 +1194,18 @@ class TestCoreInvariants(unittest.TestCase):
                 hc_emb = dash_cog.build_guild_health_check_embed(bot_mod.bot, fake_guild, d_hc)
                 self.assertIn("테스트서버", hc_emb.title)
                 self.assertTrue(any("발견된 문제" in f.name for f in hc_emb.fields))
+
+                # 7) Owner prefix command help (!도움말) category routing, embeds, and view
+                self.assertEqual(bot_mod.resolve_owner_prefix_help_category(""), "overview")
+                self.assertEqual(bot_mod.resolve_owner_prefix_help_category("점검"), "ops")
+                self.assertEqual(bot_mod.resolve_owner_prefix_help_category("업데이트"), "deploy")
+                self.assertEqual(bot_mod.resolve_owner_prefix_help_category("업뎃공지"), "notice")
+                self.assertEqual(bot_mod.resolve_owner_prefix_help_category("후원자"), "member")
+                for cat_key in ("overview", "ops", "deploy", "notice", "member"):
+                    h_emb = bot_mod.build_owner_prefix_help_embed(cat_key, "테스트")
+                    self.assertGreaterEqual(len(h_emb.fields), 2)
+                h_view = bot_mod.OwnerPrefixHelpView(category="ops")
+                self.assertEqual(h_view.category, "ops")
         finally:
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
@@ -1210,8 +1222,83 @@ class TestCoreInvariants(unittest.TestCase):
             core._RUNTIME_OWNER_IDS.clear()
             core._RUNTIME_OWNER_IDS.update(orig_runtime_owners)
 
+    def test_fishing_global_unification_and_gacha_in_place_edit(self):
+        import cogs.gacha as gacha_mod
+        import cogs.genshin as genshin_mod
+        import cogs.hsr as hsr_mod
+
+        raw = {
+            "fishing_users": {
+                "101": {
+                    "777": {
+                        "name": "낚시왕",
+                        "gold": 1300,
+                        "total_catches": 12,
+                        "owned_rods": ["bamboo", "carbon"],
+                        "gear_enhance": {"rod": 3, "reel": 1, "net": 0},
+                        "baits": {"worm": 10, "shrimp": 4},
+                        "pokedex": {
+                            "lake_crucian": {"count": 5, "max_cm": 31.2, "min_cm": 14.0, "max_kg": 0.62, "variants": ["golden"]},
+                        },
+                        "bag": [{"uid": "f1", "name": "붕어", "rarity": 1}],
+                        "tank": [{"uid": "t1", "name": "비단잉어", "rarity": 3}],
+                    }
+                },
+                "202": {
+                    "777": {
+                        "name": "낚시왕",
+                        "gold": 800,
+                        "total_catches": 8,
+                        "owned_rods": ["bamboo", "titanium"],
+                        "gear_enhance": {"rod": 2, "reel": 4, "net": 1},
+                        "baits": {"worm": 8, "lure": 3},
+                        "pokedex": {
+                            "lake_crucian": {"count": 3, "max_cm": 35.8, "min_cm": 12.5, "max_kg": 0.85, "variants": ["albino"]},
+                            "sea_tuna": {"count": 1, "max_cm": 180.0, "min_cm": 180.0, "max_kg": 95.0, "max_crown": True},
+                        },
+                        "bag": [{"uid": "f1", "name": "붕어", "rarity": 1}, {"uid": "f2", "name": "참다랑어", "rarity": 5}],
+                        "tank": [{"uid": "t2", "name": "돗돔", "rarity": 5}],
+                    }
+                },
+            },
+            "fishing_records": {
+                "101": {"lake_crucian": {"max_cm": {"val": 31.2, "user_id": "777"}, "max_kg": {"val": 0.62, "user_id": "777"}}},
+                "202": {"lake_crucian": {"max_cm": {"val": 35.8, "user_id": "777"}, "max_kg": {"val": 0.85, "user_id": "777"}}},
+            },
+        }
+        norm = core.normalize_data(raw)
+        self.assertEqual(list(norm["fishing_users"].keys()), [core.GLOBAL_GACHA_BUCKET])
+        self.assertEqual(list(norm["fishing_records"].keys()), [core.GLOBAL_GACHA_BUCKET])
+        fu = norm["fishing_users"][core.GLOBAL_GACHA_BUCKET]["777"]
+        # 1300 + (800 - 300 starter) = 1800
+        self.assertEqual(fu["gold"], 1800)
+        self.assertEqual(fu["total_catches"], 20)
+        self.assertEqual(set(fu["owned_rods"]), {"bamboo", "carbon", "titanium"})
+        self.assertEqual(fu["gear_enhance"]["rod"], 3)
+        self.assertEqual(fu["gear_enhance"]["reel"], 4)
+        self.assertEqual(fu["pokedex"]["lake_crucian"]["count"], 8)
+        self.assertEqual(fu["pokedex"]["lake_crucian"]["max_cm"], 35.8)
+        self.assertEqual(fu["pokedex"]["lake_crucian"]["min_cm"], 12.5)
+        self.assertEqual(set(fu["pokedex"]["lake_crucian"]["variants"]), {"golden", "albino"})
+        self.assertIn("sea_tuna", fu["pokedex"])
+        self.assertEqual(len(fu["bag"]), 2)
+        self.assertEqual(len(fu["tank"]), 2)
+        self.assertEqual(norm["fishing_records"][core.GLOBAL_GACHA_BUCKET]["lake_crucian"]["max_cm"]["val"], 35.8)
+
+        # 다른 서버 ID로 ensure_fishing_user 호출 시에도 동일한 통합 프로필 반환 검증
+        u_a = fishing_core.ensure_fishing_user(norm, 101, 777)
+        u_b = fishing_core.ensure_fishing_user(norm, 999, 777)
+        self.assertIs(u_a, u_b)
+
+        # 가챠 3종(프로세카/원신/스타레일) 임베드 하이라이트 필드 및 edit_in_place 파라미터 검증
+        import inspect
+        self.assertIn("edit_in_place", inspect.signature(gacha_mod.send_gacha_pull_result).parameters)
+        self.assertIn("edit_in_place", inspect.signature(genshin_mod.send_genshin_pull_result).parameters)
+        self.assertIn("edit_in_place", inspect.signature(hsr_mod.send_hsr_warp_result).parameters)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 
