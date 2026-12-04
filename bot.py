@@ -159,6 +159,8 @@ class NorosiBot(commands.Bot):
         self._log_handler: Optional[DiscordQueueLoggingHandler] = None
         self._terminal_hooked = False
         self.recent_terminal_logs = RECENT_TERMINAL_LOG_LINES
+        self._critical_alert_cooldowns: dict[str, float] = {}
+        self._hot_reload_in_progress: bool = False
 
     def setup_terminal_log_capture(self):
         """VM 터미널로 출력되는 stdout, stderr, logging 스트림을 가로채어 큐에 적재"""
@@ -526,7 +528,10 @@ class NorosiBot(commands.Bot):
         try:
             uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
             gid = getattr(interaction, "guild_id", 0) or 0
-            if uid and not (core.BOT_OWNER_ID and int(uid) == int(core.BOT_OWNER_ID)):
+            is_owner = bool(uid and core.BOT_OWNER_ID and int(uid) == int(core.BOT_OWNER_ID))
+            if not is_owner and uid:
+                is_owner = await self.is_bot_owner_user(interaction.user)
+            if uid and not is_owner:
                 if core.is_user_blacklisted(uid):
                     await core.safe_send_response(
                         interaction,
@@ -541,6 +546,26 @@ class NorosiBot(commands.Bot):
                         ephemeral=True,
                     )
                     return False
+                if getattr(self, "_hot_reload_in_progress", False):
+                    await core.safe_send_response(
+                        interaction,
+                        "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 시도해 주세요!",
+                        ephemeral=True,
+                    )
+                    return False
+                maint = core.get_maintenance_mode()
+                if maint.get("enabled"):
+                    await core.safe_send_response(
+                        interaction,
+                        (
+                            "🚧 **현재 봇 점검 및 업데이트 중입니다.**\n"
+                            f"• **사유:** `{maint.get('reason', '시스템 점검 및 업데이트')}`\n"
+                            f"• **예상 완료:** `{maint.get('eta', '잠시 후')}`\n"
+                            "-# 점검 완료 후 다시 이용해 주세요!"
+                        ),
+                        ephemeral=True,
+                    )
+                    return False
         except Exception:
             pass
         return True
@@ -551,6 +576,10 @@ class NorosiBot(commands.Bot):
 
         print("📦 [1/4] 데이터 캐시 로드 중...", flush=True)
         await asyncio.to_thread(core.load_data)
+        try:
+            await asyncio.to_thread(core.create_daily_db_snapshot, "startup")
+        except Exception:
+            pass
 
         # 글로벌 슬래시 커맨드 에러 핸들러 및 블랙리스트 가드 등록
         self.tree.on_error = self.on_app_command_error
@@ -836,6 +865,75 @@ class NorosiBot(commands.Bot):
             if summary_txt:
                 await _send_batch(summary_channels, _chunk_log_text(summary_txt))
 
+        # 치명적 예외(Traceback / 긴급 오류) 발생 시 눈에 띄는 전용 임베드 즉시 발송 (60초 시그니처 쿨다운)
+        crit_embed = self.build_critical_error_alert_embed(full_text)
+        if crit_embed is not None:
+            alert_targets = list({ch.id: ch for ch in (detailed_channels + summary_channels)}.values())
+            for ch in alert_targets:
+                try:
+                    await ch.send(embed=crit_embed)
+                except Exception:
+                    pass
+
+    def build_critical_error_alert_embed(self, full_text: str) -> Optional[discord.Embed]:
+        if not full_text:
+            return None
+        critical_markers = (
+            "Traceback (most recent call last):",
+            "❌ [치명적 오류]",
+            "🚨 [로컬 데이터 파일 저장 오류]",
+            "⚠️ [슬래시 커맨드 예외 포착]",
+            "⚠️ [norosi 버튼 콜백 실행 예외]",
+            "⚠️ [norosi 뷰 복구 예외]",
+        )
+        if not any(m in full_text for m in critical_markers):
+            return None
+
+        lines = [ln.strip() for ln in full_text.splitlines() if ln.strip()]
+        if not lines:
+            return None
+
+        sig_line = ""
+        location_line = ""
+        for ln in reversed(lines):
+            if not sig_line and (
+                "Error:" in ln
+                or "Exception:" in ln
+                or any(m in ln for m in critical_markers if m != "Traceback (most recent call last):")
+            ):
+                sig_line = ln[:160]
+            if not location_line and ln.startswith('File "'):
+                location_line = ln[:180]
+            if sig_line and location_line:
+                break
+        if not sig_line:
+            sig_line = lines[-1][:160]
+
+        now_ts = time.time()
+        sig_key = re.sub(r"\d+", "#", sig_line)[:100]
+        last_sent = self._critical_alert_cooldowns.get(sig_key, 0.0)
+        if now_ts - last_sent < 60.0:
+            return None
+        self._critical_alert_cooldowns[sig_key] = now_ts
+        if len(self._critical_alert_cooldowns) > 200:
+            cutoff = now_ts - 300.0
+            self._critical_alert_cooldowns = {k: v for k, v in self._critical_alert_cooldowns.items() if v >= cutoff}
+
+        tail_snippet = "\n".join(lines[-12:])[:900]
+        desc_parts = [f"• **핵심 예외:** `{sig_line.replace('`', '')}`"]
+        if location_line:
+            desc_parts.append(f"• **발생 위치:** `{location_line.replace('`', '')}`")
+        desc_parts.append(f"```py\n{tail_snippet}\n```")
+
+        emb = discord.Embed(
+            title="🚨 [긴급 오류 감지] 실시간 예외 요약 알림",
+            description="\n".join(desc_parts),
+            color=discord.Color.red(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        emb.set_footer(text="동일 예외 재발 시 60초 쿨다운이 적용됩니다 • !운영리포트에서 누적 통계를 확인할 수 있습니다.")
+        return emb
+
     @terminal_log_dispatch_loop.before_loop
     async def before_terminal_log_dispatch(self):
         await self.wait_until_ready()
@@ -855,7 +953,7 @@ class NorosiBot(commands.Bot):
                 return
             err_msg = "❌ 이 명령어를 실행할 수 있는 조건(권한 또는 이용 제한)을 충족하지 못했습니다."
         else:
-            core.record_runtime_error()
+            core.record_runtime_error(f"/{cmd_name}", error)
             print(f"⚠️ [슬래시 커맨드 예외 포착] /{cmd_name}: {error}", flush=True)
             safe_err = core.redact_secrets(str(error))[:180]
             err_msg = f"⚠️ `/{cmd_name}` 명령어 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.\n-# 사유: `{safe_err}`"
@@ -983,6 +1081,36 @@ class NorosiBot(commands.Bot):
             # 1. 이미 응답 완료되었거나 유효하지 않은 인터랙션 즉시 패스
             if interaction.response.is_done():
                 return
+
+            # 1-2. 점검 모드 및 실시간 핫리로드 가드 (봇 주인은 항상 통과)
+            try:
+                c_uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
+                is_owner = bool(c_uid and core.BOT_OWNER_ID and int(c_uid) == int(core.BOT_OWNER_ID))
+                if not is_owner and c_uid:
+                    is_owner = await self.is_bot_owner_user(interaction.user)
+                if not is_owner:
+                    if getattr(self, "_hot_reload_in_progress", False):
+                        await core.safe_send_response(
+                            interaction,
+                            "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 버튼을 눌러 주세요!",
+                            ephemeral=True,
+                        )
+                        return
+                    maint = core.get_maintenance_mode()
+                    if maint.get("enabled"):
+                        await core.safe_send_response(
+                            interaction,
+                            (
+                                "🚧 **현재 봇 점검 및 업데이트 중입니다.**\n"
+                                f"• **사유:** `{maint.get('reason', '시스템 점검 및 업데이트')}`\n"
+                                f"• **예상 완료:** `{maint.get('eta', '잠시 후')}`\n"
+                                "-# 점검 완료 후 다시 이용해 주세요!"
+                            ),
+                            ephemeral=True,
+                        )
+                        return
+            except Exception:
+                pass
 
             # 2. 동일한 인터랙션 중복 실행 방지 (Snowflake id 기반)
             i_id = getattr(interaction, "id", None)
@@ -1153,6 +1281,7 @@ class NorosiBot(commands.Bot):
                                 try:
                                     await target_item.callback(interaction)
                                 except Exception as cb_err:
+                                    core.record_runtime_error(f"{view_name}.{item_name}", cb_err)
                                     print(f"⚠️ [norosi 버튼 콜백 실행 예외] {cb_err}", flush=True)
                                     await core.safe_send_response(
                                         interaction,
@@ -1166,6 +1295,7 @@ class NorosiBot(commands.Bot):
                                         self.attach_view_to_message(view, message_id=msg.id)
                                 return
                     except Exception as e:
+                        core.record_runtime_error(f"{view_name}.{item_name}:restore", e)
                         print(f"⚠️ [norosi 뷰 복구 예외] {view_name}.{item_name}: {e}", flush=True)
 
         # 3. 코드 반영 전 구버전 메시지(랜덤 hex custom_id) 지능형 매칭 및 복구
@@ -1882,6 +2012,17 @@ class NorosiBot(commands.Bot):
                                 pass
             except Exception as lot_err:
                 print(f"⚠️ [주간 무료 행운 추첨 자동 실행 예외] {lot_err}", flush=True)
+
+        # 매일 자정(00:00 KST) 일별 압축 DB 스냅샷 자동 생성 (최근 10일 보관)
+        try:
+            snap_res = await asyncio.to_thread(core.create_daily_db_snapshot, "auto")
+            if snap_res.get("ok"):
+                print(
+                    f"📦 [자정 자동 스냅샷] DB 압축 백업 완료: {snap_res['filename']} ({snap_res['size_kb']}KB)",
+                    flush=True,
+                )
+        except Exception as snap_err:
+            print(f"⚠️ [자정 자동 스냅샷 예외] {snap_err}", flush=True)
 
         await self.update_all_dday_channels()
 
@@ -3046,54 +3187,68 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
         else:
             pip_status_line = f"• **패키지 동기화 경고:** `{core.redact_secrets(pip_out)[:160]}`"
 
-    reloaded_cores: list[str] = []
-    for mod_name in (
-        "core",
-        "economy_core",
-        "genshin_core",
-        "hsr_core",
-        "fishing_core",
-        "life_core",
-        "other_life_endings",
-        "other_life_narratives",
-        "other_life_core",
-        "routine_core",
-        "sns_embed_core",
-        "ticket_core",
-        "community_core",
-        "version_info",
-    ):
-        if mod_name in sys.modules and (not changed_files or f"{mod_name}.py" in changed_files or mod_name != "core"):
-            try:
-                if mod_name == "core":
-                    saved_cache = getattr(core, "_DATA_CACHE", None)
-                    saved_lock = getattr(core, "_DATA_LOCK", None)
-                    saved_registry = dict(getattr(core, "SAFE_VIEW_REGISTRY", {}))
-                    saved_ops_usage = getattr(core, "_OPS_USAGE_BUFFER", None)
-                    saved_ops_err = getattr(core, "_OPS_ERROR_BUFFER", None)
-                    saved_ops_users = getattr(core, "_OPS_ACTIVE_USERS", None)
-                    saved_ops_lock = getattr(core, "_OPS_LOCK", None)
-                    importlib.reload(sys.modules[mod_name])
-                    if saved_cache is not None:
-                        core._DATA_CACHE = saved_cache
-                    if saved_lock is not None:
-                        core._DATA_LOCK = saved_lock
-                    if saved_registry:
-                        core.SAFE_VIEW_REGISTRY.update(saved_registry)
-                    if saved_ops_usage is not None:
-                        core._OPS_USAGE_BUFFER = saved_ops_usage
-                    if saved_ops_err is not None:
-                        core._OPS_ERROR_BUFFER = saved_ops_err
-                    if saved_ops_users is not None:
-                        core._OPS_ACTIVE_USERS = saved_ops_users
-                    if saved_ops_lock is not None:
-                        core._OPS_LOCK = saved_ops_lock
-                else:
-                    importlib.reload(sys.modules[mod_name])
-                if f"{mod_name}.py" in changed_files:
-                    reloaded_cores.append(mod_name)
-            except Exception as e:
-                print(f"⚠️ [{mod_name}] 코어 모듈 리로드 오류: {e}", flush=True)
+    # 업데이트 반영 전 안전 스냅샷 생성 및 핫리로드 가드 활성화
+    try:
+        await asyncio.to_thread(core.create_daily_db_snapshot, "pre_update")
+    except Exception:
+        pass
+    bot._hot_reload_in_progress = True
+    try:
+        reloaded_cores: list[str] = []
+        for mod_name in (
+            "core",
+            "economy_core",
+            "genshin_core",
+            "hsr_core",
+            "fishing_core",
+            "life_core",
+            "other_life_endings",
+            "other_life_narratives",
+            "other_life_core",
+            "routine_core",
+            "sns_embed_core",
+            "ticket_core",
+            "community_core",
+            "version_info",
+        ):
+            if mod_name in sys.modules and (not changed_files or f"{mod_name}.py" in changed_files or mod_name != "core"):
+                try:
+                    if mod_name == "core":
+                        saved_cache = getattr(core, "_DATA_CACHE", None)
+                        saved_lock = getattr(core, "_DATA_LOCK", None)
+                        saved_registry = dict(getattr(core, "SAFE_VIEW_REGISTRY", {}))
+                        saved_ops_usage = getattr(core, "_OPS_USAGE_BUFFER", None)
+                        saved_ops_err = getattr(core, "_OPS_ERROR_BUFFER", None)
+                        saved_ops_users = getattr(core, "_OPS_ACTIVE_USERS", None)
+                        saved_ops_recent = getattr(core, "_OPS_RECENT_ERRORS", None)
+                        saved_ops_hydrated = getattr(core, "_OPS_HYDRATED_FROM_DB", False)
+                        saved_ops_lock = getattr(core, "_OPS_LOCK", None)
+                        importlib.reload(sys.modules[mod_name])
+                        if saved_cache is not None:
+                            core._DATA_CACHE = saved_cache
+                        if saved_lock is not None:
+                            core._DATA_LOCK = saved_lock
+                        if saved_registry:
+                            core.SAFE_VIEW_REGISTRY.update(saved_registry)
+                        if saved_ops_usage is not None:
+                            core._OPS_USAGE_BUFFER = saved_ops_usage
+                        if saved_ops_err is not None:
+                            core._OPS_ERROR_BUFFER = saved_ops_err
+                        if saved_ops_users is not None:
+                            core._OPS_ACTIVE_USERS = saved_ops_users
+                        if saved_ops_recent is not None:
+                            core._OPS_RECENT_ERRORS = saved_ops_recent
+                        core._OPS_HYDRATED_FROM_DB = saved_ops_hydrated
+                        if saved_ops_lock is not None:
+                            core._OPS_LOCK = saved_ops_lock
+                    else:
+                        importlib.reload(sys.modules[mod_name])
+                    if f"{mod_name}.py" in changed_files:
+                        reloaded_cores.append(mod_name)
+                except Exception as e:
+                    print(f"⚠️ [{mod_name}] 코어 모듈 리로드 오류: {e}", flush=True)
+    finally:
+        bot._hot_reload_in_progress = False
 
     reloaded_cogs: list[str] = []
     failed_cogs: list[str] = []
@@ -4093,9 +4248,38 @@ def build_owner_ops_report_embed(report: dict) -> discord.Embed:
         if top_guilds
         else "*(서버 정보 없음)*"
     )
+    recent_errors = report.get("recent_errors") or []
+    if recent_errors:
+        err_lines = []
+        for idx, rec in enumerate(recent_errors[:5], 1):
+            w_str = str(rec.get("where") or "runtime")[:36]
+            et_str = str(rec.get("err_type") or "Exception")[:28]
+            m_str = str(rec.get("msg") or "")[:65].replace("`", "'")
+            cnt_val = int(rec.get("count", 1) or 1)
+            at_str = str(rec.get("last_at") or "")
+            err_lines.append(f"`{idx}.` **`{w_str}`** (`{et_str}` · `{cnt_val}회` · `{at_str}`)\n-# └ `{m_str}`")
+        err_field_val = "\n".join(err_lines)
+    else:
+        err_field_val = "✅ **최근 기록된 런타임 예외가 없습니다.**"
+
+    maint = report.get("maintenance") or core.get_maintenance_mode()
+    if maint.get("enabled"):
+        maint_badge = f"🚧 **점검 모드 ON** (`{maint.get('reason')}` · 예상 `{maint.get('eta')}`)"
+    else:
+        maint_badge = "🟢 **정상 가동 중** (점검 모드 OFF)"
+
+    latest_snap = report.get("latest_snapshot")
+    snap_cnt = int(report.get("snapshot_count", 0) or 0)
+    if isinstance(latest_snap, dict):
+        snap_badge = f"📦 `{snap_cnt}개` 보관 중 (최신: `{latest_snap.get('filename')}` · `{latest_snap.get('size_kb')}KB`)"
+    else:
+        snap_badge = "📦 아직 생성된 스냅샷이 없습니다 (`[📦 DB 스냅샷 생성]` 버튼으로 즉시 생성 가능)"
+
     embed = discord.Embed(
-        title="📈 [봇 주인 전용] 7일 사용량 · 경제 · 가챠 운영 리포트",
+        title="🛠️ [봇 주인 전용] 통합 운영 콘솔 · 7일 지표 & 오류 모니터",
         description=(
+            f"• **운용 상태:** {maint_badge}\n"
+            f"• **일별 DB 스냅샷:** {snap_badge}\n"
             f"• **최근 7일 활성 유저:** **`{report['active_users_7d']:,}명`**  ·  "
             f"**7일 오류 건수:** **`{report['errors_7d']:,}건`**  ·  "
             f"**참여 서버:** **`{report['guild_count']:,}곳`**\n"
@@ -4106,24 +4290,520 @@ def build_owner_ops_report_embed(report: dict) -> discord.Embed:
             f"원신 `{report['genshin_pulls']:,}회`({report['genshin_players']}명) · "
             f"스타레일 `{report['hsr_pulls']:,}회`({report['hsr_players']}명)"
         ),
-        color=0x38BDF8,
+        color=0xF59E0B if maint.get("enabled") else 0x38BDF8,
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.add_field(name="🔥 최근 7일 인기 기능 TOP 10", value=feat_lines[:1024], inline=False)
+    embed.add_field(name="🔥 최근 7일 인기 기능 TOP 10 (재시작 영구 보존)", value=feat_lines[:1024], inline=False)
     embed.add_field(name="🏰 활성 서버 TOP 5", value=guild_lines[:1024], inline=False)
-    embed.set_footer(text="사용량·오류 카운터는 봇 재기동 이후 최근 7일 롤링 집계 기준입니다.")
+    embed.add_field(name="🚨 최근 발생 오류 TOP 5 (발생 위치 · 예외 타입 · 누적 횟수)", value=err_field_val[:1024], inline=False)
+    embed.set_footer(text="사용량·오류 카운터는 DB(ops_metrics)에 영구 보존됩니다 • 하단 버튼으로 원클릭 운영 제어가 가능합니다.")
     return embed
 
 
-@bot.command(name="운영리포트", aliases=["사용량", "운영통계"])
+class OwnerMaintenanceModal(discord.ui.Modal, title="🚧 점검 모드 활성화 설정"):
+    reason_input = discord.ui.TextInput(
+        label="점검 사유",
+        placeholder="예: 신규 업데이트 적용 및 데이터베이스 점검",
+        default="시스템 점검 및 업데이트",
+        max_length=120,
+        required=True,
+    )
+    eta_input = discord.ui.TextInput(
+        label="예상 완료 시각/소요 시간",
+        placeholder="예: 약 10분 후 (22:30 KST)",
+        default="잠시 후",
+        max_length=60,
+        required=True,
+    )
+
+    def __init__(self, parent_view: Optional["OwnerOpsConsoleView"] = None):
+        super().__init__()
+        self.parent_view = parent_view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
+            return
+        reason_val = str(self.reason_input.value or "시스템 점검 및 업데이트").strip()
+        eta_val = str(self.eta_input.value or "잠시 후").strip()
+        await asyncio.to_thread(core.set_maintenance_mode, True, reason_val, eta_val)
+        data = await asyncio.to_thread(core.load_data)
+        report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
+        view = self.parent_view or OwnerOpsConsoleView()
+        view._sync_button_styles(report)
+        try:
+            await interaction.response.edit_message(embed=build_owner_ops_report_embed(report), view=view)
+        except Exception:
+            await core.safe_send_response(
+                interaction,
+                f"🚧 **점검 모드가 활성화되었습니다!** (사유: `{reason_val}` · 예상 완료: `{eta_val}`)",
+                ephemeral=True,
+            )
+
+
+class OwnerCurrencyAdjustModal(discord.ui.Modal, title="💎 유저 재화 지급 · 차감 (봇주인 전용)"):
+    user_id_input = discord.ui.TextInput(
+        label="대상 유저 디스코드 ID",
+        placeholder="예: 123456789012345678",
+        max_length=25,
+        required=True,
+    )
+    crystals_input = discord.ui.TextInput(
+        label="💎 크리스탈 증감량 (양수=지급, 음수=차감)",
+        placeholder="예: +5000 또는 -1000 (변경 없으면 0)",
+        default="0",
+        max_length=20,
+        required=True,
+    )
+    gold_input = discord.ui.TextInput(
+        label="🪙 낚시 골드 증감량 (양수=지급, 음수=차감)",
+        placeholder="예: +50000 또는 -10000 (변경 없으면 0)",
+        default="0",
+        max_length=20,
+        required=True,
+    )
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
+            return
+        raw_uid = re.sub(r"[^0-9]", "", str(self.user_id_input.value or ""))
+        if not raw_uid.isdigit():
+            await core.safe_send_response(interaction, "❌ 올바른 숫자 형식의 유저 ID를 입력해 주세요.", ephemeral=True)
+            return
+        try:
+            c_delta = int(str(self.crystals_input.value or "0").replace(",", "").replace("+", "").strip() or "0")
+            g_delta = int(str(self.gold_input.value or "0").replace(",", "").replace("+", "").strip() or "0")
+        except ValueError:
+            await core.safe_send_response(interaction, "❌ 크리스탈 및 골드 증감량은 정수로 입력해 주세요.", ephemeral=True)
+            return
+        if c_delta == 0 and g_delta == 0:
+            await core.safe_send_response(interaction, "ℹ️ 증감량이 모두 0입니다. 변경할 수치를 입력해 주세요.", ephemeral=True)
+            return
+
+        target_uid = int(raw_uid)
+        target_u = bot.get_user(target_uid)
+        target_name = getattr(target_u, "display_name", "") if target_u else ""
+        gid = interaction.guild_id or 0
+        res = await asyncio.to_thread(
+            core.adjust_user_currency_by_owner,
+            target_uid,
+            c_delta,
+            g_delta,
+            gid,
+            target_name,
+        )
+        if not res.get("ok"):
+            await core.safe_send_response(interaction, f"❌ 재화 조정 실패: `{res.get('error')}`", ephemeral=True)
+            return
+
+        c_sign = f"+{c_delta:,}" if c_delta >= 0 else f"{c_delta:,}"
+        g_sign = f"+{g_delta:,}" if g_delta >= 0 else f"{g_delta:,}"
+        emb = discord.Embed(
+            title="✅ 유저 재화 지급·차감 완료",
+            description=(
+                f"• **대상 유저:** <@{target_uid}> (`{res['user_name']}` · ID: `{target_uid}`)\n"
+                f"• **💎 크리스탈:** `{res['old_crystals']:,}` ➔ **`{res['new_crystals']:,}`** (`{c_sign}`)\n"
+                f"• **🪙 낚시 골드:** `{res['old_gold']:,}` ➔ **`{res['new_gold']:,}`** (`{g_sign}`)"
+            ),
+            color=discord.Color.green(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        await core.safe_send_response(interaction, embed=emb, ephemeral=True)
+
+
+class OwnerGuildManageModal(discord.ui.Modal, title="🏰 서버/유저 차단 및 서버 퇴장 관리"):
+    action_input = discord.ui.TextInput(
+        label="작업 종류 (차단서버 / 해제서버 / 차단유저 / 해제유저 / 서버퇴장)",
+        placeholder="예: 차단서버 또는 서버퇴장 또는 차단유저",
+        default="차단서버",
+        max_length=20,
+        required=True,
+    )
+    target_id_input = discord.ui.TextInput(
+        label="대상 서버 ID 또는 유저 ID",
+        placeholder="예: 123456789012345678",
+        max_length=25,
+        required=True,
+    )
+    reason_input = discord.ui.TextInput(
+        label="사유 (선택)",
+        placeholder="예: 비정상 매크로 악용 / 운영 정책 위반",
+        default="운영 정책 위반",
+        max_length=100,
+        required=False,
+    )
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
+            return
+        act = str(self.action_input.value or "").strip()
+        raw_id = re.sub(r"[^0-9]", "", str(self.target_id_input.value or ""))
+        reason = str(self.reason_input.value or "운영 정책 위반").strip()
+        if not raw_id.isdigit():
+            await core.safe_send_response(interaction, "❌ 올바른 숫자 ID를 입력해 주세요.", ephemeral=True)
+            return
+        tid = int(raw_id)
+
+        if act in ("차단서버", "서버차단"):
+            await asyncio.to_thread(core.set_guild_blacklist, tid, True, reason)
+            g_obj = bot.get_guild(tid)
+            if g_obj:
+                try:
+                    await g_obj.leave()
+                except Exception:
+                    pass
+            await core.safe_send_response(interaction, f"🚫 서버 **`{tid}`** 를 블랙리스트에 등록하고 퇴장 처리했습니다. (사유: `{reason}`)", ephemeral=True)
+        elif act in ("해제서버", "서버해제", "차단해제서버"):
+            await asyncio.to_thread(core.set_guild_blacklist, tid, False)
+            await core.safe_send_response(interaction, f"✅ 서버 **`{tid}`** 의 블랙리스트 차단을 해제했습니다.", ephemeral=True)
+        elif act in ("서버퇴장", "퇴장"):
+            g_obj = bot.get_guild(tid)
+            if not g_obj:
+                await core.safe_send_response(interaction, f"❌ 현재 봇이 참여 중인 서버 중 **`{tid}`** 를 찾을 수 없습니다.", ephemeral=True)
+                return
+            g_nm = g_obj.name
+            await g_obj.leave()
+            await core.safe_send_response(interaction, f"👋 서버 **{g_nm}** (`{tid}`) 에서 정상 퇴장했습니다.", ephemeral=True)
+        elif act in ("차단유저", "유저차단"):
+            await asyncio.to_thread(core.set_user_blacklist, tid, True, reason)
+            await core.safe_send_response(interaction, f"🚫 유저 **`{tid}`** 계정을 블랙리스트에 등록했습니다. (사유: `{reason}`)", ephemeral=True)
+        elif act in ("해제유저", "유저해제", "차단해제유저"):
+            await asyncio.to_thread(core.set_user_blacklist, tid, False)
+            await core.safe_send_response(interaction, f"✅ 유저 **`{tid}`** 계정의 블랙리스트 차단을 해제했습니다.", ephemeral=True)
+        else:
+            await core.safe_send_response(
+                interaction,
+                "❌ 작업 종류는 `차단서버`, `해제서버`, `서버퇴장`, `차단유저`, `해제유저` 중 하나를 입력해 주세요.",
+                ephemeral=True,
+            )
+
+
+class OwnerSnapshotRestoreSelect(discord.ui.Select):
+    def __init__(self, snapshots: list[dict]):
+        options = []
+        for s in snapshots[:25]:
+            fn = str(s.get("filename") or "")
+            if not fn:
+                continue
+            options.append(
+                discord.SelectOption(
+                    label=fn[:100],
+                    value=fn[:100],
+                    description=f"크기: {s.get('size_kb', 0)}KB · 생성: {s.get('mtime_kst', '')}"[:100],
+                    emoji="📦",
+                )
+            )
+        if not options:
+            options.append(discord.SelectOption(label="보관된 스냅샷 없음", value="__none__", emoji="ℹ️"))
+        super().__init__(
+            placeholder="♻️ 복원하거나 다운로드할 DB 스냅샷(.json.gz)을 선택하세요...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
+            return
+        val = self.values[0] if self.values else "__none__"
+        if val == "__none__":
+            await core.safe_send_response(interaction, "ℹ️ 선택할 수 있는 스냅샷이 없습니다.", ephemeral=True)
+            return
+        if isinstance(self.view, OwnerSnapshotManageView):
+            self.view.selected_filename = val
+        await core.safe_send_response(
+            interaction,
+            f"📦 선택된 스냅샷: **`{val}`**\n-# 하단 `[📥 선택 스냅샷 다운로드]` 또는 `[♻️ 선택 스냅샷으로 DB 복원]` 버튼을 눌러 주세요.",
+            ephemeral=True,
+        )
+
+
+class OwnerSnapshotManageView(core.SafeView):
+    def __init__(self, snapshots: Optional[list[dict]] = None):
+        super().__init__(timeout=600)
+        snaps = snapshots if snapshots is not None else core.list_db_snapshots()
+        self.selected_filename: str = str(snaps[0]["filename"]) if snaps else ""
+        self.add_item(OwnerSnapshotRestoreSelect(snaps))
+
+    @discord.ui.button(label="📥 선택 스냅샷 다운로드", style=discord.ButtonStyle.primary, row=1)
+    async def btn_download_selected(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
+            return
+        snaps = await asyncio.to_thread(core.list_db_snapshots)
+        target = next((s for s in snaps if s["filename"] == self.selected_filename), snaps[0] if snaps else None)
+        if not target or not os.path.isfile(target["path"]):
+            await core.safe_send_response(interaction, "❌ 다운로드할 스냅샷 파일을 찾을 수 없습니다.", ephemeral=True)
+            return
+        await core.safe_send_response(
+            interaction,
+            f"📥 **`{target['filename']}`** (`{target['size_kb']}KB`) 스냅샷 파일입니다.",
+            file=discord.File(target["path"], filename=target["filename"]),
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="♻️ 선택 스냅샷으로 DB 복원", style=discord.ButtonStyle.danger, row=1)
+    async def btn_restore_selected(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
+            return
+        if not self.selected_filename:
+            await core.safe_send_response(interaction, "❌ 먼저 드롭다운에서 복원할 스냅샷을 선택해 주세요.", ephemeral=True)
+            return
+        confirmed = await core.confirm_destructive_action(
+            interaction,
+            title=f"스냅샷 복원 ({self.selected_filename})",
+            warning_lines=[
+                f"현재 DB를 **`{self.selected_filename}`** 스냅샷 시점으로 덮어씁니다.",
+                "복원 직전 현재 상태는 `pre_restore` 스냅샷으로 자동 백업됩니다.",
+            ],
+            confirm_label="♻️ 지금 스냅샷 복원 실행",
+        )
+        if not confirmed:
+            return
+        res = await asyncio.to_thread(core.restore_db_from_snapshot, self.selected_filename)
+        if not res.get("ok"):
+            await interaction.edit_original_response(
+                content=f"❌ **스냅샷 복원 실패:** `{res.get('error')}`",
+                embed=None,
+                view=None,
+            )
+            return
+        await interaction.edit_original_response(
+            content=(
+                f"✅ **`{res['filename']}`** 스냅샷으로부터 데이터베이스를 성공적으로 복원했습니다!\n"
+                f"• **복원된 유저 프로필:** `{res['user_count']:,}명`  ·  **최상위 키:** `{res['top_keys']}개`\n"
+                "-# 복원 직전 데이터는 `backups/` 폴더에 `pre_restore` 태그로 안전하게 자동 백업되었습니다."
+            ),
+            embed=None,
+            view=None,
+        )
+
+
+class OwnerOpsConsoleView(core.SafeView):
+    """[봇 주인 전용] 통합 운영 콘솔 뷰 (!운영리포트 / /설정 -> 고급 4p)"""
+
+    def __init__(self, report: Optional[dict] = None):
+        super().__init__(timeout=None)
+        if report is not None:
+            self._sync_button_styles(report)
+
+    def _sync_button_styles(self, report: dict) -> None:
+        maint = report.get("maintenance") or core.get_maintenance_mode()
+        is_on = bool(maint.get("enabled"))
+        for child in self.children:
+            if isinstance(child, discord.ui.Button) and getattr(child, "custom_id", "").endswith(":btn_toggle_maintenance"):
+                child.label = "🟢 점검 모드 해제" if is_on else "🚧 점검 모드 켜기"
+                child.style = discord.ButtonStyle.success if is_on else discord.ButtonStyle.danger
+
+    async def _check_owner(self, interaction: discord.Interaction) -> bool:
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(
+                interaction,
+                "❌ 이 콘솔은 **👑 봇 주인(소유자)** 만 조작할 수 있습니다.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    @discord.ui.button(label="🔄 리포트 새로고침", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_refresh_ops(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        data = await asyncio.to_thread(core.load_data)
+        report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
+        self._sync_button_styles(report)
+        await interaction.response.edit_message(embed=build_owner_ops_report_embed(report), view=self)
+
+    @discord.ui.button(label="🚧 점검 모드 켜기", style=discord.ButtonStyle.danger, row=0)
+    async def btn_toggle_maintenance(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        maint = core.get_maintenance_mode()
+        if maint.get("enabled"):
+            await asyncio.to_thread(core.set_maintenance_mode, False)
+            data = await asyncio.to_thread(core.load_data)
+            report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
+            self._sync_button_styles(report)
+            await interaction.response.edit_message(embed=build_owner_ops_report_embed(report), view=self)
+        else:
+            await interaction.response.send_modal(OwnerMaintenanceModal(parent_view=self))
+
+    @discord.ui.button(label="📦 DB 스냅샷 생성·다운로드", style=discord.ButtonStyle.success, row=0)
+    async def btn_snapshot_create(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        res = await asyncio.to_thread(core.create_daily_db_snapshot, "manual")
+        if not res.get("ok"):
+            await interaction.followup.send(f"❌ 스냅샷 생성 실패: `{res.get('error')}`", ephemeral=True)
+            return
+        file_obj = discord.File(res["path"], filename=res["filename"]) if os.path.isfile(res["path"]) else None
+        await interaction.followup.send(
+            f"📦 **일별 압축 DB 스냅샷 생성 완료!**\n"
+            f"• **파일명:** `{res['filename']}` (`{res['size_kb']}KB` · 현재 총 `{res['total_snapshots']}개` 보관 중)",
+            file=file_obj,
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="♻️ 스냅샷 목록 · 복원", style=discord.ButtonStyle.primary, row=0)
+    async def btn_snapshot_restore_hub(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        snaps = await asyncio.to_thread(core.list_db_snapshots)
+        if not snaps:
+            snap_res = await asyncio.to_thread(core.create_daily_db_snapshot, "auto")
+            if snap_res.get("ok"):
+                snaps = await asyncio.to_thread(core.list_db_snapshots)
+        lines = [
+            f"`{idx}.` **`{s['filename']}`** — `{s['size_kb']}KB` (`{s['mtime_kst']}`)"
+            for idx, s in enumerate(snaps[:10], 1)
+        ] or ["*(보관된 스냅샷이 없습니다)*"]
+        emb = discord.Embed(
+            title="📦 일별 압축 DB 스냅샷 보관함 (최대 10일 자동 보관)",
+            description="\n".join(lines),
+            color=0x10B981,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        emb.set_footer(text="드롭다운에서 스냅샷을 선택한 뒤 다운로드하거나 원클릭으로 DB를 복원할 수 있습니다.")
+        await core.safe_send_response(interaction, embed=emb, view=OwnerSnapshotManageView(snaps), ephemeral=True)
+
+    @discord.ui.button(label="💎 유저 재화 지급·차감", style=discord.ButtonStyle.primary, row=1)
+    async def btn_adjust_currency(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        await interaction.response.send_modal(OwnerCurrencyAdjustModal())
+
+    @discord.ui.button(label="🏰 참여 서버 & 차단 관리", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_guild_manage(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        data = await asyncio.to_thread(core.load_data)
+        bl = core.as_dict(data.get("blacklist"))
+        bl_users = core.as_dict(bl.get("users"))
+        bl_guilds = core.as_dict(bl.get("guilds"))
+        guilds_sorted = sorted(list(bot.guilds), key=lambda g: int(getattr(g, "member_count", 0) or 0), reverse=True)
+        g_lines = [
+            f"`{i}.` **{g.name}** (`{getattr(g, 'member_count', 0):,}명`) — ID: `{g.id}`"
+            for i, g in enumerate(guilds_sorted[:15], 1)
+        ] or ["*(참여 중인 서버 없음)*"]
+
+        emb = discord.Embed(
+            title=f"🏰 참여 서버 목록 ({len(guilds_sorted)}곳) 및 블랙리스트 현황",
+            description=(
+                f"• **블랙리스트 차단 유저:** `{len(bl_users)}명`  ·  **차단 서버:** `{len(bl_guilds)}곳`\n"
+                "━━━━━━━━━━━━━━━━\n"
+                + "\n".join(g_lines)
+            ),
+            color=0x6366F1,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        emb.set_footer(text="서버/유저 차단 또는 강제 서버 퇴장은 하단 [🛡️ 서버/유저 차단·퇴장 입력] 버튼을 눌러 실행하세요.")
+        v = core.SafeView(timeout=300)
+        btn_modal = discord.ui.Button(
+            label="🛡️ 서버/유저 차단·퇴장 입력",
+            style=discord.ButtonStyle.danger,
+            custom_id="norosi:OwnerOpsConsoleView:open_guild_modal",
+        )
+
+        async def _open_gm(inter: discord.Interaction):
+            if not await bot.is_bot_owner_user(inter.user):
+                await core.safe_send_response(inter, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
+                return
+            await inter.response.send_modal(OwnerGuildManageModal())
+
+        btn_modal.callback = _open_gm
+        v.add_item(btn_modal)
+        await core.safe_send_response(interaction, embed=emb, view=v, ephemeral=True)
+
+    @discord.ui.button(label="🧹 오류 기록 초기화", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_clear_errors(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
+        await asyncio.to_thread(core.clear_recent_runtime_errors)
+        data = await asyncio.to_thread(core.load_data)
+        report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
+        self._sync_button_styles(report)
+        await interaction.response.edit_message(embed=build_owner_ops_report_embed(report), view=self)
+
+
+@bot.command(name="운영리포트", aliases=["사용량", "운영통계", "운영", "운영콘솔"])
 async def owner_ops_report_command(ctx: commands.Context):
-    """[봇 주인 전용] 최근 7일 인기 기능 TOP 10, 활성 유저, 오류 건수 및 경제·가챠 지표 리포트"""
+    """[봇 주인 전용] 최근 7일 인기 기능 TOP 10, 활성 유저, 오류 로그 및 원클릭 통합 운영 콘솔"""
     if not await bot.is_bot_owner_user(ctx.author):
         await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
     data = await asyncio.to_thread(core.load_data)
     report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
-    await ctx.send(embed=build_owner_ops_report_embed(report))
+    view = OwnerOpsConsoleView(report=report)
+    await ctx.send(embed=build_owner_ops_report_embed(report), view=view)
+
+
+@bot.command(name="점검", aliases=["점검모드"])
+async def owner_maintenance_command(ctx: commands.Context, mode: str = "", eta: str = "잠시 후", *, reason: str = "시스템 점검 및 업데이트"):
+    """[봇 주인 전용] !점검 [켜기|끄기] [예상시간] [사유] — 글로벌 점검 모드 토글"""
+    if not await bot.is_bot_owner_user(ctx.author):
+        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        return
+    m_low = (mode or "").strip().lower()
+    cur = core.get_maintenance_mode()
+    if m_low in ("켜기", "on", "시작", "true", "1"):
+        enable = True
+    elif m_low in ("끄기", "off", "해제", "종료", "false", "0"):
+        enable = False
+    else:
+        enable = not bool(cur.get("enabled"))
+    info = await asyncio.to_thread(core.set_maintenance_mode, enable, reason, eta)
+    if info.get("enabled"):
+        await ctx.send(
+            f"🚧 **글로벌 점검 모드가 활성화되었습니다!**\n"
+            f"• **사유:** `{info['reason']}`  ·  **예상 완료:** `{info['eta']}`\n"
+            "-# 점검 중에는 봇 주인을 제외한 일반 유저의 슬래시 명령어 및 버튼 조작이 일시 차단됩니다."
+        )
+    else:
+        await ctx.send("🟢 **글로벌 점검 모드가 해제되었습니다!** 모든 서버에서 정상적으로 봇을 이용할 수 있습니다.")
+
+
+@bot.command(name="백업", aliases=["스냅샷"])
+async def owner_backup_snapshot_command(ctx: commands.Context, action: str = "생성", filename: str = ""):
+    """[봇 주인 전용] !백업 [생성|목록|복원 <파일명>] — 일별 압축 DB 스냅샷 관리"""
+    if not await bot.is_bot_owner_user(ctx.author):
+        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        return
+    act = (action or "생성").strip().lower()
+    if act in ("목록", "리스트", "list"):
+        snaps = await asyncio.to_thread(core.list_db_snapshots)
+        if not snaps:
+            await ctx.send("ℹ️ 아직 생성된 DB 스냅샷이 없습니다. `!백업 생성`으로 즉시 백업할 수 있습니다.")
+            return
+        lines = [f"`{i}.` **`{s['filename']}`** (`{s['size_kb']}KB` · `{s['mtime_kst']}`)" for i, s in enumerate(snaps[:10], 1)]
+        await ctx.send("📦 **보관 중인 DB 압축 스냅샷 목록 (최신순)**\n" + "\n".join(lines), view=OwnerSnapshotManageView(snaps))
+        return
+    if act in ("복원", "restore"):
+        if not filename:
+            await ctx.send("❌ 복원할 스냅샷 파일명을 입력해 주세요. (예: `!백업 복원 ddays_2026-12-03_auto.json.gz`)")
+            return
+        res = await asyncio.to_thread(core.restore_db_from_snapshot, filename)
+        if not res.get("ok"):
+            await ctx.send(f"❌ 스냅샷 복원 실패: `{res.get('error')}`")
+            return
+        await ctx.send(
+            f"✅ **`{res['filename']}`** 스냅샷으로부터 DB 복원을 완료했습니다! (유저 프로필 `{res['user_count']:,}명`)"
+        )
+        return
+    res = await asyncio.to_thread(core.create_daily_db_snapshot, "manual")
+    if not res.get("ok"):
+        await ctx.send(f"❌ 스냅샷 생성 실패: `{res.get('error')}`")
+        return
+    f_obj = discord.File(res["path"], filename=res["filename"]) if os.path.isfile(res["path"]) else None
+    await ctx.send(
+        f"📦 **DB 압축 스냅샷 생성 완료:** **`{res['filename']}`** (`{res['size_kb']}KB` · 총 `{res['total_snapshots']}개` 보관 중)",
+        file=f_obj,
+    )
 
 
 @bot.command(name="업뎃공지", aliases=["업데이트공지"])
@@ -4618,8 +5298,9 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError):
     if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
         await ctx.send("❌ 입력 형식이 올바르지 않습니다. 명령어 인자를 다시 확인해 주세요.", delete_after=7)
         return
-    core.record_runtime_error()
-    print(f"⚠️ [일반 명령어 오류] !{ctx.command.name if ctx.command else '알수없음'}: {error}", flush=True)
+    cmd_label = f"!{ctx.command.name}" if ctx.command else "!알수없음"
+    core.record_runtime_error(cmd_label, error)
+    print(f"⚠️ [일반 명령어 오류] {cmd_label}: {error}", flush=True)
     try:
         safe_err = core.redact_secrets(str(error))[:180]
         await ctx.send(f"⚠️ 명령어 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`", delete_after=10)

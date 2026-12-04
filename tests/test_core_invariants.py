@@ -1019,7 +1019,139 @@ class TestCoreInvariants(unittest.TestCase):
         ck_view._restore_from_message(SimpleNamespace(message=fake_msg_cook))
         self.assertTrue(ck_view.auto_eat)
 
+    def test_ops_improvements_persistence_snapshots_maintenance_and_healthcheck(self):
+        import tempfile
+        from types import SimpleNamespace
+        import bot as bot_mod
+        import cogs.dashboard as dash_cog
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        orig_usage = dict(core._OPS_USAGE_BUFFER)
+        orig_err = dict(core._OPS_ERROR_BUFFER)
+        orig_users = {k: set(v) for k, v in core._OPS_ACTIVE_USERS.items()}
+        orig_recent = list(core._OPS_RECENT_ERRORS)
+        orig_hydrated = core._OPS_HYDRATED_FROM_DB
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+                core._OPS_USAGE_BUFFER.clear()
+                core._OPS_ERROR_BUFFER.clear()
+                core._OPS_ACTIVE_USERS.clear()
+                core._OPS_RECENT_ERRORS.clear()
+                core._OPS_HYDRATED_FROM_DB = False
+
+                # 1) Ops metrics & recent error persistence across restarts
+                d = core.load_data()
+                core.record_feature_usage("/설정", 9101)
+                core.record_feature_usage("/설정", 9102)
+                core.record_runtime_error("/테스트명령", ValueError("sample error 123"))
+                core.save_data(d)
+                core.flush_pending_saves()
+
+                # Simulate process restart by clearing in-memory ops buffers and reloading from disk
+                core._DATA_CACHE = None
+                core._OPS_USAGE_BUFFER.clear()
+                core._OPS_ERROR_BUFFER.clear()
+                core._OPS_ACTIVE_USERS.clear()
+                core._OPS_RECENT_ERRORS.clear()
+                core._OPS_HYDRATED_FROM_DB = False
+
+                d_reloaded = core.load_data()
+                rep = core.build_owner_ops_report(d_reloaded, bot_guilds=[])
+                self.assertGreaterEqual(rep["active_users_7d"], 2)
+                self.assertGreaterEqual(rep["errors_7d"], 1)
+                self.assertTrue(any(rec.get("where") == "/테스트명령" for rec in rep["recent_errors"]))
+
+                # Clear recent errors
+                cleared_cnt = core.clear_recent_runtime_errors()
+                self.assertGreaterEqual(cleared_cnt, 1)
+                rep_after_clear = core.build_owner_ops_report(core.load_data(), bot_guilds=[])
+                self.assertEqual(len(rep_after_clear["recent_errors"]), 0)
+
+                # 2) Maintenance mode toggle
+                self.assertFalse(core.get_maintenance_mode()["enabled"])
+                m_on = core.set_maintenance_mode(True, "DB 스키마 점검", "10분 후")
+                self.assertTrue(m_on["enabled"])
+                self.assertEqual(m_on["reason"], "DB 스키마 점검")
+                m_off = core.set_maintenance_mode(False)
+                self.assertFalse(m_off["enabled"])
+
+                # 3) Owner currency adjustment
+                adj = core.adjust_user_currency_by_owner(9101, crystals_delta=1500, gold_delta=25000, guild_id=100, user_name="운영테스터")
+                self.assertTrue(adj["ok"])
+                self.assertEqual(adj["new_crystals"], 1500)
+                self.assertEqual(adj["new_gold"], adj["old_gold"] + 25000)
+
+                # 4) Daily compressed DB snapshot create, list, and restore
+                snap = core.create_daily_db_snapshot("unittest")
+                self.assertTrue(snap["ok"])
+                snaps = core.list_db_snapshots()
+                self.assertGreaterEqual(len(snaps), 1)
+
+                # Mutate crystals then restore from snapshot
+                core.adjust_user_currency_by_owner(9101, crystals_delta=-1000, gold_delta=0, guild_id=100)
+                self.assertEqual(core.load_data()["user_profiles"]["9101"]["crystals"], 500)
+                rest = core.restore_db_from_snapshot(snap["filename"])
+                self.assertTrue(rest["ok"])
+                self.assertEqual(core.load_data()["user_profiles"]["9101"]["crystals"], 1500)
+
+                # 5) Critical error alert embed builder (60s cooldown)
+                tb_text = 'Traceback (most recent call last):\n  File "cogs/gacha.py", line 100, in pull\nRuntimeError: Critical DB failure'
+                emb1 = bot_mod.bot.build_critical_error_alert_embed(tb_text)
+                self.assertIsNotNone(emb1)
+                emb2 = bot_mod.bot.build_critical_error_alert_embed(tb_text)
+                self.assertIsNone(emb2)  # Cooldown active
+
+                # 6) Guild health check embed builder
+                fake_perms = SimpleNamespace(
+                    administrator=False,
+                    send_messages=True,
+                    embed_links=True,
+                    attach_files=True,
+                    manage_messages=True,
+                    manage_roles=False,
+                    manage_channels=True,
+                    view_audit_log=False,
+                    connect=True,
+                    speak=True,
+                )
+                fake_guild = SimpleNamespace(
+                    id=100,
+                    name="테스트서버",
+                    me=SimpleNamespace(
+                        guild_permissions=fake_perms,
+                        top_role=SimpleNamespace(name="norosi", position=5),
+                    ),
+                    roles=[SimpleNamespace(id=1, position=1), SimpleNamespace(id=2, position=5)],
+                    get_channel=lambda _cid: None,
+                    get_role=lambda _rid: SimpleNamespace(id=_rid, name="신규멤버", position=8),
+                )
+                d_hc = core.load_data()
+                d_hc.setdefault("welcome_configs", {})["100"] = {
+                    "welcome_enabled": True,
+                    "welcome_channel_id": 99999,
+                    "auto_role_id": 777,
+                }
+                hc_emb = dash_cog.build_guild_health_check_embed(bot_mod.bot, fake_guild, d_hc)
+                self.assertIn("테스트서버", hc_emb.title)
+                self.assertTrue(any("발견된 문제" in f.name for f in hc_emb.fields))
+        finally:
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+            core._OPS_USAGE_BUFFER.clear()
+            core._OPS_USAGE_BUFFER.update(orig_usage)
+            core._OPS_ERROR_BUFFER.clear()
+            core._OPS_ERROR_BUFFER.update(orig_err)
+            core._OPS_ACTIVE_USERS.clear()
+            core._OPS_ACTIVE_USERS.update(orig_users)
+            core._OPS_RECENT_ERRORS.clear()
+            core._OPS_RECENT_ERRORS.extend(orig_recent)
+            core._OPS_HYDRATED_FROM_DB = orig_hydrated
+
 
 if __name__ == "__main__":
     unittest.main()
+
 

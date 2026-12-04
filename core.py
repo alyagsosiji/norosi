@@ -5954,6 +5954,7 @@ def _persist_worker():
             if _DATA_CACHE is None:
                 continue
             try:
+                _sync_ops_metrics_into_data(_DATA_CACHE)
                 raw_json = json.dumps(_DATA_CACHE, ensure_ascii=False, separators=(",", ":"))
             except Exception as e:
                 print(f"⚠️ 데이터 직렬화 오류: {e}", flush=True)
@@ -5981,10 +5982,14 @@ def flush_pending_saves():
     with _FIREBASE_SYNC_LOCK:
         was_dirty = _PERSIST_Dirty
         _PERSIST_Dirty = False
-    if was_dirty:
+    if was_dirty or _OPS_USAGE_BUFFER or _OPS_ERROR_BUFFER or _OPS_RECENT_ERRORS:
         raw_json = None
         with _DATA_LOCK:
             if _DATA_CACHE is not None:
+                try:
+                    _sync_ops_metrics_into_data(_DATA_CACHE)
+                except Exception:
+                    pass
                 _save_local_file_safely(_DATA_CACHE)
                 try:
                     raw_json = json.dumps(_DATA_CACHE, ensure_ascii=False, separators=(",", ":"))
@@ -13316,53 +13321,200 @@ def ensure_daily_recurring_todos(data: dict, user_id: int | str, today_str: Opti
 
 
 # ==========================================
-# 봇 주인 전용 7일 사용량 · 오류 · 경제/가챠 운영 리포트
+# 봇 주인 전용 7일 사용량 · 오류 · 경제/가챠 운영 리포트 · 점검 모드 · 일별 백업
 # ==========================================
 _OPS_USAGE_BUFFER: dict[str, dict[str, int]] = {}  # {YYYY-MM-DD: {feature_name: count}}
 _OPS_ERROR_BUFFER: dict[str, int] = {}             # {YYYY-MM-DD: error_count}
 _OPS_ACTIVE_USERS: dict[str, set[int]] = {}        # {YYYY-MM-DD: {uid, ...}}
+_OPS_RECENT_ERRORS: list[dict[str, Any]] = []      # [{key, where, err_type, msg, count, last_at}]
+_OPS_HYDRATED_FROM_DB: bool = False
+_OPS_EVENT_COUNTER: int = 0
 _OPS_LOCK = threading.Lock()
 
 
+def _hydrate_ops_metrics_from_data_unlocked(data: dict) -> None:
+    """DB의 ops_metrics 섹션과 인메모리 카운터를 양방향 병합합니다 (_OPS_LOCK 내부에서 호출)."""
+    global _OPS_HYDRATED_FROM_DB
+    if not isinstance(data, dict):
+        return
+    ops = data.get("ops_metrics")
+    if not isinstance(ops, dict):
+        _OPS_HYDRATED_FROM_DB = True
+        return
+    if not _OPS_HYDRATED_FROM_DB:
+        db_usage = ops.get("usage")
+        if isinstance(db_usage, dict):
+            for day_k, f_map in db_usage.items():
+                if isinstance(f_map, dict):
+                    cur_map = _OPS_USAGE_BUFFER.setdefault(str(day_k), {})
+                    for fk, cnt in f_map.items():
+                        cur_map[str(fk)] = max(int(cur_map.get(str(fk), 0)), int(cnt or 0))
+        db_err = ops.get("errors")
+        if isinstance(db_err, dict):
+            for day_k, cnt in db_err.items():
+                _OPS_ERROR_BUFFER[str(day_k)] = max(int(_OPS_ERROR_BUFFER.get(str(day_k), 0)), int(cnt or 0))
+        db_users = ops.get("active_users")
+        if isinstance(db_users, dict):
+            for day_k, u_list in db_users.items():
+                if isinstance(u_list, (list, set)):
+                    u_set = _OPS_ACTIVE_USERS.setdefault(str(day_k), set())
+                    for u in u_list:
+                        try:
+                            u_set.add(int(u))
+                        except Exception:
+                            pass
+        db_recent = ops.get("recent_errors")
+        if isinstance(db_recent, list) and not _OPS_RECENT_ERRORS:
+            for item in db_recent[:15]:
+                if isinstance(item, dict) and item.get("key"):
+                    _OPS_RECENT_ERRORS.append(dict(item))
+        _OPS_HYDRATED_FROM_DB = True
+
+
+def _sync_ops_metrics_into_data(data: dict) -> None:
+    """인메모리 운영 지표(_OPS_USAGE_BUFFER 등)를 data['ops_metrics']에 동기화합니다."""
+    if not isinstance(data, dict):
+        return
+    with _OPS_LOCK:
+        _hydrate_ops_metrics_from_data_unlocked(data)
+        cutoff_days = sorted(_OPS_USAGE_BUFFER.keys())[-14:] if len(_OPS_USAGE_BUFFER) > 14 else list(_OPS_USAGE_BUFFER.keys())
+        keep_set = set(cutoff_days) | set(sorted(_OPS_ERROR_BUFFER.keys())[-14:])
+        usage_out: dict[str, dict[str, int]] = {}
+        users_out: dict[str, list[int]] = {}
+        err_out: dict[str, int] = {}
+        for dk in sorted(keep_set)[-14:]:
+            if dk in _OPS_USAGE_BUFFER:
+                usage_out[dk] = {str(k): int(v) for k, v in _OPS_USAGE_BUFFER[dk].items() if int(v) > 0}
+            if dk in _OPS_ACTIVE_USERS:
+                users_out[dk] = sorted(int(u) for u in list(_OPS_ACTIVE_USERS[dk])[:5000])
+            if dk in _OPS_ERROR_BUFFER:
+                err_out[dk] = int(_OPS_ERROR_BUFFER[dk])
+        data["ops_metrics"] = {
+            "usage": usage_out,
+            "active_users": users_out,
+            "errors": err_out,
+            "recent_errors": [dict(x) for x in _OPS_RECENT_ERRORS[:15]],
+        }
+
+
 def record_feature_usage(feature_name: str, user_id: int = 0) -> None:
-    """경량 인메모리 7일 롤링 기능 사용량 카운터를 갱신합니다."""
+    """7일 롤링 기능 사용량 카운터를 갱신하고 주기적으로 DB 저장 큐에 반영합니다."""
+    global _OPS_EVENT_COUNTER, _PERSIST_Dirty, _PERSIST_WORKER_RUNNING
     fname = str(feature_name or "").strip()[:60]
     if not fname:
         return
     today = get_today_str()
+    should_persist = False
     with _OPS_LOCK:
+        if isinstance(_DATA_CACHE, dict) and not _OPS_HYDRATED_FROM_DB:
+            _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
         day_map = _OPS_USAGE_BUFFER.setdefault(today, {})
         day_map[fname] = day_map.get(fname, 0) + 1
         if user_id:
             _OPS_ACTIVE_USERS.setdefault(today, set()).add(int(user_id))
-        # 최근 10일 초과 키 정리
-        if len(_OPS_USAGE_BUFFER) > 10:
-            for old_k in sorted(_OPS_USAGE_BUFFER.keys())[:-10]:
+        if len(_OPS_USAGE_BUFFER) > 14:
+            for old_k in sorted(_OPS_USAGE_BUFFER.keys())[:-14]:
                 _OPS_USAGE_BUFFER.pop(old_k, None)
                 _OPS_ACTIVE_USERS.pop(old_k, None)
                 _OPS_ERROR_BUFFER.pop(old_k, None)
+        _OPS_EVENT_COUNTER += 1
+        if _OPS_EVENT_COUNTER >= 25:
+            _OPS_EVENT_COUNTER = 0
+            should_persist = True
+    if should_persist and isinstance(_DATA_CACHE, dict):
+        with _FIREBASE_SYNC_LOCK:
+            _PERSIST_Dirty = True
+            if not _PERSIST_WORKER_RUNNING:
+                _PERSIST_WORKER_RUNNING = True
+                t = threading.Thread(target=_persist_worker, daemon=True, name="norosi-persist")
+                t.start()
 
 
-def record_runtime_error() -> None:
+def record_runtime_error(where: str = "", error: Any = None) -> None:
+    """런타임 오류 발생 건수 및 최근 오류 상세 요약(발생 위치·예외 종류·시각)을 기록합니다."""
+    global _PERSIST_Dirty, _PERSIST_WORKER_RUNNING
     today = get_today_str()
+    now_str = datetime.datetime.now(KST).strftime("%m-%d %H:%M:%S")
+    loc = str(where or "runtime").strip()[:60]
+    if error is not None:
+        err_type = type(error).__name__ if not isinstance(error, str) else "Error"
+        err_msg = redact_secrets(str(error)).strip().splitlines()[0][:140] if str(error).strip() else err_type
+    else:
+        err_type = "RuntimeError"
+        err_msg = ""
+
     with _OPS_LOCK:
+        if isinstance(_DATA_CACHE, dict) and not _OPS_HYDRATED_FROM_DB:
+            _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
         _OPS_ERROR_BUFFER[today] = _OPS_ERROR_BUFFER.get(today, 0) + 1
+        if where or error is not None:
+            sig_key = f"{loc}:{err_type}:{err_msg[:40]}"
+            found = None
+            for item in _OPS_RECENT_ERRORS:
+                if item.get("key") == sig_key:
+                    found = item
+                    break
+            if found is not None:
+                found["count"] = int(found.get("count", 1)) + 1
+                found["last_at"] = now_str
+                found["msg"] = err_msg or found.get("msg", "")
+                _OPS_RECENT_ERRORS.remove(found)
+                _OPS_RECENT_ERRORS.insert(0, found)
+            else:
+                _OPS_RECENT_ERRORS.insert(
+                    0,
+                    {
+                        "key": sig_key,
+                        "where": loc,
+                        "err_type": err_type,
+                        "msg": err_msg,
+                        "count": 1,
+                        "last_at": now_str,
+                    },
+                )
+                if len(_OPS_RECENT_ERRORS) > 15:
+                    del _OPS_RECENT_ERRORS[15:]
+
+    if isinstance(_DATA_CACHE, dict):
+        with _FIREBASE_SYNC_LOCK:
+            _PERSIST_Dirty = True
+            if not _PERSIST_WORKER_RUNNING:
+                _PERSIST_WORKER_RUNNING = True
+                t = threading.Thread(target=_persist_worker, daemon=True, name="norosi-persist")
+                t.start()
+
+
+def clear_recent_runtime_errors() -> int:
+    """최근 오류 로그 목록을 초기화합니다."""
+    with _DATA_LOCK:
+        data = load_data()
+        with _OPS_LOCK:
+            cleared = len(_OPS_RECENT_ERRORS)
+            _OPS_RECENT_ERRORS.clear()
+        ops = data.get("ops_metrics")
+        if isinstance(ops, dict):
+            ops["recent_errors"] = []
+        save_data(data)
+        return cleared
 
 
 def build_owner_ops_report(data: dict, bot_guilds: Optional[list] = None) -> dict:
-    """최근 7일간 기능 사용량 TOP 10, 활성 유저, 오류 건수 및 가챠·경제 지표를 종합 집계합니다."""
+    """최근 7일간 기능 사용량 TOP 10, 활성 유저, 오류 건수, 최근 에러 TOP 5 및 가챠·경제 지표를 종합 집계합니다."""
     now_dt = datetime.datetime.now(KST)
     last7_days = [(now_dt - datetime.timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
 
     feature_totals: dict[str, int] = {}
     active_uids: set[int] = set()
     err_7d = 0
+    recent_errors_out: list[dict[str, Any]] = []
     with _OPS_LOCK:
+        _hydrate_ops_metrics_from_data_unlocked(data)
         for d in last7_days:
             for fk, cnt in _OPS_USAGE_BUFFER.get(d, {}).items():
                 feature_totals[fk] = feature_totals.get(fk, 0) + int(cnt)
             active_uids.update(_OPS_ACTIVE_USERS.get(d, set()))
             err_7d += int(_OPS_ERROR_BUFFER.get(d, 0))
+        recent_errors_out = [dict(x) for x in _OPS_RECENT_ERRORS[:8]]
 
     top_features = sorted(feature_totals.items(), key=lambda x: -x[1])[:10]
 
@@ -13408,10 +13560,14 @@ def build_owner_ops_report(data: dict, bot_guilds: Optional[list] = None) -> dic
             guild_rows.append((str(getattr(g, "name", g_id))[:24], m_cnt, g_att))
         guild_rows.sort(key=lambda r: (-r[2], -r[1]))
 
+    maint = get_maintenance_mode(data)
+    snapshots = list_db_snapshots()
+
     return {
         "top_features": top_features,
         "active_users_7d": len(active_uids),
         "errors_7d": err_7d,
+        "recent_errors": recent_errors_out,
         "total_users": total_users,
         "total_crystals": total_crystals,
         "total_fish_gold": total_fish_gold,
@@ -13423,7 +13579,216 @@ def build_owner_ops_report(data: dict, bot_guilds: Optional[list] = None) -> dic
         "hsr_players": hsr_players,
         "top_guilds": guild_rows[:5],
         "guild_count": len(bot_guilds) if bot_guilds is not None else 0,
+        "maintenance": maint,
+        "snapshot_count": len(snapshots),
+        "latest_snapshot": snapshots[0] if snapshots else None,
     }
+
+
+def get_maintenance_mode(data: Optional[dict] = None) -> dict[str, Any]:
+    """현재 점검 모드 설정(enabled, reason, eta, started_at)을 반환합니다."""
+    d = data if isinstance(data, dict) else get_cached_data_ro()
+    settings = as_dict(d.get("settings"))
+    m = as_dict(settings.get("maintenance_mode"))
+    return {
+        "enabled": bool(m.get("enabled", False)),
+        "reason": str(m.get("reason") or "시스템 업데이트 및 데이터 안정화 점검").strip()[:200],
+        "eta": str(m.get("eta") or "잠시 후").strip()[:80],
+        "started_at": str(m.get("started_at") or "").strip(),
+    }
+
+
+def set_maintenance_mode(enabled: bool, reason: str = "", eta: str = "") -> dict[str, Any]:
+    """봇 점검 모드를 켜거나 끕니다 (점검 중에는 봇 주인 외 모든 명령/버튼 상호작용을 안전하게 대기 안내)."""
+    with _DATA_LOCK:
+        data = load_data()
+        settings = ensure_dict_path(data, "settings")
+        cur = as_dict(settings.get("maintenance_mode"))
+        now_str = datetime.datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S KST")
+        new_state = {
+            "enabled": bool(enabled),
+            "reason": str(reason or cur.get("reason") or "시스템 업데이트 및 데이터 안정화 점검").strip()[:200],
+            "eta": str(eta or cur.get("eta") or "약 5~10분 내").strip()[:80],
+            "started_at": now_str if enabled else "",
+        }
+        settings["maintenance_mode"] = new_state
+        save_data(data)
+        return dict(new_state)
+
+
+def get_backups_dir() -> str:
+    base_dir = os.path.dirname(os.path.abspath(DATA_FILE))
+    b_dir = os.path.join(base_dir, "backups")
+    os.makedirs(b_dir, exist_ok=True)
+    return b_dir
+
+
+def create_daily_db_snapshot(tag: str = "", keep_days: int = 10) -> dict[str, Any]:
+    """현재 DB의 압축 스냅샷(backups/ddays_YYYY-MM-DD[_tag].json.gz)을 생성하고 오래된 백업을 정리합니다."""
+    import gzip
+
+    with _DATA_LOCK:
+        data = load_data()
+        _sync_ops_metrics_into_data(data)
+        raw_bytes = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    b_dir = get_backups_dir()
+    date_part = datetime.datetime.now(KST).strftime("%Y-%m-%d")
+    clean_tag = re.sub(r"[^a-zA-Z0-9_-]", "", str(tag or "").strip())[:24]
+    fname = f"ddays_{date_part}_{clean_tag}.json.gz" if clean_tag else f"ddays_{date_part}.json.gz"
+    full_path = os.path.join(b_dir, fname)
+
+    with gzip.open(full_path, "wb", compresslevel=6) as gz:
+        gz.write(raw_bytes)
+    try:
+        os.chmod(full_path, 0o600)
+    except OSError:
+        pass
+
+    # 오래된 스냅샷 정리
+    all_files = sorted(
+        [
+            os.path.join(b_dir, f)
+            for f in os.listdir(b_dir)
+            if f.startswith("ddays_") and f.endswith(".json.gz")
+        ],
+        key=lambda p: os.path.getmtime(p),
+        reverse=True,
+    )
+    removed = 0
+    for old_p in all_files[max(3, keep_days):]:
+        try:
+            os.remove(old_p)
+            removed += 1
+        except OSError:
+            pass
+
+    size_kb = round(os.path.getsize(full_path) / 1024, 1)
+    return {
+        "ok": True,
+        "filename": fname,
+        "path": full_path,
+        "size_kb": size_kb,
+        "raw_kb": round(len(raw_bytes) / 1024, 1),
+        "removed_old": removed,
+        "total_snapshots": max(1, len(all_files) - removed),
+    }
+
+
+def list_db_snapshots() -> list[dict[str, Any]]:
+    """보관 중인 압축 스냅샷 목록을 최신순으로 반환합니다."""
+    b_dir = get_backups_dir()
+    out: list[dict[str, Any]] = []
+    try:
+        for f in os.listdir(b_dir):
+            if f.startswith("ddays_") and f.endswith(".json.gz"):
+                p = os.path.join(b_dir, f)
+                if os.path.isfile(p):
+                    st = os.stat(p)
+                    dt_str = datetime.datetime.fromtimestamp(st.st_mtime, tz=KST).strftime("%Y-%m-%d %H:%M")
+                    out.append(
+                        {
+                            "filename": f,
+                            "path": p,
+                            "size_kb": round(st.st_size / 1024, 1),
+                            "mtime": st.st_mtime,
+                            "updated_at": dt_str,
+                            "mtime_kst": dt_str,
+                        }
+                    )
+        out.sort(key=lambda x: -x["mtime"])
+    except Exception:
+        pass
+    return out
+
+
+def restore_db_from_snapshot(filename: str) -> dict[str, Any]:
+    """지정한 스냅샷 파일(backups/ddays_*.json.gz)로부터 DB를 복원합니다."""
+    import gzip
+
+    clean_name = os.path.basename(str(filename or "").strip())
+    if not clean_name.startswith("ddays_") or not clean_name.endswith(".json.gz"):
+        return {"ok": False, "error": "유효한 스냅샷 파일명이 아닙니다."}
+    b_dir = get_backups_dir()
+    full_path = os.path.join(b_dir, clean_name)
+    if not os.path.isfile(full_path):
+        return {"ok": False, "error": f"스냅샷 파일({clean_name})을 찾을 수 없습니다."}
+
+    try:
+        with gzip.open(full_path, "rb") as gz:
+            raw_json = gz.read().decode("utf-8")
+        parsed = json.loads(raw_json)
+        if not isinstance(parsed, dict):
+            return {"ok": False, "error": "스냅샷 JSON 최상위 구조가 올바르지 않습니다."}
+    except Exception as e:
+        return {"ok": False, "error": f"스냅샷 파일 압축 해제 실패: {redact_secrets(str(e))[:120]}"}
+
+    # 복원 직전 현재 상태 안전 백업
+    try:
+        create_daily_db_snapshot(tag="pre_restore")
+    except Exception:
+        pass
+
+    with _DATA_LOCK:
+        global _DATA_CACHE, _OPS_HYDRATED_FROM_DB
+        _DATA_CACHE = normalize_data(parsed)
+        with _OPS_LOCK:
+            _OPS_HYDRATED_FROM_DB = False
+            _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
+        save_data(_DATA_CACHE)
+        user_count = len(as_dict(_DATA_CACHE.get("user_profiles")))
+        top_keys = len(_DATA_CACHE)
+
+    return {
+        "ok": True,
+        "filename": clean_name,
+        "user_count": user_count,
+        "top_keys": top_keys,
+    }
+
+
+def adjust_user_currency_by_owner(
+    user_id: int | str,
+    crystals_delta: int = 0,
+    gold_delta: int = 0,
+    guild_id: int | str = 0,
+    user_name: str = "",
+) -> dict[str, Any]:
+    """봇 주인이 특정 유저의 크리스탈(💎) 또는 낚시 골드(🪙)를 지급/차감합니다."""
+    uid_s = str(user_id).strip()
+    gid_s = str(guild_id or GLOBAL_GACHA_BUCKET).strip()
+    with _DATA_LOCK:
+        data = load_data()
+        prof = ensure_user_profile(data, uid_s, user_name or f"유저({uid_s})")
+        before_c = int(prof.get("crystals", 0) or 0)
+        after_c = max(0, before_c + int(crystals_delta))
+        prof["crystals"] = after_c
+
+        before_g = 0
+        after_g = 0
+        if gold_delta != 0 or gid_s:
+            import fishing_core
+            fu = fishing_core.ensure_fishing_user(data, int(gid_s) if gid_s.isdigit() else 0, int(uid_s) if uid_s.isdigit() else 0, user_name or f"유저({uid_s})")
+            before_g = int(fu.get("gold", 0) or 0)
+            after_g = max(0, before_g + int(gold_delta))
+            fu["gold"] = after_g
+
+        save_data(data)
+        resolved_name = str(prof.get("user_name") or user_name or f"유저({uid_s})")
+        return {
+            "ok": True,
+            "user_id": uid_s,
+            "user_name": resolved_name,
+            "old_crystals": before_c,
+            "new_crystals": after_c,
+            "old_gold": before_g,
+            "new_gold": after_g,
+            "before_crystals": before_c,
+            "after_crystals": after_c,
+            "before_gold": before_g,
+            "after_gold": after_g,
+        }
+
 
 
 

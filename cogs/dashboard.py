@@ -2758,6 +2758,16 @@ class GuildFeatureToggleView(core.SafeView):
         btn_back.callback = self._on_back_to_dashboard
         self.add_item(btn_back)
 
+        btn_diag = discord.ui.Button(
+            label="서버 권한·설정 진단",
+            emoji="🩺",
+            style=discord.ButtonStyle.success,
+            row=4,
+            custom_id="norosi:GuildFeatureToggleView:health_check",
+        )
+        btn_diag.callback = self._on_open_health_check
+        self.add_item(btn_diag)
+
     def build_embed(self) -> discord.Embed:
         gid = self.guild.id if self.guild else 0
         g_name = getattr(self.guild, "name", "서버") if self.guild else "서버"
@@ -2957,6 +2967,250 @@ class GuildFeatureToggleView(core.SafeView):
             initial_page=0,
         )
         await core.safe_edit_response(interaction, embed=dash.build_current_embed(), view=dash)
+
+    async def _on_open_health_check(self, interaction: discord.Interaction):
+        self._hydrate_context(interaction)
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 자가진단을 실행할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        fresh_data = await asyncio.to_thread(core.load_data)
+        hc_view = GuildHealthCheckView(
+            bot=self.bot or interaction.client,
+            guild=interaction.guild,
+            user=interaction.user,
+            data=fresh_data,
+        )
+        await interaction.followup.send(embed=hc_view.build_embed(), view=hc_view, ephemeral=True)
+
+
+def build_guild_health_check_embed(
+    bot: Optional[commands.Bot],
+    guild: Optional[discord.Guild],
+    data: Optional[dict] = None,
+) -> discord.Embed:
+    """서버의 봇 권한, 역할 계층, 활성화된 8대 자동화 기능의 채널/권한 상태를 정밀 스캔하여 리포트 임베드를 생성합니다."""
+    if guild is None:
+        return discord.Embed(
+            title="🩺 서버 설정 · 권한 자가진단",
+            description="❌ 서버 정보를 확인할 수 없습니다. 서버 텍스트 채널에서 실행해 주세요.",
+            color=discord.Color.red(),
+        )
+    d = data if isinstance(data, dict) else core.get_cached_data()
+    gid_str = str(guild.id)
+    me = getattr(guild, "me", None)
+    perms = getattr(me, "guild_permissions", None) if me else None
+
+    issues: list[str] = []
+
+    perm_checks = [
+        ("send_messages", "메시지 보내기"),
+        ("embed_links", "링크 첨부(임베드)"),
+        ("attach_files", "파일 첨부(배너/가챠 이미지)"),
+        ("manage_messages", "메시지 관리(고정메시지/청소)"),
+        ("manage_roles", "역할 관리(자동역할/반응역할)"),
+        ("manage_channels", "채널 관리(티켓/임시음성방/전광판)"),
+        ("view_audit_log", "감사 로그 보기(서버 로그 추적)"),
+        ("connect", "음성 채널 연결"),
+        ("speak", "음성 채널 말하기"),
+    ]
+    missing_perms: list[str] = []
+    granted_perms_cnt = 0
+    for attr_nm, kor_lbl in perm_checks:
+        has_p = bool(getattr(perms, attr_nm, False)) if perms else False
+        if has_p:
+            granted_perms_cnt += 1
+        else:
+            missing_perms.append(kor_lbl)
+
+    if perms and getattr(perms, "administrator", False):
+        perm_summary = "🟢 **관리자(Administrator) 권한 보유** (`모든 핵심 권한 9/9 정상`)"
+    elif not missing_perms:
+        perm_summary = f"🟢 **핵심 권한 모두 정상** (`{granted_perms_cnt}/{len(perm_checks)}`)"
+    else:
+        perm_summary = f"🟡 **일부 권한 부족** (`{granted_perms_cnt}/{len(perm_checks)}` · 누락: `{', '.join(missing_perms[:4])}`)"
+        issues.append(f"봇 역할에 **{', '.join(missing_perms)}** 권한을 부여해 주세요.")
+
+    roles_list = list(getattr(guild, "roles", []) or [])
+    top_role = getattr(me, "top_role", None) if me else None
+    top_pos = int(getattr(top_role, "position", 0) or 0) if top_role else 0
+    role_summary = (
+        f"• **최상위 봇 역할:** `{getattr(top_role, 'name', '확인 불가')}` (계층 위치 `{top_pos}` / 전체 `{len(roles_list)}개`)"
+    )
+
+    def _check_channel(ch_id: Any, label: str, need_manage_msg: bool = False, need_attach: bool = False) -> str:
+        if not ch_id or not str(ch_id).isdigit():
+            return "⚪ 미설정"
+        ch_obj = guild.get_channel(int(ch_id)) or (guild.get_channel_or_thread(int(ch_id)) if hasattr(guild, "get_channel_or_thread") else None)
+        if ch_obj is None:
+            issues.append(f"**{label}**에 지정된 채널(<#{ch_id}>)이 삭제되었거나 접근할 수 없습니다.")
+            return f"🔴 채널 유실 (`{ch_id}`)"
+        if me and hasattr(ch_obj, "permissions_for"):
+            cp = ch_obj.permissions_for(me)
+            if not getattr(cp, "send_messages", True) or not getattr(cp, "embed_links", True):
+                issues.append(f"{ch_obj.mention} (**{label}**) 채널에 `메시지 보내기` 또는 `링크 첨부` 권한이 없습니다.")
+                return f"🟡 권한 부족 (<#{ch_obj.id}>)"
+            if need_manage_msg and not getattr(cp, "manage_messages", True):
+                issues.append(f"{ch_obj.mention} (**{label}**) 채널에 `메시지 관리` 권한이 필요합니다.")
+                return f"🟡 메시지관리 권한 부족 (<#{ch_obj.id}>)"
+            if need_attach and not getattr(cp, "attach_files", True):
+                issues.append(f"{ch_obj.mention} (**{label}**) 채널에 `파일 첨부` 권한이 필요합니다.")
+                return f"🟡 파일첨부 권한 부족 (<#{ch_obj.id}>)"
+        return f"🟢 정상 (<#{ch_obj.id}>)"
+
+    feat_lines: list[str] = []
+
+    # ① 실시간 감사로그
+    s_log = core.as_dict(core.as_dict(d.get("server_logs")).get(gid_str))
+    if s_log.get("enabled"):
+        base_ch = s_log.get("channel_id")
+        cat_chs = [v for v in core.as_dict(s_log.get("category_channels")).values() if v]
+        target_cid = base_ch or (cat_chs[0] if cat_chs else None)
+        ch_st = _check_channel(target_cid, "실시간 감사로그")
+        if perms and not getattr(perms, "view_audit_log", False):
+            issues.append("**실시간 감사로그**가 켜져 있으나 봇에 `감사 로그 보기` 권한이 없어 실행자 추적이 제한됩니다.")
+            ch_st += " · ⚠️ 감사로그권한 없음"
+        feat_lines.append(f"• 📜 **실시간 감사로그:** 🟢 ON — {ch_st}")
+    else:
+        feat_lines.append("• 📜 **실시간 감사로그:** ⚪ OFF (`/설정 ➔ 고급 1p ➔ 서버 로그 설정`)")
+
+    # ② 자동 고정메시지
+    g_stickies = core.as_dict(core.as_dict(d.get("sticky_messages")).get(gid_str))
+    active_stickies = [cid for cid, cfg in g_stickies.items() if isinstance(cfg, dict) and cfg.get("enabled", True)]
+    if active_stickies:
+        st_statuses = [_check_channel(cid, "자동 고정메시지", need_manage_msg=True) for cid in active_stickies[:3]]
+        feat_lines.append(f"• 📌 **자동 고정메시지:** 🟢 `{len(active_stickies)}개 채널 활성` ({', '.join(st_statuses)})")
+    else:
+        feat_lines.append("• 📌 **자동 고정메시지:** ⚪ 활성 채널 없음")
+
+    # ③ 1:1 문의 티켓
+    t_cfg = core.as_dict(core.as_dict(d.get("ticket_configs")).get(gid_str))
+    if t_cfg.get("panel_channel_id") or t_cfg.get("category_id") or t_cfg.get("log_channel_id"):
+        p_st = _check_channel(t_cfg.get("panel_channel_id"), "티켓 패널") if t_cfg.get("panel_channel_id") else "패널 미지정"
+        feat_lines.append(f"• 🎫 **1:1 문의 티켓:** 🟢 설정됨 ({p_st})")
+    else:
+        feat_lines.append("• 🎫 **1:1 문의 티켓:** ⚪ 미설정")
+
+    # ④ 환영/작별 배너 & 자동 역할
+    w_cfg = core.as_dict(core.as_dict(d.get("welcome_configs")).get(gid_str))
+    if w_cfg.get("welcome_enabled") or w_cfg.get("goodbye_enabled") or w_cfg.get("auto_role_id"):
+        w_st = _check_channel(w_cfg.get("welcome_channel_id"), "환영 배너", need_attach=True) if w_cfg.get("welcome_enabled") else "환영OFF"
+        ar_id = w_cfg.get("auto_role_id")
+        ar_st = ""
+        if ar_id and str(ar_id).isdigit():
+            ar_obj = guild.get_role(int(ar_id))
+            if ar_obj is None:
+                issues.append(f"**환영 자동 역할**(`{ar_id}`)이 서버에서 삭제되었습니다.")
+                ar_st = " · 🔴 자동역할 유실"
+            elif top_role and int(getattr(ar_obj, "position", 0) or 0) >= top_pos:
+                issues.append(f"**환영 자동 역할**(`@{ar_obj.name}`)이 봇의 최상위 역할보다 위에 있어 역할을 부여할 수 없습니다.")
+                ar_st = f" · 🔴 역할계층 역전(`@{ar_obj.name}`)"
+            else:
+                ar_st = f" · 🟢 자동역할(`@{ar_obj.name}`)"
+        feat_lines.append(f"• 🎨 **환영 배너 & 자동역할:** {w_st}{ar_st}")
+    else:
+        feat_lines.append("• 🎨 **환영 배너 & 자동역할:** ⚪ OFF")
+
+    # ⑤ 임시 음성방
+    tv_cfg = core.as_dict(core.as_dict(d.get("temp_voice_configs")).get(gid_str))
+    if tv_cfg.get("enabled") and tv_cfg.get("trigger_channel_id"):
+        trig_id = tv_cfg.get("trigger_channel_id")
+        trig_ch = guild.get_channel(int(trig_id)) if str(trig_id).isdigit() else None
+        if trig_ch is None:
+            issues.append(f"**임시 음성방** 생성 트리거 채널(`{trig_id}`)이 삭제되었습니다.")
+            feat_lines.append(f"• 🔊 **임시 음성방:** 🔴 트리거 채널 유실 (`{trig_id}`)")
+        else:
+            feat_lines.append(f"• 🔊 **임시 음성방:** 🟢 활성 (<#{trig_ch.id}>)")
+    else:
+        feat_lines.append("• 🔊 **임시 음성방:** ⚪ OFF")
+
+    # ⑥ 레이드 비상방어
+    rd_cfg = core.as_dict(core.as_dict(d.get("raid_defense_configs")).get(gid_str))
+    if rd_cfg.get("enabled"):
+        rd_ch_st = _check_channel(rd_cfg.get("alert_channel_id"), "레이드 경보 채널")
+        feat_lines.append(f"• 🛡️ **레이드 비상방어:** 🟢 ON ({rd_ch_st})")
+    else:
+        feat_lines.append("• 🛡️ **레이드 비상방어:** ⚪ OFF")
+
+    # ⑦ D-Day 오전 9시 알림 & 전광판
+    g_set = core.as_dict(core.as_dict(d.get("guild_settings")).get(gid_str))
+    dd_ch = g_set.get("dday_alert_channel_id")
+    if dd_ch:
+        feat_lines.append(f"• 📅 **D-Day 9시 알림:** {_check_channel(dd_ch, 'D-Day 알림 채널')}")
+    else:
+        feat_lines.append("• 📅 **D-Day 9시 알림:** ⚪ 미설정")
+
+    # ⑧ 모닝 음악추천
+    m_pref = core.as_dict(core.as_dict(d.get("guild_music_prefs")).get(gid_str))
+    m_ch = m_pref.get("channel_id")
+    if m_ch:
+        feat_lines.append(f"• 🌅 **7시 모닝 음악추천:** {_check_channel(m_ch, '모닝 음악추천 채널')}")
+    else:
+        feat_lines.append("• 🌅 **7시 모닝 음악추천:** ⚪ 미설정")
+
+    if not issues:
+        diag_color = discord.Color.green()
+        fix_text = "✅ **발견된 권한 누락이나 채널 설정 오류가 없습니다! 모든 기능이 정상 작동합니다.**"
+    else:
+        diag_color = discord.Color.gold()
+        fix_text = "\n".join(f"`{i}.` ⚠️ {msg}" for i, msg in enumerate(issues[:8], 1))
+
+    embed = discord.Embed(
+        title=f"🩺 [{guild.name}] 서버 설정 · 권한 · 역할 계층 자가진단 리포트",
+        description=(
+            f"• **기본 권한 상태:** {perm_summary}\n"
+            f"{role_summary}\n"
+            "-# 서버 자동화 기능이 작동하지 않을 때 아래 진단 항목과 권장 조치를 확인해 주세요."
+        ),
+        color=diag_color,
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    embed.add_field(
+        name="📡 서버 주요 자동화 · 채널 연동 상태 (8종)",
+        value="\n".join(feat_lines)[:1024],
+        inline=False,
+    )
+    embed.add_field(
+        name=f"🛠️ 발견된 문제 및 해결 가이드 ({len(issues)}건)",
+        value=fix_text[:1024],
+        inline=False,
+    )
+    embed.set_footer(text="채널 권한이나 역할 순서를 수정한 뒤 [🔄 다시 진단하기] 버튼을 눌러 확인하세요.")
+    return embed
+
+
+class GuildHealthCheckView(core.SafeView):
+    """서버 관리자용 서버 권한·채널·역할 계층 자가진단 뷰"""
+
+    def __init__(
+        self,
+        bot: Optional[commands.Bot] = None,
+        guild: Optional[discord.Guild] = None,
+        user: Optional[discord.abc.User] = None,
+        data: Optional[dict] = None,
+    ):
+        super().__init__(timeout=600)
+        self.bot = bot
+        self.guild = guild
+        self.user = user
+        self.data = data if isinstance(data, dict) else core.get_cached_data()
+
+    def build_embed(self) -> discord.Embed:
+        return build_guild_health_check_embed(self.bot, self.guild, self.data)
+
+    @discord.ui.button(label="🔄 다시 진단하기", style=discord.ButtonStyle.success, row=0)
+    async def btn_rescan(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 실행할 수 있습니다.", ephemeral=True)
+            return
+        tier = detect_user_perm_tier_sync(interaction.user, interaction.guild)
+        if tier not in (PERM_ADMIN, PERM_OWNER):
+            await core.safe_send_response(interaction, "❌ 서버 관리자만 자가진단을 실행할 수 있습니다.", ephemeral=True)
+            return
+        self.bot = self.bot or interaction.client
+        self.guild = interaction.guild
+        self.data = await asyncio.to_thread(core.load_data)
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
 
 # 🎛️ 통합 설정 허브 뷰 (MasterDashboardView / SettingsHubView)
@@ -4779,10 +5033,11 @@ class MasterDashboardView(core.SafeView):
                 ],
             },
             "admin_reset": {
-                "title": "⚠️ [서버 관리자] 서버 데이터 초기화 안전 제어판",
-                "desc": "선택한 게임/시스템의 현재 서버 데이터를 초기화하거나 서버 전체 데이터를 영구 파기합니다. (클릭 시 2차 확인창이 표시됩니다)",
+                "title": "⚠️ [서버 관리자] 서버 자가진단 & 데이터 초기화 안전 제어판",
+                "desc": "서버 권한·채널 설정을 자가진단하거나 선택한 게임/시스템의 현재 서버 데이터를 초기화합니다. (초기화 클릭 시 2차 확인창 표시)",
                 "perm": PERM_ADMIN,
                 "buttons": [
+                    ("서버 설정·권한 자가진단", "🩺", discord.ButtonStyle.success, self._sub_admin_health_check),
                     ("D-Day & 음악설정 초기화", "📅", discord.ButtonStyle.danger, self._sub_reset_dday),
                     ("프로세카 서버 보관함 초기화", "🎤", discord.ButtonStyle.danger, self._sub_reset_sekai),
                     ("원신 서버 보관함 초기화", "🌠", discord.ButtonStyle.danger, self._sub_reset_genshin),
@@ -4840,10 +5095,13 @@ class MasterDashboardView(core.SafeView):
                 ],
             },
             "owner_backup_sync": {
-                "title": "💾 [봇 주인 전용] 서버/DB 백업 · Firebase 동기화 · 슬래시 동기화 · 봇 배너",
-                "desc": "현재 서버 구조 또는 봇 전체 DB를 JSON으로 백업하고, Firebase 실시간 연결점검·즉시동기화, 슬래시 명령어 동기화, 봇 프로필 배너를 제어합니다.",
+                "title": "💾 [봇 주인 전용] 통합 운영 콘솔 · 일별 스냅샷 · 점검 모드 · 백업 · 동기화",
+                "desc": "7일 지표·오류 로그·재화 지급을 제어하는 통합 운영 콘솔, 일별 압축 DB 스냅샷 생성/복원, 글로벌 점검 모드, Firebase 및 슬래시 동기화를 제어합니다.",
                 "perm": PERM_OWNER,
                 "buttons": [
+                    ("통합 운영 콘솔 (!운영리포트)", "🛠️", discord.ButtonStyle.primary, self._sub_owner_ops_console),
+                    ("일별 압축 스냅샷 보관함 (!백업)", "📦", discord.ButtonStyle.success, self._sub_owner_snapshot_hub),
+                    ("글로벌 점검 모드 ON/OFF (!점검)", "🚧", discord.ButtonStyle.danger, self._sub_owner_maintenance_toggle),
                     ("현재 서버 구조 JSON 백업", "🏢", discord.ButtonStyle.primary, self._sub_owner_backup_guild),
                     ("봇 전체 DB JSON 백업", "🗄️", discord.ButtonStyle.success, self._sub_owner_backup_db),
                     ("Firebase 연결점검 & 즉시동기화", "🔥", discord.ButtonStyle.success, self._sub_owner_firebase_sync),
@@ -4851,6 +5109,7 @@ class MasterDashboardView(core.SafeView):
                     ("봇 프로필 배너 변경/초기화", "🖼️", discord.ButtonStyle.secondary, self._sub_owner_bot_banner),
                     ("후원자 칭호·배지 관리 (!후원자-관리)", "💖", discord.ButtonStyle.primary, self._sub_owner_supporter_manage),
                     ("유저·서버 차단 관리 (블랙리스트)", "🚫", discord.ButtonStyle.danger, self._sub_owner_blacklist_manage),
+                    ("현재 서버 설정·권한 자가진단", "🩺", discord.ButtonStyle.secondary, self._sub_admin_health_check),
                 ],
             },
             "pokedex_hub": {
@@ -6373,6 +6632,71 @@ class MasterDashboardView(core.SafeView):
             await stats_cog.host_system_stats_cmd.callback(stats_cog, interaction)
         else:
             await core.safe_send_response(interaction, "❌ 통계 모듈을 찾을 수 없습니다.", ephemeral=True)
+
+    async def _sub_admin_health_check(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 자가진단을 실행할 수 있습니다.", ephemeral=True)
+            return
+        if not await self.check_admin_permission(interaction, action_name="서버 설정·권한 자가진단"):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        fresh_data = await asyncio.to_thread(core.load_data)
+        hc_view = GuildHealthCheckView(
+            bot=self.bot or interaction.client,
+            guild=interaction.guild,
+            user=interaction.user,
+            data=fresh_data,
+        )
+        await interaction.followup.send(embed=hc_view.build_embed(), view=hc_view, ephemeral=True)
+
+    async def _sub_owner_ops_console(self, interaction: discord.Interaction):
+        if not await self.check_bot_owner_permission(interaction, action_name="통합 운영 콘솔"):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        import bot as bot_mod
+        bot_ref = self.bot or interaction.client
+        data = await asyncio.to_thread(core.load_data)
+        report = core.build_owner_ops_report(data, bot_guilds=list(getattr(bot_ref, "guilds", []) or []))
+        view = bot_mod.OwnerOpsConsoleView(report=report)
+        await interaction.followup.send(embed=bot_mod.build_owner_ops_report_embed(report), view=view, ephemeral=True)
+
+    async def _sub_owner_snapshot_hub(self, interaction: discord.Interaction):
+        if not await self.check_bot_owner_permission(interaction, action_name="일별 압축 스냅샷 보관함"):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        import bot as bot_mod
+        snaps = await asyncio.to_thread(core.list_db_snapshots)
+        if not snaps:
+            snap_res = await asyncio.to_thread(core.create_daily_db_snapshot, "auto")
+            if snap_res.get("ok"):
+                snaps = await asyncio.to_thread(core.list_db_snapshots)
+        lines = [
+            f"`{idx}.` **`{s['filename']}`** — `{s['size_kb']}KB` (`{s['mtime_kst']}`)"
+            for idx, s in enumerate(snaps[:10], 1)
+        ] or ["*(보관된 스냅샷이 없습니다)*"]
+        emb = discord.Embed(
+            title="📦 일별 압축 DB 스냅샷 보관함 (최대 10일 자동 보관)",
+            description="\n".join(lines),
+            color=0x10B981,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        emb.set_footer(text="드롭다운에서 스냅샷을 선택한 뒤 다운로드하거나 원클릭으로 DB를 복원할 수 있습니다.")
+        await interaction.followup.send(embed=emb, view=bot_mod.OwnerSnapshotManageView(snaps), ephemeral=True)
+
+    async def _sub_owner_maintenance_toggle(self, interaction: discord.Interaction):
+        if not await self.check_bot_owner_permission(interaction, action_name="글로벌 점검 모드 설정"):
+            return
+        import bot as bot_mod
+        maint = core.get_maintenance_mode()
+        if maint.get("enabled"):
+            await asyncio.to_thread(core.set_maintenance_mode, False)
+            await core.safe_send_response(
+                interaction,
+                "🟢 **글로벌 점검 모드가 해제되었습니다!** 모든 서버에서 정상적으로 봇을 이용할 수 있습니다.",
+                ephemeral=True,
+            )
+        else:
+            await interaction.response.send_modal(bot_mod.OwnerMaintenanceModal())
 
     # ==========================================================
     # 🎮 3. 미니게임 (Minigames) 콜백 구현부

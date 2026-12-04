@@ -12,8 +12,17 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-03",
-        "title": "전 기능 버튼 오류 일괄 수정",
+        "title": "봇 운영 콘솔 · 일별 자동 스냅샷 · 점검 모드 · 서버 권한 자가진단 도입 및 전 기능 버튼 오류 수정",
         "user_notes": {
+            "added": [
+                "서버 관리자가 `/설정` ➔ `⚙️ 고급` ➔ `🎛️ 서버 기능 ON/OFF`(`🩺 서버 권한·설정 진단`)에서 봇 핵심 권한 9종과 역할 계층 순서, 8대 자동화 채널 연결 상태를 한 번에 점검할 수 있어요.",
+                "봇 점검이나 실시간 업데이트 반영 중에 일반 사용자의 명령어·버튼 클릭 시 데이터 충돌 없이 점검 사유와 예상 완료 시각을 안내하는 점검 보호 모드가 추가되었어요.",
+            ],
+            "improved": [
+                "7일 기능별 사용량·활성 유저·최근 오류 TOP 5 기록이 봇 재시작 후에도 사라지지 않고 영구 보존되며, 매일 자정 최근 10일 치 압축 DB 스냅샷(`.json.gz`)이 자동 백업되고 원클릭 복원을 지원해요.",
+                "봇 주인 전용 통합 운영 콘솔(`!운영리포트` 및 `/설정 ➔ 고급 4p ➔ 백업 & 동기화`)에서 점검 모드 전환, DB 스냅샷 생성·다운로드·복원, 유저 재화 지급·차감, 참여 서버 및 차단 관리를 버튼으로 제어할 수 있어요.",
+                "터미널 로그 중 치명적인 예외(Traceback) 발생 시 60초 쿨다운이 적용된 긴급 오류 요약 알림 임베드를 별도로 전송해 즉시 원인을 파악할 수 있어요.",
+            ],
             "fixed": [
                 "설정 화면의 봇 배너 변경과 동기화·업데이트 버튼이 실제 봇에 적용되지 않던 문제를 고쳤어요.",
                 "자동 고정메시지 상세 설정에서 선택 메뉴가 잠겨 눌리지 않던 문제를 고쳤어요.",
@@ -29,7 +38,8 @@ VERSION_HISTORY: list[dict[str, Any]] = [
             ],
         },
         "fixed": [
-            "bot.py __main__ 모듈 별칭 등록, StickyDetailConfigView select 활성화, sell_fish_by_uid 잠금 검사/skip_locked, reconstruct_safe_view mode·recurring·challenger·prefs·ReactionRoleStudio·EventHubView 인자 수정, HelpCategoryView/ServerLogHubView/EventForecastView/Genshin·HSR Pokedex·Pull·Ranking·Rate/HomeShortcutEditView/CookingView/MoodRadioView 상태 복원, HSRWarpAgainView 파티·도감 버튼 연결, 다중 Select component_type·옵션값 분기 매칭",
+            "ops_metrics 영구 보존 및 recent_errors 상세 추적, create_daily_db_snapshot/restore_db_from_snapshot 일별 압축 스냅샷, get_maintenance_mode/set_maintenance_mode 점검 가드, build_critical_error_alert_embed 긴급 예외 임베드, OwnerOpsConsoleView/GuildHealthCheckView 추가",
+            "bot.py __main__ 모듈 별칭 등록, StickyDetailConfigView select 활성화, sell_fish_by_uid 잠금 검사/skip_locked, reconstruct_safe_view 및 다중 Select 복원 정합성 강화",
         ],
     },
     {
