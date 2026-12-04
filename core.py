@@ -763,14 +763,38 @@ def revive_view_if_stopped(view: Any) -> None:
     """
     discord.ui.View가 이전 애니메이션 단계(view=None)나 서브뷰 전환 과정에서 stop()되어
     is_finished() == True 상태가 된 경우, 다시 메시지에 바인딩될 때 ViewStore가 등록을 거부하지 않도록
-    내부 stopped Future를 안전하게 초기화합니다.
+    내부 stopped 상태(_stopped / _View__stopped)를 안전하게 초기화합니다.
     """
     if view is None or not isinstance(view, discord.ui.View):
         return
     try:
-        if view.is_finished():
+        if not view.is_finished():
+            return
+
+        stopped_ev = getattr(view, "_stopped", None)
+        if stopped_ev is not None and hasattr(stopped_ev, "clear"):
+            stopped_ev.clear()
+
+        try:
             loop = asyncio.get_running_loop()
-            view._View__stopped = loop.create_future()
+        except RuntimeError:
+            loop = None
+
+        if hasattr(view, "_View__stopped"):
+            if loop is not None and not loop.is_closed():
+                view._View__stopped = loop.create_future()
+            else:
+                view._View__stopped = None
+
+        # timeout 태스크가 끝났거나 취소된 경우 루프가 살아있다면 재시작
+        if loop is not None and not loop.is_closed() and getattr(view, "timeout", None):
+            existing_task = getattr(view, "_View__timeout_task", None) or getattr(view, "_timeout_task", None)
+            if existing_task is None or getattr(existing_task, "done", lambda: True)():
+                if hasattr(view, "_start_listening_from_wait") and callable(view._start_listening_from_wait):
+                    try:
+                        view._start_listening_from_wait()
+                    except Exception:
+                        pass
     except Exception:
         pass
 
