@@ -1740,7 +1740,7 @@ class GachaPullAgainView(core.SafeView):
             self._cached_grid_pair = grid_pair
             files = [discord.File(io.BytesIO(b), filename=fn) for b, fn in file_specs]
             try:
-                await core.safe_edit_response(interaction, embeds=embeds, attachments=files, view=self)
+                await core.safe_edit_response(interaction, embeds=embeds, attachments=files, view=self, raise_on_error=True)
             except discord.HTTPException:
                 for c_emb, c, f_mode in card_embed_pairs:
                     c_emb.set_image(url=core.get_proseka_card_image_url(c, f_mode))
@@ -2283,8 +2283,8 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
     @discord.ui.button(label="🎸 5인 덱 편성", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ProsekaProfileView:deck")
     async def open_deck_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
-            from cogs.dashboard import SekaiDeckQuickView
-            view = SekaiDeckQuickView(interaction.client, interaction.user)
+            from cogs.dashboard import SekaiDeckManageView
+            view = SekaiDeckManageView(interaction.user, interaction.client)
             embed = discord.Embed(
                 title="🎸 5인 유닛 덱 빠른 편성",
                 description="원클릭 최고 종합력 자동 편성 또는 5인 직접 편성을 선택해 주세요.",
@@ -2462,7 +2462,8 @@ class GachaCeilingExchangeView(core.SafeView):
         return embed
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        await super().interaction_check(interaction)
+        if not await super().interaction_check(interaction):
+            return False
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 천장 교환소를 연 본인만 조작할 수 있습니다.", ephemeral=True)
             return False
@@ -2750,7 +2751,8 @@ class SelectListGachaView(core.SafeView):
         return embed
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        await super().interaction_check(interaction)
+        if not await super().interaction_check(interaction):
+            return False
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 셀렉트 리스트 가챠를 연 본인만 조작할 수 있습니다.", ephemeral=True)
             return False
@@ -2994,7 +2996,8 @@ class OwnerSelectTicketGrantView(core.SafeView):
         self.message: discord.Message | None = None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        await super().interaction_check(interaction)
+        if not await super().interaction_check(interaction):
+            return False
         if not await _is_interaction_bot_owner(interaction):
             await core.safe_send_response(interaction, "❌ 이 제어판은 **봇주인(Bot Owner)** 만 사용할 수 있습니다.", ephemeral=True)
             return False
@@ -3350,7 +3353,8 @@ class CharacterRankView(core.SafeView):
             await core.safe_edit_response(interaction, embed=embed, attachments=[], view=self)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        await super().interaction_check(interaction)
+        if not await super().interaction_check(interaction):
+            return False
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 캐릭터 랭크 창을 연 본인만 조작할 수 있습니다.", ephemeral=True)
             return False

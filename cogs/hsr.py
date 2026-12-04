@@ -431,6 +431,9 @@ class HSRWarpAgainView(core.SafeView):
         return True
 
     async def _run_rewarp_with_cooldown(self, interaction: discord.Interaction, count: int):
+        if self._lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 눌러 주세요.", ephemeral=True)
+            return
         async with self._lock:
             if not self.practice:
                 ok, rem = core.check_and_update_gacha_cooldown(interaction.user.id, skip_anim=self.skip_anim)
@@ -787,6 +790,12 @@ class HSRInventoryView(core.SafeView):
             m = re.search(r"페이지:\s*`?(\d+)\s*/\s*(\d+)`?", embeds[0].description)
             if m:
                 self.page = max(0, int(m.group(1)) - 1)
+        if embeds:
+            import re
+            footer_text = getattr(getattr(embeds[0], "footer", None), "text", None) or ""
+            fm = re.search(r"페이지\s*(\d+)\s*/\s*(\d+)", footer_text)
+            if fm:
+                self.page = max(0, int(fm.group(1)) - 1)
         self._build()
 
     async def _guard(self, interaction: discord.Interaction) -> bool:
@@ -899,6 +908,8 @@ class HSRItemDetailView(core.SafeView):
                     if isinstance(v, dict) and str(v.get("name", "")).strip() == title:
                         self.item_key = str(v.get("item_key") or k)
                         break
+        if self.item_key:
+            self._build()
 
     def _build(self):
         self.clear_items()

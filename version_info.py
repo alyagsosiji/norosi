@@ -12,6 +12,22 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-03",
+        "title": "가챠·원신·스타레일 버튼 오류 수정",
+        "user_notes": {
+            "fixed": [
+                "프로세카 프로필에서 덱 편성 버튼을 누르면 오류가 나던 문제를 고쳤어요.",
+                "천장 교환소·셀렉트 가챠·캐릭터 랭크 창에서 차단된 사용자도 조작할 수 있던 문제를 고쳤어요.",
+                "원신·스타레일 다시 뽑기를 연타하면 응답 없이 실패하던 문제를 고치고, 처리 중 안내를 보여 드려요.",
+                "봇 재시작 후 원신·스타레일 보관함 페이지와 아이템 상세 버튼이 제대로 복원되도록 고쳤어요.",
+            ],
+        },
+        "fixed": [
+            "open_deck_btn SekaiDeckManageView 사용, interaction_check 결과 반영, 재뽑기 락 선검사, 인벤토리 footer 페이지 복원, ItemDetailView _build 호출",
+        ],
+    },
+    {
+        "commit": "9ed3f09",
+        "date": "2026-12-03",
         "title": "가챠(프로세카·원신·스타레일) 데이터 전 서버 통합",
         "user_notes": {
             "improved": [
