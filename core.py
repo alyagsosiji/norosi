@@ -8516,17 +8516,21 @@ def toggle_user_equipped_rank_flag(
             None,
         )
 
+        f_emoji = str(f_meta.get("emoji") or "🚩")
+        f_title = str(f_meta.get("title") or "")
+        f_grade = str(f_meta.get("grade") or "")
+
         if same_idx is not None:
             cur_list.pop(same_idx)
-            action_msg = f"🏷️ {f_meta['emoji']} **`[{f_meta['title']}]`** 칭호 깃발을 프로필에서 해제했습니다."
+            action_msg = f"🏷️ {f_emoji} **`[{f_title}]`** 칭호 깃발을 프로필에서 해제했습니다."
         elif same_char_idx is not None:
             cur_list[same_char_idx] = {"char_id": cid, "tier_rank": chosen_tier}
-            action_msg = f"🚩 {f_meta['emoji']} **`[{f_meta['title']}]`** ({f_meta['grade']}) 깃발로 교체 장착했습니다!"
+            action_msg = f"🚩 {f_emoji} **`[{f_title}]`** ({f_grade}) 깃발로 교체 장착했습니다!"
         else:
             if len(cur_list) >= MAX_EQUIPPED_RANK_FLAGS:
                 cur_list.pop(0)
             cur_list.append({"char_id": cid, "tier_rank": chosen_tier})
-            action_msg = f"🚩 {f_meta['emoji']} **`[{f_meta['title']}]`** ({f_meta['grade']}) 깃발을 프로필에 장착했습니다! (`{len(cur_list)}/{MAX_EQUIPPED_RANK_FLAGS}`)"
+            action_msg = f"🚩 {f_emoji} **`[{f_title}]`** ({f_grade}) 깃발을 프로필에 장착했습니다! (`{len(cur_list)}/{MAX_EQUIPPED_RANK_FLAGS}`)"
 
         g_user["equipped_rank_flags"] = cur_list
         prof["equipped_rank_flags"] = copy.deepcopy(cur_list)
