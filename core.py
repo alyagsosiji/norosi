@@ -763,7 +763,7 @@ def revive_view_if_stopped(view: Any) -> None:
     """
     discord.ui.View가 이전 애니메이션 단계(view=None)나 서브뷰 전환 과정에서 stop()되어
     is_finished() == True 상태가 된 경우, 다시 메시지에 바인딩될 때 ViewStore가 등록을 거부하지 않도록
-    내부 stopped 상태(_stopped / _View__stopped)를 안전하게 초기화합니다.
+    내부 stopped 상태(_BaseView__stopped / _View__stopped / _stopped)를 안전하게 초기화합니다.
     """
     if view is None or not isinstance(view, discord.ui.View):
         return
@@ -780,15 +780,25 @@ def revive_view_if_stopped(view: Any) -> None:
         except RuntimeError:
             loop = None
 
-        if hasattr(view, "_View__stopped"):
-            if loop is not None and not loop.is_closed():
-                view._View__stopped = loop.create_future()
-            else:
-                view._View__stopped = None
+        new_fut = loop.create_future() if (loop is not None and not loop.is_closed()) else None
 
-        # timeout 태스크가 끝났거나 취소된 경우 루프가 살아있다면 재시작
+        for attr_name in ("_BaseView__stopped", "_View__stopped"):
+            if hasattr(view, attr_name):
+                setattr(view, attr_name, new_fut)
+
+        # 만약 위 속성들이 아직 없거나 __dict__ 키로만 존재하는 경우 대비
+        if view.is_finished() and hasattr(view, "__dict__"):
+            for k in list(view.__dict__.keys()):
+                if k.endswith("__stopped"):
+                    view.__dict__[k] = new_fut
+
+        # timeout 태스크 재시작 시도
         if loop is not None and not loop.is_closed() and getattr(view, "timeout", None):
-            existing_task = getattr(view, "_View__timeout_task", None) or getattr(view, "_timeout_task", None)
+            existing_task = (
+                getattr(view, "_BaseView__timeout_task", None)
+                or getattr(view, "_View__timeout_task", None)
+                or getattr(view, "_timeout_task", None)
+            )
             if existing_task is None or getattr(existing_task, "done", lambda: True)():
                 if hasattr(view, "_start_listening_from_wait") and callable(view._start_listening_from_wait):
                     try:
