@@ -3768,7 +3768,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📊",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_USER,
-                            "desc": "서버 일간/주간 채팅량, 활성 채널 Top3, 음성 통화 현황 분석",
+                            "desc": "서버 공개 채널 기준 일간/주간 채팅량, 활성 채널 Top3, 음성 통화 현황 분석",
                             "cb": self._act_server_stats,
                         },
                         {
@@ -5885,6 +5885,9 @@ class MasterDashboardView(core.SafeView):
                 await core.safe_send_response(interaction, "❌ 서버 채널에서만 조회할 수 있습니다.", ephemeral=True)
                 return
             await core.safe_defer(interaction)
+            stats_cog = next((c for c in getattr(interaction.client, "cogs", {}).values() if hasattr(c, "_flush_msg_stats")), None)
+            if stats_cog:
+                await stats_cog._flush_msg_stats()
             data = await asyncio.to_thread(core.load_data)
             embed = stats.build_server_stats_embed(interaction.guild, data)
             view = stats.ServerStatsDashboardView(interaction.guild, data, user=interaction.user)

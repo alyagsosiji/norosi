@@ -2195,6 +2195,295 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
             core._RUNTIME_OWNER_IDS.clear()
             core._RUNTIME_OWNER_IDS.update(orig_runtime_owners)
 
+    def test_server_stats_excludes_private_and_admin_channels(self):
+        import asyncio
+        import pathlib
+        import tempfile
+        import types
+        import discord
+        import core
+        from cogs import stats as stats_cog
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+
+        class _FakeRole:
+            def __init__(self, rid: int, name: str, *, view_channel: bool, administrator: bool, manage_messages: bool, managed: bool, is_default: bool):
+                perms = discord.Permissions.none()
+                perms.update(
+                    view_channel=view_channel,
+                    administrator=administrator,
+                    manage_messages=manage_messages,
+                )
+                self.id = rid
+                self.name = name
+                self.managed = managed
+                self.permissions = perms
+                self._is_default = is_default
+
+            def is_default(self) -> bool:
+                return self._is_default
+
+            def __hash__(self) -> int:
+                return self.id
+
+            def __eq__(self, other) -> bool:
+                return getattr(other, "id", None) == self.id
+
+        def _make_role(
+            rid: int,
+            name: str,
+            *,
+            view_channel: bool = True,
+            administrator: bool = False,
+            manage_messages: bool = False,
+            managed: bool = False,
+            is_default: bool = False,
+        ):
+            return _FakeRole(
+                rid,
+                name,
+                view_channel=view_channel,
+                administrator=administrator,
+                manage_messages=manage_messages,
+                managed=managed,
+                is_default=is_default,
+            )
+
+        def _make_guild_box(gid: int, name: str, roles: list, default_role, members: list):
+            g = types.SimpleNamespace(
+                id=gid,
+                name=name,
+                roles=roles,
+                default_role=default_role,
+                members=members,
+                member_count=len(members),
+                text_channels=[],
+                voice_channels=[],
+                threads=[],
+                channels=[],
+                get_channel=lambda cid: None,
+                get_thread=lambda cid: None,
+                get_channel_or_thread=lambda cid: None,
+            )
+            return g
+
+        def _wire_guild_lookups(g, text_chs, voice_chs, threads):
+            g.text_channels = list(text_chs)
+            g.voice_channels = list(voice_chs)
+            g.threads = list(threads)
+            g.channels = list(text_chs) + list(voice_chs)
+            ch_map = {c.id: c for c in g.channels}
+            th_map = {t.id: t for t in g.threads}
+            all_map = {**ch_map, **th_map}
+            g.get_channel = lambda cid: ch_map.get(cid)
+            g.get_thread = lambda cid: th_map.get(cid)
+            g.get_channel_or_thread = lambda cid: all_map.get(cid)
+
+        def _make_channel(
+            cid: int,
+            name: str,
+            guild_ref,
+            *,
+            overwrites: dict | None = None,
+            ch_type=discord.ChannelType.text,
+            members: list | None = None,
+        ):
+            ow_map = dict(overwrites or {})
+            ev_role = guild_ref.default_role
+
+            def _overwrites_for(role):
+                if role in ow_map:
+                    return discord.PermissionOverwrite(view_channel=ow_map[role])
+                return discord.PermissionOverwrite()
+
+            def _permissions_for(role):
+                p = discord.Permissions(ev_role.permissions.value)
+                if getattr(role, "permissions", None) is not None:
+                    p.value |= role.permissions.value
+                if p.administrator:
+                    return discord.Permissions.all()
+                if ev_role in ow_map:
+                    p.update(view_channel=ow_map[ev_role])
+                if role != ev_role and role in ow_map:
+                    p.update(view_channel=ow_map[role])
+                return p
+
+            return types.SimpleNamespace(
+                id=cid,
+                name=name,
+                guild=guild_ref,
+                type=ch_type,
+                members=list(members or []),
+                overwrites_for=_overwrites_for,
+                permissions_for=_permissions_for,
+            )
+
+        def _make_thread(tid: int, name: str, guild_ref, *, parent=None, parent_id=None, private: bool = False):
+            return types.SimpleNamespace(
+                id=tid,
+                name=name,
+                guild=guild_ref,
+                type=discord.ChannelType.private_thread if private else discord.ChannelType.public_thread,
+                is_private=lambda: private,
+                parent=parent,
+                parent_id=parent.id if parent is not None else parent_id,
+            )
+
+        # 1) 일반 서버(@everyone 기본 view_channel=True) 판별 검증
+        u_human1 = types.SimpleNamespace(id=1001, name="유저1", bot=False)
+        u_human2 = types.SimpleNamespace(id=1002, name="유저2", bot=False)
+        u_bot = types.SimpleNamespace(id=1009, name="봇", bot=True)
+
+        ev_normal = _make_role(1, "@everyone", view_channel=True, is_default=True)
+        r_admin = _make_role(2, "관리자", view_channel=True, administrator=True)
+        r_staff = _make_role(3, "스태프", view_channel=True, manage_messages=True)
+        g_norm = _make_guild_box(7001, "일반길드", [ev_normal, r_admin, r_staff], ev_normal, [u_human1, u_human2, u_bot])
+
+        ch_admin = _make_channel(101, "관리자전용", g_norm, overwrites={ev_normal: False, r_admin: True})
+        ch_ticket = _make_channel(102, "티켓-001", g_norm, overwrites={ev_normal: False, r_staff: True})
+        ch_pub = _make_channel(103, "자유채팅", g_norm)
+        vc_admin = _make_channel(201, "운영진음성", g_norm, overwrites={ev_normal: False}, ch_type=discord.ChannelType.voice, members=[u_human1, u_human2, u_bot])
+        vc_pub = _make_channel(202, "공개음성", g_norm, ch_type=discord.ChannelType.voice, members=[u_human1])
+        th_pub_in_pub = _make_thread(301, "공개스레드", g_norm, parent=ch_pub, private=False)
+        th_priv_in_pub = _make_thread(302, "비공개스레드", g_norm, parent=ch_pub, private=True)
+        th_pub_in_admin = _make_thread(303, "관리자스레드", g_norm, parent=ch_admin, private=False)
+        th_orphan = _make_thread(304, "유실스레드", g_norm, parent=None, parent_id=99999, private=False)
+        _wire_guild_lookups(g_norm, [ch_admin, ch_ticket, ch_pub], [vc_admin, vc_pub], [th_pub_in_pub, th_priv_in_pub, th_pub_in_admin, th_orphan])
+
+        self.assertTrue(stats_cog.is_channel_public_for_stats(ch_pub, g_norm))
+        self.assertTrue(stats_cog.is_channel_public_for_stats(vc_pub, g_norm))
+        self.assertTrue(stats_cog.is_channel_public_for_stats(th_pub_in_pub, g_norm))
+        self.assertFalse(stats_cog.is_channel_public_for_stats(ch_admin, g_norm))
+        self.assertFalse(stats_cog.is_channel_public_for_stats(ch_ticket, g_norm))
+        self.assertFalse(stats_cog.is_channel_public_for_stats(vc_admin, g_norm))
+        self.assertFalse(stats_cog.is_channel_public_for_stats(th_priv_in_pub, g_norm))
+        self.assertFalse(stats_cog.is_channel_public_for_stats(th_pub_in_admin, g_norm))
+        self.assertFalse(stats_cog.is_channel_public_for_stats(th_orphan, g_norm))
+        self.assertFalse(stats_cog.is_channel_public_for_stats(None, g_norm))
+
+        # 2) 인증 역할 게이트 서버(@everyone 기본 view_channel=False) 판별 검증
+        ev_gate = _make_role(10, "@everyone", view_channel=False, is_default=True)
+        r_verified = _make_role(11, "인증멤버", view_channel=True)
+        r_gate_admin = _make_role(12, "관리자", view_channel=True, administrator=True)
+        r_gate_bot = _make_role(13, "봇역할", view_channel=True, managed=True)
+        g_gate = _make_guild_box(7002, "인증길드", [ev_gate, r_verified, r_gate_admin, r_gate_bot], ev_gate, [u_human1, u_bot])
+
+        gate_pub = _make_channel(401, "인증후공개", g_gate)
+        gate_admin = _make_channel(402, "관리자전용", g_gate, overwrites={ev_gate: False})
+        gate_denied_verified = _make_channel(403, "인증멤버차단", g_gate, overwrites={r_verified: False})
+        self.assertTrue(stats_cog.is_channel_public_for_stats(gate_pub, g_gate))
+        self.assertFalse(stats_cog.is_channel_public_for_stats(gate_admin, g_gate))
+        self.assertFalse(stats_cog.is_channel_public_for_stats(gate_denied_verified, g_gate))
+
+        g_staff_only = _make_guild_box(7003, "운영진전용길드", [ev_gate, r_gate_admin, r_gate_bot], ev_gate, [u_human1, u_bot])
+        self.assertFalse(stats_cog.is_channel_public_for_stats(_make_channel(501, "운영진회의", g_staff_only), g_staff_only))
+
+        # 3) StatsCog.on_message 수집 & build_server_stats_embed 필터링 검증
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+
+                async def _verify_collection():
+                    cog = stats_cog.StatsCog(bot=None)
+                    cog._msg_save_counter = 0
+
+                    async def _send(author, channel, webhook_id=None):
+                        msg = types.SimpleNamespace(
+                            guild=g_norm,
+                            channel=channel,
+                            author=author,
+                            webhook_id=webhook_id,
+                        )
+                        await cog.on_message(msg)
+
+                    # 비공개/관리자 채널 + 비공개 스레드 + 관리자 부모 채널 스레드 + 관리자 음성챗 (모두 제외)
+                    await _send(u_human1, ch_admin)
+                    await _send(u_bot, ch_admin)
+                    await _send(u_human1, ch_ticket)
+                    await _send(u_human1, th_priv_in_pub)
+                    await _send(u_human1, th_pub_in_admin)
+                    await _send(u_human1, vc_admin)
+                    await _send(u_human1, ch_admin, webhook_id=777)
+                    self.assertEqual(cog._msg_buffer, {})
+
+                    # 공개 채널 + 공개 스레드 (유저/봇 모두 집계)
+                    await _send(u_human1, ch_pub)
+                    await _send(u_human2, th_pub_in_pub)
+                    await _send(u_bot, ch_pub)
+                    await cog._flush_msg_stats()
+
+                    saved = core.load_data()
+                    st = saved["server_stats"][str(g_norm.id)]
+                    self.assertEqual(st["today_msgs"], 2)
+                    self.assertEqual(st["weekly_msgs"], 2)
+                    self.assertEqual(st["total_msgs"], 2)
+                    self.assertEqual(st["today_bot_msgs"], 1)
+                    self.assertIn(str(ch_pub.id), st["channel_msgs"])
+                    self.assertIn(str(th_pub_in_pub.id), st["channel_msgs"])
+                    self.assertNotIn(str(ch_admin.id), st["channel_msgs"])
+                    self.assertNotIn(str(ch_ticket.id), st["channel_msgs"])
+                    self.assertNotIn(str(th_priv_in_pub.id), st["channel_msgs"])
+                    self.assertNotIn(str(th_pub_in_admin.id), st["channel_msgs"])
+                    self.assertNotIn(str(vc_admin.id), st["channel_msgs"])
+                    self.assertEqual(st["active_users"][str(u_human1.id)], 1)
+                    self.assertEqual(st["active_users"][str(u_human2.id)], 1)
+                    self.assertIn(str(u_human1.id), st["last_chat_dates"])
+
+                asyncio.run(_verify_collection())
+
+                # 4) 과거 누적 데이터에 관리자 채널/삭제된 채널이 섞여 있어도 embed에서 완전 제외
+                legacy_data = {
+                    "server_stats": {
+                        str(g_norm.id): {
+                            "today_date": core.get_today_str(),
+                            "today_msgs": 65,
+                            "weekly_msgs": 100,
+                            "total_msgs": 200,
+                            "today_bot_msgs": 3,
+                            "weekly_bot_msgs": 5,
+                            "total_bot_msgs": 10,
+                            "channel_msgs": {
+                                str(ch_admin.id): {"name": "#관리자전용", "count": 40},
+                                "999999": {"name": "#삭제된채널", "count": 10},
+                                str(ch_pub.id): {"name": "#자유채팅", "count": 15},
+                            },
+                            "hourly_msgs": {"12": 15},
+                            "active_users": {str(u_human1.id): 15},
+                        }
+                    }
+                }
+                sum_embed = stats_cog.build_server_stats_embed(g_norm, legacy_data, timeframe="daily", mode="summary")
+                self.assertIn("텍스트 `1개` · 음성 `1개`", sum_embed.description)
+                self.assertIn("현재 `1개` 채널 · 총 `1명`", sum_embed.description)
+                self.assertIn("👤 유저 `15개`", sum_embed.description)
+                self.assertIn("*(누적 👤 `150`", sum_embed.description)
+                self.assertIn("`#자유채팅` (`15개` / `100.0%`)", sum_embed.description)
+                self.assertNotIn("관리자전용", sum_embed.description)
+                self.assertNotIn("운영진음성", sum_embed.description)
+                self.assertNotIn("삭제된채널", sum_embed.description)
+                self.assertIn("비공개(관리자 전용 등)인 채널은 집계에서 제외", sum_embed.footer.text)
+
+                det_embed = stats_cog.build_server_stats_embed(g_norm, legacy_data, timeframe="weekly", mode="detailed")
+                self.assertIn("텍스트 `1개` · 음성 `1개`", det_embed.description)
+                self.assertIn("👤 유저 `50개`", det_embed.description)
+                self.assertIn("**1위.** `#자유채팅` — `15개` (`30.0%`)", det_embed.description)
+                self.assertIn("통화 진행 채널: `#공개음성` (👤1명)", det_embed.description)
+                self.assertNotIn("관리자전용", det_embed.description)
+                self.assertNotIn("운영진음성", det_embed.description)
+                self.assertNotIn("삭제된채널", det_embed.description)
+                self.assertIn("비공개(관리자 전용 등)인 채널은 집계에서 제외", det_embed.footer.text)
+
+                # 5) 메시지 수집 전 fallback 시에도 비공개 채널은 제외하고 공개 채널만 노출
+                empty_embed = stats_cog.build_server_stats_embed(g_norm, {"server_stats": {}}, timeframe="daily", mode="summary")
+                self.assertIn("`#자유채팅` *(메시지 대기 중)*", empty_embed.description)
+                self.assertNotIn("관리자전용", empty_embed.description)
+                self.assertNotIn("티켓-001", empty_embed.description)
+        finally:
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+
 
 if __name__ == "__main__":
     unittest.main()

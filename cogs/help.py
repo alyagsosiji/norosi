@@ -1372,7 +1372,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/서버통계",
         "perm": "user",
         "settings_path": "🌐 일반 3p > 📊 실시간 서버통계",
-        "desc": "서버의 일일/주간 채팅량, Top3 활성 채널, 실시간 음성 통화 인원, 출석률 및 시간대별 분포",
+        "desc": "서버의 공개 채널 기준 일일/주간 채팅량, Top3 활성 채널, 실시간 음성 통화 인원, 출석률 및 시간대별 분포 (비공개·관리자 채널 제외)",
         "params": "기간: [일간/주간] 상세보기: [요약/상세]",
         "example": "/서버통계",
         "source": "cogs/stats.py",

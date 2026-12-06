@@ -12,6 +12,20 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-06",
+        "title": "서버통계 비공개·관리자 전용 채널 집계 제외",
+        "user_notes": {
+            "improved": [
+                "`/서버통계` 및 설정의 실시간 서버통계에서 일반 이용자에게 공개되지 않는 채널(관리자 전용·스태프 전용·문의 티켓·비공개 임시음성방·비공개 스레드 등)은 메시지 집계와 채널 수·Top3·음성 통화 현황에서 모두 제외되도록 개선했어요.",
+            ],
+        },
+        "fixed": [
+            "cogs/stats.py: is_channel_public_for_stats 헬퍼 신설 (일반 역할/인증 게이트 역할·스태프 권한 역할·비공개 스레드·부모 채널 상속 판별) 및 StatsCog.on_message·build_server_stats_embed 비공개 채널 제외",
+            "cogs/dashboard.py, cogs/help.py: 서버통계 새로고침/호출 시 버퍼 플러시 및 공개 채널 기준 안내 문구 동기화",
+        ],
+    },
+    {
+        "commit": "74a416c",
+        "date": "2026-12-06",
         "title": "안내 수치·권한·랭킹 문구·버튼 안정성 일괄 개선",
         "user_notes": {
             "improved": [
