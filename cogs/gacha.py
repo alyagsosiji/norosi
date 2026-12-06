@@ -1344,6 +1344,8 @@ class DuplicateConvertConfirmView(core.SafeView):
 
     @discord.ui.button(label="💎 선택 카드 변환", style=discord.ButtonStyle.success, row=3)
     async def convert_selected_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
         if not self.selected_ids:
             await core.safe_send_response(interaction, "❌ 변환할 카드를 1종 이상 선택해 주세요!", ephemeral=True)
             return
@@ -1371,6 +1373,8 @@ class DuplicateConvertConfirmView(core.SafeView):
 
     @discord.ui.button(label="↩️ 가챠로 돌아가기", style=discord.ButtonStyle.secondary, row=3)
     async def back_to_gacha_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_owner(interaction):
+            return
         await core.safe_defer(interaction)
         await return_to_proseka_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
@@ -1475,6 +1479,8 @@ async def return_to_proseka_gacha_view(
             await core.safe_edit_response(interaction, content=None, embeds=embeds, attachments=files, view=parent_gacha_view, raise_on_error=True)
             return
         except discord.HTTPException:
+            if embeds:
+                embeds[0].set_image(url=None)
             for c_emb, c, f_mode in card_embed_pairs:
                 c_emb.set_image(url=core.get_proseka_card_image_url(c, f_mode))
             await core.safe_edit_response(interaction, content=None, embeds=embeds, attachments=[], view=parent_gacha_view)
@@ -1498,15 +1504,16 @@ async def return_to_proseka_gacha_view(
     prof = core.ensure_user_profile(data, str(target_user.id), target_user.display_name)
     crystals = int(prof.get("crystals", 0) or 0)
     gauge_text, badge_text = core.format_gacha_pity_display(pity_info, show_zero_tickets=True)
+    ceil_cost = int(pity_info.get("ceiling_cost", core.GACHA_CEILING_BADGE_COST) or core.GACHA_CEILING_BADGE_COST)
 
     embed = discord.Embed(
-        title=f"{b_info['emoji']} 프로세카 가챠 — {b_info['name']}",
+        title=f"🎶 프로세카 가챠 — {b_info.get('name', '🌟 일반 / 현재 픽업 가챠')}",
         description=(
             f"👤 **{target_user.display_name}**님의 가챠 대기 화면입니다.\n"
-            f"└ {b_info['desc']}\n"
+            f"└ {b_info.get('desc', '')}\n"
             f"└ 하단 **`[🎵 1회 뽑기]`** 또는 **`[🌈 10회 뽑기]`** 버튼으로 바로 뽑을 수 있습니다!"
         ),
-        color=discord.Color.from_rgb(*b_info.get("color_rgb", (0, 204, 221))),
+        color=discord.Color.from_rgb(*(b_info.get("color") or (0, 204, 221))),
         timestamp=datetime.datetime.now(core.KST),
     )
     embed.add_field(name="💎 보유 크리스탈", value=f"**`{crystals:,} 💎`**", inline=True)
@@ -1515,7 +1522,7 @@ async def return_to_proseka_gacha_view(
         value=f"**`{pity_info.get('select_tickets', 0):,}장`**",
         inline=True,
     )
-    embed.add_field(name=f"🏅 가챠 배지 천장 ({pity_info['ceiling_cost']}개)", value=badge_text, inline=False)
+    embed.add_field(name=f"🏅 가챠 배지 천장 ({ceil_cost}개)", value=badge_text, inline=False)
     embed.add_field(name="⚡ 가챠 보너스 게이지", value=gauge_text, inline=False)
     embed.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
     await core.safe_edit_response(interaction, content=None, embeds=[embed], attachments=[], view=repull_view)
@@ -1641,6 +1648,8 @@ class GachaPullAgainView(core.SafeView):
 
         bday_chars = core.get_today_birthday_characters()
         if bday_chars:
+            if self.birthday_free_pull not in self.children:
+                self.add_item(self.birthday_free_pull)
             names = ", ".join(b["char_name"].split()[-1] for b in bday_chars)
             self.birthday_free_pull.label = f"🎂 [{names}] 생일 무료 단차!"[:80]
         else:
@@ -1987,9 +1996,11 @@ class GachaPullAgainView(core.SafeView):
             try:
                 await core.safe_edit_response(interaction, embeds=embeds, attachments=files, view=self, raise_on_error=True)
             except discord.HTTPException:
+                if embeds:
+                    embeds[0].set_image(url=None)
                 for c_emb, c, f_mode in card_embed_pairs:
                     c_emb.set_image(url=core.get_proseka_card_image_url(c, f_mode))
-                await core.safe_edit_response(interaction, embeds=embeds, view=self)
+                await core.safe_edit_response(interaction, embeds=embeds, attachments=[], view=self)
             return
 
         # 봇 재시작 후 복원된 메시지에서도 임베드 이미지를 즉시 전환
@@ -4934,7 +4945,10 @@ class CardIllustToggleView(core.SafeView):
                 if str(c.get("id")) == str(self.card.get("id")):
                     c["locked"] = new_locked
             self.parent_inventory_view.update_illust_select()
-            if self.parent_inventory_message:
+            if (
+                self.parent_inventory_message
+                and getattr(self.parent_inventory_message, "id", None) != getattr(getattr(interaction, "message", None), "id", None)
+            ):
                 try:
                     await self.parent_inventory_message.edit(
                         embed=self.parent_inventory_view.build_embed(),
@@ -5016,14 +5030,22 @@ class CardIllustToggleView(core.SafeView):
             )
             return
         data = await asyncio.to_thread(core.load_data)
-        u_key = str(self.owner_id or interaction.user.id)
+        target_user = interaction.user
+        if self.owner_id and self.owner_id != interaction.user.id:
+            target_user = (
+                (interaction.guild.get_member(self.owner_id) if interaction.guild else None)
+                or (interaction.client.get_user(self.owner_id) if getattr(interaction, "client", None) else None)
+                or interaction.user
+            )
+        u_key = str(target_user.id)
         user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         inv_view = MyInventoryView(
-            interaction.user,
+            target_user,
             list(user_cards_dict.values()),
             items_per_page=10,
             guild_id=self.guild_id or (interaction.guild_id or 0),
             parent_gacha_view=self.parent_gacha_view,
+            viewer_id=interaction.user.id,
         )
         await core.safe_edit_response(
             interaction,

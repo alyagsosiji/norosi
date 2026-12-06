@@ -11,6 +11,23 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-06",
+        "title": "프로세카 가챠 돌아가기 버튼 오류 수정",
+        "user_notes": {
+            "fixed": [
+                "프로세카 보관함·도감·중복변환·천장교환·셀렉트·캐릭터 랭크·마스터 랭크·의상실·세카이 라이브·카드 상세 화면에서 `↩️ 가챠로 돌아가기` 버튼을 눌렀을 때 오류가 나던 문제를 고쳤어요.",
+                "프로세카 가챠 대기 화면에서 컬러풀 페스티벌·생일 배너 색상이 정상적으로 표시되도록 수정했어요.",
+                "중복 카드 변환 창에서 다른 사람이 돌아가기 버튼을 눌러 화면을 바꿀 수 있던 문제와, 카드 상세 화면에서 잠금 전환 시 이전 화면이 잠시 깜빡이던 문제를 고쳤어요.",
+            ],
+        },
+        "fixed": [
+            "return_to_proseka_gacha_view core.BANNER_CONFIGS['emoji'] KeyError 및 color_rgb 키/첨부 이미지 정리 수정",
+            "GachaPullAgainView 생일 무료 단차 버튼 복구 및 _switch_result_illust HTTPException 첨부 정리",
+            "DuplicateConvertConfirmView._check_owner 가드 보강, CardIllustToggleView 동일 메시지 잠금 깜빡임 방지 및 보관함 귀환 대상 복원",
+        ],
+    },
+    {
+        "commit": "18ff3cc",
         "date": "2026-12-05",
         "title": "버튼 오류 · 화면 전환 타임아웃 충돌 · 재시작 복원 일괄 수정",
         "user_notes": {

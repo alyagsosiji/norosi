@@ -1835,6 +1835,74 @@ class TestCoreInvariants(unittest.TestCase):
                     self.assertTrue(exec_inter.followup.send.called)
                     self.assertIn("성공적으로 복원", _sent_text(exec_inter.followup.send))
 
+                    # 12) Proseka return_to_proseka_gacha_view banner standby fallbacks & all subviews' back_to_gacha_btn
+                    for bkey in ("normal", "fes", "birthday"):
+                        d_b = core.load_data()
+                        d_b.setdefault("gacha_pickup", {})["banner_type"] = bkey
+                        core.save_data(d_b)
+                        ret_inter = _make_interaction(u_owner, guild, client)
+                        await core.safe_defer(ret_inter)
+                        await gacha.return_to_proseka_gacha_view(ret_inter, None, guild.id, u_owner)
+                        self.assertTrue(ret_inter.edit_original_response.called)
+                        standby_emb = ret_inter.edit_original_response.call_args.kwargs["embeds"][0]
+                        self.assertIn(core.BANNER_CONFIGS[bkey]["name"], standby_emb.title)
+                        self.assertEqual(standby_emb.color, discord.Color.from_rgb(*core.BANNER_CONFIGS[bkey]["color"]))
+                    d_b = core.load_data()
+                    d_b.setdefault("gacha_pickup", {})["banner_type"] = "normal"
+                    core.save_data(d_b)
+
+                    subview_names = [
+                        "DuplicateConvertConfirmView",
+                        "GachaCeilingExchangeView",
+                        "SelectListGachaView",
+                        "CharacterRankView",
+                        "CardIllustToggleView",
+                        "CharacterCostumeWardrobeView",
+                        "MyInventoryView",
+                        "CardPokedexView",
+                        "MasterRankView",
+                        "SekaiLiveView",
+                    ]
+                    for sv_name in subview_names:
+                        sv_inter = _make_interaction(u_owner, guild, client)
+                        sv = core.reconstruct_safe_view(sv_name, sv_inter)
+                        back_btn = next(
+                            (ch for ch in sv.children if "돌아가기" in (getattr(ch, "label", "") or "")),
+                            None,
+                        )
+                        self.assertIsNotNone(back_btn, f"{sv_name} missing 돌아가기 button")
+                        self.assertTrue(await sv.interaction_check(sv_inter), f"{sv_name} interaction_check failed")
+                        await back_btn.callback(sv_inter)
+                        self.assertTrue(sv_inter.edit_original_response.called, f"{sv_name} back_to_gacha_btn did not edit")
+
+                    dup_v = gacha.DuplicateConvertConfirmView(
+                        guild.id, u_owner, core.preview_duplicate_cards(guild.id, u_owner.id)
+                    )
+                    dup_other_inter = _make_interaction(u_other, guild, client)
+                    await dup_v.back_to_gacha_btn.callback(dup_other_inter)
+                    self.assertTrue(dup_other_inter.response.send_message.called)
+                    self.assertFalse(dup_other_inter.edit_original_response.called)
+
+                    same_edit_mock = AsyncMock()
+                    same_msg = types.SimpleNamespace(
+                        id=999001,
+                        embeds=[],
+                        components=[],
+                        flags=types.SimpleNamespace(ephemeral=False),
+                        edit=same_edit_mock,
+                    )
+                    lock_v = gacha.CardIllustToggleView(
+                        c0,
+                        guild_id=guild.id,
+                        owner_id=u_owner.id,
+                        parent_inventory_view=inv_v,
+                        parent_inventory_message=same_msg,
+                    )
+                    lock_inter = _make_interaction(u_owner, guild, client, same_msg)
+                    await lock_v.lock_toggle_btn.callback(lock_inter)
+                    self.assertFalse(same_edit_mock.called)
+                    self.assertTrue(lock_inter.edit_original_response.called)
+
                 asyncio.run(_run_checks())
         finally:
             core.clear_recent_runtime_errors()
