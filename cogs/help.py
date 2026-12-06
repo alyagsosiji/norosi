@@ -2097,6 +2097,12 @@ class HelpCategoryView(core.SafeView):
                         indicator = label
         except Exception:
             return
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds and getattr(embeds[0], "description", None):
+            desc = embeds[0].description
+            m_kw = re.search(r"🔍\s*`([^`]+)`", desc) or re.search(r"검색어:\s*`([^`]+)`", desc)
+            if m_kw and m_kw.group(1) != "없음":
+                self.search_kw = m_kw.group(1)
         is_all_home_capable = (self.category == "all" and not self.search_kw.strip() and self.perm_filter == "all")
         m = re.search(r"📄\s*(\d+)\s*/", indicator)
         if indicator.startswith("🏠"):

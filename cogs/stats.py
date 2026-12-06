@@ -534,9 +534,26 @@ class ServerStatsDashboardView(core.SafeView):
         super().__init__(timeout=600)
         self.guild = guild
         self.data = data
-        self.timeframe = timeframe
-        self.mode = mode
+        self.timeframe = "weekly" if timeframe == "weekly" else "daily"
+        self.mode = "detailed" if mode == "detailed" else "summary"
         self.user = user
+        self._update_button_styles()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                lbl = getattr(comp, "label", "") or ""
+                if "요약 보기" in lbl:
+                    self.mode = "detailed"
+                elif "상세 리포트" in lbl:
+                    self.mode = "summary"
+                elif "일간 통계" in lbl:
+                    self.timeframe = "weekly"
+                elif "주간 통계" in lbl:
+                    self.timeframe = "daily"
         self._update_button_styles()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -1207,7 +1224,7 @@ class SponsorView(core.SafeView):
     def __init__(self, bot_user_id: Optional[int] = None, mode: str = "info"):
         super().__init__(timeout=300)
         self.bot_user_id = bot_user_id
-        self.mode = mode
+        self.mode = "hof" if mode == "hof" else "info"
         self.page = 0
         self.add_item(
             discord.ui.Button(
@@ -1226,6 +1243,20 @@ class SponsorView(core.SafeView):
                 row=0,
             )
         )
+        self._sync_buttons()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                lbl = getattr(comp, "label", "") or ""
+                st = getattr(comp, "style", None)
+                if "명예 서포터 전당" in lbl and st == discord.ButtonStyle.success:
+                    self.mode = "hof"
+                elif "후원 안내" in lbl and st == discord.ButtonStyle.primary:
+                    self.mode = "info"
         self._sync_buttons()
 
     def _sync_buttons(self):
@@ -2267,6 +2298,7 @@ class BotStatusRefreshView(core.SafeView):
         await core.safe_defer(interaction)
         cog = self._resolve_cog(interaction)
         if not cog:
+            await interaction.followup.send("❌ 상태 진단 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
         self.mode = "detailed"
         self._sync_mode_buttons()
@@ -2278,6 +2310,7 @@ class BotStatusRefreshView(core.SafeView):
         await core.safe_defer(interaction)
         cog = self._resolve_cog(interaction)
         if not cog:
+            await interaction.followup.send("❌ 상태 진단 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
         self.mode = "summary"
         self._sync_mode_buttons()
@@ -2289,6 +2322,7 @@ class BotStatusRefreshView(core.SafeView):
         await core.safe_defer(interaction)
         cog = self._resolve_cog(interaction)
         if not cog:
+            await interaction.followup.send("❌ 상태 진단 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
         self._sync_mode_buttons()
         embed = await cog._build_bot_status_embed(interaction.user.display_name, mode=self.mode)
@@ -2300,6 +2334,7 @@ class BotStatusRefreshView(core.SafeView):
         collected = await asyncio.to_thread(gc.collect)
         cog = self._resolve_cog(interaction)
         if not cog:
+            await interaction.followup.send("❌ 상태 진단 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
         self._sync_mode_buttons()
         embed = await cog._build_bot_status_embed(interaction.user.display_name, mode=self.mode)

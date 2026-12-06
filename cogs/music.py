@@ -3853,11 +3853,106 @@ class SharedPlaylistView(core.SafeView):
         super().__init__(timeout=3600)
         self.owner = owner
         self.playlist = copy.deepcopy(playlist_data)
+        self._is_placeholder = bool(
+            isinstance(self.playlist, dict)
+            and self.playlist.get("id") == "pl_1"
+            and not self.playlist.get("tracks")
+            and self.playlist.get("name") == "공유 플레이리스트"
+        )
         self.display_platform = self.playlist.get("platform", "YouTube")
         if self.display_platform not in core.PLAYLIST_PLATFORMS:
             self.display_platform = "YouTube"
         self.items_per_page = items_per_page
         self.current_page = 0
+        self.update_components()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        import types
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        embeds = getattr(msg, "embeds", None) or []
+        pl_name = ""
+        owner_name = ""
+        if embeds:
+            emb = embeds[0]
+            title = getattr(emb, "title", None) or ""
+            desc = getattr(emb, "description", None) or ""
+            mt = re.search(r"\[(.+?)님의 공유 플리\]\s*(.+)$", title)
+            if mt:
+                owner_name = mt.group(1).strip()
+                pl_name = mt.group(2).strip()
+            mo = re.search(r"제작자:\*\*\s*<@!?(\d+)>", desc)
+            if mo:
+                oid = int(mo.group(1))
+                guild = getattr(interaction, "guild", None)
+                client = getattr(interaction, "client", None)
+                resolved = (guild.get_member(oid) if guild else None) or (client.get_user(oid) if client else None)
+                if resolved is None:
+                    resolved = types.SimpleNamespace(
+                        id=oid,
+                        display_name=(owner_name or f"유저({oid})"),
+                        mention=f"<@{oid}>",
+                        display_avatar=None,
+                    )
+                self.owner = resolved
+
+            track_ids_in_select: set[str] = set()
+            page_from_btn: Optional[int] = None
+            for row in getattr(msg, "components", []) or []:
+                for comp in getattr(row, "children", []) or []:
+                    cid = getattr(comp, "custom_id", "") or ""
+                    lbl = getattr(comp, "label", "") or ""
+                    if cid.endswith(":track_select") or getattr(comp, "options", None):
+                        for opt in getattr(comp, "options", []) or []:
+                            val = str(getattr(opt, "value", "") or "")
+                            if val and val != "NONE":
+                                track_ids_in_select.add(val)
+                    mp_btn = re.search(r"📄\s*(\d+)\s*/", lbl)
+                    if mp_btn:
+                        page_from_btn = max(0, int(mp_btn.group(1)) - 1)
+
+            if self.owner:
+                owner_prof = core.safe_get_dict(core.get_cached_data_ro(), "user_profiles", str(self.owner.id))
+                pls = owner_prof.get("playlists")
+                if isinstance(pls, list):
+                    found_pl = None
+                    if pl_name:
+                        found_pl = next((p for p in pls if isinstance(p, dict) and p.get("name") == pl_name), None)
+                    if found_pl is None and track_ids_in_select:
+                        found_pl = next(
+                            (
+                                p for p in pls
+                                if isinstance(p, dict)
+                                and any(str(t.get("id")) in track_ids_in_select for t in (p.get("tracks") or []) if isinstance(t, dict))
+                            ),
+                            None,
+                        )
+                    if found_pl is not None:
+                        self.playlist = copy.deepcopy(found_pl)
+                        self._is_placeholder = False
+
+            for ln in desc.splitlines():
+                if "현재 선택 플랫폼" in ln:
+                    if "Spotify" in ln:
+                        self.display_platform = "Spotify"
+                    elif "SoundCloud" in ln:
+                        self.display_platform = "SoundCloud"
+                    else:
+                        self.display_platform = "YouTube"
+                    break
+
+            restored_page = None
+            for f in getattr(emb, "fields", []) or []:
+                mp_f = re.search(r"\(페이지\s*(\d+)\s*/\s*(\d+)\)", getattr(f, "name", "") or "")
+                if mp_f:
+                    restored_page = max(0, int(mp_f.group(1)) - 1)
+                    break
+            if restored_page is None and page_from_btn is not None:
+                restored_page = page_from_btn
+            if restored_page is not None:
+                self.current_page = restored_page
+        self.current_page = max(0, min(self.current_page, self.max_page))
         self.update_components()
 
     @property
@@ -3922,7 +4017,10 @@ class SharedPlaylistView(core.SafeView):
             color=discord.Color.from_rgb(r, g, b),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_author(name=f"{self.owner.display_name}님의 뮤직 쇼케이스", icon_url=self.owner.display_avatar.url)
+        embed.set_author(
+            name=f"{self.owner.display_name}님의 뮤직 쇼케이스",
+            icon_url=getattr(getattr(self.owner, "display_avatar", None), "url", None),
+        )
 
         page_tracks = self.get_page_tracks()
         if not page_tracks:
@@ -3950,8 +4048,20 @@ class SharedPlaylistView(core.SafeView):
 
         return embed
 
+    async def _guard_placeholder(self, interaction: discord.Interaction) -> bool:
+        if self._is_placeholder:
+            await core.safe_send_response(
+                interaction,
+                "⚠️ 원본 플레이리스트 정보를 찾을 수 없습니다 (삭제되었거나 이름이 변경되었을 수 있습니다).",
+                ephemeral=True,
+            )
+            return False
+        return True
+
     @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=0)
     async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._guard_placeholder(interaction):
+            return
         self.current_page = max(0, self.current_page - 1)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -3961,11 +4071,15 @@ class SharedPlaylistView(core.SafeView):
 
     @discord.ui.button(label="다음 ▶", style=discord.ButtonStyle.secondary, row=0)
     async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._guard_placeholder(interaction):
+            return
         self.current_page = min(self.max_page, self.current_page + 1)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🌐 YouTube", style=discord.ButtonStyle.primary, row=0)
     async def platform_view_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._guard_placeholder(interaction):
+            return
         order = ["YouTube", "Spotify", "SoundCloud"]
         cur_idx = order.index(self.display_platform) if self.display_platform in order else 0
         self.display_platform = order[(cur_idx + 1) % len(order)]
@@ -3973,6 +4087,8 @@ class SharedPlaylistView(core.SafeView):
 
     @discord.ui.button(label="🔀 랜덤선곡", style=discord.ButtonStyle.secondary, row=0)
     async def shuffle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._guard_placeholder(interaction):
+            return
         tracks = self.playlist.get("tracks", [])
         if not tracks:
             await core.safe_send_response(interaction, "📭 플레이리스트에 수록된 곡이 없습니다.", ephemeral=True)
@@ -4008,10 +4124,14 @@ class SharedPlaylistView(core.SafeView):
 
     @discord.ui.button(label="🔊 음성재생", style=discord.ButtonStyle.success, row=2)
     async def voice_play_shared_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._guard_placeholder(interaction):
+            return
         await start_voice_playlist_from_interaction(interaction, self.owner, self.playlist, start_index=0)
 
     @discord.ui.button(label="좋아요 (0)", emoji="❤️", style=discord.ButtonStyle.danger, row=2)
     async def like_pl_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._guard_placeholder(interaction):
+            return
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
         owner_prof = core.ensure_user_profile(data, self.owner.id, self.owner.display_name)
@@ -4036,6 +4156,8 @@ class SharedPlaylistView(core.SafeView):
 
     @discord.ui.button(label="📥 스크랩", style=discord.ButtonStyle.secondary, row=2)
     async def clone_pl_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._guard_placeholder(interaction):
+            return
         if interaction.user.id == self.owner.id:
             await core.safe_send_response(interaction, "ℹ️ 본인이 만든 플레이리스트입니다! `/설정` (`💿 플레이리스트 스튜디오`)에서 관리할 수 있습니다.", ephemeral=True)
             return
@@ -4100,6 +4222,59 @@ class PlaylistStudioView(core.SafeView):
         else:
             self.current_pl_id = pls[0]["id"]
 
+        self.update_components()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            emb = embeds[0]
+            auth_name = getattr(getattr(emb, "author", None), "name", None) or ""
+            title = getattr(emb, "title", None) or ""
+            owner_name = ""
+            ma = re.match(r"^(.+?)님의 뮤직 스튜디오$", auth_name)
+            if ma:
+                owner_name = ma.group(1).strip()
+            else:
+                mt = re.search(r"^\S+\s+(.+?)님의 플레이리스트\s*—", title)
+                if mt:
+                    owner_name = mt.group(1).strip()
+            if owner_name and owner_name != getattr(self.owner, "display_name", "") and interaction.guild:
+                matches = [mem for mem in getattr(interaction.guild, "members", []) if mem.display_name == owner_name]
+                if len(matches) == 1:
+                    self.owner = matches[0]
+                    self.is_owner = (self.viewer.id == self.owner.id)
+
+        pls = self.get_playlists()
+        valid_ids = {p["id"] for p in pls}
+        page_from_btn: Optional[int] = None
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = getattr(comp, "custom_id", "") or ""
+                lbl = getattr(comp, "label", "") or ""
+                if cid.endswith(":playlist_select"):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and getattr(opt, "value", None) in valid_ids:
+                            self.current_pl_id = str(opt.value)
+                            break
+                mp_btn = re.search(r"📄\s*(\d+)\s*/", lbl)
+                if mp_btn:
+                    page_from_btn = max(0, int(mp_btn.group(1)) - 1)
+
+        restored_page = None
+        if embeds:
+            for f in getattr(embeds[0], "fields", []) or []:
+                mp_f = re.search(r"\(페이지\s*(\d+)\s*/\s*(\d+)\)", getattr(f, "name", "") or "")
+                if mp_f:
+                    restored_page = max(0, int(mp_f.group(1)) - 1)
+                    break
+        if restored_page is None and page_from_btn is not None:
+            restored_page = page_from_btn
+        if restored_page is not None:
+            self.current_page = restored_page
+        self.current_page = max(0, min(self.current_page, self.max_page))
         self.update_components()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -4221,7 +4396,10 @@ class PlaylistStudioView(core.SafeView):
             color=discord.Color.from_rgb(r, g, b),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_author(name=f"{self.owner.display_name}님의 뮤직 스튜디오", icon_url=self.owner.display_avatar.url)
+        embed.set_author(
+            name=f"{self.owner.display_name}님의 뮤직 스튜디오",
+            icon_url=getattr(getattr(self.owner, "display_avatar", None), "url", None),
+        )
 
         page_tracks = self.get_page_tracks()
         if not page_tracks:

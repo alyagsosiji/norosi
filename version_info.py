@@ -11,6 +11,24 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-05",
+        "title": "버튼 오류 · 화면 전환 타임아웃 충돌 · 재시작 복원 일괄 수정",
+        "user_notes": {
+            "fixed": [
+                "프로세카 프로필, 랭킹, 보관함, 카드 도감, 낚시 대결·선물, 음악 공유 플레이리스트·스튜디오 등 주요 화면에서 봇 재시작 직후에도 이전 탭과 페이지·필터 상태가 그대로 이어지도록 복원했어요.",
+                "같은 메시지 안에서 다른 화면으로 전환한 뒤 시간이 지나면 이전 화면이 만료되며 현재 버튼까지 비활성화되던 충돌 문제를 고쳤어요.",
+                "다른 사람의 프로세카 보관함·카드 도감을 구경할 때 일러스트 상세 보기에서 뒤로 돌아가기 버튼이 막히지 않고, 내 가챠 화면으로 안전하게 돌아가도록 고쳤어요.",
+                "원신·스타레일 보관함 검색 필터, 도움말 검색 결과 페이지, 서버 통계·후원 대시보드, 서버 보안 진단, 봇 운영 콘솔·백업 복원 버튼 등 각 메뉴의 버튼·입력창 오류를 수정했어요.",
+            ],
+        },
+        "fixed": [
+            "core.SafeView/bot.attach_view_to_message 화면 전환 _norosi_superseded 타임아웃 차단, SafeView.on_error record_runtime_error 인자 수정, safe_send_response 오류 핸들러 정상화",
+            "OwnerMaintenanceModal/OwnerCurrencyAdjustModal/OwnerGuildManageModal SafeModal 통일, OwnerSnapshotManageView.btn_restore_selected self.confirm_destructive_action 수정, GuildHealthCheckView 비동기 defer 통일",
+            "ProsekaProfileView custom_id 분리, MyInventoryView/CardPokedexView viewer_id 및 back_to_inventory_btn/back_to_gacha_btn 권한·귀환 보강, GachaRankingView/CharacterRankView/FishingCastView/FishingDuelView/FishingGiftView/SharedPlaylistView/PlaylistStudioView/HelpCategoryView/Genshin/HSR/ServerStats/SponsorView 복원·연타·방어 보강",
+        ],
+    },
+    {
+        "commit": "b261380",
         "date": "2026-12-03",
         "title": "봇 운영 콘솔 · 일별 자동 스냅샷 · 점검 모드 · 서버 권한 자가진단 도입 및 전 기능 버튼 오류 수정",
         "user_notes": {

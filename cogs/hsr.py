@@ -1041,18 +1041,22 @@ class HSRInventoryView(core.SafeView):
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []):
                 cid = getattr(comp, "custom_id", "") or ""
+                lbl = getattr(comp, "label", "") or ""
                 if cid == "norosi:HSRInventoryView:filter_select":
                     for opt in getattr(comp, "options", []) or []:
                         if getattr(opt, "default", False) and getattr(opt, "value", None):
                             self.filter_mode = str(opt.value)
+                elif lbl.startswith("🔍 검색: ") and not self.search_keyword:
+                    self.search_keyword = lbl[len("🔍 검색: "):].strip()
         embeds = getattr(msg, "embeds", None) or []
         if embeds and getattr(embeds[0], "description", None):
-            import re
+            m_kw = re.search(r"검색 필터:\*\*\s*`([^`]+)`", embeds[0].description)
+            if m_kw:
+                self.search_keyword = m_kw.group(1)
             m = re.search(r"페이지:\s*`?(\d+)\s*/\s*(\d+)`?", embeds[0].description)
             if m:
                 self.page = max(0, int(m.group(1)) - 1)
         if embeds:
-            import re
             footer_text = getattr(getattr(embeds[0], "footer", None), "text", None) or ""
             fm = re.search(r"페이지\s*(\d+)\s*/\s*(\d+)", footer_text)
             if fm:
@@ -1142,11 +1146,13 @@ class HSRInventoryView(core.SafeView):
                 )
         body = "\n".join(lines) if lines else "*(해당 조건에 보유한 캐릭터·광추·유물이 없습니다)*"
         owner_n = self.user.display_name if self.user else "개척자"
+        search_line = f"• **🔍 검색 필터:** `{self.search_keyword}` ({len(items):,}건 일치)\n" if self.search_keyword else ""
         return discord.Embed(
             title=f"🎒 {owner_n}님의 스타레일 보관함 ({len(items)}종)",
             description=(
                 f"🌟 스타라이트 `{u_data.get('starlight', 0):,}` · 🫧 잔화 `{u_data.get('embers', 0):,}` · 🧪 헤르타채권 `{u_data.get('herta_bond', 0):,}` · 📘 가이드 `{u_data.get('traveler_guide', 0):,}권`\n"
-                f"• 캐릭터 `{u_data.get('pity_char', 0)}/90` · 광추 `{u_data.get('pity_lc', 0)}/80` · 유물 `{u_data.get('pity_relic', 0)}/50` · 상시 `{u_data.get('pity_standard', 0)}/90`\n\n"
+                f"• 캐릭터 `{u_data.get('pity_char', 0)}/90` · 광추 `{u_data.get('pity_lc', 0)}/80` · 유물 `{u_data.get('pity_relic', 0)}/50` · 상시 `{u_data.get('pity_standard', 0)}/90`\n"
+                f"{search_line}\n"
                 f"{body}"
             )[:4050],
             color=discord.Color.from_rgb(122, 74, 214),
@@ -2052,7 +2058,7 @@ class HSRRankingView(core.SafeView):
     def __init__(self, guild_id: int = 0, mode: str = "ranking"):
         super().__init__(timeout=300)
         self.guild_id = guild_id
-        self.mode = mode
+        self.mode = mode if mode in ("ranking", "hof", "recent") else "ranking"
         self._build()
 
     def _restore_from_message(self, interaction: discord.Interaction):

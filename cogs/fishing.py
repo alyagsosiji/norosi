@@ -442,6 +442,39 @@ class FishingCastView(core.SafeView):
                 return [f]
         return []
 
+    def _prune_last_catch(self, rem_uids: set[str]):
+        """부분/전체 판매·전시 후 last_catches와 last_catch['catches']에서 처리된 물고기를 제거합니다."""
+        if not rem_uids:
+            self.last_catches = []
+            self.last_catch = None
+            self.catch_card_idx = 0
+            self._catch_card_cache.clear()
+            return
+        self.last_catches = [
+            f for f in self.last_catches if isinstance(f, dict) and str(f.get("uid")) in rem_uids
+        ]
+        if isinstance(self.last_catch, dict):
+            catches = self.last_catch.get("catches")
+            if isinstance(catches, list):
+                kept = [
+                    c for c in catches
+                    if isinstance(c, dict) and isinstance(c.get("fish"), dict) and str(c["fish"].get("uid")) in rem_uids
+                ]
+                if kept:
+                    updated = dict(self.last_catch)
+                    updated["catches"] = kept
+                    updated["catch_count"] = len(kept)
+                    updated["fish"] = kept[0]["fish"]
+                    updated["species"] = kept[0]["species"]
+                    updated["total_gold_value"] = sum(int(c["fish"].get("gold", 0)) for c in kept)
+                    self.last_catch = updated
+                else:
+                    self.last_catch = None
+            elif isinstance(self.last_catch.get("fish"), dict) and str(self.last_catch["fish"].get("uid")) not in rem_uids:
+                self.last_catch = None
+        self.catch_card_idx = 0
+        self._catch_card_cache.clear()
+
     async def refresh_summary(self):
         self.summary = await asyncio.to_thread(
             fishing_core.get_user_fishing_summary,
@@ -1198,27 +1231,26 @@ class FishingCastView(core.SafeView):
         if not pending:
             await interaction.followup.send("ℹ️ 판매할 직전 포획 물고기가 없습니다.", ephemeral=True)
             return
+        had_partial_remaining = False
         if len(pending) == 1:
             uid = pending[0]["uid"]
             ok, msg, _ = await asyncio.to_thread(fishing_core.sell_fish_by_uid, self.guild_id, self.user.id, uid)
             if ok:
-                self.last_catches = []
-                self.last_catch = None
-                self._catch_card_cache.clear()
+                self._prune_last_catch(set())
         else:
             uids = [f["uid"] for f in pending]
             ok, msg, _, _, rem_uids = await asyncio.to_thread(
                 fishing_core.sell_fishes_by_uids, self.guild_id, self.user.id, uids, skip_locked=True
             )
             if ok:
-                rem_set = set(rem_uids)
-                self.last_catches = [f for f in pending if f["uid"] in rem_set]
-                if not self.last_catches:
-                    self.last_catch = None
-                    self._catch_card_cache.clear()
+                self._prune_last_catch({str(u) for u in rem_uids})
+                had_partial_remaining = (self.last_catch is not None)
         await self.refresh_summary()
         self.sync_controls(phase="idle")
-        await _safe_update_message_or_interaction(interaction, interaction.message or self.message, view=self)
+        upd_kw: Dict[str, Any] = {"view": self}
+        if had_partial_remaining and isinstance(self.last_catch, dict):
+            upd_kw["embed"] = self.build_catch_embed(self.last_catch)
+        await _safe_update_message_or_interaction(interaction, interaction.message or self.message, **upd_kw)
         await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="🐠 수족관", style=discord.ButtonStyle.primary, disabled=True, row=3)
@@ -1228,13 +1260,12 @@ class FishingCastView(core.SafeView):
         if not pending:
             await interaction.followup.send("ℹ️ 전시할 직전 포획 물고기가 없습니다.", ephemeral=True)
             return
+        had_partial_remaining = False
         if len(pending) == 1:
             uid = pending[0]["uid"]
             ok, msg = await asyncio.to_thread(fishing_core.move_fish_to_tank, self.guild_id, self.user.id, uid)
             if ok:
-                self.last_catches = []
-                self.last_catch = None
-                self._catch_card_cache.clear()
+                self._prune_last_catch(set())
         else:
             ordered = sorted(
                 pending,
@@ -1246,14 +1277,14 @@ class FishingCastView(core.SafeView):
                 fishing_core.move_fishes_to_tank, self.guild_id, self.user.id, uids
             )
             if ok:
-                rem_set = set(rem_uids)
-                self.last_catches = [f for f in ordered if f["uid"] in rem_set]
-                if not self.last_catches:
-                    self.last_catch = None
-                    self._catch_card_cache.clear()
+                self._prune_last_catch({str(u) for u in rem_uids})
+                had_partial_remaining = (self.last_catch is not None)
         await self.refresh_summary()
         self.sync_controls(phase="idle")
-        await _safe_update_message_or_interaction(interaction, interaction.message or self.message, view=self)
+        upd_kw: Dict[str, Any] = {"view": self}
+        if had_partial_remaining and isinstance(self.last_catch, dict):
+            upd_kw["embed"] = self.build_catch_embed(self.last_catch)
+        await _safe_update_message_or_interaction(interaction, interaction.message or self.message, **upd_kw)
         await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="🔒 잠금", style=discord.ButtonStyle.secondary, disabled=True, row=3)
@@ -1272,7 +1303,11 @@ class FishingCastView(core.SafeView):
         uid = str(target_fish["uid"])
         ok, msg = await asyncio.to_thread(fishing_core.toggle_fish_lock, self.guild_id, self.user.id, uid)
         if ok:
-            target_fish["locked"] = not bool(target_fish.get("locked", False))
+            new_locked = not bool(target_fish.get("locked", False))
+            target_fish["locked"] = new_locked
+            for f in self.last_catches:
+                if isinstance(f, dict) and str(f.get("uid")) == uid:
+                    f["locked"] = new_locked
             self._catch_card_cache.pop(self.catch_card_idx, None)
         await self.refresh_summary()
         self.sync_controls(phase="idle")
@@ -4095,6 +4130,22 @@ class FishingBossRaidView(core.SafeView):
 # ==========================================
 # 11. 채널 즉석 1:1 대물 낚시 대결 View
 # ==========================================
+def _resolve_user_or_stub(interaction: discord.Interaction, uid: int, fallback_name: str = "") -> Any:
+    import types
+    guild = getattr(interaction, "guild", None)
+    client = getattr(interaction, "client", None)
+    u = guild.get_member(uid) if guild else None
+    if u is None and client:
+        u = client.get_user(uid)
+    if u is not None:
+        return u
+    return types.SimpleNamespace(
+        id=uid,
+        display_name=(fallback_name or f"유저({uid})"),
+        mention=f"<@{uid}>",
+    )
+
+
 class FishingDuelView(core.SafeView):
     MAX_ROUNDS = 3
 
@@ -4117,6 +4168,85 @@ class FishingDuelView(core.SafeView):
         self.p2_rolls: List[Dict[str, Any]] = []
         self.result_banner: str = ""
         self._lock = asyncio.Lock()
+        self.sync_controls()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        import re
+        self.guild_id = self.guild_id or (interaction.guild_id or 0)
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            emb = embeds[0]
+            title = getattr(emb, "title", None) or ""
+            desc = getattr(emb, "description", None) or ""
+            p1_name = ""
+            p2_name = ""
+            mt = re.search(r"—\s*(.+?)\s+vs\s+(.+)$", title)
+            if mt:
+                p1_name = mt.group(1).strip()
+                p2_name = mt.group(2).strip()
+            p1_id: Optional[int] = None
+            p2_id: Optional[int] = None
+            mp = re.search(r"참가자:\*\*\s*<@!?(\d+)>\s*⚔️\s*<@!?(\d+)>", desc)
+            if mp:
+                p1_id = int(mp.group(1))
+                p2_id = int(mp.group(2))
+            else:
+                mo = re.search(r"<@!?(\d+)>님의 수락을", desc)
+                if mo:
+                    p2_id = int(mo.group(1))
+                guild = getattr(interaction, "guild", None)
+                if guild:
+                    if not p1_id and p1_name:
+                        cand1 = [m for m in getattr(guild, "members", []) if m.display_name == p1_name]
+                        if len(cand1) == 1:
+                            p1_id = cand1[0].id
+                    if not p2_id and p2_name:
+                        cand2 = [m for m in getattr(guild, "members", []) if m.display_name == p2_name]
+                        if len(cand2) == 1:
+                            p2_id = cand2[0].id
+            if p1_id:
+                self.challenger = self.user = _resolve_user_or_stub(interaction, p1_id, p1_name)
+            if p2_id:
+                self.opponent = _resolve_user_or_stub(interaction, p2_id, p2_name)
+
+            if "대결 진행 중" in desc:
+                self.phase = "active"
+            elif "취소" in desc or "거절" in desc:
+                self.phase = "cancelled"
+            elif "종료" in desc or "승리" in desc or "무승부" in desc:
+                self.phase = "finished"
+            else:
+                self.phase = "pending"
+
+            for row in getattr(msg, "components", []) or []:
+                for comp in getattr(row, "children", []) or []:
+                    cid = getattr(comp, "custom_id", "") or ""
+                    if (cid.endswith(":btn_throw") or "대결 투척" in (getattr(comp, "label", "") or "")) and not getattr(comp, "disabled", True):
+                        self.phase = "active"
+
+            if self.phase == "active" and len(getattr(emb, "fields", []) or []) >= 2:
+                roll_pat = re.compile(r"`\d+R`\s*(\S+)\s*(.*?)\*\*★(\d+)\s+(.+?)\*\*\s*`([\d.]+)cm`\s*\(\*\*([\d,]+)pt\*\*\)")
+                def _parse_rolls(val_text: str) -> List[Dict[str, Any]]:
+                    out: List[Dict[str, Any]] = []
+                    for ln in (val_text or "").splitlines():
+                        mr = roll_pat.search(ln)
+                        if mr:
+                            prefix = mr.group(2) or ""
+                            out.append({
+                                "emoji": mr.group(1),
+                                "variant_emoji": prefix.replace("👑", "").strip(),
+                                "is_trophy": ("👑" in prefix),
+                                "rarity": int(mr.group(3)),
+                                "name": mr.group(4).strip(),
+                                "length_cm": float(mr.group(5)),
+                                "score": int(mr.group(6).replace(",", "")),
+                            })
+                    return out
+                self.p1_rolls = _parse_rolls(emb.fields[0].value)
+                self.p2_rolls = _parse_rolls(emb.fields[1].value)
         self.sync_controls()
 
     async def on_timeout(self):
@@ -4189,7 +4319,11 @@ class FishingDuelView(core.SafeView):
 
         emb = discord.Embed(
             title=f"⚔️ 1:1 대물 낚시 대결 — {self.challenger.display_name} vs {self.opponent.display_name}",
-            description=f"{status_txt}\n• {wager_txt}  ·  **방식:** 3라운드 총점제 (실제 장비·강화 반영)",
+            description=(
+                f"{status_txt}\n"
+                f"• **참가자:** {self.challenger.mention} ⚔️ {self.opponent.mention}\n"
+                f"• {wager_txt}  ·  **방식:** 3라운드 총점제 (실제 장비·강화 반영)"
+            ),
             color=color,
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -4335,6 +4469,13 @@ class FishingGiftFishSelect(discord.ui.Select):
         val = self.values[0]
         if val == "NONE":
             return
+        if (
+            getattr(self.parent_view, "_receiver_missing", False)
+            or not self.parent_view.receiver
+            or self.parent_view.receiver.id == self.parent_view.user.id
+        ):
+            await interaction.followup.send("⚠️ 받는 분 정보가 만료되었습니다. 선물 창을 다시 열어 주세요.", ephemeral=True)
+            return
         ok, msg, _ = await asyncio.to_thread(
             fishing_core.gift_fish_to_user,
             self.parent_view.guild_id,
@@ -4367,11 +4508,31 @@ class FishingGiftView(core.SafeView):
     ):
         super().__init__(timeout=600)
         self.user = user
+        self._receiver_missing = (receiver is None)
         self.receiver = receiver or user
         self.guild_id = int(guild_id or 0)
         self.summary = summary or fishing_core.get_user_fishing_summary(self.guild_id, user.id, user.display_name)
         self.fish_select = FishingGiftFishSelect(self)
         self.add_item(self.fish_select)
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        import re
+        self.guild_id = self.guild_id or (interaction.guild_id or 0)
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            emb = embeds[0]
+            title = getattr(emb, "title", None) or ""
+            desc = getattr(emb, "description", None) or ""
+            mt = re.search(r"🎁\s*(.+?)님에게 물고기 선물하기", title)
+            r_name = mt.group(1).strip() if mt else ""
+            mr = re.search(r"받는 분:\*\*\s*<@!?(\d+)>", desc)
+            if mr:
+                rid = int(mr.group(1))
+                self.receiver = _resolve_user_or_stub(interaction, rid, r_name)
+                self._receiver_missing = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):

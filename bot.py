@@ -1091,6 +1091,17 @@ class NorosiBot(commands.Bot):
         try:
             vs = getattr(getattr(self, "_connection", None), "_view_store", None)
             if vs and message_id is not None:
+                old_v = getattr(vs, "_synced_message_views", {}).get(message_id)
+                if old_v is not None and old_v is not view:
+                    old_v._norosi_superseded = True
+                    try:
+                        vs.remove_view(old_v)
+                    except Exception:
+                        pass
+                    try:
+                        old_v.stop()
+                    except Exception:
+                        pass
                 vs.add_view(view, message_id)
             elif vs:
                 vs.add_view(view, None)
@@ -1336,7 +1347,8 @@ class NorosiBot(commands.Bot):
                                     await target_item.callback(interaction)
                                 except Exception as cb_err:
                                     core.record_runtime_error(f"{view_name}.{item_name}", cb_err)
-                                    print(f"⚠️ [norosi 버튼 콜백 실행 예외] {cb_err}", flush=True)
+                                    print(f"⚠️ [norosi 버튼 콜백 실행 예외] {view_name}.{item_name}: {type(cb_err).__name__}: {cb_err}", flush=True)
+                                    traceback.print_exc()
                                     await core.safe_send_response(
                                         interaction,
                                         f"⚠️ 버튼 처리 중 오류가 발생했습니다: `{cb_err}`",
@@ -4382,7 +4394,7 @@ def build_owner_ops_report_embed(report: dict) -> discord.Embed:
     return embed
 
 
-class OwnerMaintenanceModal(discord.ui.Modal, title="🚧 점검 모드 활성화 설정"):
+class OwnerMaintenanceModal(core.SafeModal, title="🚧 점검 모드 활성화 설정"):
     reason_input = discord.ui.TextInput(
         label="점검 사유",
         placeholder="예: 신규 업데이트 적용 및 데이터베이스 점검",
@@ -4398,7 +4410,7 @@ class OwnerMaintenanceModal(discord.ui.Modal, title="🚧 점검 모드 활성�
         required=True,
     )
 
-    def __init__(self, parent_view: Optional["OwnerOpsConsoleView"] = None):
+    def __init__(self, parent_view: Optional[discord.ui.View] = None):
         super().__init__()
         self.parent_view = parent_view
 
@@ -4406,24 +4418,40 @@ class OwnerMaintenanceModal(discord.ui.Modal, title="🚧 점검 모드 활성�
         if not await bot.is_bot_owner_user(interaction.user):
             await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
             return
+        await core.safe_defer(interaction)
         reason_val = str(self.reason_input.value or "시스템 점검 및 업데이트").strip()
         eta_val = str(self.eta_input.value or "잠시 후").strip()
         await asyncio.to_thread(core.set_maintenance_mode, True, reason_val, eta_val)
-        data = await asyncio.to_thread(core.load_data)
-        report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
-        view = self.parent_view or OwnerOpsConsoleView()
-        view._sync_button_styles(report)
         try:
-            await interaction.response.edit_message(embed=build_owner_ops_report_embed(report), view=view)
+            if isinstance(self.parent_view, OwnerPrefixHelpView):
+                self.parent_view._sync_tab_styles()
+                emb = await asyncio.to_thread(build_owner_prefix_help_embed, self.parent_view.category)
+                edited = await core.safe_edit_response(interaction, embed=emb, view=self.parent_view, raise_on_error=True)
+                if edited is not None:
+                    return
+            else:
+                data = await asyncio.to_thread(core.load_data)
+                report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
+                view = self.parent_view if isinstance(self.parent_view, OwnerOpsConsoleView) else OwnerOpsConsoleView()
+                view._sync_button_styles(report)
+                edited = await core.safe_edit_response(
+                    interaction,
+                    embed=build_owner_ops_report_embed(report),
+                    view=view,
+                    raise_on_error=True,
+                )
+                if edited is not None:
+                    return
         except Exception:
-            await core.safe_send_response(
-                interaction,
-                f"🚧 **점검 모드가 활성화되었습니다!** (사유: `{reason_val}` · 예상 완료: `{eta_val}`)",
-                ephemeral=True,
-            )
+            pass
+        await core.safe_send_response(
+            interaction,
+            f"🚧 **점검 모드가 활성화되었습니다!** (사유: `{reason_val}` · 예상 완료: `{eta_val}`)",
+            ephemeral=True,
+        )
 
 
-class OwnerCurrencyAdjustModal(discord.ui.Modal, title="💎 유저 재화 지급 · 차감 (봇주인 전용)"):
+class OwnerCurrencyAdjustModal(core.SafeModal, title="💎 유저 재화 지급 · 차감 (봇주인 전용)"):
     user_id_input = discord.ui.TextInput(
         label="대상 유저 디스코드 ID",
         placeholder="예: 123456789012345678",
@@ -4494,7 +4522,7 @@ class OwnerCurrencyAdjustModal(discord.ui.Modal, title="💎 유저 재화 지�
         await core.safe_send_response(interaction, embed=emb, ephemeral=True)
 
 
-class OwnerGuildManageModal(discord.ui.Modal, title="🏰 서버/유저 차단 및 서버 퇴장 관리"):
+class OwnerGuildManageModal(core.SafeModal, title="🏰 서버/유저 차단 및 서버 퇴장 관리"):
     action_input = discord.ui.TextInput(
         label="작업 종류 (차단서버 / 해제서버 / 차단유저 / 해제유저 / 서버퇴장)",
         placeholder="예: 차단서버 또는 서버퇴장 또는 차단유저",
@@ -4636,34 +4664,40 @@ class OwnerSnapshotManageView(core.SafeView):
         if not self.selected_filename:
             await core.safe_send_response(interaction, "❌ 먼저 드롭다운에서 복원할 스냅샷을 선택해 주세요.", ephemeral=True)
             return
-        confirmed = await core.confirm_destructive_action(
+        if not await self.confirm_destructive_action(
             interaction,
-            title=f"스냅샷 복원 ({self.selected_filename})",
-            warning_lines=[
-                f"현재 DB를 **`{self.selected_filename}`** 스냅샷 시점으로 덮어씁니다.",
-                "복원 직전 현재 상태는 `pre_restore` 스냅샷으로 자동 백업됩니다.",
-            ],
-            confirm_label="♻️ 지금 스냅샷 복원 실행",
-        )
-        if not confirmed:
+            f"restore_snap:{self.selected_filename}",
+            (
+                f"현재 DB를 **`{self.selected_filename}`** 스냅샷 시점으로 덮어씁니다.\n"
+                "복원 직전 현재 상태는 `pre_restore` 스냅샷으로 자동 백업됩니다."
+            ),
+        ):
             return
+        await core.safe_defer(interaction, ephemeral=True)
         res = await asyncio.to_thread(core.restore_db_from_snapshot, self.selected_filename)
         if not res.get("ok"):
-            await interaction.edit_original_response(
-                content=f"❌ **스냅샷 복원 실패:** `{res.get('error')}`",
-                embed=None,
-                view=None,
-            )
+            await interaction.followup.send(f"❌ **스냅샷 복원 실패:** `{res.get('error')}`", ephemeral=True)
             return
-        await interaction.edit_original_response(
-            content=(
-                f"✅ **`{res['filename']}`** 스냅샷으로부터 데이터베이스를 성공적으로 복원했습니다!\n"
-                f"• **복원된 유저 프로필:** `{res['user_count']:,}명`  ·  **최상위 키:** `{res['top_keys']}개`\n"
-                "-# 복원 직전 데이터는 `backups/` 폴더에 `pre_restore` 태그로 안전하게 자동 백업되었습니다."
-            ),
-            embed=None,
-            view=None,
+        await interaction.followup.send(
+            f"✅ **`{res['filename']}`** 스냅샷으로부터 데이터베이스를 성공적으로 복원했습니다!\n"
+            f"• **복원된 유저 프로필:** `{res['user_count']:,}명`  ·  **최상위 키:** `{res['top_keys']}개`\n"
+            "-# 복원 직전 데이터는 `backups/` 폴더에 `pre_restore` 태그로 안전하게 자동 백업되었습니다.",
+            ephemeral=True,
         )
+
+
+class OwnerGuildManageLaunchView(core.SafeView):
+    """참여 서버/블랙리스트 현황 창에서 차단·퇴장 입력 모달을 여는 봇주 전용 뷰"""
+
+    def __init__(self):
+        super().__init__(timeout=300)
+
+    @discord.ui.button(label="🛡️ 서버/유저 차단·퇴장 입력", style=discord.ButtonStyle.danger, row=0)
+    async def open_guild_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await bot.is_bot_owner_user(interaction.user):
+            await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
+            return
+        await interaction.response.send_modal(OwnerGuildManageModal())
 
 
 class OwnerOpsConsoleView(core.SafeView):
@@ -4696,10 +4730,11 @@ class OwnerOpsConsoleView(core.SafeView):
     async def btn_refresh_ops(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
         report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
         self._sync_button_styles(report)
-        await interaction.response.edit_message(embed=build_owner_ops_report_embed(report), view=self)
+        await core.safe_edit_response(interaction, embed=build_owner_ops_report_embed(report), view=self)
 
     @discord.ui.button(label="🚧 점검 모드 켜기", style=discord.ButtonStyle.danger, row=0)
     async def btn_toggle_maintenance(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4707,11 +4742,12 @@ class OwnerOpsConsoleView(core.SafeView):
             return
         maint = core.get_maintenance_mode()
         if maint.get("enabled"):
+            await core.safe_defer(interaction)
             await asyncio.to_thread(core.set_maintenance_mode, False)
             data = await asyncio.to_thread(core.load_data)
             report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
             self._sync_button_styles(report)
-            await interaction.response.edit_message(embed=build_owner_ops_report_embed(report), view=self)
+            await core.safe_edit_response(interaction, embed=build_owner_ops_report_embed(report), view=self)
         else:
             await interaction.response.send_modal(OwnerMaintenanceModal(parent_view=self))
 
@@ -4725,11 +4761,13 @@ class OwnerOpsConsoleView(core.SafeView):
             await interaction.followup.send(f"❌ 스냅샷 생성 실패: `{res.get('error')}`", ephemeral=True)
             return
         file_obj = discord.File(res["path"], filename=res["filename"]) if os.path.isfile(res["path"]) else None
+        send_kw: dict[str, Any] = {"ephemeral": True}
+        if file_obj is not None:
+            send_kw["file"] = file_obj
         await interaction.followup.send(
             f"📦 **일별 압축 DB 스냅샷 생성 완료!**\n"
             f"• **파일명:** `{res['filename']}` (`{res['size_kb']}KB` · 현재 총 `{res['total_snapshots']}개` 보관 중)",
-            file=file_obj,
-            ephemeral=True,
+            **send_kw,
         )
 
     @discord.ui.button(label="♻️ 스냅샷 목록 · 복원", style=discord.ButtonStyle.primary, row=0)
@@ -4785,32 +4823,18 @@ class OwnerOpsConsoleView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST),
         )
         emb.set_footer(text="서버/유저 차단 또는 강제 서버 퇴장은 하단 [🛡️ 서버/유저 차단·퇴장 입력] 버튼을 눌러 실행하세요.")
-        v = core.SafeView(timeout=300)
-        btn_modal = discord.ui.Button(
-            label="🛡️ 서버/유저 차단·퇴장 입력",
-            style=discord.ButtonStyle.danger,
-            custom_id="norosi:OwnerOpsConsoleView:open_guild_modal",
-        )
-
-        async def _open_gm(inter: discord.Interaction):
-            if not await bot.is_bot_owner_user(inter.user):
-                await core.safe_send_response(inter, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
-                return
-            await inter.response.send_modal(OwnerGuildManageModal())
-
-        btn_modal.callback = _open_gm
-        v.add_item(btn_modal)
-        await core.safe_send_response(interaction, embed=emb, view=v, ephemeral=True)
+        await core.safe_send_response(interaction, embed=emb, view=OwnerGuildManageLaunchView(), ephemeral=True)
 
     @discord.ui.button(label="🧹 오류 기록 초기화", style=discord.ButtonStyle.secondary, row=1)
     async def btn_clear_errors(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         await asyncio.to_thread(core.clear_recent_runtime_errors)
         data = await asyncio.to_thread(core.load_data)
         report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
         self._sync_button_styles(report)
-        await interaction.response.edit_message(embed=build_owner_ops_report_embed(report), view=self)
+        await core.safe_edit_response(interaction, embed=build_owner_ops_report_embed(report), view=self)
 
     @discord.ui.button(label="📖 !명령어 도움말", style=discord.ButtonStyle.secondary, row=1)
     async def btn_open_prefix_help(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4819,6 +4843,7 @@ class OwnerOpsConsoleView(core.SafeView):
         v = OwnerPrefixHelpView(category="overview")
         emb = await asyncio.to_thread(build_owner_prefix_help_embed, "overview")
         await core.safe_send_response(interaction, embed=emb, view=v, ephemeral=True)
+
 
 
 _OWNER_PREFIX_HELP_CATEGORIES: tuple[tuple[str, str, str], ...] = (
@@ -5105,10 +5130,11 @@ class OwnerPrefixHelpView(core.SafeView):
     async def _switch_tab(self, interaction: discord.Interaction, target_cat: str) -> None:
         if not await self._check_owner(interaction):
             return
+        await core.safe_defer(interaction)
         self.category = target_cat
         self._sync_tab_styles()
         emb = await asyncio.to_thread(build_owner_prefix_help_embed, self.category)
-        await interaction.response.edit_message(embed=emb, view=self)
+        await core.safe_edit_response(interaction, embed=emb, view=self)
 
     @discord.ui.button(label="📋 전체 요약", style=discord.ButtonStyle.primary, row=0)
     async def btn_tab_overview(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5145,12 +5171,13 @@ class OwnerPrefixHelpView(core.SafeView):
             return
         maint = core.get_maintenance_mode()
         if maint.get("enabled"):
+            await core.safe_defer(interaction)
             await asyncio.to_thread(core.set_maintenance_mode, False)
             self._sync_tab_styles()
             emb = await asyncio.to_thread(build_owner_prefix_help_embed, self.category)
-            await interaction.response.edit_message(embed=emb, view=self)
+            await core.safe_edit_response(interaction, embed=emb, view=self)
         else:
-            await interaction.response.send_modal(OwnerMaintenanceModal())
+            await interaction.response.send_modal(OwnerMaintenanceModal(parent_view=self))
 
     @discord.ui.button(label="📦 DB 즉시 백업", style=discord.ButtonStyle.primary, row=1)
     async def btn_quick_backup(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5162,10 +5189,12 @@ class OwnerPrefixHelpView(core.SafeView):
             await interaction.followup.send(f"❌ 스냅샷 생성 실패: `{res.get('error')}`", ephemeral=True)
             return
         file_obj = discord.File(res["path"], filename=res["filename"]) if os.path.isfile(res["path"]) else None
+        send_kw: dict[str, Any] = {"ephemeral": True}
+        if file_obj is not None:
+            send_kw["file"] = file_obj
         await interaction.followup.send(
             f"📦 **압축 DB 스냅샷 생성 완료:** **`{res['filename']}`** (`{res['size_kb']}KB` · 총 `{res['total_snapshots']}개` 보관 중)",
-            file=file_obj,
-            ephemeral=True,
+            **send_kw,
         )
 
     @discord.ui.button(label="🔍 현재 버전·커밋 확인", style=discord.ButtonStyle.secondary, row=1)

@@ -749,11 +749,14 @@ async def safe_send_response(
             return _bind_view_msg(await interaction.followup.send(**followup_kwargs))
         except Exception:
             pass
-    except Exception as cb_err:
-        import traceback
-        core.record_runtime_error(f"{view_name}.{item_name}", cb_err)
-        print(f"⚠️ [norosi 버튼 콜백 실행 예외] {view_name}.{item_name}: {type(cb_err).__name__}: {cb_err}", flush=True)
-        traceback.print_exc()
+    except Exception as e:
+        if "40060" in str(e) or "already been acknowledged" in str(e):
+            try:
+                return _bind_view_msg(await interaction.followup.send(**followup_kwargs))
+            except Exception:
+                pass
+        elif "10062" not in str(e):
+            print(f"⚠️ [safe_send_response 예외] {e}", flush=True)
     return None
 
 
@@ -766,6 +769,7 @@ def revive_view_if_stopped(view: Any) -> None:
     if view is None or not isinstance(view, discord.ui.View):
         return
     try:
+        view._norosi_superseded = False
         if not view.is_finished():
             return
 
@@ -789,20 +793,6 @@ def revive_view_if_stopped(view: Any) -> None:
             for k in list(view.__dict__.keys()):
                 if k.endswith("__stopped"):
                     view.__dict__[k] = new_fut
-
-        # timeout 태스크 재시작 시도
-        if loop is not None and not loop.is_closed() and getattr(view, "timeout", None):
-            existing_task = (
-                getattr(view, "_BaseView__timeout_task", None)
-                or getattr(view, "_View__timeout_task", None)
-                or getattr(view, "_timeout_task", None)
-            )
-            if existing_task is None or getattr(existing_task, "done", lambda: True)():
-                if hasattr(view, "_start_listening_from_wait") and callable(view._start_listening_from_wait):
-                    try:
-                        view._start_listening_from_wait()
-                    except Exception:
-                        pass
     except Exception:
         pass
 
@@ -839,10 +829,35 @@ async def safe_edit_response(
     msg = getattr(interaction, "message", None) if interaction else None
     is_eph_msg = bool(getattr(getattr(msg, "flags", None), "ephemeral", False))
 
+    def _supersede_old_view(target_msg: Any = None):
+        if view is _MISSING or (view is not None and not isinstance(view, discord.ui.View)):
+            return
+        try:
+            vs = getattr(getattr(interaction, "_state", None), "_view_store", None)
+            mid = getattr(target_msg, "id", None) or getattr(msg, "id", None)
+            if vs is not None and mid is not None:
+                old_v = getattr(vs, "_synced_message_views", {}).get(mid)
+                if old_v is not None and old_v is not view:
+                    old_v._norosi_superseded = True
+                    try:
+                        vs.remove_view(old_v)
+                    except Exception:
+                        pass
+                    try:
+                        old_v.stop()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    if view is not _MISSING and (view is None or isinstance(view, discord.ui.View)):
+        _supersede_old_view(msg)
+
     def _sync_edited_view(edited_msg: Any = None):
         target_msg = edited_msg if edited_msg is not None else msg
         if view is not _MISSING and isinstance(view, discord.ui.View):
             revive_view_if_stopped(view)
+            _supersede_old_view(target_msg)
             if target_msg is not None and getattr(view, "message", None) is None:
                 try:
                     view.message = target_msg
@@ -855,6 +870,8 @@ async def safe_edit_response(
                     vs.add_view(view, mid)
             except Exception:
                 pass
+        elif view is None:
+            _supersede_old_view(target_msg)
         return edited_msg
 
     def _rewind_attachments():
@@ -1152,7 +1169,10 @@ class SafeView(discord.ui.View):
         return True
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item):
-        print(f"⚠️ [UI View 버튼 오류] {item}: {error}", flush=True)
+        import traceback
+        item_label = getattr(item, "custom_id", None) or getattr(item, "label", None) or type(item).__name__
+        print(f"⚠️ [UI View 버튼 오류] {type(self).__name__}.{item_label}: {type(error).__name__}: {error}", flush=True)
+        traceback.print_exc()
         if isinstance(error, discord.Forbidden):
             msg = "❌ 봇에 이 채널/역할을 제어할 권한이 부족합니다. 서버 권한 설정을 확인해 주세요."
         elif isinstance(error, discord.NotFound):
@@ -1163,7 +1183,7 @@ class SafeView(discord.ui.View):
             else:
                 msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
         else:
-            record_runtime_error()
+            record_runtime_error(f"{type(self).__name__}.{item_label}", error)
             safe_err = redact_secrets(str(error))[:160]
             msg = f"⚠️ 버튼 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`"
         try:
@@ -1173,8 +1193,16 @@ class SafeView(discord.ui.View):
 
     async def on_timeout(self):
         """View 제한 시간 만료 시 버튼/셀렉트 자동 비활성화(disabled) 처리 (단기 확인창 전용)"""
-        if self.timeout is None:
+        if self.timeout is None or getattr(self, "_norosi_superseded", False):
             return
+        if self.message is not None:
+            try:
+                vs = getattr(getattr(self.message, "_state", None), "_view_store", None)
+                cur_v = getattr(vs, "_synced_message_views", {}).get(self.message.id) if vs is not None else None
+                if cur_v is not None and cur_v is not self:
+                    return
+            except Exception:
+                pass
         for child in self.children:
             if hasattr(child, "disabled"):
                 child.disabled = True

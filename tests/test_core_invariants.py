@@ -168,7 +168,7 @@ class TestCoreInvariants(unittest.TestCase):
 
         orig_data_file = core.DATA_FILE
         try:
-            with tempfile.TemporaryDirectory() as tmpdir:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
                 fake_db = pathlib.Path(tmpdir) / "ddays_data.json"
                 fake_bak1 = pathlib.Path(tmpdir) / "ddays_data.json.bak.1"
                 fake_db.write_text("{corrupted_json!!!", encoding="utf-8")
@@ -296,7 +296,7 @@ class TestCoreInvariants(unittest.TestCase):
         orig_data_file = core.DATA_FILE
         orig_cache = core._DATA_CACHE
         try:
-            with tempfile.TemporaryDirectory() as tmpdir:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
                 core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
                 core._DATA_CACHE = None
                 bot_mod._save_custom_update_notice_sync("## 커스텀 공지\n- 직접 수정함", "abc1234")
@@ -434,7 +434,7 @@ class TestCoreInvariants(unittest.TestCase):
         orig_data_file = core.DATA_FILE
         orig_cache = core._DATA_CACHE
         try:
-            with tempfile.TemporaryDirectory() as tmpdir:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
                 core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
                 core._DATA_CACHE = None
 
@@ -515,7 +515,7 @@ class TestCoreInvariants(unittest.TestCase):
         orig_data_file = core.DATA_FILE
         orig_cache = core._DATA_CACHE
         try:
-            with tempfile.TemporaryDirectory() as tmpdir:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
                 core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
                 core._DATA_CACHE = None
 
@@ -755,7 +755,7 @@ class TestCoreInvariants(unittest.TestCase):
         orig_data_file = core.DATA_FILE
         orig_cache = core._DATA_CACHE
         try:
-            with tempfile.TemporaryDirectory() as tmpdir:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
                 core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
                 core._DATA_CACHE = None
                 d_f = core.load_data()
@@ -826,7 +826,7 @@ class TestCoreInvariants(unittest.TestCase):
         orig_data_file = core.DATA_FILE
         orig_cache = core._DATA_CACHE
         try:
-            with tempfile.TemporaryDirectory() as tmpdir:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
                 core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
                 core._DATA_CACHE = None
 
@@ -1035,7 +1035,7 @@ class TestCoreInvariants(unittest.TestCase):
         orig_owner_id = core.BOT_OWNER_ID
         orig_runtime_owners = set(core._RUNTIME_OWNER_IDS)
         try:
-            with tempfile.TemporaryDirectory() as tmpdir:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
                 core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
                 core._DATA_CACHE = None
                 core._OPS_USAGE_BUFFER.clear()
@@ -1390,6 +1390,459 @@ class TestCoreInvariants(unittest.TestCase):
             self.assertEqual(added_views[0][1], 987654321)
 
         asyncio.run(_verify_revive())
+
+    def test_button_views_and_restore_invariants(self):
+        import tempfile
+        import types
+        from unittest.mock import AsyncMock
+        import discord
+        import bot as bot_mod
+        from cogs import gacha, genshin, hsr, fishing, music, help as help_cog, stats as stats_cog
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        orig_owner_id = core.BOT_OWNER_ID
+        orig_runtime_owners = set(core._RUNTIME_OWNER_IDS)
+
+        def _make_user(uid: int, name: str):
+            return types.SimpleNamespace(
+                id=uid,
+                display_name=name,
+                name=name,
+                mention=f"<@{uid}>",
+                bot=False,
+                display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png"),
+            )
+
+        def _make_guild(gid: int, name: str, members: list):
+            m_map = {m.id: m for m in members}
+            return types.SimpleNamespace(
+                id=gid,
+                name=name,
+                member_count=len(members),
+                members=members,
+                get_member=lambda uid: m_map.get(uid),
+            )
+
+        def _make_interaction(user, guild, client=None, msg=None):
+            done_flag = {"v": False}
+
+            async def _send_message(*args, **kwargs):
+                done_flag["v"] = True
+                return msg
+
+            async def _edit_message(*args, **kwargs):
+                done_flag["v"] = True
+                return msg
+
+            async def _defer(*args, **kwargs):
+                done_flag["v"] = True
+
+            resp = types.SimpleNamespace(
+                is_done=lambda: done_flag["v"],
+                send_message=AsyncMock(side_effect=_send_message),
+                edit_message=AsyncMock(side_effect=_edit_message),
+                defer=AsyncMock(side_effect=_defer),
+            )
+            followup = types.SimpleNamespace(send=AsyncMock(return_value=msg))
+            return types.SimpleNamespace(
+                user=user,
+                guild=guild,
+                guild_id=guild.id if guild else 0,
+                channel=None,
+                channel_id=1001,
+                client=client,
+                message=msg,
+                response=resp,
+                followup=followup,
+                edit_original_response=AsyncMock(return_value=msg),
+                data={},
+            )
+
+        def _wrap_msg(embed=None, view=None):
+            rows = [types.SimpleNamespace(children=list(view.children))] if view is not None else []
+            embeds = [embed] if embed is not None else []
+            return types.SimpleNamespace(id=777001, embeds=embeds, components=rows, flags=types.SimpleNamespace(ephemeral=False))
+
+        def _sent_text(mock_fn) -> str:
+            if not mock_fn.call_args:
+                return ""
+            args = mock_fn.call_args.args
+            return str(args[0] if args else mock_fn.call_args.kwargs.get("content", ""))
+
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+
+                u_owner = _make_user(101, "주인유저")
+                u_viewer = _make_user(202, "조회유저")
+                u_other = _make_user(303, "제삼자")
+                guild = _make_guild(555, "테스트서버", [u_owner, u_viewer, u_other])
+                u_map = {u.id: u for u in (u_owner, u_viewer, u_other)}
+                client = types.SimpleNamespace(
+                    get_user=lambda uid: u_map.get(uid),
+                    user=_make_user(999, "norosi"),
+                    owner_id=1,
+                    owner_ids={1},
+                )
+                core.register_bot_owner_ids(u_owner.id)
+
+                # DB seed for gacha, genshin, hsr, music playlists
+                d = core.load_data()
+                c0 = dict(core.PROSEKA_KR_CARDS[0], count=2, star_num=4, locked=False)
+                c1 = dict(core.PROSEKA_KR_CARDS[1], count=1, star_num=4, locked=False)
+                d["gacha_users"] = {
+                    core.GLOBAL_GACHA_BUCKET: {
+                        str(u_owner.id): {
+                            "cards": {str(c0["id"]): c0, str(c1["id"]): c1},
+                            "total_pulls": 20,
+                        }
+                    }
+                }
+                d["gacha_hall_of_fame"] = {
+                    core.GLOBAL_GACHA_BUCKET: {
+                        "user_best_10pull": {
+                            str(u_owner.id): {
+                                "uid": str(u_owner.id),
+                                "high_count": 3,
+                                "pickup_count": 1,
+                                "cards": ["카드A"],
+                                "banner": "픽업",
+                                "achieved_at": "2026-12-05 10:00",
+                            }
+                        },
+                        "recent_pickup_logs": [],
+                        "recent_high_logs": [],
+                    }
+                }
+                gen_u = genshin_core.ensure_genshin_user(d, guild.id, u_owner.id)
+                first_char_g = genshin_core.GENSHIN_EMBEDDED_FALLBACK_CHARS[0]
+                gen_u["items"][f"char:{first_char_g['id']}"] = {
+                    "item_key": f"char:{first_char_g['id']}",
+                    "kind": "char",
+                    "name": first_char_g["name"],
+                    "rank": first_char_g.get("rank", 5),
+                    "rarity_label": "★★★★★",
+                    "element_name": first_char_g.get("element_name", ""),
+                    "element_emoji": first_char_g.get("element_emoji", ""),
+                    "weapon_type_name": first_char_g.get("weapon_type_name", ""),
+                    "weapon_type_emoji": first_char_g.get("weapon_type_emoji", ""),
+                    "count": 1,
+                }
+                hsr_u = hsr_core.ensure_hsr_user(d, guild.id, u_owner.id)
+                first_char_h = hsr_core.HSR_EMBEDDED_FALLBACK_CHARS[0]
+                hsr_u["items"][f"char:{first_char_h['id']}"] = {
+                    "item_key": f"char:{first_char_h['id']}",
+                    "kind": "char",
+                    "name": first_char_h["name"],
+                    "rank": first_char_h.get("rank", 5),
+                    "rarity_label": "★★★★★",
+                    "element_name": first_char_h.get("element_name", ""),
+                    "element_emoji": first_char_h.get("element_emoji", ""),
+                    "path_name": first_char_h.get("path_name", ""),
+                    "path_emoji": first_char_h.get("path_emoji", ""),
+                    "count": 1,
+                }
+                prof = core.ensure_user_profile(d, u_owner.id, u_owner.display_name)
+                pls = core.ensure_user_playlists(prof, u_owner.display_name)
+                pls.append({
+                    "id": "pl_custom2",
+                    "name": "두번째플리",
+                    "desc": "설명",
+                    "emoji": "🎶",
+                    "platform": "Spotify",
+                    "tracks": [
+                        {"id": f"trk_{i}", "title": f"곡{i}", "artist": f"가수{i}", "platform": "Spotify"}
+                        for i in range(7)
+                    ],
+                    "likes": [],
+                    "share_count": 2,
+                })
+                core.save_data(d)
+
+                async def _run_checks():
+                    # 1) ProsekaProfileView custom_id vs SimpleCardIllustToggleView
+                    base_v = gacha.SimpleCardIllustToggleView(c0, target_user=u_owner)
+                    prof_v = gacha.ProsekaProfileView(c0, target_user=u_owner, guild_id=guild.id)
+                    self.assertTrue(base_v.normal_btn.custom_id.startswith("norosi:SimpleCardIllustToggleView:"))
+                    self.assertEqual(prof_v.normal_btn.custom_id, "norosi:ProsekaProfileView:normal_btn")
+                    self.assertEqual(prof_v.awakened_btn.custom_id, "norosi:ProsekaProfileView:awakened_btn")
+                    self.assertEqual(prof_v.dual_btn.custom_id, "norosi:ProsekaProfileView:dual_btn")
+                    self.assertEqual(prof_v.custom_profile_btn.custom_id, "norosi:ProsekaProfileView:custom_profile_btn")
+
+                    # 2) MyInventoryView, CardPokedexView & CardIllustToggleView viewer_id permission checks + restore
+                    inv_v = gacha.MyInventoryView(
+                        u_owner, [c0, c1], search_keyword=c0["char_name"], guild_id=guild.id, viewer_id=u_viewer.id
+                    )
+                    self.assertTrue(await inv_v.interaction_check(_make_interaction(u_viewer, guild, client)))
+                    self.assertFalse(await inv_v.interaction_check(_make_interaction(u_other, guild, client)))
+                    inv_msg = _wrap_msg(inv_v.build_embed(), inv_v)
+                    inv_restored = gacha.MyInventoryView(u_viewer, [c0, c1], guild_id=guild.id)
+                    inv_restored._restore_from_message(_make_interaction(u_viewer, guild, client, inv_msg))
+                    self.assertEqual(inv_restored.user.id, u_owner.id)
+                    self.assertEqual(inv_restored.search_keyword, c0["char_name"])
+
+                    detail_v = gacha.CardIllustToggleView(
+                        c0,
+                        guild_id=guild.id,
+                        owner_id=u_owner.id,
+                        parent_inventory_view=inv_v,
+                    )
+                    viewer_back_inter = _make_interaction(u_viewer, guild, client)
+                    await detail_v.back_to_inventory_btn.callback(viewer_back_inter)
+                    self.assertTrue(viewer_back_inter.edit_original_response.called)
+                    other_back_inter = _make_interaction(u_other, guild, client)
+                    await detail_v.back_to_inventory_btn.callback(other_back_inter)
+                    self.assertTrue(other_back_inter.response.send_message.called)
+                    self.assertIn("본인만 조작", _sent_text(other_back_inter.response.send_message))
+
+                    pdx_stats = core.get_card_pokedex_stats(guild.id, u_owner.id)
+                    pdx_v = gacha.CardPokedexView(u_owner, pdx_stats, guild_id=guild.id, initial_tab="unowned", viewer_id=u_viewer.id)
+                    self.assertTrue(await pdx_v.interaction_check(_make_interaction(u_viewer, guild, client)))
+                    self.assertFalse(await pdx_v.interaction_check(_make_interaction(u_other, guild, client)))
+                    pdx_v.filter_val = "R4"
+                    pdx_v.filter_label = "★★★★ (4성)"
+                    pdx_v.current_page = 1
+                    pdx_msg = _wrap_msg(pdx_v.build_embed(), pdx_v)
+                    pdx_restored = gacha.CardPokedexView(u_viewer, core.get_card_pokedex_stats(guild.id, u_viewer.id), guild_id=guild.id)
+                    pdx_restored._restore_from_message(_make_interaction(u_viewer, guild, client, pdx_msg))
+                    self.assertEqual(pdx_restored.user.id, u_owner.id)
+                    self.assertEqual(pdx_restored.active_tab, "unowned")
+                    self.assertEqual(pdx_restored.filter_val, "R4")
+                    self.assertEqual(pdx_restored.current_page, 1)
+
+                    # 3) GachaRankingView _restore_from_message
+                    rank_v = gacha.GachaRankingView(u_viewer, guild.name, len(core.PROSEKA_KR_CARDS), [], {})
+                    rank_v.current_tab = "hof"
+                    rank_v._refresh_buttons()
+                    rank_msg = _wrap_msg(rank_v.build_embed(), rank_v)
+                    rank_restored = gacha.GachaRankingView(u_viewer, "서버", 1, [], {})
+                    rank_restored._restore_from_message(_make_interaction(u_viewer, guild, client, rank_msg))
+                    self.assertEqual(rank_restored.current_tab, "hof")
+                    self.assertTrue(len(rank_restored.stats_list) >= 1)
+                    self.assertTrue(len(rank_restored.hall_of_fame.get("top_records") or []) >= 1)
+
+                    # 4) FishingCastView._prune_last_catch
+                    cast_v = fishing.FishingCastView(u_owner, guild.id)
+                    sp = fishing_core.FISH_SPECIES_DB[0]
+                    f1 = {"uid": "u1", "name": sp["name"], "gold": 100}
+                    f2 = {"uid": "u2", "name": sp["name"], "gold": 250}
+                    cast_v.last_catches = [f1, f2]
+                    cast_v.last_catch = {
+                        "catches": [{"fish": f1, "species": sp}, {"fish": f2, "species": sp}],
+                        "catch_count": 2,
+                        "fish": f1,
+                        "species": sp,
+                        "total_gold_value": 350,
+                    }
+                    cast_v._prune_last_catch({"u2"})
+                    self.assertEqual([x["uid"] for x in cast_v.last_catches], ["u2"])
+                    self.assertEqual(cast_v.last_catch["catch_count"], 1)
+                    self.assertEqual(cast_v.last_catch["fish"]["uid"], "u2")
+                    cast_v._prune_last_catch(set())
+                    self.assertEqual(cast_v.last_catches, [])
+                    self.assertIsNone(cast_v.last_catch)
+
+                    # 5) FishingDuelView _restore_from_message
+                    duel_v = fishing.FishingDuelView(u_owner, guild.id, opponent=u_viewer)
+                    duel_v.phase = "active"
+                    duel_v.p1_rolls = [{"emoji": "🐟", "variant_emoji": "✨", "is_trophy": True, "rarity": 4, "name": "황금잉어", "length_cm": 55.2, "score": 1234}]
+                    duel_v.sync_controls()
+                    duel_msg = _wrap_msg(duel_v.build_embed(), duel_v)
+                    duel_restored = fishing.FishingDuelView(u_owner, guild.id)
+                    duel_restored._restore_from_message(_make_interaction(u_viewer, guild, client, duel_msg))
+                    self.assertEqual(duel_restored.challenger.id, u_owner.id)
+                    self.assertEqual(duel_restored.opponent.id, u_viewer.id)
+                    self.assertEqual(duel_restored.phase, "active")
+                    self.assertEqual(len(duel_restored.p1_rolls), 1)
+                    self.assertEqual(duel_restored.p1_rolls[0]["score"], 1234)
+                    self.assertTrue(duel_restored.p1_rolls[0]["is_trophy"])
+
+                    # 6) FishingGiftView _restore_from_message
+                    gift_v = fishing.FishingGiftView(u_owner, guild.id, receiver=u_viewer)
+                    gift_msg = _wrap_msg(gift_v.build_embed(), gift_v)
+                    gift_restored = fishing.FishingGiftView(u_owner, guild.id, receiver=None)
+                    self.assertTrue(gift_restored._receiver_missing)
+                    gift_restored._restore_from_message(_make_interaction(u_owner, guild, client, gift_msg))
+                    self.assertEqual(gift_restored.receiver.id, u_viewer.id)
+                    self.assertFalse(gift_restored._receiver_missing)
+
+                    # 7) SharedPlaylistView & PlaylistStudioView _restore_from_message
+                    real_pl = pls[1]
+                    sh_v = music.SharedPlaylistView(u_owner, real_pl)
+                    sh_v.current_page = 1
+                    sh_v.display_platform = "Spotify"
+                    sh_msg = _wrap_msg(sh_v.build_embed(), sh_v)
+                    sh_restored = music.SharedPlaylistView(u_viewer, {"id": "pl_1", "name": "공유 플레이리스트", "tracks": []})
+                    self.assertTrue(sh_restored._is_placeholder)
+                    sh_restored._restore_from_message(_make_interaction(u_viewer, guild, client, sh_msg))
+                    self.assertFalse(sh_restored._is_placeholder)
+                    self.assertEqual(sh_restored.owner.id, u_owner.id)
+                    self.assertEqual(sh_restored.playlist["id"], "pl_custom2")
+                    self.assertEqual(sh_restored.current_page, 1)
+                    self.assertEqual(sh_restored.display_platform, "Spotify")
+
+                    ghost_pl = {"id": "pl_ghost", "name": "없는플리", "platform": "YouTube", "tracks": []}
+                    ghost_v = music.SharedPlaylistView(u_owner, ghost_pl)
+                    ghost_msg = _wrap_msg(ghost_v.build_embed(), ghost_v)
+                    sh_missing = music.SharedPlaylistView(u_viewer, {"id": "pl_1", "name": "공유 플레이리스트", "tracks": []})
+                    sh_missing._restore_from_message(_make_interaction(u_viewer, guild, client, ghost_msg))
+                    self.assertTrue(sh_missing._is_placeholder)
+
+                    st_v = music.PlaylistStudioView(u_owner, u_owner, core.load_data(), initial_pl_id="pl_custom2")
+                    st_v.current_page = 1
+                    st_msg = _wrap_msg(st_v.build_embed(), st_v)
+                    st_restored = music.PlaylistStudioView(u_owner, u_owner, core.load_data())
+                    st_restored._restore_from_message(_make_interaction(u_owner, guild, client, st_msg))
+                    self.assertEqual(st_restored.current_pl_id, "pl_custom2")
+                    self.assertEqual(st_restored.current_page, 1)
+
+                    # 8) HelpCategoryView _restore_from_message with search_kw
+                    hv = help_cog.HelpCategoryView(client, category="all", search_kw="낚시", author=u_owner, perm_filter="user")
+                    hv.page = 0
+                    hv.update_buttons()
+                    hv_emb = help_cog.build_help_embed(category="all", search_kw="낚시", page=0, perm_filter="user")
+                    hv_msg = _wrap_msg(hv_emb, hv)
+                    hv_restored = help_cog.HelpCategoryView(client, author=u_owner)
+                    hv_restored._restore_from_message(_make_interaction(u_owner, guild, client, hv_msg))
+                    self.assertEqual(hv_restored.search_kw, "낚시")
+                    self.assertEqual(hv_restored.perm_filter, "user")
+                    self.assertEqual(hv_restored.page, 0)
+
+                    # 9) Genshin/HSR Inventory/Pokedex/Ranking & ServerStats/Sponsor restore
+                    g_inv = genshin.GenshinInventoryView(guild.id, u_owner, search_keyword=first_char_g["name"])
+                    g_inv_msg = _wrap_msg(g_inv.build_embed(), g_inv)
+                    g_inv_r = genshin.GenshinInventoryView(guild.id, u_owner)
+                    g_inv_r._restore_from_message(_make_interaction(u_owner, guild, client, g_inv_msg))
+                    self.assertEqual(g_inv_r.search_keyword, first_char_g["name"])
+
+                    h_inv = hsr.HSRInventoryView(guild.id, u_owner, search_keyword=first_char_h["name"])
+                    h_inv_msg = _wrap_msg(h_inv.build_embed(), h_inv)
+                    h_inv_r = hsr.HSRInventoryView(guild.id, u_owner)
+                    h_inv_r._restore_from_message(_make_interaction(u_owner, guild, client, h_inv_msg))
+                    self.assertEqual(h_inv_r.search_keyword, first_char_h["name"])
+
+                    g_pdx = genshin.GenshinPokedexView(guild.id, u_owner, tab="all", kind_filter="char", page=1, search_keyword="행자")
+                    g_pdx_msg = _wrap_msg(g_pdx.build_embed(), g_pdx)
+                    g_pdx_r = genshin.GenshinPokedexView(guild.id, u_owner)
+                    g_pdx_r._restore_from_message(_make_interaction(u_owner, guild, client, g_pdx_msg))
+                    self.assertEqual(g_pdx_r.tab, "all")
+                    self.assertEqual(g_pdx_r.kind_filter, "char")
+                    self.assertEqual(g_pdx_r.search_keyword, "행자")
+
+                    h_pdx = hsr.HSRPokedexView(guild.id, u_owner, tab="unowned", kind_filter="r5", page=0, search_keyword="개척")
+                    h_pdx_msg = _wrap_msg(h_pdx.build_embed(), h_pdx)
+                    h_pdx_r = hsr.HSRPokedexView(guild.id, u_owner)
+                    h_pdx_r._restore_from_message(_make_interaction(u_owner, guild, client, h_pdx_msg))
+                    self.assertEqual(h_pdx_r.tab, "unowned")
+                    self.assertEqual(h_pdx_r.kind_filter, "r5")
+                    self.assertEqual(h_pdx_r.search_keyword, "개척")
+
+                    g_rk = genshin.GenshinRankingView(guild.id, mode="hof")
+                    g_rk_r = genshin.GenshinRankingView(guild.id, mode="multiple")
+                    self.assertEqual(g_rk_r.mode, "ranking")
+                    g_rk_r._restore_from_message(_make_interaction(u_owner, guild, client, _wrap_msg(None, g_rk)))
+                    self.assertEqual(g_rk_r.mode, "hof")
+
+                    h_rk = hsr.HSRRankingView(guild.id, mode="recent")
+                    h_rk_r = hsr.HSRRankingView(guild.id, mode="multiple")
+                    self.assertEqual(h_rk_r.mode, "ranking")
+                    h_rk_r._restore_from_message(_make_interaction(u_owner, guild, client, _wrap_msg(None, h_rk)))
+                    self.assertEqual(h_rk_r.mode, "recent")
+
+                    ss_v = stats_cog.ServerStatsDashboardView(guild, core.load_data(), timeframe="weekly", mode="detailed", user=u_owner)
+                    ss_r = stats_cog.ServerStatsDashboardView(guild, core.load_data(), mode="multiple", user=u_owner)
+                    self.assertEqual(ss_r.mode, "summary")
+                    ss_r._restore_from_message(_make_interaction(u_owner, guild, client, _wrap_msg(None, ss_v)))
+                    self.assertEqual(ss_r.mode, "detailed")
+                    self.assertEqual(ss_r.timeframe, "weekly")
+
+                    sp_v = stats_cog.SponsorView(client.user.id, mode="hof")
+                    sp_r = stats_cog.SponsorView(client.user.id, mode="multiple")
+                    self.assertEqual(sp_r.mode, "info")
+                    sp_r._restore_from_message(_make_interaction(u_owner, guild, client, _wrap_msg(None, sp_v)))
+                    self.assertEqual(sp_r.mode, "hof")
+
+                    # 10) SafeView.on_timeout supersede guard (including view=None clear) & SafeView.on_error record_runtime_error
+                    old_v = core.SafeView(timeout=10)
+                    new_v = core.SafeView(timeout=10)
+                    btn = discord.ui.Button(label="테스트")
+                    old_v.add_item(btn)
+                    btn2 = discord.ui.Button(label="새버튼")
+                    new_v.add_item(btn2)
+                    edit_mock = AsyncMock()
+
+                    class _FakeViewStore:
+                        def __init__(self, initial):
+                            self._synced_message_views = dict(initial)
+
+                        def add_view(self, v, mid):
+                            if mid is not None:
+                                self._synced_message_views[mid] = v
+
+                        def remove_view(self, v):
+                            for k, cur in list(self._synced_message_views.items()):
+                                if cur is v:
+                                    self._synced_message_views.pop(k, None)
+
+                    fake_vs = _FakeViewStore({888001: old_v})
+                    fake_msg = types.SimpleNamespace(
+                        id=888001,
+                        flags=types.SimpleNamespace(ephemeral=False),
+                        edit=edit_mock,
+                        _state=types.SimpleNamespace(_view_store=fake_vs),
+                    )
+                    old_v.message = fake_msg
+                    trans_inter = _make_interaction(u_owner, guild, client, fake_msg)
+                    trans_inter._state = fake_msg._state
+                    await core.safe_edit_response(trans_inter, view=new_v)
+                    self.assertTrue(getattr(old_v, "_norosi_superseded", False))
+                    self.assertTrue(old_v.is_finished())
+                    await old_v.on_timeout()
+                    self.assertFalse(btn.disabled)
+                    self.assertFalse(edit_mock.called)
+
+                    clear_inter = _make_interaction(u_owner, guild, client, fake_msg)
+                    clear_inter._state = fake_msg._state
+                    new_v.message = fake_msg
+                    await core.safe_edit_response(clear_inter, view=None)
+                    self.assertTrue(getattr(new_v, "_norosi_superseded", False))
+                    self.assertTrue(new_v.is_finished())
+                    await new_v.on_timeout()
+                    self.assertFalse(btn2.disabled)
+                    self.assertFalse(edit_mock.called)
+
+                    core.clear_recent_runtime_errors()
+                    err_inter = _make_interaction(u_owner, guild, client)
+                    await new_v.on_error(err_inter, RuntimeError("boom_button"), btn)
+                    self.assertTrue(err_inter.response.send_message.called)
+                    self.assertTrue(
+                        any("boom_button" in str(item.get("msg", "")) for item in core._OPS_RECENT_ERRORS),
+                        "SafeView.on_error must record runtime errors with details",
+                    )
+
+                    # 11) OwnerSnapshotManageView.btn_restore_selected uses self.confirm_destructive_action
+                    snap_info = core.create_daily_db_snapshot(tag="unitbtn")
+                    self.assertTrue(snap_info.get("ok"))
+                    snap_v = bot_mod.OwnerSnapshotManageView([snap_info])
+                    arm_inter = _make_interaction(u_owner, guild, client)
+                    await snap_v.btn_restore_selected.callback(arm_inter)
+                    self.assertTrue(arm_inter.response.send_message.called)
+                    self.assertIn(snap_info["filename"], _sent_text(arm_inter.response.send_message))
+                    exec_inter = _make_interaction(u_owner, guild, client)
+                    await snap_v.btn_restore_selected.callback(exec_inter)
+                    self.assertTrue(exec_inter.followup.send.called)
+                    self.assertIn("성공적으로 복원", _sent_text(exec_inter.followup.send))
+
+                asyncio.run(_run_checks())
+        finally:
+            core.clear_recent_runtime_errors()
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+            core.BOT_OWNER_ID = orig_owner_id
+            core._RUNTIME_OWNER_IDS.clear()
+            core._RUNTIME_OWNER_IDS.update(orig_runtime_owners)
 
 
 if __name__ == "__main__":

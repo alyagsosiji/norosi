@@ -3209,8 +3209,9 @@ class GuildHealthCheckView(core.SafeView):
             return
         self.bot = self.bot or interaction.client
         self.guild = interaction.guild
+        await core.safe_defer(interaction)
         self.data = await asyncio.to_thread(core.load_data)
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 # 🎛️ 통합 설정 허브 뷰 (MasterDashboardView / SettingsHubView)
