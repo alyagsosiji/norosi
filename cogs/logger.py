@@ -3412,8 +3412,9 @@ class LoggerCog(commands.Cog):
             color=discord.Color.red() if act_type in ("block_message", "timeout", "quarantine_user") else discord.Color.orange(),
             timestamp=datetime.datetime.now(core.KST),
         )
-        if member and hasattr(member, "display_avatar"):
-            embed.set_thumbnail(url=member.display_avatar.url)
+        _avatar_url = getattr(getattr(member, "display_avatar", None), "url", None)
+        if _avatar_url:
+            embed.set_thumbnail(url=_avatar_url)
         try:
             await ch.send(embed=embed)
         except Exception:

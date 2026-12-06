@@ -8923,11 +8923,11 @@ def preview_duplicate_cards(guild_id: int, user_id: int) -> dict:
         "total_excess_cards": 0,
         "total_crystals": 0,
         "by_rarity": {
-            "rarity_4": {"count": 0, "crystals": 0, "label": "★★★★ (100💎)"},
-            "rarity_birthday": {"count": 0, "crystals": 0, "label": "🎀생일 (60💎)"},
-            "rarity_3": {"count": 0, "crystals": 0, "label": "★★★ (25💎)"},
-            "rarity_2": {"count": 0, "crystals": 0, "label": "★★ (5💎)"},
-            "rarity_1": {"count": 0, "crystals": 0, "label": "★ (5💎)"}
+            "rarity_4": {"count": 0, "crystals": 0, "label": f"★★★★ ({DUPLICATE_CRYSTAL_RATES['rarity_4']}💎)"},
+            "rarity_birthday": {"count": 0, "crystals": 0, "label": f"🎀생일 ({DUPLICATE_CRYSTAL_RATES['rarity_birthday']}💎)"},
+            "rarity_3": {"count": 0, "crystals": 0, "label": f"★★★ ({DUPLICATE_CRYSTAL_RATES['rarity_3']}💎)"},
+            "rarity_2": {"count": 0, "crystals": 0, "label": f"★★ ({DUPLICATE_CRYSTAL_RATES['rarity_2']}💎)"},
+            "rarity_1": {"count": 0, "crystals": 0, "label": f"★ ({DUPLICATE_CRYSTAL_RATES['rarity_1']}💎)"}
         },
         "locked_skipped": 0,
         "cards": [],
@@ -8945,7 +8945,7 @@ def preview_duplicate_cards(guild_id: int, user_id: int) -> dict:
 
         excess = cnt - 1
         r_type = c.get("rarity_type", "rarity_2")
-        rate = DUPLICATE_CRYSTAL_RATES.get(r_type, 5)
+        rate = DUPLICATE_CRYSTAL_RATES.get(r_type, 4)
         gained = excess * rate
 
         summary["total_excess_cards"] += excess
@@ -13502,6 +13502,43 @@ def delete_all_user_data(user_id: int | str) -> dict:
             for mk, mv in list(eum.items()):
                 if str(mv) == uid_str:
                     eum.pop(mk, None)
+
+        # 6. 3대 가챠 명예의 전당·획득 로그 및 낚시 어종별 신기록에서 사용자 기록 정리
+        for hof_key, list_fields in (
+            ("gacha_hall_of_fame", ("top_records", "recent_pickup_logs", "recent_high_logs")),
+            ("genshin_hall_of_fame", ("top_records", "recent_5_logs")),
+            ("hsr_hall_of_fame", ("top_records", "recent_5_logs")),
+        ):
+            hof_root = data.get(hof_key)
+            if isinstance(hof_root, dict):
+                for h_bucket in hof_root.values():
+                    if not isinstance(h_bucket, dict):
+                        continue
+                    ub10 = h_bucket.get("user_best_10pull")
+                    if isinstance(ub10, dict):
+                        ub10.pop(uid_str, None)
+                    for lf in list_fields:
+                        items = h_bucket.get(lf)
+                        if isinstance(items, list):
+                            h_bucket[lf] = [
+                                item for item in items
+                                if not (isinstance(item, dict) and str(item.get("uid", "")) == uid_str)
+                            ]
+
+        f_recs = data.get("fishing_records")
+        if isinstance(f_recs, dict):
+            for rec_bucket in f_recs.values():
+                if not isinstance(rec_bucket, dict):
+                    continue
+                for sp_id, sp_rec in list(rec_bucket.items()):
+                    if not isinstance(sp_rec, dict):
+                        continue
+                    for metric_k in ("max_cm", "max_kg"):
+                        m_obj = sp_rec.get(metric_k)
+                        if isinstance(m_obj, dict) and str(m_obj.get("user_id", "")) == uid_str:
+                            sp_rec.pop(metric_k, None)
+                    if not sp_rec:
+                        rec_bucket.pop(sp_id, None)
 
         if uid_str.isdigit():
             uid_int = int(uid_str)

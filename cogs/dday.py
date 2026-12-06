@@ -227,7 +227,9 @@ class AttendanceCalendarView(core.SafeView):
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_thumbnail(url=self.user.display_avatar.url)
+        _avatar_url = getattr(getattr(self.user, "display_avatar", None), "url", None)
+        if _avatar_url:
+            embed.set_thumbnail(url=_avatar_url)
         embed.add_field(
             name=f"📅 {c['month']}월 출석 도장 달력 (🌟:오늘출석 · ✅:출석완료 · 📍:오늘미출석 · ·:미출석)",
             value=f"```text\n{c['calendar_text']}\n```",
@@ -3884,11 +3886,11 @@ class DDayCog(commands.Cog):
         app_commands.Choice(name="📊 나의 하드코어 스터디 현황 및 보라잔디 조회", value="status")
     ])
     @app_commands.choices(목표시간=[
-        app_commands.Choice(name="⚡ 50분 (1세트 / 집중 50분 + 휴식 10분) — 보상 💎 500개", value=50),
-        app_commands.Choice(name="🔥 100분 (2세트 / 집중 100분 + 휴식 20분) [추천] — 보상 💎 1,000개", value=100),
-        app_commands.Choice(name="🚀 150분 (3세트 / 집중 150분 + 휴식 30분) — 보상 💎 1,500개", value=150),
-        app_commands.Choice(name="👑 200분 (4세트 / 집중 200분 + 휴식 40분) — 보상 💎 2,000개", value=200),
-        app_commands.Choice(name="🏆 250분 (5세트 / 집중 250분 + 휴식 50분) — 보상 💎 2,500개", value=250),
+        app_commands.Choice(name="⚡ 50분 (1세트 / 집중 50분 + 휴식 10분) — 보상 💎 250개", value=50),
+        app_commands.Choice(name="🔥 100분 (2세트 / 집중 100분 + 휴식 20분) [추천] — 보상 💎 500개", value=100),
+        app_commands.Choice(name="🚀 150분 (3세트 / 집중 150분 + 휴식 30분) — 보상 💎 750개", value=150),
+        app_commands.Choice(name="👑 200분 (4세트 / 집중 200분 + 휴식 40분) — 보상 💎 900개 (일일 상한)", value=200),
+        app_commands.Choice(name="🏆 250분 (5세트 / 집중 250분 + 휴식 50분) — 보상 💎 900개 (일일 상한)", value=250),
     ])
     async def hardcore_study_cmd(
         self,

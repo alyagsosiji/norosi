@@ -1913,8 +1913,292 @@ class TestCoreInvariants(unittest.TestCase):
             core._RUNTIME_OWNER_IDS.update(orig_runtime_owners)
 
 
+class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
+    def test_content_and_functional_fixes(self):
+        import asyncio
+        import pathlib
+        import re
+        import tempfile
+        import types
+        from unittest.mock import AsyncMock
+        import discord
+        import core
+        from cogs import (
+            dashboard,
+            dday,
+            economy,
+            gacha,
+            help as help_cog,
+            music,
+            other_life,
+            routine,
+            stats as stats_cog,
+        )
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        orig_owner_id = core.BOT_OWNER_ID
+        orig_runtime_owners = set(core._RUNTIME_OWNER_IDS)
+
+        def _make_user(uid: int, name: str, avatar_url: str | None = "https://cdn.discordapp.com/embed/avatars/0.png", admin: bool = False):
+            return types.SimpleNamespace(
+                id=uid,
+                display_name=name,
+                name=name,
+                mention=f"<@{uid}>",
+                bot=False,
+                display_avatar=types.SimpleNamespace(url=avatar_url) if avatar_url else None,
+                guild_permissions=types.SimpleNamespace(
+                    administrator=admin,
+                    manage_guild=admin,
+                    manage_roles=admin,
+                    manage_channels=admin,
+                    manage_messages=admin,
+                ),
+            )
+
+        def _make_interaction(user, guild, client):
+            done_flag = {"v": False}
+
+            async def _send_message(*args, **kwargs):
+                done_flag["v"] = True
+                return None
+
+            async def _edit_message(*args, **kwargs):
+                done_flag["v"] = True
+                return None
+
+            async def _defer(*args, **kwargs):
+                done_flag["v"] = True
+
+            resp = types.SimpleNamespace(
+                is_done=lambda: done_flag["v"],
+                send_message=AsyncMock(side_effect=_send_message),
+                edit_message=AsyncMock(side_effect=_edit_message),
+                defer=AsyncMock(side_effect=_defer),
+            )
+            return types.SimpleNamespace(
+                user=user,
+                guild=guild,
+                guild_id=guild.id if guild else 0,
+                channel=None,
+                channel_id=1001,
+                client=client,
+                message=None,
+                response=resp,
+                followup=types.SimpleNamespace(send=AsyncMock(return_value=None)),
+                edit_original_response=AsyncMock(return_value=None),
+                data={},
+            )
+
+        try:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+
+                u_owner = _make_user(101, "주인", admin=True)
+                u_admin = _make_user(202, "서버관리자", admin=True)
+                u_stub = _make_user(303, "스텁유저", avatar_url=None)
+                guild = types.SimpleNamespace(
+                    id=555,
+                    name="테스트서버",
+                    member_count=3,
+                    members=[u_owner, u_admin, u_stub],
+                    channels=[],
+                    text_channels=[],
+                    voice_channels=[],
+                    categories=[],
+                    roles=[],
+                    get_member=lambda uid: {101: u_owner, 202: u_admin, 303: u_stub}.get(uid),
+                )
+                client = types.SimpleNamespace(
+                    user=u_owner,
+                    guilds=[guild],
+                    get_user=lambda uid: {101: u_owner, 202: u_admin, 303: u_stub}.get(uid),
+                    owner_id=u_owner.id,
+                    owner_ids={u_owner.id},
+                    is_bot_owner_user=AsyncMock(side_effect=lambda u: getattr(u, "id", 0) == u_owner.id),
+                )
+                core.BOT_OWNER_ID = u_owner.id
+                core.register_bot_owner_ids(u_owner.id)
+
+                # 1. Duplicate card rate labels match core.DUPLICATE_CRYSTAL_RATES
+                summary = core.preview_duplicate_cards(guild.id, u_owner.id)
+                for r_key, rate_val in core.DUPLICATE_CRYSTAL_RATES.items():
+                    self.assertIn(
+                        f"({rate_val}💎)",
+                        summary["by_rarity"][r_key]["label"],
+                        f"Duplicate rate label mismatch for {r_key}",
+                    )
+
+                # 2. delete_all_user_data removes hall of fame and fishing_records for target uid while preserving others
+                d = core.load_data()
+                d["gacha_hall_of_fame"] = {
+                    core.GLOBAL_GACHA_BUCKET: {
+                        "user_best_10pull": {
+                            "777": {"uid": "777", "high_count": 4},
+                            "888": {"uid": "888", "high_count": 2},
+                        },
+                        "top_records": [{"uid": "777", "cards": ["A"]}, {"uid": "888", "cards": ["B"]}],
+                        "recent_pickup_logs": [{"uid": "777", "label": "X"}, {"uid": "888", "label": "Y"}],
+                        "recent_high_logs": [{"uid": "777", "label": "X"}, {"uid": "888", "label": "Y"}],
+                    }
+                }
+                d["genshin_hall_of_fame"] = {
+                    core.GLOBAL_GACHA_BUCKET: {
+                        "top_records": [{"uid": "777"}, {"uid": "888"}],
+                        "recent_5_logs": [{"uid": "777"}, {"uid": "888"}],
+                    }
+                }
+                d["hsr_hall_of_fame"] = {
+                    core.GLOBAL_GACHA_BUCKET: {
+                        "top_records": [{"uid": "777"}, {"uid": "888"}],
+                        "recent_5_logs": [{"uid": "777"}, {"uid": "888"}],
+                    }
+                }
+                d["fishing_records"] = {
+                    core.GLOBAL_GACHA_BUCKET: {
+                        "sp_only_target": {"max_cm": {"user_id": "777", "val": 100.0}},
+                        "sp_mixed": {
+                            "max_cm": {"user_id": "777", "val": 90.0},
+                            "max_kg": {"user_id": "888", "val": 20.0},
+                        },
+                    }
+                }
+                core.save_data(d)
+
+                core.delete_all_user_data(777)
+                d_after = core.load_data()
+                p_hof = d_after["gacha_hall_of_fame"][core.GLOBAL_GACHA_BUCKET]
+                self.assertEqual(set(p_hof["user_best_10pull"].keys()), {"888"})
+                self.assertEqual([x["uid"] for x in p_hof["top_records"]], ["888"])
+                self.assertEqual([x["uid"] for x in p_hof["recent_pickup_logs"]], ["888"])
+                self.assertEqual([x["uid"] for x in p_hof["recent_high_logs"]], ["888"])
+                for h_key in ("genshin_hall_of_fame", "hsr_hall_of_fame"):
+                    h_b = d_after[h_key][core.GLOBAL_GACHA_BUCKET]
+                    self.assertEqual([x["uid"] for x in h_b["top_records"]], ["888"])
+                    self.assertEqual([x["uid"] for x in h_b["recent_5_logs"]], ["888"])
+                f_b = d_after["fishing_records"][core.GLOBAL_GACHA_BUCKET]
+                self.assertNotIn("sp_only_target", f_b)
+                self.assertNotIn("max_cm", f_b["sp_mixed"])
+                self.assertEqual(f_b["sp_mixed"]["max_kg"]["user_id"], "888")
+
+                # 3. help COMMAND_CATALOG settings_path & permissions match MasterDashboardView
+                dash_v = dashboard.MasterDashboardView(client, u_admin, guild)
+                pages = dash_v._build_catalog_pages()
+                cat_names = {"general": "🌐 일반", "advanced": "⚙️ 고급", "minigame": "🎮 미니게임", "personal": "👤 개인"}
+                actual_labels = {}
+                for c_key, plist in pages.items():
+                    for pidx, page_obj in enumerate(plist, 1):
+                        items = page_obj["items"] if isinstance(page_obj, dict) else page_obj
+                        actual_labels[(cat_names[c_key], f"{pidx}p")] = [
+                            f"{it.get('emoji', '')} {it.get('label', '')}".strip() for it in items
+                        ]
+                for entry in help_cog.COMMAND_CATALOG:
+                    sp = entry.get("settings_path", "")
+                    for part in sp.split(" / "):
+                        part = part.strip()
+                        if not part or part.startswith("🏠") or part.startswith("⚙️ /설정") or part.startswith("!도움말"):
+                            continue
+                        m = re.match(r"^(🌐 일반|⚙️ 고급|🎮 미니게임|👤 개인)\s+(\d+p)\s*>\s*(.+)$", part)
+                        self.assertIsNotNone(m, f"Unparseable settings_path for {entry['name']}: {part}")
+                        leaf = m.group(3).split(">")[0].strip()
+                        leaf_clean = re.sub(r"\s*\((?:또는|및).*$", "", leaf).strip()
+                        expected = actual_labels.get((m.group(1), m.group(2)), [])
+                        self.assertIn(leaf_clean, expected, f"Catalog path mismatch for {entry['name']}: {leaf_clean} not in {expected}")
+
+                by_name = {e["name"]: e for e in help_cog.COMMAND_CATALOG}
+                for cmd_name in ("/서버캐릭터초기화", "/원신 서버초기화", "/스타레일 서버초기화"):
+                    self.assertEqual(by_name[cmd_name]["perm"], "owner")
+                self.assertEqual(
+                    by_name["/서버자가진단"]["settings_path"],
+                    "⚙️ 고급 3p > ⚠️ 서버 데이터초기화 > 🩺 서버 설정·권한 자가진단",
+                )
+
+                # 4. Dashboard home summary & global reset bot-owner gate
+                home_emb = dash_v._build_home_embed()
+                general_field = next(f.value for f in home_emb.fields if "일반" in f.name)
+                self.assertIn("임시음성방 리모컨", general_field)
+                self.assertNotIn("오디오진단", general_field)
+
+                # 5. OtherLife bonus labels (+80) & hardcore study choice labels
+                ol_src = (pathlib.Path(core.__file__).resolve().parent / "cogs" / "other_life.py").read_text(encoding="utf-8")
+                self.assertNotIn("+120💎", ol_src)
+                hc_choices = {c.value: c.name for c in dday.DDayCog.hardcore_study_cmd._params["목표시간"].choices}
+                self.assertIn("250", hc_choices[50])
+                self.assertIn("500", hc_choices[100])
+                self.assertIn("750", hc_choices[150])
+                self.assertIn("900", hc_choices[200])
+                self.assertIn("900", hc_choices[250])
+
+                # 6. Stub users with display_avatar=None and VoicePlayerControlView without voice_client
+                stub_dash = dashboard.MasterDashboardView(client, u_stub, guild)
+                self.assertIsInstance(stub_dash._build_home_embed(), discord.Embed)
+                self.assertIsInstance(routine.ShowcaseView(u_stub, guild.id).build_embed(), discord.Embed)
+                self.assertIsInstance(dday.AttendanceCalendarView(client, u_stub, None).build_embed(), discord.Embed)
+                card0 = dict(core.PROSEKA_KR_CARDS[0], count=1, star_num=4)
+                res_emb, _ = gacha.build_gacha_pull_embed([card0], {"banner_type": "normal", "unit": "NONE", "char": "NONE", "include_limited": True}, 1, user=u_stub)
+                self.assertIsInstance(res_emb, discord.Embed)
+                self.assertIsInstance(gacha.MySekaiHubView(u_stub, u_stub, guild.id, core.load_data()).build_embed(), discord.Embed)
+
+                vc_none_view = music.VoicePlayerControlView(None)
+                self.assertIsInstance(vc_none_view.build_embed(), discord.Embed)
+                stub_player = types.SimpleNamespace(
+                    guild=types.SimpleNamespace(),
+                    tracks=[],
+                    current_track=None,
+                    current_index=0,
+                    volume=0.5,
+                    loop_mode="all",
+                    deaf_mode=False,
+                    playback_speed=1.0,
+                    stay_247=False,
+                    playlist_platform="YouTube",
+                    playlist_name="테스트",
+                    sleep_until_ts=0,
+                    is_paused_flag=False,
+                )
+                self.assertIsInstance(music.VoicePlayerControlView(stub_player).build_embed(), discord.Embed)
+                # Ensure economy leaderboard & genshin/hsr ranking views render without load errors
+                self.assertIsInstance(economy.EconomyLeaderboardView(u_stub, guild.id).build_embed(), discord.Embed)
+
+                async def _async_checks():
+                    # Non-owner guild admin blocked on global reset handlers
+                    for reset_fn in (dash_v._sub_reset_sekai, dash_v._sub_reset_genshin, dash_v._sub_reset_hsr):
+                        inter_blk = _make_interaction(u_admin, guild, client)
+                        await reset_fn(inter_blk)
+                        self.assertTrue(inter_blk.response.send_message.called)
+                        sent_kw = inter_blk.response.send_message.call_args.kwargs
+                        self.assertIsNone(sent_kw.get("view"))
+
+                    # ProsekaRegisterView with user=None works safely and defers first
+                    reg_v = gacha.ProsekaRegisterView(None, guild_id=guild.id)
+                    reg_inter = _make_interaction(u_stub, guild, client)
+                    await reg_v.register_btn.callback(reg_inter)
+                    self.assertTrue(reg_inter.response.defer.called)
+                    self.assertFalse(reg_inter.response.edit_message.called)
+                    self.assertTrue(reg_inter.followup.send.called)
+
+                    # SupporterManageView.refresh_message defers before to_thread build_embed
+                    sup_v = stats_cog.SupporterManageView(client, u_owner.id)
+                    sup_inter = _make_interaction(u_owner, guild, client)
+                    await sup_v.refresh_message(sup_inter, notice="테스트")
+                    self.assertTrue(sup_inter.response.defer.called)
+                    self.assertFalse(sup_inter.response.edit_message.called)
+                    self.assertTrue(sup_inter.edit_original_response.called)
+
+                asyncio.run(_async_checks())
+        finally:
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+            core.BOT_OWNER_ID = orig_owner_id
+            core._RUNTIME_OWNER_IDS.clear()
+            core._RUNTIME_OWNER_IDS.update(orig_runtime_owners)
+
+
 if __name__ == "__main__":
     unittest.main()
+
 
 
 

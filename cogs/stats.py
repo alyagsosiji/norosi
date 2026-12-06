@@ -850,7 +850,7 @@ class RecruitLobbyView(core.SafeView):
         )
 
         host_name = self.host.display_name if self.host else "방장"
-        host_avatar = self.host.display_avatar.url if (self.host and hasattr(self.host, "display_avatar")) else None
+        host_avatar = getattr(getattr(self.host, "display_avatar", None), "url", None)
         embed.set_author(
             name=f"{host_name} 님의 파티 모집",
             icon_url=host_avatar
@@ -1281,7 +1281,7 @@ class SponsorView(core.SafeView):
 
     @discord.ui.button(label="✍️ 내 전당 메시지·공개 설정", style=discord.ButtonStyle.secondary, row=1)
     async def btn_edit_hof_msg(self, interaction: discord.Interaction, button: discord.ui.Button):
-        st = await asyncio.to_thread(core.get_user_supporter_status, interaction.user.id)
+        st = core.get_user_supporter_status(interaction.user.id)
         if not st.get("is_supporter"):
             await core.safe_send_response(
                 interaction,
@@ -1744,14 +1744,10 @@ class SupporterManageView(core.SafeView):
         return embed
 
     async def refresh_message(self, interaction: discord.Interaction, notice: str = ""):
+        if not interaction.response.is_done():
+            await core.safe_defer(interaction)
         embed = await asyncio.to_thread(self.build_embed, notice)
-        if interaction.response.is_done():
-            await core.safe_edit_response(interaction, embed=embed, view=self)
-        else:
-            try:
-                await interaction.response.edit_message(embed=embed, view=self)
-            except Exception:
-                await core.safe_send_response(interaction, embed=embed, view=self, ephemeral=True)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
 
     @discord.ui.select(
         cls=discord.ui.UserSelect,

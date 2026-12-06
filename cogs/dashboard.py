@@ -5035,14 +5035,14 @@ class MasterDashboardView(core.SafeView):
             },
             "admin_reset": {
                 "title": "⚠️ [서버 관리자] 서버 자가진단 & 데이터 초기화 안전 제어판",
-                "desc": "서버 권한·채널 설정을 자가진단하거나 선택한 게임/시스템의 현재 서버 데이터를 초기화합니다. (초기화 클릭 시 2차 확인창 표시)",
+                "desc": "서버 권한·채널 설정을 자가진단하거나 현재 서버 데이터를 초기화합니다. (프로세카·원신·스타레일 통합 보관함 초기화는 👑 봇 주인 전용 · 클릭 시 2차 확인창 표시)",
                 "perm": PERM_ADMIN,
                 "buttons": [
                     ("서버 설정·권한 자가진단", "🩺", discord.ButtonStyle.success, self._sub_admin_health_check),
                     ("D-Day & 음악설정 초기화", "📅", discord.ButtonStyle.danger, self._sub_reset_dday),
-                    ("프로세카 서버 보관함 초기화", "🎤", discord.ButtonStyle.danger, self._sub_reset_sekai),
-                    ("원신 서버 보관함 초기화", "🌠", discord.ButtonStyle.danger, self._sub_reset_genshin),
-                    ("스타레일 서버 보관함 초기화", "🚄", discord.ButtonStyle.danger, self._sub_reset_hsr),
+                    ("프로세카 통합 보관함 초기화 (봇주)", "🎤", discord.ButtonStyle.danger, self._sub_reset_sekai),
+                    ("원신 통합 보관함 초기화 (봇주)", "🌠", discord.ButtonStyle.danger, self._sub_reset_genshin),
+                    ("스타레일 통합 보관함 초기화 (봇주)", "🚄", discord.ButtonStyle.danger, self._sub_reset_hsr),
                     ("서버 전체 데이터 영구 파기", "🗑️", discord.ButtonStyle.danger, self._sub_reset_guild_all),
                 ],
             },
@@ -5418,7 +5418,7 @@ class MasterDashboardView(core.SafeView):
             name="🌐 일반 (3p)",
             value=(
                 "• **`1p`** 출석체크 · 월간달력 · 출석랭킹 · D-Day · 생일 · 프세카 일정\n"
-                "• **`2p`** 플리 스튜디오 · 무드라디오 · 음악추천 · 애청곡 · 배속/음성방 · 오디오진단\n"
+                "• **`2p`** 플리 스튜디오 · 무드라디오 · 음악추천 · 애청곡 · 배속/음성방 · 임시음성방 리모컨\n"
                 "• **`3p`** 서버통계 · 파티모집 · 예약 이벤트(RSVP) · 날씨 · 릴레이소설 · 건의함"
             ),
             inline=False,
@@ -5453,8 +5453,9 @@ class MasterDashboardView(core.SafeView):
             ),
             inline=False,
         )
-        if self.user and hasattr(self.user, "display_avatar"):
-            embed.set_thumbnail(url=self.user.display_avatar.url)
+        _avatar_url = getattr(getattr(self.user, "display_avatar", None), "url", None)
+        if _avatar_url:
+            embed.set_thumbnail(url=_avatar_url)
         embed.set_footer(
             text=f"전체 {flat_total}페이지 (90종 기능) · 드롭다운 [🔍 통합 기능 검색] 지원"
         )
@@ -6170,7 +6171,7 @@ class MasterDashboardView(core.SafeView):
         if not isinstance(interaction.channel, (discord.TextChannel, discord.Thread)):
             await core.safe_send_response(interaction, "❌ 텍스트 채널 또는 스레드에서만 설정할 수 있습니다.", ephemeral=True)
             return
-        data = await asyncio.to_thread(core.load_data)
+        data = core.get_cached_data_ro()
         existing = community_core.get_sticky_config(data, interaction.guild.id, interaction.channel.id)
         modal = community.StickyConfigModal(interaction.channel, interval=1, color="gold", existing=existing)
         await interaction.response.send_modal(modal)
@@ -6356,34 +6357,34 @@ class MasterDashboardView(core.SafeView):
         )
 
     async def _sub_reset_sekai(self, interaction: discord.Interaction):
-        if not await self.check_admin_permission(interaction, action_name="프로세카 서버 보관함 초기화", require_strict_admin=True):
+        if not await self.check_bot_owner_permission(interaction, action_name="전 서버 통합 프로세카 보관함 초기화"):
             return
         view = gacha.GuildGachaResetConfirmView(interaction.guild)
         await core.safe_send_response(
             interaction,
-            f"⚠️ **정말로 `{interaction.guild.name}` 서버의 모든 유저 프로세카 캐릭터 보관함을 초기화하시겠습니까?**",
+            "⚠️ **정말로 전 서버 통합 프로세카 캐릭터 보관함 및 명예의 전당 데이터를 초기화하시겠습니까? (복구 불가)**",
             view=view,
             ephemeral=True,
         )
 
     async def _sub_reset_genshin(self, interaction: discord.Interaction):
-        if not await self.check_admin_permission(interaction, action_name="원신 서버 데이터 초기화", require_strict_admin=True):
+        if not await self.check_bot_owner_permission(interaction, action_name="전 서버 통합 원신 데이터 초기화"):
             return
         view = genshin.GenshinGuildResetConfirmView(interaction.guild.id, interaction.user)
         await core.safe_send_response(
             interaction,
-            f"⚠️ **정말로 `{interaction.guild.name}` 서버의 원신 기원/보관함 데이터를 초기화하시겠습니까?**",
+            "⚠️ **정말로 전 서버 통합 원신 기원/보관함 데이터를 초기화하시겠습니까? (복구 불가)**",
             view=view,
             ephemeral=True,
         )
 
     async def _sub_reset_hsr(self, interaction: discord.Interaction):
-        if not await self.check_admin_permission(interaction, action_name="스타레일 서버 데이터 초기화", require_strict_admin=True):
+        if not await self.check_bot_owner_permission(interaction, action_name="전 서버 통합 스타레일 데이터 초기화"):
             return
         view = hsr.HSRGuildResetConfirmView(interaction.guild.id, interaction.user)
         await core.safe_send_response(
             interaction,
-            f"⚠️ **정말로 `{interaction.guild.name}` 서버의 스타레일 워프/보관함 데이터를 초기화하시겠습니까?**",
+            "⚠️ **정말로 전 서버 통합 스타레일 워프/보관함 데이터를 초기화하시겠습니까? (복구 불가)**",
             view=view,
             ephemeral=True,
         )
@@ -7396,7 +7397,7 @@ class MasterDashboardView(core.SafeView):
                 view = PartnerProposeUserSelectView(interaction.user, self.bot or interaction.client)
                 embed = discord.Embed(
                     title="💌 파트너(짝꿍) 신청하기",
-                    description="현재 등록된 파트너가 없습니다.\n• **혜택:** 카드 선물(`50💎`), 파트너 농장 물주기(`+15💎`), 공동 D-Day·음악 연동",
+                    description="현재 등록된 파트너가 없습니다.\n• **혜택:** 카드 선물(`50💎`), 파트너 농장 물주기(`+50💎·+100🪙`), 공동 D-Day·음악 연동",
                     color=discord.Color.from_rgb(255, 105, 180),
                     timestamp=datetime.datetime.now(core.KST),
                 )

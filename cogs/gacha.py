@@ -447,7 +447,7 @@ def build_gacha_pull_embed(
     embed.add_field(name="🎯 현재 픽업", value=core.truncate_text(pickup_summary, 1000) or "-", inline=False)
 
     if user:
-        author_icon = user.display_avatar.url if hasattr(user, "display_avatar") else None
+        author_icon = getattr(getattr(user, "display_avatar", None), "url", None)
         embed.set_author(name=f"{user.display_name}님의 가챠 결과", icon_url=author_icon)
 
     embed.set_footer(text=f"{b_cfg['short_name']} • {pull_lbl} • 하단 버튼으로 현재 창에서 즉시 재뽑기·전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
@@ -1400,19 +1400,17 @@ class ProsekaRegisterView(core.SafeView):
 
     @discord.ui.button(label="📝 프로세카 가챠 등록", style=discord.ButtonStyle.success)
     async def register_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if interaction.user.id != self.user.id:
+        if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인만 등록 버튼을 누를 수 있습니다.", ephemeral=True)
             return
+        await core.safe_defer(interaction)
         ok, msg, _ = await asyncio.to_thread(
             core.register_proseka_gacha_user, interaction.guild_id or self.guild_id or 0, interaction.user.id
         )
         if ok:
             button.disabled = True
             button.label = "✅ 등록 완료"
-            try:
-                await interaction.response.edit_message(view=self)
-            except Exception:
-                pass
+            await core.safe_edit_response(interaction, view=self)
         await core.safe_send_response(interaction, f"{'🎉' if ok else 'ℹ️'} {msg}", ephemeral=True)
 
 
@@ -4267,7 +4265,7 @@ class GachaRankingView(core.SafeView):
         medals = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣"]
         if self.current_tab == "overall":
             embed = discord.Embed(
-                title=f"🏆 {self.guild_name} 프로세카 가챠 랭킹",
+                title="🏆 전 서버 통합 프로세카 가챠 랭킹",
                 description=f"한국 서버 전체 도감(`{self.total_db_cards:,}종`) 기준 실시간 순위입니다.",
                 color=discord.Color.gold(),
                 timestamp=datetime.datetime.now(core.KST),
@@ -4309,7 +4307,7 @@ class GachaRankingView(core.SafeView):
 
         # 명예의 전당 & 픽업 ★4 로그 탭
         embed = discord.Embed(
-            title=f"👑 {self.guild_name} 명예의 전당 & 픽업 로그",
+            title="👑 전 서버 통합 명예의 전당 & 픽업 로그",
             description="단일 10연차 최다 ★4·생일 신기록과 최근 픽업 획득 현황입니다. *(연습 모드 제외)*",
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST),
@@ -8818,7 +8816,7 @@ class GachaCog(commands.Cog):
 
         await interaction.followup.send(embed=embed, view=prof_view)
 
-    @app_commands.command(name="가챠랭킹", description="서버의 수집률/★4 보유 순위 및 단일 10연차 최고 비틱 명예의 전당·픽업 로그를 확인합니다.")
+    @app_commands.command(name="가챠랭킹", description="전 서버 통합 수집률/★4 보유 순위 및 단일 10연차 최고 비틱 명예의 전당·픽업 로그를 확인합니다.")
     async def gacha_ranking_cmd(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
@@ -8828,7 +8826,7 @@ class GachaCog(commands.Cog):
 
         has_hof = bool(hall_of_fame.get("top_records") or hall_of_fame.get("recent_pickup_logs") or hall_of_fame.get("recent_high_logs"))
         if not stats_list and not has_hof:
-            await interaction.followup.send("📭 아직 이 서버에서 가챠를 진행한 유저가 없습니다. `/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)로 첫 주인공이 되어보세요!")
+            await interaction.followup.send("📭 아직 프로세카 가챠를 진행한 유저가 없습니다. `/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)로 첫 주인공이 되어보세요!")
             return
 
         guild_name = interaction.guild.name if interaction.guild else "서버"
@@ -9495,7 +9493,9 @@ class MySekaiHubView(core.SafeView):
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_thumbnail(url=self.owner.display_avatar.url)
+        _avatar_url = getattr(getattr(self.owner, "display_avatar", None), "url", None)
+        if _avatar_url:
+            embed.set_thumbnail(url=_avatar_url)
         embed.add_field(
             name="🎨 적용 배경 테마",
             value=f"**{theme_info['name']}** (`+{theme_info['bonus']}💎/일`)\n└ *{theme_info['desc']}*",

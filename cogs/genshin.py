@@ -223,7 +223,7 @@ def _build_genshin_result_embed(result: dict, user: discord.abc.User | None) -> 
     )
     embed.add_field(name="🧭 천장 스택 & 재화 현황", value=f"{pity_line}\n{wallet_line}", inline=False)
     if user:
-        embed.set_author(name=f"{user.display_name}님의 티바트 기원", icon_url=user.display_avatar.url)
+        embed.set_author(name=f"{user.display_name}님의 티바트 기원", icon_url=getattr(getattr(user, "display_avatar", None), "url", None))
     embed.set_footer(text=f"하단 버튼으로 현재 창에서 즉시 재기원·배너 전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
 
     high_items = [it for it in drawn if it["rank"] >= 5]
@@ -2027,7 +2027,12 @@ class GenshinRankingView(core.SafeView):
         msg = getattr(interaction, "message", None)
         if not msg:
             return
-        mode_map = {"🏆 서버 컬렉션 랭킹": "ranking", "🌟 10연 명예의 전당": "hof", "⚡ 최근 ★5 속보": "recent"}
+        mode_map = {
+            "🏆 통합 컬렉션 랭킹": "ranking",
+            "🏆 서버 컬렉션 랭킹": "ranking",
+            "🌟 10연 명예의 전당": "hof",
+            "⚡ 최근 ★5 속보": "recent",
+        }
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []) or []:
                 lbl = str(getattr(comp, "label", "") or "")
@@ -2037,7 +2042,7 @@ class GenshinRankingView(core.SafeView):
 
     def _build(self):
         self.clear_items()
-        for lbl, m in [("🏆 서버 컬렉션 랭킹", "ranking"), ("🌟 10연 명예의 전당", "hof"), ("⚡ 최근 ★5 속보", "recent")]:
+        for lbl, m in [("🏆 통합 컬렉션 랭킹", "ranking"), ("🌟 10연 명예의 전당", "hof"), ("⚡ 최근 ★5 속보", "recent")]:
             b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.primary if self.mode == m else discord.ButtonStyle.secondary, row=0)
 
             async def _cb(interaction: discord.Interaction, target_m=m):
@@ -2059,7 +2064,7 @@ class GenshinRankingView(core.SafeView):
         self.add_item(ref)
 
     def build_embed(self, guild: discord.Guild | None = None) -> discord.Embed:
-        data = core.load_data()
+        data = core.get_cached_data_ro()
         g_users = core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET)
 
         if self.mode == "hof":
@@ -2090,7 +2095,7 @@ class GenshinRankingView(core.SafeView):
                 rad = "🌈광휘 " if r.get("is_radiance") else ("🎯픽업 " if r.get("is_pickup") else "")
                 lines.append(f"• **{uname}**: {rad}**★★★★★ {r['name']}** (`{r.get('pity', '?')}스택` · {r.get('banner', '')})")
             desc = "\n".join(lines) if lines else "*(최근 ★5 출현 로그가 없습니다)*"
-            emb = discord.Embed(title="⚡ 원신 서버 ★5 최근 획득 속보", description=desc, color=discord.Color.from_rgb(255, 198, 84), timestamp=datetime.datetime.now(core.KST))
+            emb = discord.Embed(title="⚡ 원신 통합 ★5 최근 획득 속보", description=desc, color=discord.Color.from_rgb(255, 198, 84), timestamp=datetime.datetime.now(core.KST))
             return emb
 
         rows = []
@@ -2112,8 +2117,8 @@ class GenshinRankingView(core.SafeView):
             uname = mem.display_name if mem else f"여행자({uid_s})"
             medal = ["🥇", "🥈", "🥉"][idx - 1] if idx <= 3 else f"**#{idx}**"
             lines.append(f"{medal} **{uname}** — ★5 `{r5}종` (완전돌파 `{c6}`) · 도감 `{uq}종` · 기원 `{pl:,}회`")
-        desc = "\n".join(lines) if lines else "*(아직 이 서버에 원신 기원 기록이 있는 유저가 없습니다)*"
-        emb = discord.Embed(title="🏆 원신 서버 컬렉션 랭킹 TOP 15", description=desc, color=discord.Color.from_rgb(68, 152, 255), timestamp=datetime.datetime.now(core.KST))
+        desc = "\n".join(lines) if lines else "*(아직 원신 기원 기록이 있는 유저가 없습니다)*"
+        emb = discord.Embed(title="🏆 원신 통합 컬렉션 랭킹 TOP 15", description=desc, color=discord.Color.from_rgb(68, 152, 255), timestamp=datetime.datetime.now(core.KST))
         return emb
 
 
@@ -2698,7 +2703,7 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
         if warn_note:
             await interaction.followup.send(warn_note, ephemeral=True)
 
-    @app_commands.command(name="랭킹", description="🏆 서버 원신 수집 랭킹 · 10연 명예의 전당 · 최근 ★5 속보를 확인합니다")
+    @app_commands.command(name="랭킹", description="🏆 전 서버 통합 원신 수집 랭킹 · 10연 명예의 전당 · 최근 ★5 속보를 확인합니다")
     async def ranking_cmd(self, interaction: discord.Interaction):
         v = GenshinRankingView(interaction.guild_id or 0, mode="ranking")
         await core.safe_send_response(interaction, embed=v.build_embed(interaction.guild), view=v)

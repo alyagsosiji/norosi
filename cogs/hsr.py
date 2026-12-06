@@ -205,7 +205,7 @@ def _build_hsr_result_embed(result: dict, user: discord.abc.User | None) -> tupl
     )
     emb.add_field(name="🧭 워프 스택 & 재화 현황", value=f"{pity_line}\n{wallet_line}", inline=False)
     if user:
-        emb.set_author(name=f"{user.display_name}님의 은하열차 워프", icon_url=user.display_avatar.url)
+        emb.set_author(name=f"{user.display_name}님의 은하열차 워프", icon_url=getattr(getattr(user, "display_avatar", None), "url", None))
     emb.set_footer(text=f"하단 버튼으로 현재 창에서 즉시 재워프·배너 전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
 
     high_items = [it for it in drawn if it["rank"] >= 5]
@@ -2065,7 +2065,12 @@ class HSRRankingView(core.SafeView):
         msg = getattr(interaction, "message", None)
         if not msg:
             return
-        mode_map = {"🏆 서버 컬렉션 랭킹": "ranking", "🌟 10연 워프 명예의 전당": "hof", "⚡ 최근 ★5 속보": "recent"}
+        mode_map = {
+            "🏆 통합 컬렉션 랭킹": "ranking",
+            "🏆 서버 컬렉션 랭킹": "ranking",
+            "🌟 10연 워프 명예의 전당": "hof",
+            "⚡ 최근 ★5 속보": "recent",
+        }
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []) or []:
                 lbl = str(getattr(comp, "label", "") or "")
@@ -2075,7 +2080,7 @@ class HSRRankingView(core.SafeView):
 
     def _build(self):
         self.clear_items()
-        for lbl, m in [("🏆 서버 컬렉션 랭킹", "ranking"), ("🌟 10연 워프 명예의 전당", "hof"), ("⚡ 최근 ★5 속보", "recent")]:
+        for lbl, m in [("🏆 통합 컬렉션 랭킹", "ranking"), ("🌟 10연 워프 명예의 전당", "hof"), ("⚡ 최근 ★5 속보", "recent")]:
             b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.primary if self.mode == m else discord.ButtonStyle.secondary, row=0)
 
             async def _cb(interaction: discord.Interaction, target_m=m):
@@ -2097,7 +2102,7 @@ class HSRRankingView(core.SafeView):
         self.add_item(ref)
 
     def build_embed(self, guild: discord.Guild | None = None) -> discord.Embed:
-        data = core.load_data()
+        data = core.get_cached_data_ro()
         g_users = core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET)
 
         if self.mode == "hof":
@@ -2128,7 +2133,7 @@ class HSRRankingView(core.SafeView):
                 pk = "🎯픽업 " if r.get("is_pickup") else ""
                 lines.append(f"• **{uname}**: {pk}**★★★★★ {r['name']}** (`{r.get('pity', '?')}스택` · {r.get('banner', '')})")
             desc = "\n".join(lines) if lines else "*(최근 ★5 도약 로그가 없습니다)*"
-            emb = discord.Embed(title="⚡ 스타레일 서버 ★5 최근 획득 속보", description=desc, color=discord.Color.from_rgb(255, 198, 86), timestamp=datetime.datetime.now(core.KST))
+            emb = discord.Embed(title="⚡ 스타레일 통합 ★5 최근 획득 속보", description=desc, color=discord.Color.from_rgb(255, 198, 86), timestamp=datetime.datetime.now(core.KST))
             return emb
 
         rows = []
@@ -2150,8 +2155,8 @@ class HSRRankingView(core.SafeView):
             uname = mem.display_name if mem else f"개척자({uid_s})"
             medal = ["🥇", "🥈", "🥉"][idx - 1] if idx <= 3 else f"**#{idx}**"
             lines.append(f"{medal} **{uname}** — ★5 `{r5}종` (성혼6 `{e6}`) · 도감 `{uq}종` · 워프 `{pl:,}회`")
-        desc = "\n".join(lines) if lines else "*(아직 이 서버에 스타레일 워프 기록이 있는 유저가 없습니다)*"
-        emb = discord.Embed(title="🏆 스타레일 서버 컬렉션 랭킹 TOP 15", description=desc, color=discord.Color.from_rgb(174, 114, 255), timestamp=datetime.datetime.now(core.KST))
+        desc = "\n".join(lines) if lines else "*(아직 스타레일 워프 기록이 있는 유저가 없습니다)*"
+        emb = discord.Embed(title="🏆 스타레일 통합 컬렉션 랭킹 TOP 15", description=desc, color=discord.Color.from_rgb(174, 114, 255), timestamp=datetime.datetime.now(core.KST))
         return emb
 
 
@@ -2751,7 +2756,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         if warn_note:
             await interaction.followup.send(warn_note, ephemeral=True)
 
-    @app_commands.command(name="랭킹", description="🏆 서버 스타레일 수집 랭킹 · 10연 명예의 전당 · 최근 ★5 속보를 확인합니다")
+    @app_commands.command(name="랭킹", description="🏆 전 서버 통합 스타레일 수집 랭킹 · 10연 명예의 전당 · 최근 ★5 속보를 확인합니다")
     async def ranking_cmd(self, interaction: discord.Interaction):
         v = HSRRankingView(interaction.guild_id or 0, mode="ranking")
         await core.safe_send_response(interaction, embed=v.build_embed(interaction.guild), view=v)

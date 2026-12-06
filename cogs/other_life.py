@@ -881,7 +881,7 @@ class OtherLifeCollectionView(core.SafeView):
                     if len(hint) > 150:
                         hint = hint[:149] + "…"
                     lines.append(
-                        f"🔒 **[{slot_tag}] ???** `[{em['rarity']}]` *(초회 +120💎)*\n"
+                        f"🔒 **[{slot_tag}] ???** `[{em['rarity']}]` *(초회 +80💎)*\n"
                         f"> 💡 {hint}"
                     )
 
@@ -921,7 +921,7 @@ class OtherLifeCollectionView(core.SafeView):
                 timestamp=datetime.datetime.now(core.KST),
             )
             embed.set_footer(
-                text=f"엔딩 도감 {self.page + 1} / {max_p + 1} 페이지 (필터 {len(filtered_ids):,}종)  •  초회 해금 시 +120💎 보너스"
+                text=f"엔딩 도감 {self.page + 1} / {max_p + 1} 페이지 (필터 {len(filtered_ids):,}종)  •  초회 해금 시 +80💎 보너스"
             )
             return embed
 
@@ -1634,7 +1634,7 @@ class OtherLifeGameView(core.SafeView):
                 color=0x38BDF8,
                 timestamp=datetime.datetime.now(core.KST),
             )
-            embed.set_footer(text="하루 3회 완결 💎 보상 (초회 엔딩 해금 시 +120💎 보너스)")
+            embed.set_footer(text="하루 3회 완결 💎 보상 (초회 엔딩 해금 시 +80💎 보너스)")
             return embed
 
         # ── Finished Ending Embed ──

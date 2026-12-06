@@ -2049,7 +2049,18 @@ class VoicePlayerControlView(core.SafeView):
 
     def build_embed(self) -> discord.Embed:
         self.update_components()
-        vc = self.player.guild.voice_client
+        if not self.player:
+            return discord.Embed(
+                title="⏹️ 음성채널 자동재생 종료",
+                description=(
+                    "음성채널 자동재생 세션이 종료되었습니다.\n"
+                    "`/설정` (`🌐 일반` ➔ `💿 플리 스튜디오`)에서 **`[🔊 음성채널 순차 자동재생]`** 버튼을 누르면 언제든 다시 시작할 수 있습니다!"
+                ),
+                color=discord.Color.dark_grey(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+        guild_obj = getattr(self.player, "guild", None)
+        vc = getattr(guild_obj, "voice_client", None)
         connected = bool(vc and vc.is_connected())
         vc_name = vc.channel.name if (connected and vc.channel) else "연결 종료됨"
         p_meta = core.PLAYLIST_PLATFORMS.get(self.player.playlist_platform, core.PLAYLIST_PLATFORMS["YouTube"])
@@ -2071,7 +2082,7 @@ class VoicePlayerControlView(core.SafeView):
                 title=f"⏹️ [{self.player.playlist_name}] 음성채널 자동재생 종료",
                 description=(
                     "음성채널 자동재생이 정지되었거나 완료되었습니다.\n"
-                    "`/설정` (`🌐 일반` ➔ `💿 플레이리스트 스튜디오`)에서 **`[🔊 음성채널 순차 자동재생]`** 버튼을 누르면 언제든 다시 시작할 수 있습니다!"
+                    "`/설정` (`🌐 일반` ➔ `💿 플리 스튜디오`)에서 **`[🔊 음성채널 순차 자동재생]`** 버튼을 누르면 언제든 다시 시작할 수 있습니다!"
                 ) + ("\n\n📻 **24/7 상주 모드가 켜져 있습니다.** 잠시 후 자동으로 원래 플레이리스트로 재접속합니다." if stay_247 else ""),
                 color=discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST)
@@ -5045,7 +5056,7 @@ class MusicCog(commands.Cog):
             await asyncio.to_thread(core.save_data, data)
             studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=target_pl["id"])
             embed = studio.build_embed()
-            embed.set_author(name=f"🎉 플레이리스트 일괄 가져오기 완료! ({meta['platform']})", icon_url=target_user.display_avatar.url)
+            embed.set_author(name=f"🎉 플레이리스트 일괄 가져오기 완료! ({meta['platform']})", icon_url=getattr(getattr(target_user, "display_avatar", None), "url", None))
             sent_msg = await interaction.followup.send(
                 content=f"🎉 **{action_msg}**\n하단의 **`[🔊 음성채널 순차 자동재생]`** 버튼을 눌러 바로 감상하실 수 있습니다 ✨",
                 embed=embed,
@@ -5472,7 +5483,9 @@ class MusicCog(commands.Cog):
             color=0x5865F2,
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_thumbnail(url=target_user.display_avatar.url)
+        _avatar_url = getattr(getattr(target_user, "display_avatar", None), "url", None)
+        if _avatar_url:
+            embed.set_thumbnail(url=_avatar_url)
 
         for i, pl in enumerate(pls, start=1):
             p_plat = pl.get("platform", "YouTube")

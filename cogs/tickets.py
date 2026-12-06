@@ -665,9 +665,7 @@ class TicketPanelView(core.SafeView):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 티켓을 열 수 있습니다.", ephemeral=True)
             return
-        allowed, err_msg, _ = await asyncio.to_thread(
-            ticket_core.can_open_ticket, interaction.guild.id, interaction.user.id
-        )
+        allowed, err_msg, _ = ticket_core.can_open_ticket(interaction.guild.id, interaction.user.id)
         if not allowed:
             await core.safe_send_response(interaction, err_msg, ephemeral=True)
             return

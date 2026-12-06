@@ -460,8 +460,9 @@ class ShowcaseView(core.SafeView):
             color=0xEC4899,
             timestamp=datetime.datetime.now(core.KST),
         )
-        if self.user and hasattr(self.user, "display_avatar"):
-            embed.set_thumbnail(url=self.user.display_avatar.url)
+        _avatar_url = getattr(getattr(self.user, "display_avatar", None), "url", None)
+        if _avatar_url:
+            embed.set_thumbnail(url=_avatar_url)
 
         if self.tab == "badges":
             unlocked = ach.get("unlocked") or []

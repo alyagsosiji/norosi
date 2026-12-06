@@ -706,8 +706,9 @@ async def _send_profile_card(
         embed.set_image(url="attachment://profile_card.png")
         await target_send(embed=embed, file=file, view=view)
     else:
-        if hasattr(target_user, "display_avatar"):
-            embed.set_thumbnail(url=target_user.display_avatar.url)
+        _avatar_url = getattr(getattr(target_user, "display_avatar", None), "url", None)
+        if _avatar_url:
+            embed.set_thumbnail(url=_avatar_url)
         await target_send(embed=embed, view=view)
 
 
@@ -1211,10 +1212,10 @@ class EconomyLeaderboardView(core.SafeView):
             title = "💎 통합 크리스탈 랭킹 TOP 15"
             rows = self.lb["by_crystal"]
         elif self.mode == "gold":
-            title = "🪙 서버 낚시·생활 골드 랭킹 TOP 15"
+            title = "🪙 통합 낚시·생활 골드 랭킹 TOP 15"
             rows = self.lb["by_gold"]
         else:
-            title = "🏦 서버 통합 순자산 랭킹 TOP 15 (💎 + 🪙×0.20)"
+            title = "🏦 통합 순자산 랭킹 TOP 15 (💎 + 🪙×0.20)"
             rows = self.lb["by_total"]
 
         my_uid = str(self.user.id) if self.user else ""
@@ -1355,7 +1356,7 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 통합
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
-    @app_commands.command(name="랭킹", description="🏦 서버 크리스탈 · 낚시 골드 · 통합 순자산 랭킹을 확인합니다.")
+    @app_commands.command(name="랭킹", description="🏦 전 서버 통합 크리스탈 · 낚시 골드 · 통합 순자산 랭킹을 확인합니다.")
     async def eco_ranking(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         guild_id = interaction.guild_id or 0

@@ -1796,8 +1796,9 @@ class NorosiBot(commands.Bot):
                 color=discord.Color.from_rgb(244, 114, 182),
                 timestamp=datetime.datetime.now(core.KST),
             )
-            if self.user and self.user.display_avatar:
-                emb.set_thumbnail(url=self.user.display_avatar.url)
+            _bot_avatar_url = getattr(getattr(self.user, "display_avatar", None), "url", None)
+            if _bot_avatar_url:
+                emb.set_thumbnail(url=_bot_avatar_url)
             emb.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
             await target_ch.send(embed=emb)
         except Exception as e:
@@ -4939,7 +4940,7 @@ def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -
             value=(
                 "`1단계` **`!점검 켜기 10분후 신규 기능 업데이트`** ➔ 일반 유저 명령/버튼 안전 차단\n"
                 "`2단계` **`!업데이트`** ➔ 사전 DB 자동 스냅샷(`pre_update`) + 최신 GitHub 코드 무중단 반영\n"
-                "`3단계` **봇 주인 계정으로 `/가챠`, `/낚시`, `/설정` 등 정상 작동 테스트**\n"
+                "`3단계` **봇 주인 계정으로 `/설정`, `/프로세카뽑기`, `/낚시 출조` 등 정상 작동 테스트**\n"
                 "`4단계` **`!점검 끄기`** ➔ 점검 해제 후 **`!업뎃공지 수정`** 으로 패치노트 검수 및 공지 발송"
             ),
             inline=False,

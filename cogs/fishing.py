@@ -3286,7 +3286,7 @@ class FishingRankingView(core.SafeView):
                     f"• **장착 장비:** {prof['rod_emoji']} `{prof['rod_name']}`  ·  {prof['reel_emoji']} `{prof['reel_name']}`{net_badge}\n"
                     f"• **어종 도감:** `{pd_cnt}/{tot}종 ({pct:.1f}%)`  ·  **수족관:** `{prof['tank_cnt']}칸`  ·  **보유 골드:** `{prof['gold']:,}🪙`"
                 )
-            desc_parts.append("\n**📏 보유 중인 서버 최대 길이(cm) 어종 1위 기록**")
+            desc_parts.append("\n**📏 보유 중인 통합 최대 길이(cm) 어종 1위 기록**")
             if len_recs:
                 for rec in len_recs[:8]:
                     he = fishing_core.HABITATS.get(rec.get("habitat", "lake"), fishing_core.HABITATS["lake"])["emoji"]
@@ -3297,7 +3297,7 @@ class FishingRankingView(core.SafeView):
             else:
                 desc_parts.append("> *(현재 보유 중인 길이 1위 신기록이 없습니다.)*")
 
-            desc_parts.append("\n**⚖️ 보유 중인 서버 최대 무게(kg) 어종 1위 기록**")
+            desc_parts.append("\n**⚖️ 보유 중인 통합 최대 무게(kg) 어종 1위 기록**")
             if wt_recs:
                 for rec in wt_recs[:8]:
                     he = fishing_core.HABITATS.get(rec.get("habitat", "lake"), fishing_core.HABITATS["lake"])["emoji"]
@@ -3308,7 +3308,7 @@ class FishingRankingView(core.SafeView):
                 desc_parts.append("> *(현재 보유 중인 무게 1위 신기록이 없습니다.)*")
 
             embed = discord.Embed(
-                title=f"👤 서버 낚시 랭커 상세 정보 — {disp_name}",
+                title=f"👤 통합 낚시 랭커 상세 정보 — {disp_name}",
                 description="\n".join(desc_parts)[:4096],
                 color=0x0EA5E9,
                 timestamp=datetime.datetime.now(core.KST),
@@ -3318,7 +3318,7 @@ class FishingRankingView(core.SafeView):
         lines = []
         q_suffix = f" · 검색: `{self.search_query}`" if self.search_query else ""
         if self.mode == "length":
-            title = f"📏 서버 최대 길이(cm) 대물 랭킹 TOP 12{q_suffix}"
+            title = f"📏 통합 최대 길이(cm) 대물 랭킹 TOP 12{q_suffix}"
             filtered = [r for r in lb["length_top"] if self._matches_query(r)]
             for i, rec in enumerate(filtered[:12]):
                 m = medals[i] if i < 3 else f"`{i+1}.`"
@@ -3328,7 +3328,7 @@ class FishingRankingView(core.SafeView):
                     f"{m} **`{float(rec.get('val', 0)):.1f} cm`**{tr} — {he} ★{rec.get('rarity', 1)} **{rec.get('name', '물고기')}** · 👤 `{rec.get('user_name', '낚시꾼')}`"
                 )
         elif self.mode == "weight":
-            title = f"⚖️ 서버 최대 무게(kg) 거대어 랭킹 TOP 12{q_suffix}"
+            title = f"⚖️ 통합 최대 무게(kg) 거대어 랭킹 TOP 12{q_suffix}"
             filtered = [r for r in lb["weight_top"] if self._matches_query(r)]
             for i, rec in enumerate(filtered[:12]):
                 m = medals[i] if i < 3 else f"`{i+1}.`"
@@ -3337,7 +3337,7 @@ class FishingRankingView(core.SafeView):
                     f"{m} **`{_format_weight(float(rec.get('val', 0)))}`** — {he} ★{rec.get('rarity', 1)} **{rec.get('name', '물고기')}** · 👤 `{rec.get('user_name', '낚시꾼')}`"
                 )
         else:
-            title = f"📖 서버 어종 도감 수집왕 & 랭커 TOP 12{q_suffix}"
+            title = f"📖 통합 어종 도감 수집왕 & 랭커 TOP 12{q_suffix}"
             tot = lb["total_species_count"]
             filtered = [r for r in lb["dex_top"] if self._matches_query(r)]
             for i, rec in enumerate(filtered[:12]):
@@ -3348,7 +3348,7 @@ class FishingRankingView(core.SafeView):
                     f"{m} **{rec['user_name']}** — **`{rec['pokedex_cnt']}/{tot}종`** (`{pct:.1f}%`) · Lv.{rec['level']} · `{rec['total_catches']}마리`{rec_badge}"
                 )
 
-        body = "\n".join(lines) if lines else "> *(아직 이 조건의 서버 낚시 기록이 없습니다.)*"
+        body = "\n".join(lines) if lines else "> *(아직 이 조건의 통합 낚시 기록이 없습니다.)*"
         embed = discord.Embed(
             title=title,
             description=body[:4096],
@@ -5035,7 +5035,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
-    @app_commands.command(name="랭킹", description="🏆 서버 내 물고기 최대 길이(cm)·무게(kg)·도감 수집왕 순위 및 랭커 상세 정보 조회")
+    @app_commands.command(name="랭킹", description="🏆 전 서버 통합 물고기 최대 길이(cm)·무게(kg)·도감 수집왕 순위 및 랭커 상세 정보 조회")
     @app_commands.describe(
         기준="초기 순위표 기준 (최대 길이 / 최대 무게 / 도감 수집왕)",
         장소="서식지 필터 (전체 / 호수 / 강 / 바다)",
@@ -5183,7 +5183,7 @@ class FishingStandaloneCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="낚시랭킹", description="🏆 서버 내 물고기 최대 크기(cm)·무게(kg)·도감 순위 보드 및 랭커 상세 정보 조회")
+    @app_commands.command(name="낚시랭킹", description="🏆 전 서버 통합 물고기 최대 크기(cm)·무게(kg)·도감 순위 보드 및 랭커 상세 정보 조회")
     @app_commands.describe(
         기준="정렬 기준 (최대 길이 / 최대 무게 / 도감)",
         장소="수역 필터 (전체 / 호수 / 강 / 바다)",

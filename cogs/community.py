@@ -1399,7 +1399,7 @@ class RelayNovelView(core.SafeView):
         if not interaction.guild or not interaction.channel:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 참여할 수 있습니다.", ephemeral=True)
             return
-        data = await asyncio.to_thread(core.load_data)
+        data = core.get_cached_data_ro()
         story = community_core.get_active_relay_novel(data, interaction.guild.id, interaction.channel.id)
         if not story:
             await core.safe_send_response(interaction, "ℹ️ 이 소설은 이미 완결되었거나 종료되었습니다.", ephemeral=True)
@@ -4709,7 +4709,7 @@ class CommunityCog(commands.Cog):
         mode_val = 방식.value if 방식 else ("both" if (delay_val > 0 and interval_val > 1) else ("delay" if delay_val > 0 else "count"))
 
         if not 내용:
-            data = await asyncio.to_thread(core.load_data)
+            data = core.get_cached_data_ro()
             existing = community_core.get_sticky_config(data, interaction.guild.id, target_ch.id)
             modal = StickyConfigModal(
                 target_ch,

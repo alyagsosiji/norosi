@@ -102,18 +102,17 @@ def count_user_open_tickets(guild_id: int | str, user_id: int | str, data: Optio
 
 
 def can_open_ticket(guild_id: int | str, user_id: int | str) -> Tuple[bool, str, Dict[str, Any]]:
-    with core._DATA_LOCK:
-        data = core.get_cached_data_ro()
-        cfg = get_ticket_config(guild_id, data=data)
-        open_cnt = count_user_open_tickets(guild_id, user_id, data=data)
-        limit = int(cfg["max_per_user"])
-        if open_cnt >= limit:
-            return (
-                False,
-                f"⚠️ 현재 열려 있는 티켓이 이미 `{open_cnt}/{limit}개`입니다. 기존 티켓을 닫은 뒤 새로 열어주세요!",
-                cfg,
-            )
-        return True, "", cfg
+    data = core.get_cached_data_ro()
+    cfg = get_ticket_config(guild_id, data=data)
+    open_cnt = count_user_open_tickets(guild_id, user_id, data=data)
+    limit = int(cfg["max_per_user"])
+    if open_cnt >= limit:
+        return (
+            False,
+            f"⚠️ 현재 열려 있는 티켓이 이미 `{open_cnt}/{limit}개`입니다. 기존 티켓을 닫은 뒤 새로 열어주세요!",
+            cfg,
+        )
+    return True, "", cfg
 
 
 def reserve_next_ticket_number(guild_id: int | str) -> int:
