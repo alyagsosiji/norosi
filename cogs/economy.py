@@ -411,7 +411,7 @@ class GachaReportView(core.SafeView):
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.report = report or (
-            economy_core.build_gacha_report_stats(core.load_data(), self.guild_id, user.id, user.display_name)
+            economy_core.build_gacha_report_stats(core.get_cached_data_ro(), self.guild_id, user.id, user.display_name)
             if user is not None else None
         )
         self.tab = tab
@@ -435,7 +435,7 @@ class GachaReportView(core.SafeView):
                 item.style = discord.ButtonStyle.primary if key == self.tab else discord.ButtonStyle.secondary
 
     def build_embed(self) -> discord.Embed:
-        r = self.report or economy_core.build_gacha_report_stats(core.load_data(), self.guild_id, 0, "유저")
+        r = self.report or economy_core.build_gacha_report_stats(core.get_cached_data_ro(), self.guild_id, 0, "유저")
         if self.tab == "summary":
             s, g, h = r["sekai"], r["genshin"], r["hsr"]
             desc = (

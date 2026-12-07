@@ -82,31 +82,34 @@ class MusicRecommendView(core.SafeView):
     @discord.ui.button(label="❤️ 보관함 담기", style=discord.ButtonStyle.danger, row=0)
     async def like_music(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
         u_key = str(interaction.user.id)
+        u_name = interaction.user.display_name
 
-        # 프로필 무결성 보장 (attendance, crystals 등이 초기화되지 않도록 보호)
-        profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
-        liked_list = profile.get("liked_music")
-        if not isinstance(liked_list, list):
-            liked_list = []
-            profile["liked_music"] = liked_list
+        def _toggle_like_music(data: dict) -> bool:
+            profile = core.ensure_user_profile(data, u_key, u_name)
+            liked_list = profile.get("liked_music")
+            if not isinstance(liked_list, list):
+                liked_list = []
+                profile["liked_music"] = liked_list
 
-        found_idx = next((i for i, t in enumerate(liked_list) if t.get("url") == self.track_info.get("url")), None)
-        if found_idx is not None:
-            liked_list.pop(found_idx)
-            await asyncio.to_thread(core.save_data, data)
+            found_idx = next((i for i, t in enumerate(liked_list) if t.get("url") == self.track_info.get("url")), None)
+            if found_idx is not None:
+                liked_list.pop(found_idx)
+                return False
+
+            saved_item = dict(self.track_info)
+            saved_item["added_at"] = core.get_now_datetime_str()
+            saved_item["added_by"] = u_name
+            liked_list.append(saved_item)
+            return True
+
+        added = await core.async_mutate_data(_toggle_like_music)
+        if not added:
             await interaction.followup.send(
                 f"💔 **{self.track_info['title']}** 곡을 보관함에서 삭제했습니다.",
                 ephemeral=True
             )
             return
-
-        saved_item = dict(self.track_info)
-        saved_item["added_at"] = core.get_now_datetime_str()
-        saved_item["added_by"] = interaction.user.display_name
-        liked_list.append(saved_item)
-        await asyncio.to_thread(core.save_data, data)
 
         await interaction.followup.send(
             f"❤️ **{self.track_info['title']}** 곡이 보관함에 저장되었습니다!\n*(💡 다시 버튼을 누르면 보관함에서 언제든 삭제할 수 있습니다)*",
@@ -116,33 +119,42 @@ class MusicRecommendView(core.SafeView):
     @discord.ui.button(label="💿 플리 추가", style=discord.ButtonStyle.success, row=1)
     async def add_to_playlist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
         u_key = str(interaction.user.id)
-        profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
-        pls = core.ensure_user_playlists(profile, interaction.user.display_name)
-        target_pl = pls[0]
+        u_name = interaction.user.display_name
 
-        plat = _parse_platform_input(self.track_info.get("platform", ""), target_pl.get("platform", "Spotify"))
-        norm_trk = core.normalize_playlist_track({
-            "title": self.track_info.get("title", "제목 없음"),
-            "artist": self.track_info.get("artist", "아티스트 미지정"),
-            "platform": plat,
-            "url": self.track_info.get("url", ""),
-            "image": self.track_info.get("image"),
-            "memo": "추천 음악에서 담은 곡 ✨",
-        })
-        if any(t.get("title") == norm_trk["title"] and t.get("artist") == norm_trk["artist"] for t in target_pl["tracks"]):
+        def _add_rec_to_pl(data: dict):
+            profile = core.ensure_user_profile(data, u_key, u_name)
+            pls = core.ensure_user_playlists(profile, u_name)
+            target_pl = pls[0]
+
+            plat = _parse_platform_input(self.track_info.get("platform", ""), target_pl.get("platform", "Spotify"))
+            norm_trk = core.normalize_playlist_track({
+                "title": self.track_info.get("title", "제목 없음"),
+                "artist": self.track_info.get("artist", "아티스트 미지정"),
+                "platform": plat,
+                "url": self.track_info.get("url", ""),
+                "image": self.track_info.get("image"),
+                "memo": "추천 음악에서 담은 곡 ✨",
+            })
+            t_em = target_pl.get("emoji", "🎧")
+            t_nm = target_pl.get("name", "플레이리스트")
+            if any(t.get("title") == norm_trk["title"] and t.get("artist") == norm_trk["artist"] for t in target_pl["tracks"]):
+                return core.skip_save((False, norm_trk, t_em, t_nm))
+
+            target_pl["tracks"].append(norm_trk)
+            target_pl["updated_at"] = core.get_today_str()
+            return True, norm_trk, t_em, t_nm
+
+        added, norm_trk, t_em, t_nm = await core.async_mutate_data(_add_rec_to_pl)
+        if not added:
             await interaction.followup.send(
-                f"ℹ️ **{norm_trk['title']}** 곡은 이미 `{target_pl['emoji']} {target_pl['name']}` 플레이리스트에 들어있습니다! (`/설정` ➔ `💿 플레이리스트 스튜디오`에서 확인)",
+                f"ℹ️ **{norm_trk['title']}** 곡은 이미 `{t_em} {t_nm}` 플레이리스트에 들어있습니다! (`/설정` ➔ `💿 플레이리스트 스튜디오`에서 확인)",
                 ephemeral=True
             )
             return
 
-        target_pl["tracks"].append(norm_trk)
-        target_pl["updated_at"] = core.get_today_str()
-        await asyncio.to_thread(core.save_data, data)
         await interaction.followup.send(
-            f"💿 **{norm_trk['title']}** — `{norm_trk['artist']}` 곡을 **`{target_pl['emoji']} {target_pl['name']}`** 플레이리스트에 추가했습니다!\n"
+            f"💿 **{norm_trk['title']}** — `{norm_trk['artist']}` 곡을 **`{t_em} {t_nm}`** 플레이리스트에 추가했습니다!\n"
             f"*(💡 `/설정` ➔ `💿 플레이리스트 스튜디오`에서 편집하거나 채널에 공유할 수 있습니다)*",
             ephemeral=True
         )
@@ -472,13 +484,10 @@ class MusicScheduleAddModal(core.SafeModal, title="⏰ 새 맞춤 음악 추천 
             return
 
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        schedules = data.setdefault("music_schedules", [])
         sched_id = f"sched_{int(time.time())}_{random.randint(100, 999)}"
         ch_id = self.default_channel.id if self.default_channel else (interaction.channel_id or 0)
         genre_val = self.sched_genre.value.strip() if self.sched_genre.value and self.sched_genre.value.strip() else None
-
-        schedules.append({
+        entry = {
             "id": sched_id,
             "time": clean_time,
             "channel_id": ch_id,
@@ -486,9 +495,14 @@ class MusicScheduleAddModal(core.SafeModal, title="⏰ 새 맞춤 음악 추천 
             "name": self.sched_name.value.strip() or "맞춤 음악 추천",
             "genre": genre_val,
             "last_sent": ""
-        })
-        await asyncio.to_thread(core.save_data, data)
+        }
 
+        def _add_sched_modal(data: dict) -> list:
+            schedules = data.setdefault("music_schedules", [])
+            schedules.append(entry)
+            return list(schedules)
+
+        schedules = await core.async_mutate_data(_add_sched_modal)
         self.hub_view.set_schedules(schedules)
         await core.safe_edit_response(interaction, embed=self.hub_view.build_embed(), view=self.hub_view)
 
@@ -572,15 +586,19 @@ class MusicScheduleHubView(core.SafeView):
             await core.safe_defer(interaction)
             return
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        schedules = data.get("music_schedules", [])
-        data["music_schedules"] = [
-            s for s in schedules
-            if not (str(s.get("id")) == val and core.is_schedule_in_guild(s, self.guild))
-        ]
-        await asyncio.to_thread(core.save_data, data)
 
-        self.set_schedules(data["music_schedules"])
+        def _del_sched_hub(data: dict) -> list:
+            schedules = data.get("music_schedules", [])
+            data["music_schedules"] = [
+                s for s in schedules
+                if not (str(s.get("id")) == val and core.is_schedule_in_guild(s, self.guild))
+            ]
+            if len(data["music_schedules"]) == len(schedules):
+                return core.skip_save(list(schedules))
+            return list(data["music_schedules"])
+
+        updated_scheds = await core.async_mutate_data(_del_sched_hub)
+        self.set_schedules(updated_scheds)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
@@ -633,10 +651,9 @@ class PlaylistCreateEditModal(core.SafeModal):
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        u_key = str(self.studio_view.owner.id)
-        profile = core.ensure_user_profile(data, u_key, self.studio_view.owner.display_name)
-        pls = core.ensure_user_playlists(profile, self.studio_view.owner.display_name)
+        owner_id = self.studio_view.owner.id
+        owner_name = self.studio_view.owner.display_name
+        cur_pl_id = self.studio_view.current_pl_id
 
         clean_name = self.pl_name.value.strip() or "나만의 플레이리스트"
         clean_plat = _parse_platform_input(self.pl_platform.value, "YouTube")
@@ -644,17 +661,20 @@ class PlaylistCreateEditModal(core.SafeModal):
         clean_desc = (self.pl_desc.value or "나만의 감성 음악 플레이리스트 ✨").strip()
         today_s = core.get_today_str()
 
-        if self.is_edit:
-            target = next((p for p in pls if p["id"] == self.studio_view.current_pl_id), pls[0])
-            target["name"] = clean_name
-            target["platform"] = clean_plat
-            target["emoji"] = clean_emoji
-            target["desc"] = clean_desc
-            target["updated_at"] = today_s
-        else:
+        def _do_create_or_edit(data: dict):
+            u_key = str(owner_id)
+            profile = core.ensure_user_profile(data, u_key, owner_name)
+            pls = core.ensure_user_playlists(profile, owner_name)
+            if self.is_edit:
+                target = next((p for p in pls if p["id"] == cur_pl_id), pls[0])
+                target["name"] = clean_name
+                target["platform"] = clean_plat
+                target["emoji"] = clean_emoji
+                target["desc"] = clean_desc
+                target["updated_at"] = today_s
+                return True, (data, target["id"], False)
             if len(pls) >= 20:
-                await interaction.followup.send("❌ 플레이리스트는 1인당 최대 **20개**까지만 생성할 수 있습니다.", ephemeral=True)
-                return
+                return core.skip_save((False, None))
             new_id = f"pl_{int(time.time())}_{random.randint(100, 999)}"
             new_pl = {
                 "id": new_id,
@@ -669,11 +689,17 @@ class PlaylistCreateEditModal(core.SafeModal):
                 "updated_at": today_s,
             }
             pls.append(new_pl)
-            self.studio_view.current_pl_id = new_id
-            self.studio_view.current_page = 0
+            return True, (data, new_id, True)
 
-        await asyncio.to_thread(core.save_data, data)
-        self.studio_view.data = data
+        ok, res = await core.async_mutate_data(_do_create_or_edit)
+        if not ok:
+            await interaction.followup.send("❌ 플레이리스트는 1인당 최대 **20개**까지만 생성할 수 있습니다.", ephemeral=True)
+            return
+        fresh_data, pl_id, reset_page = res
+        self.studio_view.current_pl_id = pl_id
+        if reset_page:
+            self.studio_view.current_page = 0
+        self.studio_view.data = fresh_data
         if self.parent_message:
             try:
                 await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
@@ -731,32 +757,49 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
             if m_u:
                 raw_val = m_u.group(0)
 
+        owner_id = self.studio_view.owner.id
+        owner_name = self.studio_view.owner.display_name
+        target_pl_id = self.studio_view.current_pl_id
+
         # 만약 입력한 값이 단일 곡이 아닌 순수 플레이리스트 링크(YouTube, Spotify, SoundCloud)라면 자동으로 일괄 수록곡 추가
         # (단, watch?v=...&list=... 처럼 영상 ID가 포함된 링크는 사용자가 해당 영상 1곡만 추가하려는 것이므로 단일 곡으로 처리)
-        is_pl, pl_plat = core.is_playlist_url(raw_val, allow_watch_with_list=False)
+        is_pl, _pl_plat = core.is_playlist_url(raw_val, allow_watch_with_list=False)
         if is_pl:
             meta, pl_tracks, err = await core.extract_playlist_from_url(raw_val, max_tracks=100)
             if err or not pl_tracks:
                 await interaction.followup.send(f"❌ 플레이리스트 링크 추출 실패: {err or '수록곡 없음'}", ephemeral=True)
                 return
-            data = await asyncio.to_thread(core.load_data)
-            u_key = str(self.studio_view.owner.id)
-            profile = core.ensure_user_profile(data, u_key, self.studio_view.owner.display_name)
-            try:
-                target_pl, added_cnt, _ = core.import_playlist_into_profile_sync(
-                    profile,
-                    self.studio_view.owner.display_name,
-                    meta,
-                    pl_tracks,
-                    target_pl_id=self.studio_view.current_pl_id
+
+            def _do_import_modal(data: dict):
+                u_key = str(owner_id)
+                profile = core.ensure_user_profile(data, u_key, owner_name)
+                try:
+                    target_pl, added_cnt, _ = core.import_playlist_into_profile_sync(
+                        profile,
+                        owner_name,
+                        meta,
+                        pl_tracks,
+                        target_pl_id=target_pl_id
+                    )
+                except Exception as e:
+                    return core.skip_save((False, str(e)))
+                return True, (
+                    data,
+                    len(target_pl["tracks"]),
+                    target_pl.get("platform", "YouTube"),
+                    target_pl.get("emoji", "🎧"),
+                    target_pl.get("name", "플레이리스트"),
+                    added_cnt,
                 )
-            except Exception as e:
-                await interaction.followup.send(f"❌ 플레이리스트 추가 실패: {e}", ephemeral=True)
+
+            ok, res = await core.async_mutate_data(_do_import_modal)
+            if not ok:
+                await interaction.followup.send(f"❌ 플레이리스트 추가 실패: {res}", ephemeral=True)
                 return
 
-            await asyncio.to_thread(core.save_data, data)
-            self.studio_view.data = data
-            self.studio_view.current_page = max(0, (len(target_pl["tracks"]) - 1) // self.studio_view.items_per_page)
+            fresh_data, trk_cnt, t_plat, t_em, t_nm, added_cnt = res
+            self.studio_view.data = fresh_data
+            self.studio_view.current_page = max(0, (trk_cnt - 1) // self.studio_view.items_per_page)
             if self.parent_message:
                 try:
                     await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
@@ -768,10 +811,10 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
                 except Exception:
                     pass
 
-            p_meta = core.PLAYLIST_PLATFORMS.get(target_pl.get("platform", "YouTube"), core.PLAYLIST_PLATFORMS["YouTube"])
+            p_meta = core.PLAYLIST_PLATFORMS.get(t_plat, core.PLAYLIST_PLATFORMS["YouTube"])
             await interaction.followup.send(
                 f"🔗 {p_meta['emoji']} 감지된 **{meta.get('platform')}** 플레이리스트 링크로부터 "
-                f"`{target_pl['emoji']} {target_pl['name']}`에 수록곡 **총 {added_cnt}곡**을 일괄 추가했습니다!",
+                f"`{t_em} {t_nm}`에 수록곡 **총 {added_cnt}곡**을 일괄 추가했습니다!",
                 ephemeral=True
             )
             return
@@ -786,22 +829,25 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
             memo=self.memo_input.value or ""
         )
 
-        data = await asyncio.to_thread(core.load_data)
-        u_key = str(self.studio_view.owner.id)
-        profile = core.ensure_user_profile(data, u_key, self.studio_view.owner.display_name)
-        pls = core.ensure_user_playlists(profile, self.studio_view.owner.display_name)
-        target_pl = next((p for p in pls if p["id"] == self.studio_view.current_pl_id), pls[0])
+        def _do_add_single(data: dict):
+            u_key = str(owner_id)
+            profile = core.ensure_user_profile(data, u_key, owner_name)
+            pls = core.ensure_user_playlists(profile, owner_name)
+            target_pl = next((p for p in pls if p["id"] == target_pl_id), pls[0])
+            if len(target_pl["tracks"]) >= 100:
+                return core.skip_save((False, None))
+            target_pl["tracks"].append(resolved_track)
+            target_pl["updated_at"] = core.get_today_str()
+            return True, (data, len(target_pl["tracks"]), target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트"))
 
-        if len(target_pl["tracks"]) >= 100:
+        ok, res = await core.async_mutate_data(_do_add_single)
+        if not ok:
             await interaction.followup.send("❌ 하나의 플레이리스트에는 최대 **100곡**까지만 담을 수 있습니다.", ephemeral=True)
             return
 
-        target_pl["tracks"].append(resolved_track)
-        target_pl["updated_at"] = core.get_today_str()
-        await asyncio.to_thread(core.save_data, data)
-
-        self.studio_view.data = data
-        self.studio_view.current_page = max(0, (len(target_pl["tracks"]) - 1) // self.studio_view.items_per_page)
+        fresh_data, trk_cnt, t_em, t_nm = res
+        self.studio_view.data = fresh_data
+        self.studio_view.current_page = max(0, (trk_cnt - 1) // self.studio_view.items_per_page)
         if self.parent_message:
             try:
                 await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
@@ -816,7 +862,7 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
         p_meta = core.PLAYLIST_PLATFORMS.get(resolved_track["platform"], core.PLAYLIST_PLATFORMS["YouTube"])
         await interaction.followup.send(
             f"✅ {p_meta['emoji']} **[{resolved_track['title']}]({resolved_track['url']})** — `{resolved_track['artist']}` 곡이 "
-            f"**`{target_pl['emoji']} {target_pl['name']}`** 플레이리스트에 추가되었습니다!",
+            f"**`{t_em} {t_nm}`** 플레이리스트에 추가되었습니다!",
             ephemeral=True
         )
 
@@ -873,27 +919,33 @@ class PlaylistImportUrlModal(core.SafeModal, title="🔗 플리 링크로 통째
         mode_choice = (self.mode_input.value or "1").strip()
         target_pl_id = self.studio_view.current_pl_id if mode_choice == "2" else None
         custom_n = (self.custom_name.value or "").strip() or None
+        owner_id = self.studio_view.owner.id
+        owner_name = self.studio_view.owner.display_name
 
-        data = await asyncio.to_thread(core.load_data)
-        u_key = str(self.studio_view.owner.id)
-        profile = core.ensure_user_profile(data, u_key, self.studio_view.owner.display_name)
+        def _do_url_import(data: dict):
+            u_key = str(owner_id)
+            profile = core.ensure_user_profile(data, u_key, owner_name)
+            try:
+                t_pl, cnt, a_msg = core.import_playlist_into_profile_sync(
+                    profile,
+                    owner_name,
+                    meta,
+                    tracks,
+                    target_pl_id=target_pl_id,
+                    custom_name=custom_n
+                )
+            except Exception as e:
+                return core.skip_save((False, str(e)))
+            return True, (data, t_pl["id"], t_pl["platform"], copy.deepcopy(t_pl), cnt, a_msg)
 
-        try:
-            target_pl, count, action_msg = core.import_playlist_into_profile_sync(
-                profile,
-                self.studio_view.owner.display_name,
-                meta,
-                tracks,
-                target_pl_id=target_pl_id,
-                custom_name=custom_n
-            )
-        except Exception as e:
-            await interaction.followup.send(f"❌ 플레이리스트 가져오기 실패: {e}", ephemeral=True)
+        ok, res = await core.async_mutate_data(_do_url_import)
+        if not ok:
+            await interaction.followup.send(f"❌ 플레이리스트 가져오기 실패: {res}", ephemeral=True)
             return
 
-        await asyncio.to_thread(core.save_data, data)
-        self.studio_view.data = data
-        self.studio_view.current_pl_id = target_pl["id"]
+        fresh_data, pl_id, _pl_plat, target_pl, count, action_msg = res
+        self.studio_view.data = fresh_data
+        self.studio_view.current_pl_id = pl_id
         self.studio_view.current_page = 0
 
         if self.parent_message:
@@ -2254,22 +2306,31 @@ class VoicePlayerControlView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 현재 재생 중인 곡이 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-        my_pls = core.ensure_user_playlists(prof, interaction.user.display_name)
-        my_pl = my_pls[0]
         norm_t = core.normalize_playlist_track(cur_t)
-        if len(my_pl.get("tracks", [])) >= 100:
-            await interaction.followup.send(f"❌ 내 플레이리스트(`{my_pl['emoji']} {my_pl['name']}`)가 최대 곡 수(100곡)에 도달했습니다.", ephemeral=True)
+
+        def _grab_track(data: dict):
+            prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
+            my_pls = core.ensure_user_playlists(prof, interaction.user.display_name)
+            my_pl = my_pls[0]
+            t_em = my_pl.get("emoji", "🎧")
+            t_nm = my_pl.get("name", "플레이리스트")
+            if len(my_pl.get("tracks", [])) >= 100:
+                return core.skip_save(("full", t_em, t_nm))
+            if any(t.get("title") == norm_t["title"] and t.get("artist") == norm_t["artist"] for t in my_pl["tracks"]):
+                return core.skip_save(("dup", t_em, t_nm))
+            my_pl["tracks"].append(copy.deepcopy(norm_t))
+            my_pl["updated_at"] = core.get_today_str()
+            return "ok", t_em, t_nm
+
+        status, t_em, t_nm = await core.async_mutate_data(_grab_track)
+        if status == "full":
+            await interaction.followup.send(f"❌ 내 플레이리스트(`{t_em} {t_nm}`)가 최대 곡 수(100곡)에 도달했습니다.", ephemeral=True)
             return
-        if any(t.get("title") == norm_t["title"] and t.get("artist") == norm_t["artist"] for t in my_pl["tracks"]):
-            await interaction.followup.send(f"ℹ️ **{norm_t['title']}** 곡은 이미 `{my_pl['emoji']} {my_pl['name']}`에 들어있습니다!", ephemeral=True)
+        if status == "dup":
+            await interaction.followup.send(f"ℹ️ **{norm_t['title']}** 곡은 이미 `{t_em} {t_nm}`에 들어있습니다!", ephemeral=True)
             return
-        my_pl["tracks"].append(copy.deepcopy(norm_t))
-        my_pl["updated_at"] = core.get_today_str()
-        await asyncio.to_thread(core.save_data, data)
         await interaction.followup.send(
-            f"💿 현재 재생 중인 **{norm_t['title']}** — `{norm_t['artist']}` 곡을 내 `{my_pl['emoji']} {my_pl['name']}`에 저장했습니다!",
+            f"💿 현재 재생 중인 **{norm_t['title']}** — `{norm_t['artist']}` 곡을 내 `{t_em} {t_nm}`에 저장했습니다!",
             ephemeral=True
         )
 
@@ -2854,29 +2915,36 @@ class PlaylistReorderModal(core.SafeModal, title="🔢 곡 순번 변경 (자동
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, self.studio_view.owner.id, self.studio_view.owner.display_name)
-        pls = core.ensure_user_playlists(prof, self.studio_view.owner.display_name)
-        target_pl = next((p for p in pls if p["id"] == self.studio_view.current_pl_id), pls[0])
-        tracks = target_pl.get("tracks", [])
+        owner_id = self.studio_view.owner.id
+        owner_name = self.studio_view.owner.display_name
+        target_pl_id = self.studio_view.current_pl_id
 
-        total = len(tracks)
-        if total < 2:
+        def _do_reorder(data: dict):
+            prof = core.ensure_user_profile(data, owner_id, owner_name)
+            pls = core.ensure_user_playlists(prof, owner_name)
+            target_pl = next((p for p in pls if p["id"] == target_pl_id), pls[0])
+            tracks = target_pl.get("tracks", [])
+            total = len(tracks)
+            if total < 2:
+                return core.skip_save(("too_short", total, data, 0, None, 0))
+            idx_from = int(s_from) - 1
+            idx_to = max(0, min(total - 1, int(s_to) - 1))
+            if not (0 <= idx_from < total):
+                return core.skip_save(("bad_idx", total, data, 0, None, 0))
+            moved_track = tracks.pop(idx_from)
+            tracks.insert(idx_to, moved_track)
+            target_pl["updated_at"] = core.get_today_str()
+            return "ok", total, data, idx_from, moved_track.get("title"), idx_to
+
+        status, total, fresh_data, idx_from, moved_title, idx_to = await core.async_mutate_data(_do_reorder)
+        if status == "too_short":
             await interaction.followup.send("ℹ️ 순번을 변경하려면 최소 2곡 이상 수록되어 있어야 합니다.", ephemeral=True)
             return
-
-        idx_from = int(s_from) - 1
-        idx_to = max(0, min(total - 1, int(s_to) - 1))
-        if not (0 <= idx_from < total):
+        if status == "bad_idx":
             await interaction.followup.send(f"❌ 현재 순번은 `1` ~ `{total}` 사이의 숫자여야 합니다.", ephemeral=True)
             return
 
-        moved_track = tracks.pop(idx_from)
-        tracks.insert(idx_to, moved_track)
-        target_pl["updated_at"] = core.get_today_str()
-        await asyncio.to_thread(core.save_data, data)
-
-        self.studio_view.data = data
+        self.studio_view.data = fresh_data
         self.studio_view.current_page = idx_to // self.studio_view.items_per_page
         if self.parent_message:
             try:
@@ -2890,7 +2958,7 @@ class PlaylistReorderModal(core.SafeModal, title="🔢 곡 순번 변경 (자동
                 pass
 
         await interaction.followup.send(
-            f"🔢 **{moved_track.get('title')}** 곡의 재생 순번을 `#{idx_from + 1:02d}번` ➔ `#{idx_to + 1:02d}번`으로 변경했습니다!",
+            f"🔢 **{moved_title}** 곡의 재생 순번을 `#{idx_from + 1:02d}번` ➔ `#{idx_to + 1:02d}번`으로 변경했습니다!",
             ephemeral=True
         )
 
@@ -2925,28 +2993,33 @@ class PlaylistBulkAddModal(core.SafeModal, title="📋 여러 곡 한꺼번에 �
             tr = await core.resolve_playlist_track(ln, preferred_platform=pref_plat)
             resolved_list.append(tr)
 
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, self.studio_view.owner.id, self.studio_view.owner.display_name)
-        pls = core.ensure_user_playlists(prof, self.studio_view.owner.display_name)
-        target_pl = next((p for p in pls if p["id"] == self.studio_view.current_pl_id), pls[0])
-        existing_tracks = target_pl.setdefault("tracks", [])
+        owner_id = self.studio_view.owner.id
+        owner_name = self.studio_view.owner.display_name
+        target_pl_id = self.studio_view.current_pl_id
 
-        added = 0
-        skipped_dup = 0
-        for tr in resolved_list:
-            if len(existing_tracks) >= 100:
-                break
-            if any(_track_matches(tr, et) for et in existing_tracks):
-                skipped_dup += 1
-                continue
-            existing_tracks.append(tr)
-            added += 1
+        def _do_bulk_add(data: dict):
+            prof = core.ensure_user_profile(data, owner_id, owner_name)
+            pls = core.ensure_user_playlists(prof, owner_name)
+            target_pl = next((p for p in pls if p["id"] == target_pl_id), pls[0])
+            existing_tracks = target_pl.setdefault("tracks", [])
 
-        target_pl["updated_at"] = core.get_today_str()
-        await asyncio.to_thread(core.save_data, data)
+            added = 0
+            skipped_dup = 0
+            for tr in resolved_list:
+                if len(existing_tracks) >= 100:
+                    break
+                if any(_track_matches(tr, et) for et in existing_tracks):
+                    skipped_dup += 1
+                    continue
+                existing_tracks.append(tr)
+                added += 1
 
-        self.studio_view.data = data
-        self.studio_view.current_page = max(0, (len(target_pl["tracks"]) - 1) // self.studio_view.items_per_page)
+            target_pl["updated_at"] = core.get_today_str()
+            return data, len(target_pl["tracks"]), target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트"), added, skipped_dup
+
+        fresh_data, total_cnt, t_em, t_nm, added, skipped_dup = await core.async_mutate_data(_do_bulk_add)
+        self.studio_view.data = fresh_data
+        self.studio_view.current_page = max(0, (total_cnt - 1) // self.studio_view.items_per_page)
         if self.parent_message:
             try:
                 await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
@@ -2960,7 +3033,7 @@ class PlaylistBulkAddModal(core.SafeModal, title="📋 여러 곡 한꺼번에 �
 
         dup_text = f" (중복 {skipped_dup}곡 자동 제외)" if skipped_dup > 0 else ""
         await interaction.followup.send(
-            f"✅ 총 `{added}곡`을 순번대로 **`{target_pl['emoji']} {target_pl['name']}`** 플레이리스트에 일괄 추가했습니다!{dup_text}",
+            f"✅ 총 `{added}곡`을 순번대로 **`{t_em} {t_nm}`** 플레이리스트에 일괄 추가했습니다!{dup_text}",
             ephemeral=True
         )
 
@@ -3028,27 +3101,44 @@ def _track_key(t: dict) -> tuple:
     return (str(t.get("title", "")).strip().lower(), str(t.get("artist", "")).strip().lower())
 
 
-async def _load_owner_target_playlist(studio_view: "PlaylistStudioView"):
-    """최신 데이터를 불러와 스튜디오에서 선택된 플레이리스트를 반환합니다."""
-    data = await asyncio.to_thread(core.load_data)
-    prof = core.ensure_user_profile(data, studio_view.owner.id, studio_view.owner.display_name)
-    pls = core.ensure_user_playlists(prof, studio_view.owner.display_name)
-    target_pl = next((p for p in pls if p["id"] == studio_view.current_pl_id), pls[0])
-    return data, prof, pls, target_pl
+_PLAYLIST_MUTATE_OK = object()
+_PLAYLIST_MUTATE_SKIP = object()
 
 
-async def _commit_and_refresh_studio(studio_view: "PlaylistStudioView", data: dict, parent_message: Optional[discord.Message] = None):
-    """데이터를 저장하고 원본 스튜디오 패널을 즉시 새로고침합니다."""
-    await asyncio.to_thread(core.save_data, data)
+async def _mutate_owner_target_playlist(
+    studio_view: "PlaylistStudioView",
+    mutator,
+    parent_message: Optional[discord.Message] = None,
+):
+    """_DATA_LOCK 보호 아래 선택된 플레이리스트를 원자적으로 수정하고 스튜디오 패널을 즉시 새로고침합니다."""
+    owner_id = studio_view.owner.id
+    owner_name = studio_view.owner.display_name
+    target_pl_id = studio_view.current_pl_id
+
+    def _run(data: dict):
+        prof = core.ensure_user_profile(data, owner_id, owner_name)
+        pls = core.ensure_user_playlists(prof, owner_name)
+        target_pl = next((p for p in pls if p["id"] == target_pl_id), pls[0])
+        res = mutator(data, prof, pls, target_pl)
+        if isinstance(res, core._SkipSaveSentinel):
+            return core.skip_save((_PLAYLIST_MUTATE_SKIP, None, res.value))
+        return (_PLAYLIST_MUTATE_OK, data, res)
+
+    tag, data, res = await core.async_mutate_data(_run)
+    if tag is _PLAYLIST_MUTATE_SKIP:
+        return res
     studio_view.data = data
     if studio_view.current_page > studio_view.max_page:
         studio_view.current_page = studio_view.max_page
+    if hasattr(studio_view, "update_components"):
+        studio_view.update_components()
     target_msg = parent_message or getattr(studio_view, "message", None)
     if target_msg:
         try:
             await target_msg.edit(embed=studio_view.build_embed(), view=studio_view)
         except Exception:
             pass
+    return res
 
 
 def _remove_tracks_by_selection(tracks: list, selections: list) -> list:
@@ -3235,17 +3325,23 @@ class PlaylistTrackDeleteView(core.SafeView):
             await core.safe_send_response(interaction, "ℹ️ 먼저 삭제할 곡을 선택해 주세요.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        removed = _remove_tracks_by_selection(target_pl["tracks"], list(self.selected.items()))
+        selected_items = list(self.selected.items())
+
+        def _do_remove(_data, _prof, _pls, target_pl):
+            removed = _remove_tracks_by_selection(target_pl["tracks"], selected_items)
+            if not removed:
+                return core.skip_save(([], "", "", 0))
+            target_pl["updated_at"] = core.get_today_str()
+            return removed, target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트"), len(target_pl["tracks"])
+
+        removed, t_em, t_nm, rem_cnt = await _mutate_owner_target_playlist(self.studio_view, _do_remove, self.parent_message)
         if not removed:
             await core.safe_edit_response(interaction, content="ℹ️ 선택한 곡이 이미 삭제되었거나 찾을 수 없습니다.", view=None)
             return
-        target_pl["updated_at"] = core.get_today_str()
-        await _commit_and_refresh_studio(self.studio_view, data, self.parent_message)
         self.selected.clear()
         await core.safe_edit_response(interaction, content=(
-                f"✅ `{target_pl['emoji']} {target_pl['name']}`에서 **{len(removed)}곡**을 삭제했습니다! "
-                f"(남은 곡: {len(target_pl['tracks'])}곡)\n{_format_removed_preview(removed)}"
+                f"✅ `{t_em} {t_nm}`에서 **{len(removed)}곡**을 삭제했습니다! "
+                f"(남은 곡: {rem_cnt}곡)\n{_format_removed_preview(removed)}"
             ),
             view=None
         )
@@ -3270,24 +3366,30 @@ class PlaylistDeleteByNumberModal(core.SafeModal, title="🔢 번호로 곡 삭�
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        tracks = target_pl["tracks"]
-        indices = _parse_index_spec(self.spec_input.value, len(tracks))
-        if not indices:
+        raw_spec = self.spec_input.value
+
+        def _del_by_num(_data, _prof, _pls, target_pl):
+            tracks = target_pl["tracks"]
+            indices = _parse_index_spec(raw_spec, len(tracks))
+            if not indices:
+                return core.skip_save((False, len(tracks), None, "", "", 0))
+            idx_set = set(indices)
+            removed = [t for i, t in enumerate(tracks) if i in idx_set]
+            target_pl["tracks"] = [t for i, t in enumerate(tracks) if i not in idx_set]
+            target_pl["updated_at"] = core.get_today_str()
+            return True, 0, removed, target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트"), len(target_pl["tracks"])
+
+        ok, tot, removed, t_em, t_nm, rem_cnt = await _mutate_owner_target_playlist(self.studio_view, _del_by_num, self.parent_message)
+        if not ok:
             await interaction.followup.send(
-                f"❌ 올바른 곡 번호가 없습니다. 현재 플레이리스트는 **1 ~ {len(tracks)}번**까지 있습니다.\n"
+                f"❌ 올바른 곡 번호가 없습니다. 현재 플레이리스트는 **1 ~ {tot}번**까지 있습니다.\n"
                 "예시: `3`, `1, 4, 7`, `10-15`",
                 ephemeral=True
             )
             return
-        idx_set = set(indices)
-        removed = [t for i, t in enumerate(tracks) if i in idx_set]
-        target_pl["tracks"] = [t for i, t in enumerate(tracks) if i not in idx_set]
-        target_pl["updated_at"] = core.get_today_str()
-        await _commit_and_refresh_studio(self.studio_view, data, self.parent_message)
         await interaction.followup.send(
-            f"✅ `{target_pl['emoji']} {target_pl['name']}`에서 **{len(removed)}곡**을 삭제했습니다! "
-            f"(남은 곡: {len(target_pl['tracks'])}곡)\n{_format_removed_preview(removed)}",
+            f"✅ `{t_em} {t_nm}`에서 **{len(removed)}곡**을 삭제했습니다! "
+            f"(남은 곡: {rem_cnt}곡)\n{_format_removed_preview(removed)}",
             ephemeral=True
         )
 
@@ -3381,10 +3483,14 @@ class PlaylistSearchResultView(core.SafeView):
         ):
             return
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        removed = _remove_tracks_by_selection(target_pl["tracks"], [(i, _track_key(t)) for i, t in self.matches])
-        target_pl["updated_at"] = core.get_today_str()
-        await _commit_and_refresh_studio(self.studio_view, data, self.parent_message)
+        match_sels = [(i, _track_key(t)) for i, t in self.matches]
+
+        def _del_matches(_data, _prof, _pls, target_pl):
+            removed = _remove_tracks_by_selection(target_pl["tracks"], match_sels)
+            target_pl["updated_at"] = core.get_today_str()
+            return removed
+
+        removed = await _mutate_owner_target_playlist(self.studio_view, _del_matches, self.parent_message)
         await core.safe_edit_response(interaction, content=f"✅ 검색된 곡 중 **{len(removed)}곡**을 삭제했습니다!\n{_format_removed_preview(removed)}",
             view=None
         )
@@ -3400,13 +3506,16 @@ class PlaylistClearConfirmView(core.SafeView):
     @discord.ui.button(label="💣 네, 전부 비울게요", style=discord.ButtonStyle.danger, row=0)
     async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        cnt = len(target_pl["tracks"])
-        target_pl["tracks"] = []
-        target_pl["updated_at"] = core.get_today_str()
         self.studio_view.current_page = 0
-        await _commit_and_refresh_studio(self.studio_view, data, self.parent_message)
-        await core.safe_edit_response(interaction, content=f"🧹 `{target_pl['name']}`의 수록곡 **{cnt}곡**을 모두 비웠습니다.", view=None)
+
+        def _clear_all(_data, _prof, _pls, target_pl):
+            cnt = len(target_pl["tracks"])
+            target_pl["tracks"] = []
+            target_pl["updated_at"] = core.get_today_str()
+            return cnt, target_pl.get("name", "플레이리스트")
+
+        cnt, pl_name = await _mutate_owner_target_playlist(self.studio_view, _clear_all, self.parent_message)
+        await core.safe_edit_response(interaction, content=f"🧹 `{pl_name}`의 수록곡 **{cnt}곡**을 모두 비웠습니다.", view=None)
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
     async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3427,9 +3536,6 @@ class PlaylistConvenienceView(core.SafeView):
         super().__init__(timeout=300)
         self.studio_view = studio_view
         self.parent_message = parent_message
-
-    async def _save_and_refresh_parent(self, data: dict):
-        await _commit_and_refresh_studio(self.studio_view, data, self.parent_message)
 
     # Row 0: 추가 · 이동 · 삭제
     @discord.ui.button(label="🔢 순번변경", style=discord.ButtonStyle.primary, row=0)
@@ -3460,9 +3566,11 @@ class PlaylistConvenienceView(core.SafeView):
     @discord.ui.button(label="🔤 제목순", style=discord.ButtonStyle.secondary, row=1)
     async def sort_title_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        target_pl["tracks"].sort(key=lambda x: str(x.get("title", "")).lower())
-        await self._save_and_refresh_parent(data)
+
+        def _sort_title(_data, _prof, _pls, target_pl):
+            target_pl["tracks"].sort(key=lambda x: str(x.get("title", "")).lower())
+
+        await _mutate_owner_target_playlist(self.studio_view, _sort_title, self.parent_message)
         await core.safe_edit_response(interaction, content="✅ 플레이리스트 수록곡 순번을 **제목 가나다/알파벳순**으로 정렬했습니다!\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
@@ -3470,9 +3578,11 @@ class PlaylistConvenienceView(core.SafeView):
     @discord.ui.button(label="🎤 아티스트순", style=discord.ButtonStyle.secondary, row=1)
     async def sort_artist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        target_pl["tracks"].sort(key=lambda x: (str(x.get("artist", "")).lower(), str(x.get("title", "")).lower()))
-        await self._save_and_refresh_parent(data)
+
+        def _sort_artist(_data, _prof, _pls, target_pl):
+            target_pl["tracks"].sort(key=lambda x: (str(x.get("artist", "")).lower(), str(x.get("title", "")).lower()))
+
+        await _mutate_owner_target_playlist(self.studio_view, _sort_artist, self.parent_message)
         await core.safe_edit_response(interaction, content="✅ 플레이리스트 수록곡 순번을 **아티스트 이름순**으로 정렬했습니다!\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
@@ -3480,9 +3590,11 @@ class PlaylistConvenienceView(core.SafeView):
     @discord.ui.button(label="🔄 역순", style=discord.ButtonStyle.secondary, row=1)
     async def reverse_order_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        target_pl["tracks"].reverse()
-        await self._save_and_refresh_parent(data)
+
+        def _reverse(_data, _prof, _pls, target_pl):
+            target_pl["tracks"].reverse()
+
+        await _mutate_owner_target_playlist(self.studio_view, _reverse, self.parent_message)
         await core.safe_edit_response(interaction, content="✅ 플레이리스트 수록곡 순번을 **역순**으로 뒤집었습니다!\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
@@ -3490,9 +3602,11 @@ class PlaylistConvenienceView(core.SafeView):
     @discord.ui.button(label="🔀 순번 섞기", style=discord.ButtonStyle.secondary, row=1)
     async def shuffle_order_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        random.shuffle(target_pl["tracks"])
-        await self._save_and_refresh_parent(data)
+
+        def _shuffle(_data, _prof, _pls, target_pl):
+            random.shuffle(target_pl["tracks"])
+
+        await _mutate_owner_target_playlist(self.studio_view, _shuffle, self.parent_message)
         await core.safe_edit_response(interaction, content="✅ 플레이리스트 수록곡 순번을 **랜덤으로 골고루 섞었습니다!**\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
@@ -3514,21 +3628,26 @@ class PlaylistConvenienceView(core.SafeView):
     @discord.ui.button(label="🧹 중복정리", style=discord.ButtonStyle.secondary, row=2)
     async def dedupe_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, _pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        kept, removed = [], []
-        for t in target_pl.get("tracks", []):
-            if any(_track_matches(t, kept_t) for kept_t in kept):
-                removed.append(t)
-            else:
-                kept.append(t)
+
+        def _dedupe(_data, _prof, _pls, target_pl):
+            kept, removed = [], []
+            for t in target_pl.get("tracks", []):
+                if any(_track_matches(t, kept_t) for kept_t in kept):
+                    removed.append(t)
+                else:
+                    kept.append(t)
+            if not removed:
+                return core.skip_save([])
+            target_pl["tracks"] = kept
+            target_pl["updated_at"] = core.get_today_str()
+            return removed
+
+        removed = await _mutate_owner_target_playlist(self.studio_view, _dedupe, self.parent_message)
         if not removed:
             await core.safe_edit_response(interaction, content="✨ 중복된 곡이 없습니다! 플레이리스트가 이미 깔끔해요.",
                 view=self
             )
             return
-        target_pl["tracks"] = kept
-        target_pl["updated_at"] = core.get_today_str()
-        await self._save_and_refresh_parent(data)
         await core.safe_edit_response(interaction, content=f"🧹 중복 곡 **{len(removed)}곡**을 정리했습니다! (첫 번째 곡만 남김)\n{_format_removed_preview(removed)}\n*(아래 편의 도구를 계속 사용할 수 있습니다)*",
             view=self
         )
@@ -3536,27 +3655,46 @@ class PlaylistConvenienceView(core.SafeView):
     @discord.ui.button(label="📄 복제", style=discord.ButtonStyle.secondary, row=2)
     async def duplicate_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data, _prof, pls, target_pl = await _load_owner_target_playlist(self.studio_view)
-        if len(pls) >= 20:
+        owner_id = self.studio_view.owner.id
+        owner_name = self.studio_view.owner.display_name
+        cur_pl_id = self.studio_view.current_pl_id
+
+        def _dup_pl(data: dict):
+            prof = core.ensure_user_profile(data, owner_id, owner_name)
+            pls = core.ensure_user_playlists(prof, owner_name)
+            target_pl = next((p for p in pls if p["id"] == cur_pl_id), pls[0])
+            if len(pls) >= 20:
+                return core.skip_save((False, None, None))
+            today_s = core.get_today_str()
+            new_pl = copy.deepcopy(target_pl)
+            new_pl["id"] = f"pl_{int(time.time())}_{random.randint(100, 999)}"
+            new_pl["name"] = f"{target_pl.get('name', '플레이리스트')} (복사본)"[:50]
+            new_pl["likes"] = []
+            new_pl["share_count"] = 0
+            new_pl["created_at"] = today_s
+            new_pl["updated_at"] = today_s
+            for n, t in enumerate(new_pl.get("tracks", []), start=1):
+                t["id"] = f"trk_{int(time.time())}_{n}_{random.randint(100, 999)}"
+            pls.append(new_pl)
+            return True, copy.deepcopy(new_pl), data
+
+        ok, new_pl_copy, fresh_data = await core.async_mutate_data(_dup_pl)
+        if not ok:
             await core.safe_edit_response(interaction, content="❌ 플레이리스트는 1인당 최대 **20개**까지만 만들 수 있습니다.",
                 view=self
             )
             return
-        today_s = core.get_today_str()
-        new_pl = copy.deepcopy(target_pl)
-        new_pl["id"] = f"pl_{int(time.time())}_{random.randint(100, 999)}"
-        new_pl["name"] = f"{target_pl.get('name', '플레이리스트')} (복사본)"[:50]
-        new_pl["likes"] = []
-        new_pl["share_count"] = 0
-        new_pl["created_at"] = today_s
-        new_pl["updated_at"] = today_s
-        for n, t in enumerate(new_pl.get("tracks", []), start=1):
-            t["id"] = f"trk_{int(time.time())}_{n}_{random.randint(100, 999)}"
-        pls.append(new_pl)
-        self.studio_view.current_pl_id = new_pl["id"]
+        self.studio_view.current_pl_id = new_pl_copy["id"]
         self.studio_view.current_page = 0
-        await self._save_and_refresh_parent(data)
-        await core.safe_edit_response(interaction, content=f"📄 `{new_pl['emoji']} {new_pl['name']}` 복제 완료! ({len(new_pl.get('tracks', []))}곡 복제)\n*(스튜디오가 복제된 플레이리스트로 자동 전환되었습니다)*",
+        self.studio_view.data = fresh_data
+        self.studio_view.update_components()
+        target_msg = self.parent_message or getattr(self.studio_view, "message", None)
+        if target_msg:
+            try:
+                await target_msg.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
+            except Exception:
+                pass
+        await core.safe_edit_response(interaction, content=f"📄 `{new_pl_copy['emoji']} {new_pl_copy['name']}` 복제 완료! ({len(new_pl_copy.get('tracks', []))}곡 복제)\n*(스튜디오가 복제된 플레이리스트로 자동 전환되었습니다)*",
             view=self
         )
 
@@ -3690,30 +3828,35 @@ class PlaylistTrackDetailView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 플레이리스트 소유자 본인만 순번을 조정할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, self.owner_id, interaction.user.display_name)
-        pls = core.ensure_user_playlists(prof, interaction.user.display_name)
-        target_pl = next((p for p in pls if p["id"] == self.playlist_id), pls[0])
-        tracks = target_pl.get("tracks", [])
-        idx = next((i for i, t in enumerate(tracks) if t.get("id") == self.track.get("id")), -1)
-        if idx < 0:
+        u_name = interaction.user.display_name
+        trk_id = self.track.get("id")
+
+        def _do_shift(data: dict):
+            prof = core.ensure_user_profile(data, self.owner_id, u_name)
+            pls = core.ensure_user_playlists(prof, u_name)
+            target_pl = next((p for p in pls if p["id"] == self.playlist_id), pls[0])
+            tracks = target_pl.get("tracks", [])
+            idx = next((i for i, t in enumerate(tracks) if t.get("id") == trk_id), -1)
+            if idx < 0:
+                return core.skip_save((-1, data))
+            if mode == "top":
+                new_idx = 0
+            elif mode == "up":
+                new_idx = max(0, idx - 1)
+            else:
+                new_idx = min(len(tracks) - 1, idx + 1)
+            item = tracks.pop(idx)
+            tracks.insert(new_idx, item)
+            target_pl["updated_at"] = core.get_today_str()
+            return new_idx, data
+
+        new_idx, fresh_data = await core.async_mutate_data(_do_shift)
+        if new_idx < 0:
             await interaction.followup.send("❌ 해당 곡을 찾을 수 없습니다.", ephemeral=True)
             return
 
-        if mode == "top":
-            new_idx = 0
-        elif mode == "up":
-            new_idx = max(0, idx - 1)
-        else:
-            new_idx = min(len(tracks) - 1, idx + 1)
-
-        item = tracks.pop(idx)
-        tracks.insert(new_idx, item)
-        target_pl["updated_at"] = core.get_today_str()
-        await asyncio.to_thread(core.save_data, data)
-
         if self.parent_studio:
-            self.parent_studio.data = data
+            self.parent_studio.data = fresh_data
             self.parent_studio.current_page = new_idx // self.parent_studio.items_per_page
             if self.parent_message:
                 try:
@@ -3742,26 +3885,31 @@ class PlaylistTrackDetailView(core.SafeView):
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        profile = core.ensure_user_profile(data, self.owner_id, interaction.user.display_name)
-        pls = core.ensure_user_playlists(profile, interaction.user.display_name)
-        target_pl = next((p for p in pls if p["id"] == self.playlist_id), pls[0])
+        u_name = interaction.user.display_name
+        trk_id = self.track.get("id")
 
-        before_len = len(target_pl["tracks"])
-        target_pl["tracks"] = [t for t in target_pl["tracks"] if t.get("id") != self.track.get("id")]
-        if len(target_pl["tracks"]) == before_len:
+        def _do_delete_track(data: dict):
+            profile = core.ensure_user_profile(data, self.owner_id, u_name)
+            pls = core.ensure_user_playlists(profile, u_name)
+            target_pl = next((p for p in pls if p["id"] == self.playlist_id), pls[0])
+            before_len = len(target_pl["tracks"])
+            target_pl["tracks"] = [t for t in target_pl["tracks"] if t.get("id") != trk_id]
+            if len(target_pl["tracks"]) == before_len:
+                return core.skip_save((False, data))
+            target_pl["updated_at"] = core.get_today_str()
+            return True, data
+
+        deleted, fresh_data = await core.async_mutate_data(_do_delete_track)
+        if not deleted:
             await interaction.followup.send("ℹ️ 이미 삭제된 곡입니다.", ephemeral=True)
             return
-
-        target_pl["updated_at"] = core.get_today_str()
-        await asyncio.to_thread(core.save_data, data)
 
         self.delete_track_btn.disabled = True
         self.delete_track_btn.label = "🗑️ 삭제됨"
         await core.safe_edit_response(interaction, view=self)
 
         if self.parent_studio:
-            self.parent_studio.data = data
+            self.parent_studio.data = fresh_data
             if self.parent_studio.current_page > self.parent_studio.max_page:
                 self.parent_studio.current_page = self.parent_studio.max_page
             if self.parent_message:
@@ -3813,35 +3961,42 @@ class ImportLikedMusicView(core.SafeView):
             await core.safe_defer(interaction, ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        u_key = str(self.studio_view.owner.id)
-        profile = core.ensure_user_profile(data, u_key, self.studio_view.owner.display_name)
-        pls = core.ensure_user_playlists(profile, self.studio_view.owner.display_name)
-        target_pl = next((p for p in pls if p["id"] == self.studio_view.current_pl_id), pls[0])
+        selected_indices = list(select.values)
+        owner_id = self.studio_view.owner.id
+        owner_name = self.studio_view.owner.display_name
+        target_pl_id = self.studio_view.current_pl_id
 
-        added_cnt = 0
-        for idx_str in select.values:
-            if idx_str == "NONE":
-                continue
-            idx = int(idx_str)
-            if 0 <= idx < len(self.liked_music):
-                src = self.liked_music[idx]
-                plat = _parse_platform_input(src.get("platform", ""), target_pl.get("platform", "Spotify"))
-                norm_t = core.normalize_playlist_track({
-                    "title": src.get("title", "제목 없음"),
-                    "artist": src.get("artist", "아티스트 미지정"),
-                    "platform": plat,
-                    "url": src.get("url", ""),
-                    "image": src.get("image"),
-                    "memo": "❤️ 내 음악보관함에서 가져온 곡",
-                })
-                if not any(t.get("title") == norm_t["title"] and t.get("artist") == norm_t["artist"] for t in target_pl["tracks"]):
-                    target_pl["tracks"].append(norm_t)
-                    added_cnt += 1
+        def _do_import_liked(data: dict):
+            u_key = str(owner_id)
+            profile = core.ensure_user_profile(data, u_key, owner_name)
+            pls = core.ensure_user_playlists(profile, owner_name)
+            target_pl = next((p for p in pls if p["id"] == target_pl_id), pls[0])
 
-        target_pl["updated_at"] = core.get_today_str()
-        await asyncio.to_thread(core.save_data, data)
-        self.studio_view.data = data
+            added_cnt = 0
+            for idx_str in selected_indices:
+                if idx_str == "NONE":
+                    continue
+                idx = int(idx_str)
+                if 0 <= idx < len(self.liked_music):
+                    src = self.liked_music[idx]
+                    plat = _parse_platform_input(src.get("platform", ""), target_pl.get("platform", "Spotify"))
+                    norm_t = core.normalize_playlist_track({
+                        "title": src.get("title", "제목 없음"),
+                        "artist": src.get("artist", "아티스트 미지정"),
+                        "platform": plat,
+                        "url": src.get("url", ""),
+                        "image": src.get("image"),
+                        "memo": "❤️ 내 음악보관함에서 가져온 곡",
+                    })
+                    if not any(t.get("title") == norm_t["title"] and t.get("artist") == norm_t["artist"] for t in target_pl["tracks"]):
+                        target_pl["tracks"].append(norm_t)
+                        added_cnt += 1
+
+            target_pl["updated_at"] = core.get_today_str()
+            return data, added_cnt, target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트")
+
+        fresh_data, added_cnt, t_em, t_nm = await core.async_mutate_data(_do_import_liked)
+        self.studio_view.data = fresh_data
 
         if self.parent_message:
             try:
@@ -3849,7 +4004,7 @@ class ImportLikedMusicView(core.SafeView):
             except Exception:
                 pass
 
-        await core.safe_edit_response(interaction, content=f"✅ 선택한 곡 중 `{added_cnt}곡`을 **`{target_pl['emoji']} {target_pl['name']}`** 플레이리스트에 담았습니다!",
+        await core.safe_edit_response(interaction, content=f"✅ 선택한 곡 중 `{added_cnt}곡`을 **`{t_em} {t_nm}`** 플레이리스트에 담았습니다!",
             view=None
         )
 
@@ -4144,23 +4299,41 @@ class SharedPlaylistView(core.SafeView):
         if not await self._guard_placeholder(interaction):
             return
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        owner_prof = core.ensure_user_profile(data, self.owner.id, self.owner.display_name)
-        pls = core.ensure_user_playlists(owner_prof, self.owner.display_name)
-        target_pl = next((p for p in pls if p["id"] == self.playlist.get("id")), None)
-
         u_str = str(interaction.user.id)
-        likes = self.playlist.setdefault("likes", [])
-        if u_str in likes:
-            likes.remove(u_str)
-            action_msg = f"💔 **{self.playlist.get('name')}** 플레이리스트 좋아요를 취소했습니다."
-        else:
-            likes.append(u_str)
-            action_msg = f"❤️ **{self.owner.display_name}**님의 **`{self.playlist.get('name')}`** 플레이리스트에 좋아요를 눌렀습니다!"
 
-        if target_pl is not None:
-            target_pl["likes"] = list(likes)
-            await asyncio.to_thread(core.save_data, data)
+        def _toggle_like(data: dict):
+            owner_prof = core.ensure_user_profile(data, self.owner.id, self.owner.display_name)
+            pls = core.ensure_user_playlists(owner_prof, self.owner.display_name)
+            target_pl = next((p for p in pls if p["id"] == self.playlist.get("id")), None)
+            if target_pl is None:
+                return core.skip_save((None, None))
+            likes = list(target_pl.get("likes") or [])
+            if u_str in likes:
+                likes = [x for x in likes if x != u_str]
+                liked_now = False
+            else:
+                likes.append(u_str)
+                liked_now = True
+            target_pl["likes"] = likes
+            return likes, liked_now
+
+        new_likes, liked_now = await core.async_mutate_data(_toggle_like)
+        if new_likes is None:
+            likes = self.playlist.setdefault("likes", [])
+            if u_str in likes:
+                likes.remove(u_str)
+                liked_now = False
+            else:
+                likes.append(u_str)
+                liked_now = True
+        else:
+            self.playlist["likes"] = list(new_likes)
+
+        action_msg = (
+            f"❤️ **{self.owner.display_name}**님의 **`{self.playlist.get('name')}`** 플레이리스트에 좋아요를 눌렀습니다!"
+            if liked_now
+            else f"💔 **{self.playlist.get('name')}** 플레이리스트 좋아요를 취소했습니다."
+        )
 
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(action_msg, ephemeral=True)
@@ -4174,14 +4347,6 @@ class SharedPlaylistView(core.SafeView):
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        my_prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-        my_pls = core.ensure_user_playlists(my_prof, interaction.user.display_name)
-
-        if len(my_pls) >= 20:
-            await interaction.followup.send("❌ 내 플레이리스트 슬롯(최대 20개)이 가득 찼습니다. `/설정` (`💿 플레이리스트 스튜디오`)에서 안 쓰는 플리를 정리해 주세요.", ephemeral=True)
-            return
-
         today_s = core.get_today_str()
         cloned_pl = {
             "id": f"pl_{int(time.time())}_{random.randint(100, 999)}",
@@ -4195,8 +4360,18 @@ class SharedPlaylistView(core.SafeView):
             "created_at": today_s,
             "updated_at": today_s,
         }
-        my_pls.append(cloned_pl)
-        await asyncio.to_thread(core.save_data, data)
+
+        def _clone_pl(data: dict) -> bool:
+            my_prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
+            my_pls = core.ensure_user_playlists(my_prof, interaction.user.display_name)
+            if len(my_pls) >= 20:
+                return core.skip_save(False)
+            my_pls.append(cloned_pl)
+            return True
+
+        if not await core.async_mutate_data(_clone_pl):
+            await interaction.followup.send("❌ 내 플레이리스트 슬롯(최대 20개)이 가득 찼습니다. `/설정` (`💿 플레이리스트 스튜디오`)에서 안 쓰는 플리를 정리해 주세요.", ephemeral=True)
+            return
 
         await interaction.followup.send(
             f"📥 **{self.owner.display_name}**님의 **`{self.playlist.get('name')}`** 플레이리스트(`{len(cloned_pl['tracks'])}곡`)를 내 보관함으로 통째로 복사했습니다!\n"
@@ -4477,14 +4652,15 @@ class PlaylistStudioView(core.SafeView):
         if interaction.user.id == self.owner.id:
             async def _bg_save():
                 try:
-                    data = await asyncio.to_thread(core.load_data)
-                    prof = core.ensure_user_profile(data, self.owner.id, self.owner.display_name)
-                    pls = core.ensure_user_playlists(prof, self.owner.display_name)
-                    target = next((p for p in pls if p["id"] == self.current_pl_id), pls[0] if pls else None)
-                    if target:
-                        target["platform"] = next_plat
-                    await asyncio.to_thread(core.save_data, data)
-                    self.data = data
+                    def _set_pl_plat(data: dict):
+                        prof = core.ensure_user_profile(data, self.owner.id, self.owner.display_name)
+                        pls = core.ensure_user_playlists(prof, self.owner.display_name)
+                        target = next((p for p in pls if p["id"] == self.current_pl_id), pls[0] if pls else None)
+                        if target:
+                            target["platform"] = next_plat
+                        return data
+
+                    self.data = await core.async_mutate_data(_set_pl_plat)
                 except Exception as e:
                     print(f"⚠️ 플랫폼 변경 비동기 저장 중 예외 발생: {e}", flush=True)
             asyncio.create_task(_bg_save())
@@ -4618,25 +4794,28 @@ class PlaylistStudioView(core.SafeView):
         ):
             return
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, self.owner.id, self.owner.display_name)
-        pls = core.ensure_user_playlists(prof, self.owner.display_name)
-        cur_pl = next((p for p in pls if p["id"] == self.current_pl_id), pls[0])
-        deleted_name = cur_pl.get("name", "플레이리스트")
 
-        if len(pls) <= 1:
-            pls[0]["tracks"] = []
-            pls[0]["name"] = "나만의 대표 플레이리스트"
-            pls[0]["desc"] = "좋아하는 유튜브·스포티파이·사운드클라우드 곡들을 모아둔 리스트입니다 ✨"
-            pls[0]["updated_at"] = core.get_today_str()
-            self.current_pl_id = pls[0]["id"]
-        else:
-            prof["playlists"] = [p for p in pls if p["id"] != self.current_pl_id]
-            self.current_pl_id = prof["playlists"][0]["id"]
+        def _delete_or_reset_pl(data: dict):
+            prof = core.ensure_user_profile(data, self.owner.id, self.owner.display_name)
+            pls = core.ensure_user_playlists(prof, self.owner.display_name)
+            cur_pl = next((p for p in pls if p["id"] == self.current_pl_id), pls[0])
+            deleted_name = cur_pl.get("name", "플레이리스트")
 
+            if len(pls) <= 1:
+                pls[0]["tracks"] = []
+                pls[0]["name"] = "나만의 대표 플레이리스트"
+                pls[0]["desc"] = "좋아하는 유튜브·스포티파이·사운드클라우드 곡들을 모아둔 리스트입니다 ✨"
+                pls[0]["updated_at"] = core.get_today_str()
+                next_pl_id = pls[0]["id"]
+            else:
+                prof["playlists"] = [p for p in pls if p["id"] != self.current_pl_id]
+                next_pl_id = prof["playlists"][0]["id"]
+            return data, deleted_name, next_pl_id
+
+        fresh_data, deleted_name, next_pl_id = await core.async_mutate_data(_delete_or_reset_pl)
+        self.current_pl_id = next_pl_id
         self.current_page = 0
-        await asyncio.to_thread(core.save_data, data)
-        self.data = data
+        self.data = fresh_data
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(f"🗑️ **`{deleted_name}`** 플레이리스트를 정리했습니다.", ephemeral=True)
 
@@ -4649,21 +4828,25 @@ class PlaylistStudioView(core.SafeView):
     @discord.ui.button(label="📢 공유", style=discord.ButtonStyle.primary, row=4)
     async def share_pl_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, self.owner.id, self.owner.display_name)
-        pls = core.ensure_user_playlists(prof, self.owner.display_name)
-        cur_pl = next((p for p in pls if p["id"] == self.current_pl_id), pls[0])
 
-        if not cur_pl.get("tracks"):
+        def _inc_share(data: dict):
+            prof = core.ensure_user_profile(data, self.owner.id, self.owner.display_name)
+            pls = core.ensure_user_playlists(prof, self.owner.display_name)
+            cur_pl = next((p for p in pls if p["id"] == self.current_pl_id), pls[0])
+            if not cur_pl.get("tracks"):
+                return core.skip_save((False, (data, None)))
+            cur_pl["share_count"] = int(cur_pl.get("share_count", 0)) + 1
+            return True, (data, copy.deepcopy(cur_pl))
+
+        ok, res = await core.async_mutate_data(_inc_share)
+        fresh_data, cur_pl = res
+        self.data = fresh_data
+        if not ok:
             await interaction.followup.send(
                 "⚠️ 아직 플레이리스트에 담긴 곡이 없습니다! **`[➕ 곡 추가]`** 버튼으로 최소 1곡 이상 담은 뒤 공유해 보세요.",
                 ephemeral=True
             )
             return
-
-        cur_pl["share_count"] = int(cur_pl.get("share_count", 0)) + 1
-        await asyncio.to_thread(core.save_data, data)
-        self.data = data
 
         shared_view = SharedPlaylistView(self.owner, cur_pl)
         shared_embed = shared_view.build_embed()
@@ -5005,18 +5188,26 @@ class MusicCog(commands.Cog):
             await interaction.followup.send("⏹️ 음성채널 플레이리스트 자동재생을 정지하고 퇴장했습니다.")
             return
 
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, target_user.id, target_user.display_name)
-        pls = core.ensure_user_playlists(prof, target_user.display_name)
-        selected_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
-
-        # 플랫폼 파라미터가 지정된 경우(본인 플리일 때) 즉시 반영
         if 플랫폼 and target_user.id == interaction.user.id:
-            selected_pl["platform"] = 플랫폼.value
-            await asyncio.to_thread(core.save_data, data)
+            def _set_plat(data: dict):
+                prof = core.ensure_user_profile(data, target_user.id, target_user.display_name)
+                pls = core.ensure_user_playlists(prof, target_user.display_name)
+                sel = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
+                sel["platform"] = 플랫폼.value
+                return data, copy.deepcopy(sel), sel["id"]
+
+            data, selected_pl_snap, selected_pl_id = await core.async_mutate_data(_set_plat)
+        else:
+            data = await asyncio.to_thread(core.load_data)
+            prof = core.ensure_user_profile(data, target_user.id, target_user.display_name)
+            pls = core.ensure_user_playlists(prof, target_user.display_name)
+            sel = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
+            selected_pl_snap = copy.deepcopy(sel)
+            selected_pl_id = sel["id"]
+        selected_pl_track_count = len(selected_pl_snap.get("tracks") or [])
 
         if mode == "voice_play":
-            await start_voice_playlist_from_interaction(interaction, target_user, selected_pl, start_index=0)
+            await start_voice_playlist_from_interaction(interaction, target_user, selected_pl_snap, start_index=0)
             return
 
         await core.safe_defer(interaction)
@@ -5024,7 +5215,7 @@ class MusicCog(commands.Cog):
         # 만약 곡제목또는링크가 플레이리스트 링크(YouTube / Spotify / SoundCloud)이거나 동작이 import_url인 경우 자동 처리
         raw_target_str = (곡제목또는링크 or "").strip()
         allow_watch = (mode == "import_url")
-        is_pl, pl_plat = core.is_playlist_url(raw_target_str, allow_watch_with_list=allow_watch)
+        is_pl, _pl_plat = core.is_playlist_url(raw_target_str, allow_watch_with_list=allow_watch)
         if (is_pl or mode == "import_url") and target_user.id == interaction.user.id:
             if not raw_target_str:
                 await interaction.followup.send("❌ 가져올 플레이리스트 링크(URL)를 `곡제목또는링크`에 입력해 주세요.", ephemeral=True)
@@ -5034,27 +5225,30 @@ class MusicCog(commands.Cog):
                 await interaction.followup.send(f"❌ 플레이리스트에서 곡을 추출하지 못했습니다: {err or '수록곡 없음'}", ephemeral=True)
                 return
 
-            data = await asyncio.to_thread(core.load_data)
-            prof = core.ensure_user_profile(data, target_user.id, target_user.display_name)
-            pls = core.ensure_user_playlists(prof, target_user.display_name)
-            selected_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
-            # mode == "add_track" 이거나 플리선택이 지정되어 기존 플리에 담는 경우
-            target_pl_id = selected_pl["id"] if (mode == "add_track" and 플리선택) else None
-            try:
-                target_pl, count, action_msg = core.import_playlist_into_profile_sync(
-                    prof,
-                    target_user.display_name,
-                    meta,
-                    tracks,
-                    target_pl_id=target_pl_id,
-                    custom_name=아티스트 or None
-                )
-            except Exception as e:
-                await interaction.followup.send(f"❌ 플레이리스트 가져오기 실패: {e}", ephemeral=True)
+            target_pl_id_arg = selected_pl_id if (mode == "add_track" and 플리선택) else None
+
+            def _import_url_pl(fresh: dict):
+                prof_f = core.ensure_user_profile(fresh, target_user.id, target_user.display_name)
+                try:
+                    t_pl, _cnt, action_msg = core.import_playlist_into_profile_sync(
+                        prof_f,
+                        target_user.display_name,
+                        meta,
+                        tracks,
+                        target_pl_id=target_pl_id_arg,
+                        custom_name=아티스트 or None
+                    )
+                except Exception as e:
+                    return core.skip_save((False, str(e)))
+                return True, (fresh, t_pl["id"], action_msg)
+
+            ok, res = await core.async_mutate_data(_import_url_pl)
+            if not ok:
+                await interaction.followup.send(f"❌ 플레이리스트 가져오기 실패: {res}", ephemeral=True)
                 return
 
-            await asyncio.to_thread(core.save_data, data)
-            studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=target_pl["id"])
+            fresh_data, imp_pl_id, action_msg = res
+            studio = PlaylistStudioView(interaction.user, target_user, fresh_data, initial_pl_id=imp_pl_id)
             embed = studio.build_embed()
             embed.set_author(name=f"🎉 플레이리스트 일괄 가져오기 완료! ({meta['platform']})", icon_url=getattr(getattr(target_user, "display_avatar", None), "url", None))
             sent_msg = await interaction.followup.send(
@@ -5067,9 +5261,6 @@ class MusicCog(commands.Cog):
             return
 
         if mode == "create_pl" and target_user.id == interaction.user.id:
-            if len(pls) >= 20:
-                await interaction.followup.send("❌ 플레이리스트는 1인당 최대 **20개**까지만 만들 수 있습니다.", ephemeral=True)
-                return
             if 곡제목또는링크 and 곡제목또는링크.strip():
                 today_s = core.get_today_str()
                 new_id = f"pl_{int(time.time())}_{random.randint(100, 999)}"
@@ -5086,107 +5277,149 @@ class MusicCog(commands.Cog):
                     "created_at": today_s,
                     "updated_at": today_s,
                 }
-                pls.append(new_pl)
-                await asyncio.to_thread(core.save_data, data)
-                selected_pl = new_pl
+
+                def _create_pl(fresh: dict):
+                    prof_f = core.ensure_user_profile(fresh, target_user.id, target_user.display_name)
+                    pls_f = core.ensure_user_playlists(prof_f, target_user.display_name)
+                    if len(pls_f) >= 20:
+                        return core.skip_save((False, None))
+                    pls_f.append(new_pl)
+                    return True, (fresh, new_pl["id"], 0)
+
+                created_ok, res = await core.async_mutate_data(_create_pl)
+                if not created_ok:
+                    await interaction.followup.send("❌ 플레이리스트는 1인당 최대 **20개**까지만 만들 수 있습니다.", ephemeral=True)
+                    return
+                data, selected_pl_id, _ = res
+            else:
+                if len(core.ensure_user_playlists(core.ensure_user_profile(data, target_user.id, target_user.display_name), target_user.display_name)) >= 20:
+                    await interaction.followup.send("❌ 플레이리스트는 1인당 최대 **20개**까지만 만들 수 있습니다.", ephemeral=True)
+                    return
 
         elif mode == "add_track" and target_user.id == interaction.user.id:
             if not 곡제목또는링크 or not 곡제목또는링크.strip():
-                studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl["id"])
+                studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl_id)
                 await interaction.followup.send(
                     "ℹ️ 추가할 곡 제목이 입력되지 않아 플레이리스트 스튜디오를 열었습니다. 아래 **`[➕ 곡 추가]`** 버튼을 눌러보세요!",
                     embed=studio.build_embed(),
                     view=studio, wait=True
                 )
                 return
-            tracks_list = selected_pl.setdefault("tracks", [])
-            if len(tracks_list) >= 100:
+            if len(selected_pl_snap.get("tracks", [])) >= 100:
                 await interaction.followup.send("❌ 하나의 플레이리스트에는 최대 **100곡**까지만 담을 수 있습니다.", ephemeral=True)
                 return
-            use_plat = 플랫폼.value if 플랫폼 else selected_pl.get("platform", "YouTube")
+            use_plat = 플랫폼.value if 플랫폼 else selected_pl_snap.get("platform", "YouTube")
             resolved = await core.resolve_playlist_track(
                 곡제목또는링크.strip(),
                 artist_hint=(아티스트 or "").strip(),
                 preferred_platform=use_plat
             )
-            data = await asyncio.to_thread(core.load_data)
-            prof = core.ensure_user_profile(data, target_user.id, target_user.display_name)
-            pls = core.ensure_user_playlists(prof, target_user.display_name)
-            selected_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
-            tracks_list = selected_pl.setdefault("tracks", [])
-            if len(tracks_list) < 100:
-                tracks_list.append(resolved)
-                selected_pl["updated_at"] = core.get_today_str()
-                await asyncio.to_thread(core.save_data, data)
+
+            def _append_pl_track(fresh: dict):
+                prof_f = core.ensure_user_profile(fresh, target_user.id, target_user.display_name)
+                pls_f = core.ensure_user_playlists(prof_f, target_user.display_name)
+                sel_f = next((p for p in pls_f if p["id"] == selected_pl_id or p["id"] == 플리선택 or p["name"] == 플리선택), pls_f[0])
+                t_list = sel_f.setdefault("tracks", [])
+                if len(t_list) >= 100:
+                    return core.skip_save((fresh, sel_f["id"], len(t_list)))
+                t_list.append(resolved)
+                sel_f["updated_at"] = core.get_today_str()
+                return fresh, sel_f["id"], len(t_list)
+
+            data, selected_pl_id, added_len = await core.async_mutate_data(_append_pl_track)
+            selected_pl_track_count = added_len
 
         elif mode == "delete_tracks" and target_user.id == interaction.user.id:
-            tracks = selected_pl.get("tracks", [])
-            if not tracks:
-                await interaction.followup.send(f"📭 `{selected_pl['emoji']} {selected_pl['name']}`에 삭제할 곡이 없습니다.", ephemeral=True)
+            if not selected_pl_snap.get("tracks"):
+                await interaction.followup.send(f"📭 `{selected_pl_snap['emoji']} {selected_pl_snap['name']}`에 삭제할 곡이 없습니다.", ephemeral=True)
                 return
             if 곡제목또는링크 and 곡제목또는링크.strip():
                 raw_in = 곡제목또는링크.strip()
-                indices = _parse_index_spec(raw_in, len(tracks))
-                if indices:
-                    idx_set = set(indices)
-                    removed = [t for i, t in enumerate(tracks) if i in idx_set]
-                    selected_pl["tracks"] = [t for i, t in enumerate(tracks) if i not in idx_set]
-                else:
-                    kw = raw_in.lower()
-                    removed = []
-                    kept = []
-                    for t in tracks:
-                        if kw in str(t.get("title", "")).lower() or kw in str(t.get("artist", "")).lower() or str(t.get("id")) == kw:
-                            removed.append(t)
-                        else:
-                            kept.append(t)
-                    if not removed:
-                        await interaction.followup.send(
-                            f"❌ `{selected_pl['name']}`에서 `{곡제목또는링크}`에 해당하는 곡 번호나 제목을 찾지 못했습니다.\n"
-                            f"• 번호 입력 예시: `3`, `1, 4, 7`, `10-15`",
-                            ephemeral=True
-                        )
-                        return
-                    selected_pl["tracks"] = kept
 
-                selected_pl["updated_at"] = core.get_today_str()
-                await asyncio.to_thread(core.save_data, data)
-                studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl["id"])
+                def _del_pl_tracks(fresh: dict):
+                    prof_f = core.ensure_user_profile(fresh, target_user.id, target_user.display_name)
+                    pls_f = core.ensure_user_playlists(prof_f, target_user.display_name)
+                    sel_f = next((p for p in pls_f if p["id"] == selected_pl_id or p["id"] == 플리선택 or p["name"] == 플리선택), pls_f[0])
+                    tracks_f = sel_f.get("tracks", [])
+                    if not tracks_f:
+                        return core.skip_save(("empty", (fresh, sel_f["id"], sel_f.get("emoji", "🎧"), sel_f.get("name", "플레이리스트"), [])))
+                    indices = _parse_index_spec(raw_in, len(tracks_f))
+                    if indices:
+                        idx_set = set(indices)
+                        removed = [t for i, t in enumerate(tracks_f) if i in idx_set]
+                        sel_f["tracks"] = [t for i, t in enumerate(tracks_f) if i not in idx_set]
+                    else:
+                        kw = raw_in.lower()
+                        removed = []
+                        kept = []
+                        for t in tracks_f:
+                            if kw in str(t.get("title", "")).lower() or kw in str(t.get("artist", "")).lower() or str(t.get("id")) == kw:
+                                removed.append(t)
+                            else:
+                                kept.append(t)
+                        if not removed:
+                            return core.skip_save(("not_found", (fresh, sel_f["id"], sel_f.get("emoji", "🎧"), sel_f.get("name", "플레이리스트"), [])))
+                        sel_f["tracks"] = kept
+                    sel_f["updated_at"] = core.get_today_str()
+                    return "ok", (fresh, sel_f["id"], sel_f.get("emoji", "🎧"), sel_f.get("name", "플레이리스트"), removed)
+
+                del_status, del_res = await core.async_mutate_data(_del_pl_tracks)
+                fresh_data, del_pl_id, d_emoji, d_name, removed = del_res
+                if del_status == "empty":
+                    await interaction.followup.send(f"📭 `{d_emoji} {d_name}`에 삭제할 곡이 없습니다.", ephemeral=True)
+                    return
+                if del_status == "not_found":
+                    await interaction.followup.send(
+                        f"❌ `{d_name}`에서 `{곡제목또는링크}`에 해당하는 곡 번호나 제목을 찾지 못했습니다.\n"
+                        f"• 번호 입력 예시: `3`, `1, 4, 7`, `10-15`",
+                        ephemeral=True
+                    )
+                    return
+                studio = PlaylistStudioView(interaction.user, target_user, fresh_data, initial_pl_id=del_pl_id)
                 await interaction.followup.send(
-                    f"✅ `{selected_pl['emoji']} {selected_pl['name']}`에서 **{len(removed)}곡**을 삭제했습니다!\n"
+                    f"✅ `{d_emoji} {d_name}`에서 **{len(removed)}곡**을 삭제했습니다!\n"
                     f"{_format_removed_preview(removed)}",
                     embed=studio.build_embed(),
                     view=studio, wait=True
                 )
                 return
             else:
-                studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl["id"])
+                studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl_id)
                 del_view = PlaylistTrackDeleteView(studio)
                 await interaction.followup.send(del_view.build_content(), view=del_view, ephemeral=True, wait=True)
                 return
 
         elif mode == "share":
-            if not selected_pl.get("tracks"):
-                studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl["id"])
+            def _share_pl(fresh: dict):
+                prof_f = core.ensure_user_profile(fresh, target_user.id, target_user.display_name)
+                pls_f = core.ensure_user_playlists(prof_f, target_user.display_name)
+                sel_f = next((p for p in pls_f if p["id"] == selected_pl_id or p["id"] == 플리선택 or p["name"] == 플리선택), pls_f[0])
+                if not sel_f.get("tracks"):
+                    return core.skip_save((False, (fresh, sel_f["id"], None)))
+                sel_f["share_count"] = int(sel_f.get("share_count", 0)) + 1
+                return True, (fresh, sel_f["id"], copy.deepcopy(sel_f))
+
+            share_ok, s_res = await core.async_mutate_data(_share_pl)
+            fresh_data, s_pl_id, shared_pl_copy = s_res
+            if not share_ok:
+                studio = PlaylistStudioView(interaction.user, target_user, fresh_data, initial_pl_id=s_pl_id)
                 await interaction.followup.send(
-                    "⚠️ 아직 플레이리스트에 담긴 곡이 없습니다! 먼저 **`[➕ 곡 추가]`** 버튼으로 곡을 담은 뒤 공유해 주세요.",
+                    "⚠️ 아직 플레이리스트에 담긴 곡이 없습니다! 먼저 **`[➕ 곡 추가]`** 버튼으로 곡을 담은 뒤 공유해 보세요.",
                     embed=studio.build_embed(),
                     view=studio, wait=True
                 )
                 return
-            selected_pl["share_count"] = int(selected_pl.get("share_count", 0)) + 1
-            await asyncio.to_thread(core.save_data, data)
-            shared_view = SharedPlaylistView(target_user, selected_pl)
+            shared_view = SharedPlaylistView(target_user, shared_pl_copy)
             await interaction.followup.send(
-                content=f"🎧 {interaction.user.mention}님이 플레이리스트 `{selected_pl.get('emoji', '🎧')} {selected_pl.get('name')}` 플레이리스트를 공유했습니다!",
+                content=f"🎧 {interaction.user.mention}님이 플레이리스트 `{shared_pl_copy.get('emoji', '🎧')} {shared_pl_copy.get('name')}` 플레이리스트를 공유했습니다!",
                 embed=shared_view.build_embed(),
                 view=shared_view, wait=True
             )
             return
 
-        studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl["id"])
+        studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl_id)
         if mode == "add_track" and 곡제목또는링크:
-            studio.current_page = max(0, (len(selected_pl["tracks"]) - 1) // studio.items_per_page)
+            studio.current_page = max(0, (selected_pl_track_count - 1) // studio.items_per_page)
         sent_msg = await interaction.followup.send(embed=studio.build_embed(), view=studio, wait=True)
         studio.message = sent_msg
 
@@ -5233,29 +5466,33 @@ class MusicCog(commands.Cog):
             await interaction.followup.send(f"❌ 플레이리스트에서 곡을 추출하지 못했습니다: {err or '수록곡 없음'}", ephemeral=True)
             return
 
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-        target_pl_id = None
-        if 기존플리선택:
-            pls = core.ensure_user_playlists(prof, interaction.user.display_name)
-            if any(p["id"] == 기존플리선택 for p in pls):
-                target_pl_id = 기존플리선택
+        def _import_playlist(data: dict):
+            prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
+            target_pl_id = None
+            if 기존플리선택:
+                pls = core.ensure_user_playlists(prof, interaction.user.display_name)
+                if any(p["id"] == 기존플리선택 for p in pls):
+                    target_pl_id = 기존플리선택
+            try:
+                target_pl, _count, action_msg = core.import_playlist_into_profile_sync(
+                    prof,
+                    interaction.user.display_name,
+                    meta,
+                    tracks,
+                    target_pl_id=target_pl_id,
+                    custom_name=이름
+                )
+            except Exception as e:
+                return core.skip_save((False, str(e)))
+            return True, (data, target_pl["id"], action_msg)
 
-        try:
-            target_pl, count, action_msg = core.import_playlist_into_profile_sync(
-                prof,
-                interaction.user.display_name,
-                meta,
-                tracks,
-                target_pl_id=target_pl_id,
-                custom_name=이름
-            )
-        except Exception as e:
-            await interaction.followup.send(f"❌ 플레이리스트 생성/추가 실패: {e}", ephemeral=True)
+        ok, res = await core.async_mutate_data(_import_playlist)
+        if not ok:
+            await interaction.followup.send(f"❌ 플레이리스트 생성/추가 실패: {res}", ephemeral=True)
             return
 
-        await asyncio.to_thread(core.save_data, data)
-        studio = PlaylistStudioView(interaction.user, interaction.user, data, initial_pl_id=target_pl["id"])
+        fresh_data, target_pl_id, action_msg = res
+        studio = PlaylistStudioView(interaction.user, interaction.user, fresh_data, initial_pl_id=target_pl_id)
         embed = studio.build_embed()
         embed.set_author(name=f"🎉 플레이리스트 일괄 가져오기 완료! ({meta['platform']})", icon_url=interaction.user.display_avatar.url)
         sent = await interaction.followup.send(
@@ -5279,57 +5516,73 @@ class MusicCog(commands.Cog):
         플리선택: Optional[str] = None
     ):
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-        pls = core.ensure_user_playlists(prof, interaction.user.display_name)
-        target_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
-        tracks = target_pl.get("tracks", [])
-
-        if not tracks:
-            await interaction.followup.send(f"📭 `{target_pl['emoji']} {target_pl['name']}`에 삭제할 곡이 없습니다.", ephemeral=True)
-            return
-
-        studio = PlaylistStudioView(interaction.user, interaction.user, data, initial_pl_id=target_pl["id"])
 
         if not 곡 or not 곡.strip():
+            data = await asyncio.to_thread(core.load_data)
+            prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
+            pls = core.ensure_user_playlists(prof, interaction.user.display_name)
+            target_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
+            if not target_pl.get("tracks"):
+                await interaction.followup.send(f"📭 `{target_pl['emoji']} {target_pl['name']}`에 삭제할 곡이 없습니다.", ephemeral=True)
+                return
+            studio = PlaylistStudioView(interaction.user, interaction.user, data, initial_pl_id=target_pl["id"])
             del_view = PlaylistTrackDeleteView(studio)
             await interaction.followup.send(del_view.build_content(), view=del_view, ephemeral=True, wait=True)
             return
 
         raw_in = 곡.strip()
-        matched_by_id = [t for t in tracks if str(t.get("id")) == raw_in]
-        if matched_by_id:
-            removed = matched_by_id
-            target_pl["tracks"] = [t for t in tracks if str(t.get("id")) != raw_in]
-        else:
-            indices = _parse_index_spec(raw_in, len(tracks))
-            if indices:
-                idx_set = set(indices)
-                removed = [t for i, t in enumerate(tracks) if i in idx_set]
-                target_pl["tracks"] = [t for i, t in enumerate(tracks) if i not in idx_set]
-            else:
-                kw = raw_in.lower()
-                removed = []
-                kept = []
-                for t in tracks:
-                    if kw in str(t.get("title", "")).lower() or kw in str(t.get("artist", "")).lower():
-                        removed.append(t)
-                    else:
-                        kept.append(t)
-                if not removed:
-                    await interaction.followup.send(
-                        f"❌ `{target_pl['name']}`에서 `{곡}`에 해당하는 곡 번호나 제목을 찾지 못했습니다.\n"
-                        f"• 번호 입력 예시: `3`, `1, 4, 7`, `10-15`\n"
-                        f"• 곡 제목이나 아티스트명을 입력하거나 자동완성 목록에서 선택해 보세요.",
-                        ephemeral=True
-                    )
-                    return
-                target_pl["tracks"] = kept
 
-        target_pl["updated_at"] = core.get_today_str()
-        await _commit_and_refresh_studio(studio, data)
+        def _delete_tracks(data: dict):
+            prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
+            pls = core.ensure_user_playlists(prof, interaction.user.display_name)
+            target_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
+            tracks = target_pl.get("tracks", [])
+            if not tracks:
+                return core.skip_save(("empty", (target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트"))))
+
+            matched_by_id = [t for t in tracks if str(t.get("id")) == raw_in]
+            if matched_by_id:
+                removed = matched_by_id
+                target_pl["tracks"] = [t for t in tracks if str(t.get("id")) != raw_in]
+            else:
+                indices = _parse_index_spec(raw_in, len(tracks))
+                if indices:
+                    idx_set = set(indices)
+                    removed = [t for i, t in enumerate(tracks) if i in idx_set]
+                    target_pl["tracks"] = [t for i, t in enumerate(tracks) if i not in idx_set]
+                else:
+                    kw = raw_in.lower()
+                    removed = []
+                    kept = []
+                    for t in tracks:
+                        if kw in str(t.get("title", "")).lower() or kw in str(t.get("artist", "")).lower():
+                            removed.append(t)
+                        else:
+                            kept.append(t)
+                    if not removed:
+                        return core.skip_save(("not_found", target_pl.get("name", "플레이리스트")))
+                    target_pl["tracks"] = kept
+
+            target_pl["updated_at"] = core.get_today_str()
+            return "ok", (target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트"), removed, len(target_pl["tracks"]))
+
+        status, res = await core.async_mutate_data(_delete_tracks)
+        if status == "empty":
+            t_em, t_nm = res
+            await interaction.followup.send(f"📭 `{t_em} {t_nm}`에 삭제할 곡이 없습니다.", ephemeral=True)
+            return
+        if status == "not_found":
+            await interaction.followup.send(
+                f"❌ `{res}`에서 `{곡}`에 해당하는 곡 번호나 제목을 찾지 못했습니다.\n"
+                f"• 번호 입력 예시: `3`, `1, 4, 7`, `10-15`\n"
+                f"• 곡 제목이나 아티스트명을 입력하거나 자동완성 목록에서 선택해 보세요.",
+                ephemeral=True
+            )
+            return
+
+        t_em, t_nm, removed, remaining_cnt = res
         await interaction.followup.send(
-            f"✅ `{target_pl['emoji']} {target_pl['name']}`에서 **{len(removed)}곡**을 삭제했습니다! (남은 곡: {len(target_pl['tracks'])}곡)\n"
+            f"✅ `{t_em} {t_nm}`에서 **{len(removed)}곡**을 삭제했습니다! (남은 곡: {remaining_cnt}곡)\n"
             f"{_format_removed_preview(removed)}",
             ephemeral=True
         )
@@ -5388,82 +5641,92 @@ class MusicCog(commands.Cog):
             await interaction.followup.send("❌ 추가할 곡 제목이나 링크를 입력해 주세요.", ephemeral=True)
             return
 
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-        pls = core.ensure_user_playlists(prof, interaction.user.display_name)
-        target_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
-
-        is_pl, pl_plat = core.is_playlist_url(raw_val, allow_watch_with_list=False)
+        is_pl, _ = core.is_playlist_url(raw_val, allow_watch_with_list=False)
         if is_pl:
             meta, pl_tracks, err = await core.extract_playlist_from_url(raw_val, max_tracks=100)
             if err or not pl_tracks:
                 await interaction.followup.send(f"❌ 플레이리스트 링크 추출 실패: {err or '수록곡 없음'}", ephemeral=True)
                 return
-            data = await asyncio.to_thread(core.load_data)
-            prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-            pls = core.ensure_user_playlists(prof, interaction.user.display_name)
-            target_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
-            try:
-                target_pl, added_cnt, action_msg = core.import_playlist_into_profile_sync(
-                    prof,
-                    interaction.user.display_name,
-                    meta,
-                    pl_tracks,
-                    target_pl_id=target_pl["id"],
-                    skip_duplicates=not (중복허용 or False)
-                )
-            except Exception as e:
-                await interaction.followup.send(f"❌ 플레이리스트 추가 실패: {e}", ephemeral=True)
+
+            def _import_into_pl(data: dict):
+                prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
+                pls = core.ensure_user_playlists(prof, interaction.user.display_name)
+                target_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
+                try:
+                    t_pl, _cnt, action_msg = core.import_playlist_into_profile_sync(
+                        prof,
+                        interaction.user.display_name,
+                        meta,
+                        pl_tracks,
+                        target_pl_id=target_pl["id"],
+                        skip_duplicates=not (중복허용 or False)
+                    )
+                except Exception as e:
+                    return core.skip_save((False, str(e)))
+                return True, (t_pl["id"], len(t_pl["tracks"]), action_msg, data)
+
+            ok, res = await core.async_mutate_data(_import_into_pl)
+            if not ok:
+                await interaction.followup.send(f"❌ 플레이리스트 추가 실패: {res}", ephemeral=True)
                 return
-            await asyncio.to_thread(core.save_data, data)
-            studio = PlaylistStudioView(interaction.user, interaction.user, data, initial_pl_id=target_pl["id"])
+            t_pl_id, total_cnt, action_msg, fresh_data = res
+            studio = PlaylistStudioView(interaction.user, interaction.user, fresh_data, initial_pl_id=t_pl_id)
             await interaction.followup.send(
-                content=f"🎉 **{action_msg}** (총 {len(target_pl['tracks'])}곡 수록)",
+                content=f"🎉 **{action_msg}** (총 {total_cnt}곡 수록)",
                 embed=studio.build_embed(),
                 view=studio, wait=True
             )
             return
 
-        existing_tracks = target_pl.setdefault("tracks", [])
-        if len(existing_tracks) >= 100:
+        ro_data = core.get_cached_data_ro()
+        ro_pls = core.safe_get_dict(ro_data, "user_profiles", str(interaction.user.id)).get("playlists")
+        ro_pls_list = [p for p in (ro_pls or []) if isinstance(p, dict)] if isinstance(ro_pls, list) else []
+        ro_target = next((p for p in ro_pls_list if p.get("id") == 플리선택 or p.get("name") == 플리선택), ro_pls_list[0] if ro_pls_list else {})
+        if len(ro_target.get("tracks", [])) >= 100:
             await interaction.followup.send("❌ 하나의 플레이리스트에는 최대 **100곡**까지만 담을 수 있습니다.", ephemeral=True)
             return
 
         resolved = await core.resolve_playlist_track(
             raw_val,
             artist_hint=(아티스트 or "").strip(),
-            preferred_platform=target_pl.get("platform", "YouTube")
+            preferred_platform=ro_target.get("platform", "YouTube")
         )
 
-        data = await asyncio.to_thread(core.load_data)
-        prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-        pls = core.ensure_user_playlists(prof, interaction.user.display_name)
-        target_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
-        existing_tracks = target_pl.setdefault("tracks", [])
-        if len(existing_tracks) >= 100:
+        def _append_single_track(data: dict):
+            prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
+            pls = core.ensure_user_playlists(prof, interaction.user.display_name)
+            target_pl = next((p for p in pls if p["id"] == 플리선택 or p["name"] == 플리선택), pls[0])
+            existing_tracks = target_pl.setdefault("tracks", [])
+            if len(existing_tracks) >= 100:
+                return core.skip_save(("full", None))
+            is_dup = any(_track_matches(resolved, et) for et in existing_tracks)
+            if is_dup and not 중복허용:
+                return core.skip_save(("dup", (target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트"))))
+            existing_tracks.append(resolved)
+            target_pl["updated_at"] = core.get_today_str()
+            return "ok", (data, target_pl["id"], target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트"), target_pl.get("platform", "YouTube"), len(existing_tracks), is_dup)
+
+        status, res = await core.async_mutate_data(_append_single_track)
+        if status == "full":
             await interaction.followup.send("❌ 하나의 플레이리스트에는 최대 **100곡**까지만 담을 수 있습니다.", ephemeral=True)
             return
-
-        is_dup = any(_track_matches(resolved, et) for et in existing_tracks)
-        if is_dup and not 중복허용:
+        if status == "dup":
+            t_em, t_nm = res
             await interaction.followup.send(
-                f"⚠️ `{resolved['title']}` 곡은 이미 `{target_pl['emoji']} {target_pl['name']}`에 등록되어 있습니다!\n"
+                f"⚠️ `{resolved['title']}` 곡은 이미 `{t_em} {t_nm}`에 등록되어 있습니다!\n"
                 f"• `/설정` (`💿 플레이리스트 스튜디오`)에서 수록곡을 자유롭게 추가·관리할 수 있습니다.",
                 ephemeral=True
             )
             return
 
-        existing_tracks.append(resolved)
-        target_pl["updated_at"] = core.get_today_str()
-        await asyncio.to_thread(core.save_data, data)
-
-        studio = PlaylistStudioView(interaction.user, interaction.user, data, initial_pl_id=target_pl["id"])
-        studio.current_page = max(0, (len(existing_tracks) - 1) // studio.items_per_page)
-        p_meta = core.PLAYLIST_PLATFORMS.get(target_pl.get("platform", "YouTube"), core.PLAYLIST_PLATFORMS["YouTube"])
+        fresh_data, target_pl_id, t_emoji, t_name, t_plat, track_cnt, is_dup = res
+        studio = PlaylistStudioView(interaction.user, interaction.user, fresh_data, initial_pl_id=target_pl_id)
+        studio.current_page = max(0, (track_cnt - 1) // studio.items_per_page)
+        p_meta = core.PLAYLIST_PLATFORMS.get(t_plat, core.PLAYLIST_PLATFORMS["YouTube"])
 
         dup_note = " *(중복 곡)*" if is_dup else ""
         await interaction.followup.send(
-            content=f"✅ {p_meta['emoji']} `{target_pl['emoji']} {target_pl['name']}`의 **#{len(existing_tracks)}번째 곡**으로 추가되었습니다!{dup_note}\n"
+            content=f"✅ {p_meta['emoji']} `{t_emoji} {t_name}`의 **#{track_cnt}번째 곡**으로 추가되었습니다!{dup_note}\n"
                     f"🎵 **{resolved.get('title', '제목 없음')}** — `{resolved.get('artist', '-')}`",
             embed=studio.build_embed(),
             view=studio, wait=True
@@ -5539,17 +5802,19 @@ class MusicCog(commands.Cog):
             return
 
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        schedules = data.setdefault("music_schedules", [])
         target_ch = 채널 or interaction.channel
 
         if mode in ("hub", "list"):
+            data = core.get_cached_data_ro()
+            schedules = list(data.get("music_schedules") or [])
             hub_view = MusicScheduleHubView(schedules, target_ch, interaction.guild)
             await interaction.followup.send(embed=hub_view.build_embed(), view=hub_view, wait=True)
             return
 
         if mode == "add":
             if not 시간:
+                data = core.get_cached_data_ro()
+                schedules = list(data.get("music_schedules") or [])
                 hub_view = MusicScheduleHubView(schedules, target_ch, interaction.guild)
                 await interaction.followup.send(
                     "ℹ️ `시간(HH:MM)`이 입력되지 않아 타이머 관리 보드를 열었습니다. **`[➕ 새 알림 타이머 추가]`** 버튼을 눌러보세요!",
@@ -5563,7 +5828,7 @@ class MusicCog(commands.Cog):
                 return
             sched_id = f"sched_{int(time.time())}_{random.randint(100, 999)}"
             ch_id = target_ch.id if target_ch else (interaction.channel_id or 0)
-            schedules.append({
+            entry = {
                 "id": sched_id,
                 "time": clean_time,
                 "channel_id": ch_id,
@@ -5571,9 +5836,14 @@ class MusicCog(commands.Cog):
                 "name": 이름,
                 "genre": 장르.strip() if 장르 and 장르.strip() else None,
                 "last_sent": ""
-            })
-            await asyncio.to_thread(core.save_data, data)
+            }
 
+            def _add_sched(data: dict) -> list:
+                schedules = data.setdefault("music_schedules", [])
+                schedules.append(entry)
+                return list(schedules)
+
+            schedules = await core.async_mutate_data(_add_sched)
             hub_view = MusicScheduleHubView(schedules, target_ch, interaction.guild)
             embed = hub_view.build_embed()
             embed.title = f"✅ 새 음악 타이머 등록 완료 (`{clean_time}` — {이름})"
@@ -5581,19 +5851,28 @@ class MusicCog(commands.Cog):
 
         elif mode == "delete":
             if not 삭제할알림:
+                data = core.get_cached_data_ro()
+                schedules = list(data.get("music_schedules") or [])
                 hub_view = MusicScheduleHubView(schedules, target_ch, interaction.guild)
                 await interaction.followup.send("ℹ️ 아래 드롭다운 메뉴에서 삭제할 음악 알림을 선택해 주세요.", embed=hub_view.build_embed(), view=hub_view, wait=True)
                 return
-            before_cnt = len(schedules)
-            data["music_schedules"] = [
-                s for s in schedules
-                if not (s.get("id") == 삭제할알림 and core.is_schedule_in_guild(s, interaction.guild))
-            ]
-            if len(data["music_schedules"]) == before_cnt:
+
+            def _del_sched(data: dict) -> tuple[bool, list]:
+                schedules = data.get("music_schedules", [])
+                kept = [
+                    s for s in schedules
+                    if not (s.get("id") == 삭제할알림 and core.is_schedule_in_guild(s, interaction.guild))
+                ]
+                if len(kept) == len(schedules):
+                    return core.skip_save((False, []))
+                data["music_schedules"] = kept
+                return True, list(kept)
+
+            removed_ok, updated_schedules = await core.async_mutate_data(_del_sched)
+            if not removed_ok:
                 await interaction.followup.send("❌ 현재 서버에서 해당 알림을 찾을 수 없습니다.", ephemeral=True)
                 return
-            await asyncio.to_thread(core.save_data, data)
-            hub_view = MusicScheduleHubView(data["music_schedules"], target_ch, interaction.guild)
+            hub_view = MusicScheduleHubView(updated_schedules, target_ch, interaction.guild)
             await interaction.followup.send("🗑️ 선택한 음악 알림 타이머가 삭제되었습니다.", embed=hub_view.build_embed(), view=hub_view, wait=True)
 
     @app_commands.command(name="음악추천설정", description="매일 오전 7시 음악 추천을 받을 채널과 조건을 설정합니다.")
@@ -5633,7 +5912,6 @@ class MusicCog(commands.Cog):
             return
 
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
         selected_platform = 플랫폼.value if 플랫폼 else "all"
         g_id = str(interaction.guild_id or 0)
         pref_obj = {
@@ -5643,10 +5921,13 @@ class MusicCog(commands.Cog):
             "artist": 아티스트,
             "playlist_url": 플레이리스트링크
         }
-        guild_prefs = core.ensure_dict_path(data, "guild_music_prefs")
-        guild_prefs[g_id] = pref_obj
-        data["music_prefs"] = pref_obj
-        await asyncio.to_thread(core.save_data, data)
+
+        def _save_music_prefs(data: dict):
+            guild_prefs = core.ensure_dict_path(data, "guild_music_prefs")
+            guild_prefs[g_id] = pref_obj
+            data["music_prefs"] = pref_obj
+
+        await core.async_mutate_data(_save_music_prefs)
 
         embed = discord.Embed(title="🎧 모닝 음악 추천 설정 완료", color=discord.Color.from_rgb(0, 204, 221))
         embed.add_field(name="📢 전송 채널", value=채널.mention, inline=False)

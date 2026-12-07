@@ -1491,16 +1491,19 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
         inst = view_cls(**kwargs)
         if interaction.message:
             inst.message = interaction.message
+            view_name = getattr(view_cls, "__name__", str(view_cls))
             if hasattr(inst, "_restore_from_message"):
                 try:
                     inst._restore_from_message(interaction)
-                except Exception:
-                    pass
+                except Exception as restore_err:
+                    record_runtime_error(f"{view_name}._restore_from_message", restore_err)
+                    print(f"⚠️ [SafeView 상태 복원 예외] {view_name}._restore_from_message: {restore_err}", flush=True)
             else:
                 try:
                     _auto_restore_view_state(inst, interaction)
-                except Exception:
-                    pass
+                except Exception as auto_err:
+                    record_runtime_error(f"{view_name}._auto_restore", auto_err)
+                    print(f"⚠️ [SafeView 자동 복원 예외] {view_name}: {auto_err}", flush=True)
         return inst
     except Exception as e:
         print(f"⚠️ [SafeView 복원 예외] {getattr(view_cls, '__name__', str(view_cls))}: {e}", flush=True)
@@ -6404,12 +6407,13 @@ def flush_pending_saves():
             if _DATA_CACHE is not None:
                 try:
                     _sync_ops_metrics_into_data(_DATA_CACHE)
-                except Exception:
-                    pass
+                except Exception as sync_err:
+                    print(f"⚠️ 종료 시 운영 메트릭 병합 실패: {sync_err}", flush=True)
                 _save_local_file_safely(_DATA_CACHE)
                 try:
                     raw_json = json.dumps(_DATA_CACHE, ensure_ascii=False, separators=(",", ":"))
-                except Exception:
+                except Exception as dump_err:
+                    print(f"⚠️ 종료 시 데이터 JSON 직렬화 실패: {dump_err}", flush=True)
                     raw_json = None
         if raw_json:
             _firebase_put_raw(raw_json, timeout=8)
@@ -6437,6 +6441,40 @@ def save_data(data):
             _PERSIST_WORKER_RUNNING = True
             t = threading.Thread(target=_persist_worker, daemon=True, name="norosi-persist")
             t.start()
+
+
+class _SkipSaveSentinel:
+    """mutate_data / async_mutate_data에서 변경사항이 없을 때 save_data 호출을 건너뛰기 위한 센티넬."""
+    __slots__ = ("value",)
+
+    def __init__(self, value: Any = None):
+        self.value = value
+
+
+def skip_save(value: Any = None) -> _SkipSaveSentinel:
+    """mutator가 데이터를 수정하지 않았거나 저장 없이 조기 종료할 때 반환하는 센티넬 래퍼."""
+    return _SkipSaveSentinel(value)
+
+
+def mutate_data(mutator: Callable[[dict], Any], *, save: bool = True) -> Any:
+    """
+    _DATA_LOCK(RLock) 보호 아래 load_data() -> mutator(data) -> save_data(data)를 원자적으로 수행합니다.
+    mutator가 core.skip_save(val)을 반환하면 save_data()를 생략하고 val을 반환합니다.
+    (주의: mutator 내부에서는 await 또는 네트워크 I/O를 수행하지 마세요.)
+    """
+    with _DATA_LOCK:
+        data = load_data()
+        result = mutator(data)
+        if isinstance(result, _SkipSaveSentinel):
+            return result.value
+        if save:
+            save_data(data)
+        return result
+
+
+async def async_mutate_data(mutator: Callable[[dict], Any], *, save: bool = True) -> Any:
+    """이벤트 루프를 블로킹하지 않고 _DATA_LOCK 아래에서 데이터 변경 및 저장을 원자적으로 실행합니다."""
+    return await asyncio.to_thread(mutate_data, mutator, save=save)
 
 
 def reset_dday_and_music_data(guild_id: int | str | None = None):

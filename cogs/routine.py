@@ -430,7 +430,7 @@ class ShowcaseView(core.SafeView):
         uid = user.id if user else 0
         uname = user.display_name if user else "유저"
         self.sc = routine_core.build_showcase_data(self.guild_id, uid, uname)
-        self.ach = economy_core.evaluate_user_achievements(core.load_data(), self.guild_id, uid, uname)
+        self.ach = economy_core.evaluate_user_achievements(core.get_cached_data_ro(), self.guild_id, uid, uname)
         self._sync_tab_styles()
 
     def _sync_tab_styles(self):

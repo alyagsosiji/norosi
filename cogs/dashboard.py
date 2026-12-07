@@ -1514,7 +1514,8 @@ class CardTradeUserSelectView(core.SafeView):
         if target_obj is None:
             await core.safe_send_response(interaction, "❌ 선택한 유저 정보를 불러올 수 없습니다.", ephemeral=True)
             return
-        gacha_cog = next((c for c in self.bot.cogs.values() if hasattr(c, "card_trade_cmd")), None)
+        bot_ref = self.bot or interaction.client
+        gacha_cog = next((c for c in bot_ref.cogs.values() if hasattr(c, "card_trade_cmd")), None) if bot_ref else None
         if gacha_cog:
             await gacha_cog.card_trade_cmd.callback(gacha_cog, interaction, 상대유저=target_obj, 내카드=None, 상대카드=None)
         else:
@@ -1540,11 +1541,12 @@ class CardGiftQuickModal(core.SafeModal, title="🎁 파트너에게 보유 카�
         self.bot = bot
 
     async def on_submit(self, interaction: discord.Interaction):
-        gacha_cog = next((c for c in self.bot.cogs.values() if hasattr(c, "card_gift_cmd")), None)
+        bot_ref = self.bot or interaction.client
+        gacha_cog = next((c for c in bot_ref.cogs.values() if hasattr(c, "card_gift_cmd")), None) if bot_ref else None
         if not gacha_cog:
             await core.safe_send_response(interaction, "❌ 가챠 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
-        data = await asyncio.to_thread(core.load_data)
+        data = core.get_cached_data_ro()
         u_key = str(interaction.user.id)
         u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         cid, _ = gacha.GachaCog._find_user_card_by_query(u_cards, self.card_query.value.strip())
@@ -1568,11 +1570,12 @@ class SekaiDeckCustomModal(core.SafeModal, title="✏️ 프로세카 5인 유�
         self.bot = bot
 
     async def on_submit(self, interaction: discord.Interaction):
-        gacha_cog = next((c for c in self.bot.cogs.values() if hasattr(c, "set_deck_cmd")), None)
+        bot_ref = self.bot or interaction.client
+        gacha_cog = next((c for c in bot_ref.cogs.values() if hasattr(c, "set_deck_cmd")), None) if bot_ref else None
         if not gacha_cog:
             await core.safe_send_response(interaction, "❌ 가챠 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
-        data = await asyncio.to_thread(core.load_data)
+        data = core.get_cached_data_ro()
         u_key = str(interaction.user.id)
         u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         raw_inputs = [self.slot1.value, self.slot2.value, self.slot3.value, self.slot4.value, self.slot5.value]
@@ -1606,42 +1609,55 @@ class SekaiDeckManageView(core.SafeView):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
-        if interaction.user.id != self.user.id:
+        if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인의 덱 편성 창만 조작할 수 있습니다.", ephemeral=True)
             return False
+        if self.user is None:
+            self.user = interaction.user
         return True
 
     @discord.ui.button(label="⚡ 최고 종합력 5인 자동 편성", style=discord.ButtonStyle.success, row=0)
     async def auto_deck_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
         u_key = str(interaction.user.id)
-        u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
-        if not u_cards:
+        u_disp = interaction.user.display_name
+
+        def _auto_build_deck():
+            with core._DATA_LOCK:
+                data = core.load_data()
+                u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
+                if not u_cards:
+                    return "NO_CARDS", None, None
+                sorted_items = sorted(
+                    [(str(cid), c) for cid, c in u_cards.items() if isinstance(c, dict)],
+                    key=lambda item: (-core.get_card_power(item[1]), -int(item[1].get("star_num", 1))),
+                )
+                chosen_ids: List[str] = []
+                chosen_chars = set()
+                for cid, c in sorted_items:
+                    char_ident = c.get("char_id") or c.get("char_name")
+                    if char_ident in chosen_chars:
+                        continue
+                    chosen_chars.add(char_ident)
+                    chosen_ids.append(cid)
+                    if len(chosen_ids) >= 5:
+                        break
+                if not chosen_ids:
+                    return "NO_VALID", None, None
+                profile = core.ensure_user_profile(data, u_key, u_disp)
+                profile["deck"] = chosen_ids
+                u_gacha = core.ensure_dict_path(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
+                u_gacha["deck"] = chosen_ids
+                core.save_data(data)
+                return "OK", chosen_ids, dict(u_cards)
+
+        status, chosen_ids, u_cards = await asyncio.to_thread(_auto_build_deck)
+        if status == "NO_CARDS":
             await interaction.followup.send("❌ 보유한 카드가 없습니다. 프로세카 뽑기로 먼저 카드를 획득해 주세요!", ephemeral=True)
             return
-        sorted_items = sorted(
-            [(str(cid), c) for cid, c in u_cards.items() if isinstance(c, dict)],
-            key=lambda item: (-core.get_card_power(item[1]), -int(item[1].get("star_num", 1))),
-        )
-        chosen_ids: List[str] = []
-        chosen_chars = set()
-        for cid, c in sorted_items:
-            char_ident = c.get("char_id") or c.get("char_name")
-            if char_ident in chosen_chars:
-                continue
-            chosen_chars.add(char_ident)
-            chosen_ids.append(cid)
-            if len(chosen_ids) >= 5:
-                break
-        if not chosen_ids:
+        if status != "OK" or not chosen_ids or not u_cards:
             await interaction.followup.send("❌ 편성 가능한 카드를 찾을 수 없습니다.", ephemeral=True)
             return
-        profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
-        profile["deck"] = chosen_ids
-        u_gacha = core.ensure_dict_path(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
-        u_gacha["deck"] = chosen_ids
-        await asyncio.to_thread(core.save_data, data)
 
         total_power = 0
         lines = []
@@ -1661,7 +1677,7 @@ class SekaiDeckManageView(core.SafeView):
 
     @discord.ui.button(label="5인 직접 편성", style=discord.ButtonStyle.primary, emoji="✏️", row=0)
     async def manual_deck_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(SekaiDeckCustomModal(self.bot))
+        await interaction.response.send_modal(SekaiDeckCustomModal(self.bot or interaction.client))
 
 
 class BotBannerModal(core.SafeModal, title="🖼️ [봇주 전용] 봇 프로필 배너 변경/초기화"):
@@ -6708,15 +6724,15 @@ class MasterDashboardView(core.SafeView):
     # ==========================================================
     async def _act_sekai_pull_10(self, interaction: discord.Interaction):
         try:
-            repull_view = gacha.GachaPullAgainView(interaction.user)
-            await repull_view._handle_repull(interaction, 10)
+            repull_view = gacha.GachaPullAgainView(interaction.user, guild_id=interaction.guild_id or 0)
+            await repull_view._handle_repull(interaction, 10, edit_in_place=False)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 프로세카 10회 뽑기 오류: {e}", ephemeral=True)
 
     async def _act_sekai_pull_1(self, interaction: discord.Interaction):
         try:
-            repull_view = gacha.GachaPullAgainView(interaction.user)
-            await repull_view._handle_repull(interaction, 1)
+            repull_view = gacha.GachaPullAgainView(interaction.user, guild_id=interaction.guild_id or 0)
+            await repull_view._handle_repull(interaction, 1, edit_in_place=False)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 프로세카 1회 뽑기 오류: {e}", ephemeral=True)
 
@@ -7301,10 +7317,13 @@ class MasterDashboardView(core.SafeView):
     async def _act_todo_grass(self, interaction: discord.Interaction):
         try:
             await core.safe_defer(interaction)
-            data = await asyncio.to_thread(core.load_data)
-            profile = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-            core.ensure_user_todo_today(profile)
-            await asyncio.to_thread(core.save_data, data)
+
+            def _ensure_todo(data: dict) -> dict:
+                profile = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
+                core.ensure_user_todo_today(profile)
+                return profile
+
+            profile = await core.async_mutate_data(_ensure_todo)
             view = dday.TodoTrackerView(interaction.user, profile)
             await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
@@ -7609,6 +7628,7 @@ class MasterDashboardView(core.SafeView):
 
     async def _act_sekai_register(self, interaction: discord.Interaction):
         try:
+            await core.safe_defer(interaction, ephemeral=True)
             ok, msg, _ = await asyncio.to_thread(
                 core.register_proseka_gacha_user, interaction.guild_id or 0, interaction.user.id
             )
@@ -8057,7 +8077,7 @@ class OwnerBlacklistManageView(core.SafeView):
         return True
 
     def build_embed(self) -> discord.Embed:
-        data = core.load_data()
+        data = core.get_cached_data_ro()
         bl = core.as_dict(data.get("blacklist"))
         u_map = core.as_dict(bl.get("users"))
         g_map = core.as_dict(bl.get("guilds"))

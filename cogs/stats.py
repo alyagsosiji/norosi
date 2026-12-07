@@ -1819,7 +1819,7 @@ class SupporterManageView(core.SafeView):
         return True
 
     def build_embed(self, notice: str = "") -> discord.Embed:
-        data = core.load_data()
+        data = core.get_cached_data_ro()
         supporters = core.list_all_supporters(data)
         self._sync_components(supporters)
 

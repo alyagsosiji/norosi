@@ -1519,9 +1519,7 @@ class GithubWebhookView(core.SafeView):
         ):
             return
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        core.remove_github_webhook_config(data, interaction.guild_id)
-        await asyncio.to_thread(core.save_data, data)
+        await core.async_mutate_data(lambda data: core.remove_github_webhook_config(data, interaction.guild_id))
         for item in self.children:
             item.disabled = True
         await core.safe_edit_response(interaction, content="🛑 **이 서버의 GitHub 웹훅 알림 연동이 해제되었습니다.**", view=self)
@@ -2118,13 +2116,15 @@ class LoggerCog(commands.Cog):
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
 
         # 1. 연동 해제 요청 처리
         if 연동해제 or (동작 and str(동작).lower() in ("disable", "off", "해제")):
-            removed = core.remove_github_webhook_config(data, interaction.guild_id)
+            def _remove_wh(data: dict) -> bool:
+                removed = core.remove_github_webhook_config(data, interaction.guild_id)
+                return True if removed else core.skip_save(False)
+
+            removed = await core.async_mutate_data(_remove_wh)
             if removed:
-                await asyncio.to_thread(core.save_data, data)
                 await core.safe_send_response(interaction, "🛑 **이 서버의 GitHub 웹훅 알림 연동이 해제되었습니다.**", ephemeral=True)
             else:
                 await core.safe_send_response(interaction, "ℹ️ 현재 설정된 GitHub 알림 채널이 없습니다.", ephemeral=True)
@@ -2137,8 +2137,12 @@ class LoggerCog(commands.Cog):
             return
 
         role_id = 역할멘션.id if 역할멘션 else None
-        core.set_github_webhook_config(data, interaction.guild_id, target_ch.id, role_id)
-        await asyncio.to_thread(core.save_data, data)
+
+        def _set_wh(data: dict):
+            core.set_github_webhook_config(data, interaction.guild_id, target_ch.id, role_id)
+            return len(core.get_github_webhook_configs(data))
+
+        total_linked = await core.async_mutate_data(_set_wh)
 
         # 3. 디스코드 채널 자체 웹훅 자동 조회/생성 (0-config 초간편 연동)
         discord_webhook_url = None
@@ -2161,7 +2165,6 @@ class LoggerCog(commands.Cog):
         bot_webhook_url = f"{ext_host.rstrip('/')}/api/github/webhook"
         primary_url = bot_webhook_url if "http" in ext_host and "<" not in ext_host else (discord_webhook_url or bot_webhook_url)
 
-        total_linked = len(core.get_github_webhook_configs(data))
         embed = discord.Embed(
             title="🚀 [👑 봇 주인 전용] GitHub 업데이트 알림 연동 완료",
             description=(

@@ -25,6 +25,13 @@ _MAX_FILES = 10
 _MAX_TOTAL_BYTES = 7_800_000
 
 
+def _get_hsr_cached_state(guild_id: int, user_id: int) -> tuple[dict, dict]:
+    with core._DATA_LOCK:
+        data = core.get_cached_data()
+        u_data = hsr_core.ensure_hsr_user(data, guild_id, user_id)
+        return data, u_data
+
+
 def _build_hsr_intro_embed(result: dict) -> discord.Embed:
     drawn = result["drawn"]
     b_cfg = hsr_core.HSR_BANNER_CONFIGS.get(result["banner_key"], hsr_core.HSR_BANNER_CONFIGS["char1"])
@@ -741,11 +748,17 @@ class HSRStandard300View(core.SafeView):
         self.parent_gacha_view = parent_gacha_view
         self._build()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if self.user is None:
+            self.user = interaction.user
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        self._build()
+
     def _build(self):
         self.clear_items()
         hsr_core.load_hsr_kr_db()
-        data = core.load_data()
-        u_data = hsr_core.ensure_hsr_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_hsr_cached_state(self.guild_id, self.user.id if self.user else 0)
         eligible = (int(u_data.get("standard_total_pulls", 0)) >= 300) and (not u_data.get("standard_300_claimed"))
 
         opts = []
@@ -779,28 +792,38 @@ class HSRStandard300View(core.SafeView):
     async def _on_back_to_gacha(self, interaction: discord.Interaction):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def _on_pick(self, interaction: discord.Interaction):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인만 선택할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        if self.user is None:
-            self.user = interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        cid = interaction.data["values"][0]
-        ok, msg, _ = await asyncio.to_thread(hsr_core.claim_hsr_standard_300, gid, interaction.user.id, cid)
-        self._build()
-        if ok:
-            await core.safe_edit_response(interaction, content=msg, embed=self.build_embed(), view=self)
-        else:
-            await core.safe_send_response(interaction, f"⚠️ {msg}", ephemeral=True)
+        values = list((interaction.data or {}).get("values") or [])
+        if not values:
+            return await core.safe_send_response(interaction, "❌ 영입할 상시 5성 캐릭터를 선택해 주세요.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            if self.user is None:
+                self.user = interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            cid = values[0]
+            ok, msg, _ = await asyncio.to_thread(hsr_core.claim_hsr_standard_300, gid, interaction.user.id, cid)
+            self._build()
+            if ok:
+                await core.safe_edit_response(interaction, content=msg, embed=self.build_embed(), view=self)
+            else:
+                await core.safe_send_response(interaction, f"⚠️ {msg}", ephemeral=True)
 
     def build_embed(self) -> discord.Embed:
-        data = core.load_data()
-        u_data = hsr_core.ensure_hsr_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_hsr_cached_state(self.guild_id, self.user.id if self.user else 0)
         std_tot = int(u_data.get("standard_total_pulls", 0))
         claimed = bool(u_data.get("standard_300_claimed"))
         status = "✅ **이미 수령 완료!**" if claimed else ("🎊 **지금 선택 가능!**" if std_tot >= 300 else f"⏳ 진행 중 (`{std_tot}/300회`)")
@@ -860,9 +883,8 @@ class HSRInventoryView(core.SafeView):
         self._build()
 
     def _get_filtered_items(self) -> tuple[dict, list[dict]]:
-        data = core.load_data()
         uid = self.user.id if self.user else 0
-        u_data = hsr_core.ensure_hsr_user(data, self.guild_id, uid)
+        _, u_data = _get_hsr_cached_state(self.guild_id, uid)
         items = [
             {**v, "item_key": str(v.get("item_key") or k)}
             for k, v in core.as_dict(u_data.get("items")).items()
@@ -1187,8 +1209,7 @@ class HSRItemDetailView(core.SafeView):
             for star in ("★★★★★", "★★★★", "★★★", "★★", "★"):
                 title = title.replace(star, "").strip()
             if title:
-                data = core.load_data()
-                u_data = hsr_core.ensure_hsr_user(data, self.guild_id, self.user.id)
+                _, u_data = _get_hsr_cached_state(self.guild_id, self.user.id)
                 for k, v in core.as_dict(u_data.get("items")).items():
                     if isinstance(v, dict) and str(v.get("name", "")).strip() == title:
                         self.item_key = str(v.get("item_key") or k)
@@ -1198,8 +1219,7 @@ class HSRItemDetailView(core.SafeView):
 
     def _build(self):
         self.clear_items()
-        data = core.load_data()
-        u_data = hsr_core.ensure_hsr_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_hsr_cached_state(self.guild_id, self.user.id if self.user else 0)
         raw_it = core.as_dict(u_data.get("items")).get(self.item_key)
         it = raw_it if isinstance(raw_it, dict) else None
         locked = bool(it.get("locked")) if it else False
@@ -1740,12 +1760,16 @@ class HSRShopView(core.SafeView):
             async def _cb(interaction: discord.Interaction, target_t=t):
                 if self.user and interaction.user.id != self.user.id:
                     return await core.safe_send_response(interaction, "❌ 본인 상점만 전환 가능합니다.", ephemeral=True)
-                await core.safe_defer(interaction)
-                self.user = self.user or interaction.user
-                self.guild_id = self.guild_id or (interaction.guild_id or 0)
-                self.shop_tab = target_t
-                self._build()
-                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                lock = self.get_action_lock()
+                if lock.locked():
+                    return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+                async with lock:
+                    await core.safe_defer(interaction)
+                    self.user = self.user or interaction.user
+                    self.guild_id = self.guild_id or (interaction.guild_id or 0)
+                    self.shop_tab = target_t
+                    self._build()
+                    await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
             b.callback = _cb
             self.add_item(b)
@@ -1815,28 +1839,38 @@ class HSRShopView(core.SafeView):
     async def _on_back_to_gacha(self, interaction: discord.Interaction):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인 상점만 이용할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def _on_buy(self, interaction: discord.Interaction):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인 상점만 이용할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        self.user = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        offer = interaction.data["values"][0]
-        ok, msg, _ = await asyncio.to_thread(hsr_core.purchase_hsr_shop_item, gid, interaction.user.id, offer)
-        self._build()
-        if ok:
-            await core.safe_edit_response(interaction, content=msg, embed=self.build_embed(), view=self)
-        else:
-            await core.safe_send_response(interaction, f"⚠️ {msg}", ephemeral=True)
+        values = list((interaction.data or {}).get("values") or [])
+        if not values:
+            return await core.safe_send_response(interaction, "❌ 교환할 상품을 선택해 주세요.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            self.user = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            offer = values[0]
+            ok, msg, _ = await asyncio.to_thread(hsr_core.purchase_hsr_shop_item, gid, interaction.user.id, offer)
+            self._build()
+            if ok:
+                await core.safe_edit_response(interaction, content=msg, embed=self.build_embed(), view=self)
+            else:
+                await core.safe_send_response(interaction, f"⚠️ {msg}", ephemeral=True)
 
     def build_embed(self) -> discord.Embed:
         cat = hsr_core.get_hsr_shop_catalog()
-        data = core.load_data()
-        u_data = hsr_core.ensure_hsr_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_hsr_cached_state(self.guild_id, self.user.id if self.user else 0)
         monthly = core.as_dict(u_data.get("shop_monthly"))
         if monthly.get("month_key") != cat["month_key"]:
             es = et = 0
@@ -1871,10 +1905,16 @@ class HSRPartyView(core.SafeView):
         self.parent_gacha_view = parent_gacha_view
         self._build()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if self.user is None:
+            self.user = interaction.user
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        self._build()
+
     def _build(self):
         self.clear_items()
-        data = core.load_data()
-        u_data = hsr_core.ensure_hsr_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_hsr_cached_state(self.guild_id, self.user.id if self.user else 0)
         owned_chars = [
             {**v, "item_key": str(v.get("item_key") or k)}
             for k, v in core.as_dict(u_data.get("items")).items()
@@ -1939,8 +1979,12 @@ class HSRPartyView(core.SafeView):
     async def _on_back_to_gacha(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
             return
-        await core.safe_defer(interaction)
-        await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            await return_to_hsr_warp_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def _guard(self, interaction: discord.Interaction) -> bool:
         if self.user and interaction.user.id != self.user.id:
@@ -1954,31 +1998,39 @@ class HSRPartyView(core.SafeView):
     async def _on_pick(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
             return
-        await core.safe_defer(interaction)
-        gid = self.guild_id or interaction.guild_id or 0
-        picked = list(interaction.data["values"])[:4]
+        values = list((interaction.data or {}).get("values") or [])
+        if not values:
+            return await core.safe_send_response(interaction, "❌ 편대에 합류시킬 동료를 선택해 주세요.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            gid = self.guild_id or interaction.guild_id or 0
+            picked = values[:4]
+            uid = interaction.user.id
 
-        def _save_picked():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                u_data = hsr_core.ensure_hsr_user(data, gid, interaction.user.id)
+            def _save_picked(data: dict):
+                u_data = hsr_core.ensure_hsr_user(data, gid, uid)
                 u_data["party"] = picked
-                core.save_data(data)
 
-        await asyncio.to_thread(_save_picked)
-        self._build()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await core.async_mutate_data(_save_picked)
+            self._build()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_auto(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
             return
-        await core.safe_defer(interaction)
-        gid = self.guild_id or interaction.guild_id or 0
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            gid = self.guild_id or interaction.guild_id or 0
+            uid = interaction.user.id
 
-        def _save_auto():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                u_data = hsr_core.ensure_hsr_user(data, gid, interaction.user.id)
+            def _save_auto(data: dict):
+                u_data = hsr_core.ensure_hsr_user(data, gid, uid)
                 chars = [
                     {**v, "item_key": str(v.get("item_key") or k)}
                     for k, v in core.as_dict(u_data.get("items")).items()
@@ -1996,32 +2048,32 @@ class HSRPartyView(core.SafeView):
                     if c["item_key"] not in chosen:
                         chosen.append(c["item_key"])
                 u_data["party"] = chosen[:4]
-                core.save_data(data)
 
-        await asyncio.to_thread(_save_auto)
-        self._build()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await core.async_mutate_data(_save_auto)
+            self._build()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_clear(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
             return
-        await core.safe_defer(interaction)
-        gid = self.guild_id or interaction.guild_id or 0
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            gid = self.guild_id or interaction.guild_id or 0
+            uid = interaction.user.id
 
-        def _save_clear():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                u_data = hsr_core.ensure_hsr_user(data, gid, interaction.user.id)
+            def _save_clear(data: dict):
+                u_data = hsr_core.ensure_hsr_user(data, gid, uid)
                 u_data["party"] = []
-                core.save_data(data)
 
-        await asyncio.to_thread(_save_clear)
-        self._build()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await core.async_mutate_data(_save_clear)
+            self._build()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     def build_embed(self) -> discord.Embed:
-        data = core.load_data()
-        u_data = hsr_core.ensure_hsr_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_hsr_cached_state(self.guild_id, self.user.id if self.user else 0)
         items = core.as_dict(u_data.get("items"))
         raw_party = u_data.get("party") if isinstance(u_data.get("party"), list) else []
         party_keys = [k for k in raw_party if isinstance(items.get(k), dict)][:4]
@@ -2482,15 +2534,28 @@ class HSRProfileView(core.SafeView):
         self.guild_id = int(guild_id or 0)
         self.target_user = target_user
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = int(interaction.guild_id)
+        msg = getattr(interaction, "message", None)
+        title = str(msg.embeds[0].title or "") if (msg and getattr(msg, "embeds", None)) else ""
+        m_name = re.match(r"^(?:🪪|🚄)?\s*(.+?)님의\s+스타레일", title)
+        if m_name and interaction.guild:
+            cand_name = m_name.group(1).strip()
+            member = discord.utils.find(
+                lambda mb: mb.display_name == cand_name or mb.name == cand_name,
+                getattr(interaction.guild, "members", []) or [],
+            )
+            if member is not None:
+                self.target_user = member
+        if self.target_user is None:
+            self.target_user = interaction.user
+
     async def _render_for(self, interaction: discord.Interaction, target: discord.abc.User):
         gid = self.guild_id or (interaction.guild_id or 0)
+        self.guild_id = int(gid)
         self.target_user = target
-
-        def _load_u() -> dict:
-            data = core.load_data()
-            return hsr_core.ensure_hsr_user(data, gid, target.id)
-
-        u_data = await asyncio.to_thread(_load_u)
+        _, u_data = await asyncio.to_thread(_get_hsr_cached_state, self.guild_id, target.id)
         emb = _build_hsr_profile_embed(target, u_data)
         await core.safe_edit_response(interaction, embed=emb, view=self)
 
@@ -2503,20 +2568,24 @@ class HSRProfileView(core.SafeView):
         custom_id="norosi:HSRProfileView:switch_member",
     )
     async def switch_member_select(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
         try:
             if not select.values:
                 await core.safe_send_response(interaction, "❌ 조회할 멤버를 선택해 주세요.", ephemeral=True)
                 return
-            picked = select.values[0]
-            if isinstance(picked, (str, int)):
-                uid = int(picked) if str(picked).isdigit() else 0
-                picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
-                    interaction.client.get_user(uid) if uid else None
-                ) or interaction.user
-            elif interaction.guild and not isinstance(picked, discord.Member):
-                picked = interaction.guild.get_member(picked.id) or picked
-            await core.safe_defer(interaction)
-            await self._render_for(interaction, picked)
+            async with lock:
+                picked = select.values[0]
+                if isinstance(picked, (str, int)):
+                    uid = int(picked) if str(picked).isdigit() else 0
+                    picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
+                        interaction.client.get_user(uid) if uid else None
+                    ) or interaction.user
+                elif interaction.guild and not isinstance(picked, discord.Member):
+                    picked = interaction.guild.get_member(picked.id) or picked
+                await core.safe_defer(interaction)
+                await self._render_for(interaction, picked)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 스타레일 프로필 전환 오류: {e}", ephemeral=True)
 
@@ -2524,8 +2593,7 @@ class HSRProfileView(core.SafeView):
     async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             gid = self.guild_id or (interaction.guild_id or 0)
-            data = core.get_cached_data_ro()
-            u_data = hsr_core.ensure_hsr_user(data, gid, interaction.user.id)
+            _, u_data = _get_hsr_cached_state(gid, interaction.user.id)
             u_items = core.as_dict(u_data.get("items"))
             p_key = u_data.get("profile_char")
             cur_char = str(u_items.get(p_key, {}).get("name", "")) if p_key and isinstance(u_items.get(p_key), dict) else ""
@@ -2558,20 +2626,28 @@ class HSRProfileView(core.SafeView):
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:HSRProfileView:refresh")
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
         try:
-            await core.safe_defer(interaction)
-            await self._render_for(interaction, self.target_user or interaction.user)
+            async with lock:
+                await core.safe_defer(interaction)
+                await self._render_for(interaction, self.target_user or interaction.user)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 스타레일 프로필 새로고침 오류: {e}", ephemeral=True)
 
     @discord.ui.button(label="🪪 통합 PNG 카드", style=discord.ButtonStyle.success, row=1, custom_id="norosi:HSRProfileView:png_card")
     async def png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
         try:
-            await core.safe_defer(interaction)
-            from cogs import economy
-            target = self.target_user or interaction.user
-            gid = self.guild_id or (interaction.guild_id or 0)
-            await economy._send_profile_card(interaction.followup.send, target, gid)
+            async with lock:
+                await core.safe_defer(interaction)
+                from cogs import economy
+                target = self.target_user or interaction.user
+                gid = self.guild_id or (interaction.guild_id or 0)
+                await economy._send_profile_card(interaction.followup.send, target, gid)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
 
@@ -2703,11 +2779,15 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
             for k in chosen:
                 if k not in dedup:
                     dedup.append(k)
-            data = await asyncio.to_thread(core.load_data)
-            u_data = hsr_core.ensure_hsr_user(data, interaction.guild_id or 0, interaction.user.id)
-            u_items = core.as_dict(u_data.get("items"))
-            u_data["party"] = [k for k in dedup if isinstance(u_items.get(k), dict) and u_items[k].get("kind") == "char"][:4]
-            await asyncio.to_thread(core.save_data, data)
+            gid = interaction.guild_id or 0
+            uid = interaction.user.id
+
+            def _save_party(data: dict):
+                u_data = hsr_core.ensure_hsr_user(data, gid, uid)
+                u_items = core.as_dict(u_data.get("items"))
+                u_data["party"] = [k for k in dedup if isinstance(u_items.get(k), dict) and u_items[k].get("kind") == "char"][:4]
+
+            await core.async_mutate_data(_save_party)
         v = HSRPartyView(interaction.guild_id or 0, interaction.user)
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
 
@@ -2814,49 +2894,51 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
             by_c = {c["id"]: c for c in chars}
             by_l = {l["id"]: l for l in lcs}
             by_r = {r["id"]: r for r in hsr_core.HSR_RELICS}
-            data = await asyncio.to_thread(core.load_data)
-            if 프리셋 in ("reset", "time_rotation"):
-                cfg = copy.deepcopy(core.DEFAULT_CONFIG["hsr_pickup"])
-                cfg["mode"] = "time_rotation"
-            else:
-                cfg = dict(core.as_dict(data.get("hsr_pickup")))
-                if 프리셋:
-                    pr = hsr_core.HSR_BANNER_PRESETS.get(프리셋, {})
-                    cfg.update({k: pr[k] for k in ("mode", "char1", "char2", "char_4_ids", "lc_1", "lc_2", "relic_1", "relic_2", "banner_name") if k in pr})
-            has_custom_override = False
-            if 캐릭터1 and 캐릭터1 in by_c:
-                cfg["char1"] = 캐릭터1
-                has_custom_override = True
-                if not 광추1:
-                    cfg["lc_1"] = hsr_core.HSR_SIGNATURE_LCS.get(캐릭터1)
-            if 캐릭터2 and 캐릭터2 in by_c:
-                cfg["char2"] = 캐릭터2
-                has_custom_override = True
-                if not 광추2:
-                    cfg["lc_2"] = hsr_core.HSR_SIGNATURE_LCS.get(캐릭터2)
-            custom_4s = [x for x in (사성1, 사성2, 사성3) if x and x in by_c]
-            if custom_4s:
-                cfg["char_4_ids"] = custom_4s
-                has_custom_override = True
-            if 광추1 and 광추1 in by_l:
-                cfg["lc_1"] = 광추1
-                has_custom_override = True
-            if 광추2 and 광추2 in by_l:
-                cfg["lc_2"] = 광추2
-                has_custom_override = True
-            if 유물1 and 유물1 in by_r:
-                cfg["relic_1"] = 유물1
-                has_custom_override = True
-            if 유물2 and 유물2 in by_r:
-                cfg["relic_2"] = 유물2
-                has_custom_override = True
-            if 배너이름:
-                cfg["banner_name"] = 배너이름.strip()[:60]
-            if has_custom_override or (프리셋 and 프리셋 not in ("reset", "time_rotation")):
-                cfg["mode"] = "preset"
-            cfg["updated_at"] = datetime.datetime.now(core.KST).isoformat()
-            data["hsr_pickup"] = cfg
-            await asyncio.to_thread(core.save_data, data)
+            def _save_hsr_pickup(data: dict) -> dict:
+                if 프리셋 in ("reset", "time_rotation"):
+                    cfg = copy.deepcopy(core.DEFAULT_CONFIG["hsr_pickup"])
+                    cfg["mode"] = "time_rotation"
+                else:
+                    cfg = dict(core.as_dict(data.get("hsr_pickup")))
+                    if 프리셋:
+                        pr = hsr_core.HSR_BANNER_PRESETS.get(프리셋, {})
+                        cfg.update({k: pr[k] for k in ("mode", "char1", "char2", "char_4_ids", "lc_1", "lc_2", "relic_1", "relic_2", "banner_name") if k in pr})
+                has_custom_override = False
+                if 캐릭터1 and 캐릭터1 in by_c:
+                    cfg["char1"] = 캐릭터1
+                    has_custom_override = True
+                    if not 광추1:
+                        cfg["lc_1"] = hsr_core.HSR_SIGNATURE_LCS.get(캐릭터1)
+                if 캐릭터2 and 캐릭터2 in by_c:
+                    cfg["char2"] = 캐릭터2
+                    has_custom_override = True
+                    if not 광추2:
+                        cfg["lc_2"] = hsr_core.HSR_SIGNATURE_LCS.get(캐릭터2)
+                custom_4s = [x for x in (사성1, 사성2, 사성3) if x and x in by_c]
+                if custom_4s:
+                    cfg["char_4_ids"] = custom_4s
+                    has_custom_override = True
+                if 광추1 and 광추1 in by_l:
+                    cfg["lc_1"] = 광추1
+                    has_custom_override = True
+                if 광추2 and 광추2 in by_l:
+                    cfg["lc_2"] = 광추2
+                    has_custom_override = True
+                if 유물1 and 유물1 in by_r:
+                    cfg["relic_1"] = 유물1
+                    has_custom_override = True
+                if 유물2 and 유물2 in by_r:
+                    cfg["relic_2"] = 유물2
+                    has_custom_override = True
+                if 배너이름:
+                    cfg["banner_name"] = 배너이름.strip()[:60]
+                if has_custom_override or (프리셋 and 프리셋 not in ("reset", "time_rotation")):
+                    cfg["mode"] = "preset"
+                cfg["updated_at"] = datetime.datetime.now(core.KST).isoformat()
+                data["hsr_pickup"] = cfg
+                return cfg
+
+            cfg = await core.async_mutate_data(_save_hsr_pickup)
             eff = hsr_core.resolve_effective_hsr_pickup(cfg)
             msg = "✅ **스타레일 커스텀 워프 픽업이 적용되었습니다!**"
 

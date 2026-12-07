@@ -2484,6 +2484,375 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
 
+    def test_proseka_gacha_3star_illust_toggle_and_view_restores(self):
+        import asyncio
+        import pathlib
+        import tempfile
+        import types
+        from unittest.mock import AsyncMock
+        import discord
+        import core
+        from cogs import gacha
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        orig_owner_id = core.BOT_OWNER_ID
+        orig_runtime_owners = set(core._RUNTIME_OWNER_IDS)
+        orig_fetch_img = core.fetch_proseka_card_image_bytes
+        orig_dual_img = core.build_dual_proseka_card_image_bytes
+        orig_grid_img = core.build_10pull_grid_image_bytes
+        orig_flag_img = core.build_character_rank_flag_image_bytes
+
+        def _make_user(uid: int, name: str):
+            return types.SimpleNamespace(
+                id=uid,
+                display_name=name,
+                name=name,
+                mention=f"<@{uid}>",
+                bot=False,
+                display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png"),
+            )
+
+        def _make_interaction(user, guild, client=None, msg=None):
+            done_flag = {"v": False}
+
+            async def _send_message(*args, **kwargs):
+                done_flag["v"] = True
+                return msg
+
+            async def _edit_message(*args, **kwargs):
+                done_flag["v"] = True
+                return msg
+
+            async def _defer(*args, **kwargs):
+                done_flag["v"] = True
+
+            resp = types.SimpleNamespace(
+                is_done=lambda: done_flag["v"],
+                send_message=AsyncMock(side_effect=_send_message),
+                edit_message=AsyncMock(side_effect=_edit_message),
+                defer=AsyncMock(side_effect=_defer),
+            )
+            return types.SimpleNamespace(
+                user=user,
+                guild=guild,
+                guild_id=guild.id if guild else 0,
+                channel=None,
+                channel_id=1001,
+                client=client,
+                message=msg,
+                response=resp,
+                followup=types.SimpleNamespace(send=AsyncMock(return_value=msg)),
+                edit_original_response=AsyncMock(return_value=msg),
+                data={},
+            )
+
+        def _wrap_msg(embed_or_embeds=None, view=None, *, interaction_user=None):
+            rows = []
+            if view is not None:
+                row_nums = sorted({getattr(c, "row", 0) or 0 for c in view.children})
+                for rnum in row_nums:
+                    rows.append(
+                        types.SimpleNamespace(
+                            children=[c for c in view.children if (getattr(c, "row", 0) or 0) == rnum]
+                        )
+                    )
+            if isinstance(embed_or_embeds, list):
+                embeds = embed_or_embeds
+            elif embed_or_embeds is not None:
+                embeds = [embed_or_embeds]
+            else:
+                embeds = []
+            meta = types.SimpleNamespace(user=interaction_user) if interaction_user is not None else None
+            return types.SimpleNamespace(
+                id=888123,
+                embeds=embeds,
+                components=rows,
+                flags=types.SimpleNamespace(ephemeral=False),
+                interaction_metadata=meta,
+            )
+
+        def _sent_text(mock_fn) -> str:
+            if not mock_fn.call_args:
+                return ""
+            args = mock_fn.call_args.args
+            return str(args[0] if args else mock_fn.call_args.kwargs.get("content", ""))
+
+        try:
+            core.fetch_proseka_card_image_bytes = lambda card, mode="normal": (b"PNGDATA", "dummy.png")
+            core.build_dual_proseka_card_image_bytes = lambda card: (b"DUALPNG", "dual.png")
+            core.build_10pull_grid_image_bytes = lambda drawn, banner="normal", tag="": (b"GRIDPNG", "grid.png")
+            core.build_character_rank_flag_image_bytes = lambda info, eq: (b"FLAGPNG", "flag.png")
+
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+                core.DATA_FILE = str(pathlib.Path(tmpdir) / "ddays_data.json")
+                core._DATA_CACHE = None
+
+                u_owner = _make_user(101, "주인유저")
+                u_other = _make_user(303, "제삼자")
+                u_map = {u_owner.id: u_owner, u_other.id: u_other}
+                guild = types.SimpleNamespace(
+                    id=555,
+                    name="테스트서버",
+                    member_count=2,
+                    members=[u_owner, u_other],
+                    get_member=lambda uid: u_map.get(uid),
+                )
+                client = types.SimpleNamespace(
+                    user=_make_user(999, "norosi"),
+                    get_user=lambda uid: u_map.get(uid),
+                    owner_id=u_owner.id,
+                    owner_ids={u_owner.id},
+                    is_bot_owner_user=AsyncMock(side_effect=lambda u: getattr(u, "id", 0) == u_owner.id),
+                )
+                core.BOT_OWNER_ID = u_owner.id
+                core.register_bot_owner_ids(u_owner.id)
+
+                r4_cards = [c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_4"]
+                r3_cards = [c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_3"]
+                r2_cards = [c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_2"]
+                r4 = dict(r4_cards[0])
+                r3a = dict(r3_cards[0])
+                r3b = dict(r3_cards[1])
+                r2_pool = [dict(c) for c in r2_cards[:9]]
+
+                # Find a female costume card whose origin_char_id != 1 for Wardrobe view_mode="costume" test
+                cos_card = None
+                for c in r4_cards:
+                    cos_obj = core.get_costume_for_card(c.get("id"))
+                    if cos_obj and cos_obj.get("gender") == "female" and int(cos_obj.get("origin_char_id", 0) or 0) != 1:
+                        cos_card = dict(c)
+                        cos_meta = cos_obj
+                        break
+                self.assertIsNotNone(cos_card)
+
+                core.register_proseka_gacha_user(guild.id, u_owner.id)
+                core.adjust_user_select_tickets(u_owner.id, 2, u_owner.display_name, u_owner.id, "test")
+                d = core.load_data()
+                prof = core.ensure_user_profile(d, u_owner.id, u_owner.display_name)
+                prof["crystals"] = 50000
+                u_cards = core.ensure_dict_path(d, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(u_owner.id), "cards")
+                # Seed >= 30 duplicate cards for multi-page DuplicateConvertConfirmView & MasterRankView
+                for src in r2_cards[:18] + r3_cards[:15]:
+                    entry = dict(src, count=3, level=1, master_rank=0, locked=False)
+                    u_cards[str(entry["id"])] = entry
+                u_cards[str(r4["id"])] = dict(r4, count=2, level=1, master_rank=0, locked=False)
+                u_cards[str(cos_card["id"])] = dict(cos_card, count=1, level=1, master_rank=0, locked=False)
+                core.save_data(d)
+                ok_cos, _, _, _ = core.purchase_and_equip_costume(guild.id, u_owner.id, 1, cos_meta["costume_id"])
+                self.assertTrue(ok_cos)
+
+                pickup_cfg = dict(core.DEFAULT_CONFIG["gacha_pickup"])
+
+                async def _run_all():
+                    # 1. Verify _build_gacha_result_payload & _has_awakenable_result on ON vs OFF across pull shapes
+                    cases = [
+                        ("10pull_1x3", [dict(r3a)] + [dict(c) for c in r2_pool[:9]], 10, 2, 1, True, False),
+                        ("10pull_2x3", [dict(r3a), dict(r3b)] + [dict(c) for c in r2_pool[:8]], 10, 3, 1, True, False),
+                        ("10pull_4+2x3", [dict(r4), dict(r3a), dict(r3b)] + [dict(c) for c in r2_pool[:7]], 10, 4, 2, True, True),
+                        ("1pull_3", [dict(r3a)], 1, 2, 1, True, False),
+                        ("1pull_2", [dict(r2_pool[0])], 1, 1, 1, False, False),
+                    ]
+                    for label, drawn, pcnt, exp_on, exp_off, awk_on, awk_off in cases:
+                        em_on, _, _, _ = await gacha._build_gacha_result_payload(
+                            drawn, pickup_cfg, pcnt, u_owner, show_3star_illust=True
+                        )
+                        em_off, _, _, _ = await gacha._build_gacha_result_payload(
+                            drawn, pickup_cfg, pcnt, u_owner, show_3star_illust=False
+                        )
+                        self.assertEqual(len(em_on), exp_on, f"{label} ON embed count")
+                        self.assertEqual(len(em_off), exp_off, f"{label} OFF embed count")
+                        if label == "1pull_3":
+                            self.assertIsNone(em_off[0].image.url, "1pull ★3 with OFF must hide ★3 image")
+                        elif label == "1pull_2":
+                            self.assertIsNotNone(em_off[0].image.url, "1pull ★2 should still show ★2 card image")
+                        v_on = gacha.GachaPullAgainView(u_owner, guild_id=guild.id, show_3star_illust=True)
+                        v_on.bind_pull_result(drawn, pickup_cfg=pickup_cfg, pull_count=pcnt)
+                        self.assertEqual(v_on._has_awakenable_result(), awk_on, f"{label} ON awakenable")
+                        v_off = gacha.GachaPullAgainView(u_owner, guild_id=guild.id, show_3star_illust=False)
+                        v_off.bind_pull_result(drawn, pickup_cfg=pickup_cfg, pull_count=pcnt)
+                        self.assertEqual(v_off._has_awakenable_result(), awk_off, f"{label} OFF awakenable")
+
+                    # 2. GachaPullAgainView restart recovery (including cross-row Row 3 + Row 4 dual button) & toggle_3star_illust
+                    drawn_10_r3 = [dict(r3a, is_pickup=True, is_new=True)] + [dict(c) for c in r2_pool[:9]]
+                    em_dual, _, _, _ = await gacha._build_gacha_result_payload(
+                        drawn_10_r3, pickup_cfg, 10, u_owner, illust_mode="dual", show_3star_illust=True
+                    )
+                    pv_orig = gacha.GachaPullAgainView(u_owner, guild_id=guild.id, skip_anim=True, show_3star_illust=True)
+                    pv_orig.bind_pull_result(drawn_10_r3, pickup_cfg=pickup_cfg, pull_count=10)
+                    pv_orig.illust_mode = "dual"
+                    pv_orig._refresh_components()
+                    msg_on_dual = _wrap_msg(em_dual, pv_orig, interaction_user=u_owner)
+
+                    pv_restored_on = gacha.GachaPullAgainView(u_owner, guild_id=guild.id, skip_anim=False, show_3star_illust=False)
+                    pv_restored_on._restore_from_message(_make_interaction(u_owner, guild, client, msg_on_dual))
+                    self.assertTrue(pv_restored_on.show_3star_illust)
+                    self.assertTrue(pv_restored_on.skip_anim)
+                    self.assertEqual(pv_restored_on.illust_mode, "dual")
+                    self.assertEqual(len(pv_restored_on.drawn_cards), 10)
+                    self.assertEqual(pv_restored_on.drawn_cards[0]["id"], r3a["id"])
+                    self.assertTrue(pv_restored_on.drawn_cards[0].get("is_pickup"))
+                    self.assertTrue(pv_restored_on.drawn_cards[0].get("is_new"))
+
+                    tog_off_inter = _make_interaction(u_owner, guild, client, msg_on_dual)
+                    await pv_restored_on.toggle_3star_illust.callback(tog_off_inter)
+                    self.assertFalse(pv_restored_on.show_3star_illust)
+                    self.assertTrue(tog_off_inter.edit_original_response.called)
+                    edited_kw = tog_off_inter.edit_original_response.call_args.kwargs
+                    self.assertEqual(len(edited_kw["embeds"]), 1)
+                    self.assertNotIn(pv_restored_on.normal_illust_btn, edited_kw["view"].children)
+
+                    msg_off = _wrap_msg(edited_kw["embeds"], edited_kw["view"], interaction_user=u_owner)
+                    pv_restored_off = gacha.GachaPullAgainView(u_owner, guild_id=guild.id, show_3star_illust=True)
+                    pv_restored_off._restore_from_message(_make_interaction(u_owner, guild, client, msg_off))
+                    self.assertFalse(pv_restored_off.show_3star_illust)
+                    self.assertEqual(len(pv_restored_off.drawn_cards), 10)
+                    tog_on_inter = _make_interaction(u_owner, guild, client, msg_off)
+                    await pv_restored_off.toggle_3star_illust.callback(tog_on_inter)
+                    self.assertTrue(pv_restored_off.show_3star_illust)
+                    edited_on_kw = tog_on_inter.edit_original_response.call_args.kwargs
+                    self.assertEqual(len(edited_on_kw["embeds"]), 2)
+                    self.assertIn(pv_restored_off.normal_illust_btn, edited_on_kw["view"].children)
+
+                    # 3. Restore round-trips across all fixed Proseka views
+                    # 3a) DuplicateConvertConfirmView (page 📄 2/N, filter R3_DOWN)
+                    dup_prev = core.preview_duplicate_cards(guild.id, u_owner.id)
+                    dup_v = gacha.DuplicateConvertConfirmView(guild.id, u_owner, dup_prev)
+                    dup_v.filter_mode = "R3_DOWN"
+                    dup_v.page = 1
+                    dup_v.selected_ids.discard(str(r4["id"]))
+                    dup_msg = _wrap_msg(dup_v.build_preview_embed(), dup_v, interaction_user=u_owner)
+                    dup_r = gacha.DuplicateConvertConfirmView(guild.id, u_owner, dup_prev)
+                    dup_r._restore_from_message(_make_interaction(u_owner, guild, client, dup_msg))
+                    self.assertEqual(dup_r.filter_mode, "R3_DOWN")
+                    self.assertEqual(dup_r.page, 1)
+                    self.assertNotIn(str(r4["id"]), dup_r.selected_ids)
+
+                    # 3b) GachaCeilingExchangeView
+                    ceil_v = gacha.GachaCeilingExchangeView(u_owner, guild_id=guild.id)
+                    ceil_v.unit_filter = "ALL"
+                    ceil_v.unowned_only = True
+                    ceil_v._reload_state()
+                    ceil_v.page = 1
+                    target_ceil_id = str(ceil_v.filtered_cards[16]["id"]) if len(ceil_v.filtered_cards) > 16 else ceil_v.selected_card_id
+                    ceil_v.selected_card_id = target_ceil_id
+                    ceil_v._refresh_components()
+                    ceil_msg = _wrap_msg(ceil_v.build_embed(), ceil_v, interaction_user=u_owner)
+                    ceil_r = gacha.GachaCeilingExchangeView(u_owner, guild_id=guild.id)
+                    ceil_r._restore_from_message(_make_interaction(u_owner, guild, client, ceil_msg))
+                    self.assertEqual(ceil_r.unit_filter, "ALL")
+                    self.assertTrue(ceil_r.unowned_only)
+                    self.assertEqual(ceil_r.page, 1)
+                    self.assertEqual(ceil_r.selected_card_id, target_ceil_id)
+
+                    # 3c) SelectListGachaView (page 1 must not be overwritten by pull_btn "(10/10)")
+                    sel_v = gacha.SelectListGachaView(u_owner, guild_id=guild.id, skip_anim=True)
+                    sel_v.unowned_only = True
+                    sel_v._reload_state()
+                    sel_v.page = 1
+                    sel_v.selected_ids = [str(c["id"]) for c in sel_v.filtered_cards[:10]]
+                    sel_v._refresh_components()
+                    self.assertIn("(10/10)", sel_v.pull_btn.label)
+                    sel_msg = _wrap_msg(sel_v.build_embed(), sel_v, interaction_user=u_owner)
+                    sel_r = gacha.SelectListGachaView(u_owner, guild_id=guild.id, skip_anim=False)
+                    sel_r._restore_from_message(_make_interaction(u_owner, guild, client, sel_msg))
+                    self.assertEqual(sel_r.page, 1)
+                    self.assertTrue(sel_r.unowned_only)
+                    self.assertTrue(sel_r.skip_anim)
+                    self.assertEqual(sel_r.selected_ids, sel_v.selected_ids)
+
+                    # 3d) CharacterRankView
+                    cr_v = gacha.CharacterRankView(u_owner, guild_id=guild.id, initial_char_id=r4["char_id"])
+                    cr_emb, _ = await cr_v.build_embed_and_file()
+                    cr_msg = _wrap_msg(cr_emb, cr_v, interaction_user=u_owner)
+                    cr_r = gacha.CharacterRankView(u_owner, guild_id=guild.id)
+                    cr_r._restore_from_message(_make_interaction(u_owner, guild, client, cr_msg))
+                    self.assertEqual(cr_r.selected_char_id, r4["char_id"])
+                    self.assertEqual(cr_r.selected_unit, core.CHARACTER_MAP[r4["char_id"]]["unit"])
+
+                    # 3e) MyInventoryView sort_mode="star3_first"
+                    inv_v = gacha.MyInventoryView(u_owner, list(u_cards.values()), guild_id=guild.id)
+                    inv_v.apply_filters_and_sort("star3_first")
+                    inv_msg = _wrap_msg(inv_v.build_embed(), inv_v, interaction_user=u_owner)
+                    inv_r = gacha.MyInventoryView(u_owner, list(u_cards.values()), guild_id=guild.id)
+                    inv_r._restore_from_message(_make_interaction(u_owner, guild, client, inv_msg))
+                    self.assertEqual(inv_r.sort_mode, "star3_first")
+
+                    # 3f) CharacterCostumeWardrobeView illust_stage + view_mode="costume"
+                    wd_v = gacha.CharacterCostumeWardrobeView(u_owner, guild_id=guild.id, initial_char_id=1)
+                    wd_v.view_mode = "costume"
+                    wd_v.illust_stage = "after_training"
+                    wd_msg = _wrap_msg(wd_v.build_embed(), wd_v, interaction_user=u_owner)
+                    wd_r = gacha.CharacterCostumeWardrobeView(u_owner, guild_id=guild.id, initial_char_id=1)
+                    wd_r._restore_from_message(_make_interaction(u_owner, guild, client, wd_msg))
+                    self.assertEqual(wd_r.illust_stage, "after_training")
+                    self.assertEqual(wd_r.view_mode, "costume")
+
+                    # 3g) MasterRankView illust_stage="after_training"
+                    mr_v = gacha.MasterRankView(u_owner, guild_id=guild.id, initial_card_id=str(r4["id"]))
+                    mr_v.illust_stage = "after_training"
+                    mr_msg = _wrap_msg(mr_v.build_embed(), mr_v, interaction_user=u_owner)
+                    mr_r = gacha.MasterRankView(u_owner, guild_id=guild.id)
+                    mr_r._restore_from_message(_make_interaction(u_owner, guild, client, mr_msg))
+                    self.assertEqual(mr_r.illust_stage, "after_training")
+                    self.assertEqual(mr_r.selected_card_id, str(r4["id"]))
+
+                    # 3h) ProsekaRatePaginationView
+                    rate_v = gacha.ProsekaRatePaginationView(pickup_cfg=pickup_cfg, banner_type="fes")
+                    rate_v.all_prob_cards = core.calculate_card_probabilities(pickup_cfg, banner_type="fes")
+                    rate_v._apply_filter("R4")
+                    rate_v.current_page = 1
+                    rate_msg = _wrap_msg(rate_v.build_embed(), rate_v, interaction_user=u_owner)
+                    rate_r = gacha.ProsekaRatePaginationView(pickup_cfg=pickup_cfg, banner_type="normal")
+                    rate_r._restore_from_message(_make_interaction(u_owner, guild, client, rate_msg))
+                    self.assertEqual(rate_r.banner_type, "fes")
+                    self.assertEqual(rate_r.current_filter_val, "R4")
+                    self.assertEqual(rate_r.current_page, 1)
+
+                    # 3i) SekaiLiveView
+                    live_song_id = core.PROSEKA_LIVE_SONGS[2]["id"]
+                    live_v = gacha.SekaiLiveView(u_owner, guild_id=guild.id, initial_song_id=live_song_id)
+                    live_msg = _wrap_msg(live_v.build_embed(), live_v, interaction_user=u_owner)
+                    live_r = gacha.SekaiLiveView(u_owner, guild_id=guild.id)
+                    live_r._restore_from_message(_make_interaction(u_owner, guild, client, live_msg))
+                    self.assertEqual(live_r.selected_song_id, live_song_id)
+
+                    # 3j) SimpleCardIllustToggleView (normal -> dual)
+                    sim_t_v = gacha.SimpleCardIllustToggleView(r4, initial_mode="normal")
+                    sim_t_v.current_mode = "dual"
+                    sim_t_v.update_buttons()
+                    sim_emb = discord.Embed(title=f"🖼️ [특훈 전·후] [{r4['prefix']}] {r4['char_name']}")
+                    sim_msg = _wrap_msg(sim_emb, sim_t_v, interaction_user=u_owner)
+                    sim_t_r = gacha.SimpleCardIllustToggleView(None)
+                    sim_t_r._restore_from_message(_make_interaction(u_owner, guild, client, sim_msg))
+                    self.assertEqual(sim_t_r.current_mode, "dual")
+
+                    # 4. Expired trade & destiny reroll guards
+                    trade_v = gacha.CardTradeAcceptView(guild.id, u_other, u_other, r4, r3a)
+                    trade_inter = _make_interaction(u_other, guild, client)
+                    await trade_v.cancel_trade.callback(trade_inter)
+                    self.assertTrue(trade_inter.response.send_message.called)
+                    self.assertIn("만료", _sent_text(trade_inter.response.send_message))
+                    self.assertFalse(trade_inter.edit_original_response.called)
+
+                    dest_v = gacha.DestinyRerollView(u_owner, guild.id, pickup_cfg, "normal", first_set=[])
+                    dest_inter = _make_interaction(u_owner, guild, client)
+                    await dest_v.confirm_set.callback(dest_inter)
+                    self.assertTrue(dest_inter.response.send_message.called)
+                    self.assertIn("세션이 만료", _sent_text(dest_inter.response.send_message))
+
+                asyncio.run(_run_all())
+        finally:
+            core.fetch_proseka_card_image_bytes = orig_fetch_img
+            core.build_dual_proseka_card_image_bytes = orig_dual_img
+            core.build_10pull_grid_image_bytes = orig_grid_img
+            core.build_character_rank_flag_image_bytes = orig_flag_img
+            core.DATA_FILE = orig_data_file
+            core._DATA_CACHE = orig_cache
+            core.BOT_OWNER_ID = orig_owner_id
+            core._RUNTIME_OWNER_IDS.clear()
+            core._RUNTIME_OWNER_IDS.update(orig_runtime_owners)
+
 
 if __name__ == "__main__":
     unittest.main()

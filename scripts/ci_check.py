@@ -70,7 +70,7 @@ def check_syntax_and_ast() -> None:
 
     if errors:
         raise AssertionError("AST checks failed:\n  " + "\n  ".join(errors))
-    print(f"[CI 1/3] Syntax & AST checks passed ({len(files)} files, 0 issues)")
+    print(f"[CI 1/5] Syntax & AST checks passed ({len(files)} files, 0 issues)")
 
 
 def check_cog_list_sync() -> None:
@@ -86,7 +86,7 @@ def check_cog_list_sync() -> None:
     bot_cogs = _extract(BASE_DIR / "bot.py", "ext_list")
     resync_cogs = _extract(BASE_DIR / "deploy" / "force_resync.py", "ALL_COG_EXTENSIONS")
     assert bot_cogs == resync_cogs, f"Cog list mismatch: {bot_cogs} vs {resync_cogs}"
-    print(f"[CI 2/3] Cog list sync passed ({len(bot_cogs)} cogs)")
+    print(f"[CI 2/5] Cog list sync passed ({len(bot_cogs)} cogs)")
 
 
 def check_security_guards() -> None:
@@ -126,7 +126,7 @@ def check_security_guards() -> None:
     assert "secretpass" not in core.redact_secrets("https://user:secretpass@github.com/org/repo.git")
     assert hasattr(sns_embed_core, "_safe_session_get_bytes")
     assert isinstance(version_info.VERSION_HISTORY, list) and len(version_info.VERSION_HISTORY) >= 1
-    print("[CI 3/3] Security guard regression checks passed")
+    print("[CI 3/5] Security guard regression checks passed")
 
 
 def check_discord_markdown_integrity() -> None:
@@ -199,7 +199,96 @@ def check_discord_markdown_integrity() -> None:
 
     if errors:
         raise AssertionError("Discord Markdown checks failed:\n  " + "\n  ".join(errors[:25]))
-    print(f"[CI 4/4] Discord Markdown integrity checks passed ({len(files)} files, 0 issues)")
+    print(f"[CI 4/5] Discord Markdown integrity checks passed ({len(files)} files, 0 issues)")
+
+
+def check_safe_view_registry() -> None:
+    import importlib
+    import bot
+    import core
+
+    for cog_path in sorted((BASE_DIR / "cogs").glob("*.py")):
+        if cog_path.stem == "__init__":
+            continue
+        importlib.import_module(f"cogs.{cog_path.stem}")
+
+    with core._DATA_LOCK:
+        prev_cache = core._DATA_CACHE
+        core._DATA_CACHE = core.normalize_data({})
+
+    try:
+        async def _verify_all():
+            b = bot.NorosiBot()
+            user = MagicMock()
+            user.id = 123456789
+            user.name = "ci_user"
+            user.display_name = "CI유저"
+            user.bot = False
+            user.display_avatar = MagicMock(url="https://cdn.discordapp.com/embed/avatars/0.png")
+
+            guild = MagicMock()
+            guild.id = 987654321
+            guild.name = "CI길드"
+            guild.members = []
+            guild.roles = []
+            guild.categories = []
+            guild.channels = []
+            guild.text_channels = []
+            guild.voice_channels = []
+            guild.me = user
+            guild.get_member.return_value = None
+            guild.get_channel.return_value = None
+            guild.get_role.return_value = None
+
+            channel = MagicMock()
+            channel.id = 111222333
+            channel.name = "general"
+
+            msg = MagicMock()
+            msg.id = 555666777
+            msg.embeds = []
+            msg.components = []
+            msg.attachments = []
+            msg.content = ""
+
+            inter = MagicMock()
+            inter.user = user
+            inter.guild = guild
+            inter.guild_id = guild.id
+            inter.channel = channel
+            inter.channel_id = channel.id
+            inter.client = b
+            inter.message = msg
+            inter.data = {}
+
+            checked = 0
+            failed: list[str] = []
+            seen: set[type] = set()
+            for cls in list(core.SAFE_VIEW_REGISTRY.values()):
+                if cls in seen:
+                    continue
+                seen.add(cls)
+                checked += 1
+                try:
+                    v = core.reconstruct_safe_view(cls, inter)
+                    if v is None:
+                        failed.append(f"{cls.__name__}: returned None")
+                        continue
+                    comps = v.to_components()
+                    if not isinstance(comps, list):
+                        failed.append(f"{cls.__name__}: to_components returned {type(comps).__name__}")
+                except Exception as exc:
+                    failed.append(f"{cls.__name__}: {type(exc).__name__}: {exc}")
+
+            assert not failed, "SafeView reconstruction failed:\n  " + "\n  ".join(failed[:20])
+            assert checked >= 150, f"Expected >= 150 unique SafeView classes, got {checked}"
+            return checked
+
+        checked_cnt = asyncio.run(_verify_all())
+        print(f"[CI 5/5] SafeView registry reconstruction passed ({checked_cnt} views, 0 failures)")
+    finally:
+        with core._DATA_LOCK:
+            core._DATA_CACHE = prev_cache
 
 
 def main() -> None:
@@ -207,6 +296,7 @@ def main() -> None:
     check_cog_list_sync()
     check_security_guards()
     check_discord_markdown_integrity()
+    check_safe_view_registry()
     print("✅ ALL CI CHECKS PASSED!")
 
 

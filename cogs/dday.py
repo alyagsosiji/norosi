@@ -333,10 +333,13 @@ class AttendanceQuickActionView(core.SafeView):
     @discord.ui.button(label="🌱 오늘목표", style=discord.ButtonStyle.success, row=0)
     async def open_todo_grass(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        profile = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-        core.ensure_user_todo_today(profile)
-        await asyncio.to_thread(core.save_data, data)
+
+        def _ensure_todo(fresh: dict) -> dict:
+            profile = core.ensure_user_profile(fresh, interaction.user.id, interaction.user.display_name)
+            core.ensure_user_todo_today(profile)
+            return profile
+
+        profile = await core.async_mutate_data(_ensure_todo)
         view = TodoTrackerView(interaction.user, profile)
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
@@ -454,10 +457,13 @@ class CommandRemoteSelect(discord.ui.Select):
             await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         elif val == "todo":
             await core.safe_defer(interaction)
-            data = await asyncio.to_thread(core.load_data)
-            profile = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
-            core.ensure_user_todo_today(profile)
-            await asyncio.to_thread(core.save_data, data)
+
+            def _ensure_todo(fresh: dict) -> dict:
+                profile = core.ensure_user_profile(fresh, interaction.user.id, interaction.user.display_name)
+                core.ensure_user_todo_today(profile)
+                return profile
+
+            profile = await core.async_mutate_data(_ensure_todo)
             view = TodoTrackerView(interaction.user, profile)
             await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         elif val == "forecast":
@@ -509,8 +515,8 @@ class CommandRemoteSelect(discord.ui.Select):
             await interaction.followup.send(embed=embed, view=action_view, wait=True)
         elif val in ("pull_1", "pull_10"):
             count = 1 if val == "pull_1" else 10
-            repull_view = GachaPullAgainView(interaction.user)
-            await repull_view._handle_repull(interaction, count)
+            repull_view = GachaPullAgainView(interaction.user, guild_id=interaction.guild_id or 0)
+            await repull_view._handle_repull(interaction, count, edit_in_place=False)
         elif val == "fishing_cast":
             fishing_cog = self.bot_instance.get_cog("낚시") or self.bot_instance.get_cog("FishingCog")
             if fishing_cog:
@@ -537,6 +543,7 @@ class CommandRemoteSelect(discord.ui.Select):
             view = CardPokedexView(interaction.user, stats, guild_id=guild_id)
             await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         elif val == "dup_convert":
+            await core.safe_defer(interaction, ephemeral=True)
             guild_id = interaction.guild_id or 0
             preview = await asyncio.to_thread(core.preview_duplicate_cards, guild_id, interaction.user.id)
             view = DuplicateConvertConfirmView(guild_id, interaction.user, preview)
@@ -1043,7 +1050,7 @@ class PersonalNotifySettingsView(core.SafeView):
     def __init__(self, user: discord.abc.User, prefs: dict[str, bool] | None = None):
         super().__init__(timeout=300)
         self.user = user
-        self.prefs = prefs if prefs is not None else core.get_user_personal_notify_prefs(core.load_data(), user.id)
+        self.prefs = prefs if prefs is not None else core.get_user_personal_notify_prefs(core.get_cached_data_ro(), user.id)
         self._rebuild()
 
     def _rebuild(self):
@@ -1422,22 +1429,25 @@ class DDayQuickAddModal(core.SafeModal, title="📅 새 D-Day & 전광판 채널
 
         start_val = min(core.get_today_str(), target_val)
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        ddays_map = core.ensure_dict_path(data, "ddays")
-        storage_key = core.resolve_dday_storage_key(ddays_map, name_val, interaction.guild_id)
-        existing = core.as_dict(ddays_map.get(storage_key))
-        ddays_map[storage_key] = {
-            "display_name": name_val,
-            "date": target_val,
-            "repeat": repeat_val or existing.get("repeat", False),
-            "plus_one": plus_one_val,
-            "start_date": existing.get("start_date") or start_val,
-            "emoji": emoji_val,
-            "channel_id": existing.get("channel_id"),
-            "category_id": existing.get("category_id"),
-            "guild_id": interaction.guild_id or existing.get("guild_id"),
-        }
-        await asyncio.to_thread(core.save_data, data)
+
+        def _upsert_dday(data: dict) -> dict:
+            ddays_map = core.ensure_dict_path(data, "ddays")
+            storage_key = core.resolve_dday_storage_key(ddays_map, name_val, interaction.guild_id)
+            existing = core.as_dict(ddays_map.get(storage_key))
+            ddays_map[storage_key] = {
+                "display_name": name_val,
+                "date": target_val,
+                "repeat": repeat_val or existing.get("repeat", False),
+                "plus_one": plus_one_val,
+                "start_date": existing.get("start_date") or start_val,
+                "emoji": emoji_val,
+                "channel_id": existing.get("channel_id"),
+                "category_id": existing.get("category_id"),
+                "guild_id": interaction.guild_id or existing.get("guild_id"),
+            }
+            return data
+
+        data = await core.async_mutate_data(_upsert_dday)
         self.board_view.data = data
         if hasattr(self.board_view, "refresh_components"):
             self.board_view.refresh_components()
@@ -1765,7 +1775,7 @@ class DDayChannelSetupView(core.SafeView):
         self.bot_instance = bot_instance
         self.user = user
         self.guild = guild
-        self.data = data if isinstance(data, dict) else core.load_data()
+        self.data = data if isinstance(data, dict) else core.get_cached_data_ro()
         self.message = None
         self.refresh_components()
 
@@ -3320,13 +3330,14 @@ class DDayCog(commands.Cog):
             )
             return
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        core.set_guild_setting(data, interaction.guild_id, "dday_alert_channel_id", 알림채널.id)
-        if 기본카테고리:
-            core.set_guild_setting(data, interaction.guild_id, "default_category_id", 기본카테고리.id)
-        await asyncio.to_thread(core.save_data, data)
 
-        cat_id = core.get_guild_setting(data, interaction.guild_id, "default_category_id")
+        def _update_dday_alert(data: dict):
+            core.set_guild_setting(data, interaction.guild_id, "dday_alert_channel_id", 알림채널.id)
+            if 기본카테고리:
+                core.set_guild_setting(data, interaction.guild_id, "default_category_id", 기본카테고리.id)
+            return core.get_guild_setting(data, interaction.guild_id, "default_category_id")
+
+        cat_id = await core.async_mutate_data(_update_dday_alert)
         cat_obj = interaction.guild.get_channel(int(cat_id)) if (cat_id and interaction.guild) else None
         cat_name = f"📁 `{cat_obj.name}`" if cat_obj else "미지정 (디데이 추가 시 개별 선택 가능)"
 
@@ -3631,37 +3642,64 @@ class DDayCog(commands.Cog):
                 await core.safe_send_response(interaction, content="❌ 날짜 형식은 `YYYY-MM-DD`로 입력해 주세요.", ephemeral=True)
                 return
 
-            pair_key = core.get_partner_pair_key(u_key, current_partner_id)
-            partners_map = core.ensure_dict_path(data, "partners")
-            pair_obj = core.ensure_dict_path(partners_map, pair_key)
-            if "since" not in pair_obj:
-                pair_obj["since"] = core.get_today_str()
-            p_ddays_map = core.ensure_dict_path(pair_obj, "ddays")
+            def _add_partner_dday(fresh: dict):
+                prof = core.ensure_user_profile(fresh, u_key, interaction.user.display_name)
+                pid = prof.get("partner_id")
+                if not pid:
+                    return core.skip_save((False, "❌ 먼저 파트너를 맺어야 공동 D-Day를 등록할 수 있습니다."))
+                pair_key = core.get_partner_pair_key(u_key, pid)
+                partners_map = core.ensure_dict_path(fresh, "partners")
+                pair_obj = core.ensure_dict_path(partners_map, pair_key)
+                if "since" not in pair_obj:
+                    pair_obj["since"] = core.get_today_str()
+                p_ddays_map = core.ensure_dict_path(pair_obj, "ddays")
 
-            today_str = core.get_today_str()
-            p_ddays_map[이름] = {
-                "date": 날짜,
-                "start_date": today_str,
-                "plus_one": bool(플러스1),
-                "notified_date": ""
-            }
-            await asyncio.to_thread(core.save_data, data)
-            hub_view = PartnerHubView(interaction.user, current_partner_id, data)
+                today_str = core.get_today_str()
+                p_ddays_map[이름] = {
+                    "date": 날짜,
+                    "start_date": today_str,
+                    "plus_one": bool(플러스1),
+                    "notified_date": ""
+                }
+                return True, (pid, fresh)
+
+            ok, res_val = await core.async_mutate_data(_add_partner_dday)
+            if not ok:
+                await core.safe_send_response(interaction, content=res_val, ephemeral=True)
+                return
+            pid, fresh_data = res_val
+            hub_view = PartnerHubView(interaction.user, pid, fresh_data)
             await core.safe_send_response(interaction, embed=hub_view.build_embed(), view=hub_view, ephemeral=True)
 
         elif mode == "del_dday":
             if not current_partner_id:
                 await core.safe_send_response(interaction, content="❌ 연결된 파트너가 없습니다.", ephemeral=True)
                 return
-            pair_key = core.get_partner_pair_key(u_key, current_partner_id)
-            p_ddays = core.safe_get_dict(data, "partners", pair_key, "ddays")
-            if not 이름 or 이름 not in p_ddays:
+            if not 이름:
                 hub_view = PartnerHubView(interaction.user, current_partner_id, data)
                 await core.safe_send_response(interaction, content="ℹ️ 아래 드롭다운에서 삭제할 공동 D-Day를 선택해 주세요.", embed=hub_view.build_embed(), view=hub_view, ephemeral=True)
                 return
-            del p_ddays[이름]
-            await asyncio.to_thread(core.save_data, data)
-            hub_view = PartnerHubView(interaction.user, current_partner_id, data)
+
+            def _del_partner_dday(fresh: dict):
+                prof = core.ensure_user_profile(fresh, u_key, interaction.user.display_name)
+                pid = prof.get("partner_id")
+                if not pid:
+                    return core.skip_save(("no_partner", None, fresh))
+                pair_key = core.get_partner_pair_key(u_key, pid)
+                p_ddays = core.safe_get_dict(fresh, "partners", pair_key, "ddays")
+                if 이름 not in p_ddays:
+                    return core.skip_save(("not_found", pid, fresh))
+                del p_ddays[이름]
+                return "ok", pid, fresh
+
+            status, pid, fresh_data = await core.async_mutate_data(_del_partner_dday)
+            if status == "no_partner":
+                await core.safe_send_response(interaction, content="❌ 연결된 파트너가 없습니다.", ephemeral=True)
+                return
+            hub_view = PartnerHubView(interaction.user, pid, fresh_data)
+            if status == "not_found":
+                await core.safe_send_response(interaction, content="ℹ️ 아래 드롭다운에서 삭제할 공동 D-Day를 선택해 주세요.", embed=hub_view.build_embed(), view=hub_view, ephemeral=True)
+                return
             await core.safe_send_response(interaction, content=f"🗑️ 공동 D-Day **`{이름}`** 일정이 삭제되었습니다.", embed=hub_view.build_embed(), view=hub_view, ephemeral=True)
 
         elif mode == "music":
@@ -3689,12 +3727,23 @@ class DDayCog(commands.Cog):
             if not current_partner_id:
                 await core.safe_send_response(interaction, content="❌ 현재 연결된 파트너가 없습니다.", ephemeral=True)
                 return
-            u_profiles = core.ensure_dict_path(data, "user_profiles")
-            core.ensure_dict_path(u_profiles, u_key)["partner_id"] = None
-            if isinstance(u_profiles.get(str(current_partner_id)), dict):
-                u_profiles[str(current_partner_id)]["partner_id"] = None
-            await asyncio.to_thread(core.save_data, data)
-            await core.safe_send_response(interaction, content=f"💔 <@{current_partner_id}>님과의 파트너 관계가 해제되었습니다.", ephemeral=True)
+
+            def _break_partner(fresh: dict):
+                u_profiles = core.ensure_dict_path(fresh, "user_profiles")
+                my_prof = core.ensure_dict_path(u_profiles, u_key)
+                pid = my_prof.get("partner_id") or current_partner_id
+                if not pid:
+                    return core.skip_save(None)
+                my_prof["partner_id"] = None
+                if isinstance(u_profiles.get(str(pid)), dict):
+                    u_profiles[str(pid)]["partner_id"] = None
+                return pid
+
+            broken_pid = await core.async_mutate_data(_break_partner)
+            if not broken_pid:
+                await core.safe_send_response(interaction, content="❌ 현재 연결된 파트너가 없습니다.", ephemeral=True)
+                return
+            await core.safe_send_response(interaction, content=f"💔 <@{broken_pid}>님과의 파트너 관계가 해제되었습니다.", ephemeral=True)
 
     @app_commands.command(name="집중모드", description="뽀모도로 스터디 타이머(집중 시 음성채널 자동 음소거, 휴식 시 해제 및 힐링 곡 추천)를 실행합니다.")
     @app_commands.describe(

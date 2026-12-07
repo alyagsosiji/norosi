@@ -11,6 +11,34 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-07",
+        "title": "프로세카 가챠 💫 3성일러·버튼 오류 수정 및 전 봇 동시성·뷰 안정성·CI 전면 고도화",
+        "user_notes": {
+            "fixed": [
+                "프로세카 가챠 결과 화면에서 `💫 3성일러: OFF`를 선택해도 ★4가 없는 10연차나 ★3 단차에서 3성 일러스트가 계속 표시되던 문제와, 봇 재시작 이후 `💫 3성일러`·특훈 전환 버튼이 임베드를 갱신하지 못하던 문제를 해결했어요.",
+                "`/설정`과 `/메뉴`에서 프로세카 뽑기를 실행했을 때 기존 설정/메뉴 창을 덮어쓰지 않고 새 가챠 결과 메시지로 전송되도록 수정했어요.",
+                "천장 교환소·셀렉트 리스트·중복 카드 변환·보관함(`★3 우선` 정렬)·캐릭터 랭크·의상실·마스터 랭크·세카이 라이브·마이세카이·확률표 화면의 재시작 복원 누락과 연타 중복 실행, 교환/운명 뽑기 만료 가드 및 덱·모달 타임아웃 오류를 일괄 수정했어요.",
+                "원신(신의 궤도·페이몬 상점·파티·프로필)과 스타레일(상시 300회·상점·편대·프로필) 화면에도 재시작 복원과 연타 방지 잠금을 적용했어요.",
+            ],
+            "improved": [
+                "음악 플레이리스트·디데이·파트너·프로세카 덱·원신/스타레일 파티·GitHub 웹훅 설정 등 50곳의 데이터 저장 경로를 원자적 락(`core.async_mutate_data`)으로 통합해 동시 클릭 시 데이터 덮어쓰기와 레이스 컨디션을 원천 차단했어요.",
+                "대시보드·가챠·루틴·통계 등의 UI 렌더링에서 동기 데이터 로드를 인메모리 캐시 읽기로 전환해 화면 응답 속도와 봇 반응성을 높였어요.",
+            ],
+        },
+        "fixed": [
+            "cogs/gacha.py: _build_gacha_result_payload 강제 스포트라이트 fallback 제거(show_3star_illust=False 시 ★3 개별 일러스트 및 단차 ★3 이미지 숨김), GachaPullAgainView._has_awakenable_result 정합화 및 _restore_from_message 전면 복원(카드 목록·3성일러/스킵·배너·천장·전/후/동시 일러스트), 토글·일러스트 전환·재뽑기·생일 단차 액션 락 및 _render_result_illust dual/attachments 정리",
+            "cogs/gacha.py: GachaCeilingExchangeView·SelectListGachaView·CharacterRankView·RerollSimulatorView·SekaiLiveView·MySekaiHubView _restore_from_message 구현, DuplicateConvertConfirmView/SimpleCardIllustToggleView/CharacterCostumeWardrobeView/MasterRankView/MyInventoryView(star3_first)/ProsekaRatePaginationView 복원·액션락 보완, CardTradeAcceptView·InteractiveCardTradeStudioView·DestinyRerollView·CardIllustToggleView·AllGachaResetConfirmView·proseka_register_cmd 가드/락/defer 개선",
+            "cogs/dashboard.py, cogs/dday.py: _act_sekai_pull_10/_act_sekai_pull_1 및 QuickLaunchSelect pull edit_in_place=False 전환, _act_sekai_register·dup_convert safe_defer 선행, 모달/덱 뷰 None 가드·캐시 읽기·_DATA_LOCK 보호",
+            "core.py: mutate_data / async_mutate_data / skip_save 원자적 데이터 변경 헬퍼 신설 및 reconstruct_safe_view · flush_pending_saves 예외 관측성 강화",
+            "cogs/music.py, cogs/dday.py, cogs/gacha.py, cogs/genshin.py, cogs/hsr.py, cogs/logger.py, cogs/dashboard.py: 잠금 없는 to_thread(core.save_data) 50곳 전체를 core.async_mutate_data로 마이그레이션",
+            "cogs/genshin.py, cogs/hsr.py: GenshinFatePathView·GenshinShopView·GenshinPartyView·GenshinProfileView 및 HSRStandard300View·HSRShopView·HSRPartyView·HSRProfileView _restore_from_message·get_action_lock()·캐시 상태 헬퍼 적용",
+            "8개 코그 동기 UI 메서드(build_embed/_build/_reload_state/_refresh/__init__)의 블로킹 core.load_data() 호출을 캐시 읽기(get_cached_data_ro / 락 보호 헬퍼)로 전환",
+            "bot.py: _safe_refresh_component_state 및 interaction_check 예외 런타임 에러 기록 추가",
+            "CI/테스트 확장: deploy.yml ruff 규칙 확장(F841,F541,B007,B009,B010,RUF019), scripts/ci_check.py [CI 5/5] SAFE_VIEW_REGISTRY 전수 재구성 검사 추가, tests/test_gacha_views.py · tests/test_concurrency_and_ci.py · tests/test_core_invariants.py 도메인 테스트 확장",
+        ],
+    },
+    {
+        "commit": "6876863",
         "date": "2026-12-06",
         "title": "서버통계 비공개·관리자 전용 채널 집계 제외",
         "user_notes": {

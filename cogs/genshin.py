@@ -24,6 +24,13 @@ _MAX_FILES = 10
 _MAX_TOTAL_BYTES = 7_800_000
 
 
+def _get_genshin_cached_state(guild_id: int, user_id: int) -> tuple[dict, dict]:
+    with core._DATA_LOCK:
+        data = core.get_cached_data()
+        u_data = genshin_core.ensure_genshin_user(data, guild_id, user_id)
+        return data, u_data
+
+
 def _build_genshin_intro_embed(result: dict) -> discord.Embed:
     drawn = result["drawn"]
     b_cfg = genshin_core.GENSHIN_BANNER_CONFIGS.get(result["banner_key"], genshin_core.GENSHIN_BANNER_CONFIGS["char1"])
@@ -765,11 +772,17 @@ class GenshinFatePathView(core.SafeView):
         self.parent_gacha_view = parent_gacha_view
         self._build()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if self.user is None:
+            self.user = interaction.user
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        self._build()
+
     def _build(self):
         self.clear_items()
-        data = core.load_data()
+        data, u_data = _get_genshin_cached_state(self.guild_id, self.user.id if self.user else 0)
         eff = genshin_core.resolve_effective_genshin_pickup(data.get("genshin_pickup"))
-        u_data = genshin_core.ensure_genshin_user(data, self.guild_id, self.user.id if self.user else 0)
         cur_id = u_data.get("fate_target_id")
 
         for idx, w in enumerate((eff.get("weapon_1"), eff.get("weapon_2")), start=1):
@@ -815,25 +828,32 @@ class GenshinFatePathView(core.SafeView):
     async def _on_back_to_gacha(self, interaction: discord.Interaction):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        await return_to_genshin_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            await return_to_genshin_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def _select(self, interaction: discord.Interaction, target_id: str):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인만 궤도를 설정할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        if self.user is None:
-            self.user = interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        ok, msg, _ = await asyncio.to_thread(genshin_core.set_genshin_fate_path, gid, interaction.user.id, target_id)
-        self._build()
-        await core.safe_edit_response(interaction, content=msg, embed=self.build_embed(), view=self)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            if self.user is None:
+                self.user = interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            ok, msg, _ = await asyncio.to_thread(genshin_core.set_genshin_fate_path, gid, interaction.user.id, target_id)
+            self._build()
+            await core.safe_edit_response(interaction, content=msg, embed=self.build_embed(), view=self)
 
     def build_embed(self) -> discord.Embed:
-        data = core.load_data()
+        data, u_data = _get_genshin_cached_state(self.guild_id, self.user.id if self.user else 0)
         eff = genshin_core.resolve_effective_genshin_pickup(data.get("genshin_pickup"))
-        u_data = genshin_core.ensure_genshin_user(data, self.guild_id, self.user.id if self.user else 0)
         ft = u_data.get("fate_target_id")
         fp = int(u_data.get("fate_point", 0))
         w1, w2 = eff.get("weapon_1"), eff.get("weapon_2")
@@ -894,9 +914,8 @@ class GenshinInventoryView(core.SafeView):
         self._build()
 
     def _get_filtered_items(self) -> tuple[dict, list[dict]]:
-        data = core.load_data()
         uid = self.user.id if self.user else 0
-        u_data = genshin_core.ensure_genshin_user(data, self.guild_id, uid)
+        _, u_data = _get_genshin_cached_state(self.guild_id, uid)
         items = [
             {**v, "item_key": str(v.get("item_key") or k)}
             for k, v in core.as_dict(u_data.get("items")).items()
@@ -1220,8 +1239,7 @@ class GenshinItemDetailView(core.SafeView):
             for star in ("★★★★★", "★★★★", "★★★", "★★", "★"):
                 title = title.replace(star, "").strip()
             if title:
-                data = core.load_data()
-                u_data = genshin_core.ensure_genshin_user(data, self.guild_id, self.user.id)
+                _, u_data = _get_genshin_cached_state(self.guild_id, self.user.id)
                 for k, v in core.as_dict(u_data.get("items")).items():
                     if isinstance(v, dict) and str(v.get("name", "")).strip() == title:
                         self.item_key = str(v.get("item_key") or k)
@@ -1231,8 +1249,7 @@ class GenshinItemDetailView(core.SafeView):
 
     def _build(self):
         self.clear_items()
-        data = core.load_data()
-        u_data = genshin_core.ensure_genshin_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_genshin_cached_state(self.guild_id, self.user.id if self.user else 0)
         raw_it = core.as_dict(u_data.get("items")).get(self.item_key)
         it = raw_it if isinstance(raw_it, dict) else None
         locked = bool(it.get("locked")) if it else False
@@ -1744,6 +1761,13 @@ class GenshinShopView(core.SafeView):
         self.parent_gacha_view = parent_gacha_view
         self._build()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if self.user is None:
+            self.user = interaction.user
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        self._build()
+
     def _build(self):
         self.clear_items()
         cat = genshin_core.get_genshin_shop_catalog()
@@ -1788,28 +1812,38 @@ class GenshinShopView(core.SafeView):
     async def _on_back_to_gacha(self, interaction: discord.Interaction):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인의 페이몬 상점 화면만 사용할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        await return_to_genshin_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            await return_to_genshin_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def _on_buy(self, interaction: discord.Interaction):
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인의 페이몬 상점 화면만 사용할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        self.user = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        offer = interaction.data["values"][0]
-        ok, msg, _ = await asyncio.to_thread(genshin_core.purchase_genshin_shop_item, gid, interaction.user.id, offer)
-        self._build()
-        if ok:
-            await core.safe_edit_response(interaction, content=msg, embed=self.build_embed(), view=self)
-        else:
-            await core.safe_send_response(interaction, f"⚠️ {msg}", ephemeral=True)
+        values = list((interaction.data or {}).get("values") or [])
+        if not values:
+            return await core.safe_send_response(interaction, "❌ 교환할 상품을 선택해 주세요.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            self.user = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            offer = values[0]
+            ok, msg, _ = await asyncio.to_thread(genshin_core.purchase_genshin_shop_item, gid, interaction.user.id, offer)
+            self._build()
+            if ok:
+                await core.safe_edit_response(interaction, content=msg, embed=self.build_embed(), view=self)
+            else:
+                await core.safe_send_response(interaction, f"⚠️ {msg}", ephemeral=True)
 
     def build_embed(self) -> discord.Embed:
         cat = genshin_core.get_genshin_shop_catalog()
-        data = core.load_data()
-        u_data = genshin_core.ensure_genshin_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_genshin_cached_state(self.guild_id, self.user.id if self.user else 0)
         monthly = core.as_dict(u_data.get("shop_monthly"))
         if monthly.get("month_key") != cat["month_key"]:
             di = da = 0
@@ -1845,10 +1879,16 @@ class GenshinPartyView(core.SafeView):
         self.parent_gacha_view = parent_gacha_view
         self._build()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if self.user is None:
+            self.user = interaction.user
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        self._build()
+
     def _build(self):
         self.clear_items()
-        data = core.load_data()
-        u_data = genshin_core.ensure_genshin_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_genshin_cached_state(self.guild_id, self.user.id if self.user else 0)
         owned_chars = [
             {**v, "item_key": str(v.get("item_key") or k)}
             for k, v in core.as_dict(u_data.get("items")).items()
@@ -1913,8 +1953,12 @@ class GenshinPartyView(core.SafeView):
     async def _on_back_to_gacha(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
             return
-        await core.safe_defer(interaction)
-        await return_to_genshin_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            await return_to_genshin_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def _guard(self, interaction: discord.Interaction) -> bool:
         if self.user and interaction.user.id != self.user.id:
@@ -1928,29 +1972,39 @@ class GenshinPartyView(core.SafeView):
     async def _on_pick_party(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
             return
-        await core.safe_defer(interaction)
-        picked = list(interaction.data["values"])[:4]
+        values = list((interaction.data or {}).get("values") or [])
+        if not values:
+            return await core.safe_send_response(interaction, "❌ 파티에 배치할 캐릭터를 선택해 주세요.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            picked = values[:4]
+            gid = self.guild_id or (interaction.guild_id or 0)
+            uid = interaction.user.id
 
-        def _save_picked():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                u_data = genshin_core.ensure_genshin_user(data, self.guild_id, interaction.user.id)
+            def _save_picked(data: dict):
+                u_data = genshin_core.ensure_genshin_user(data, gid, uid)
                 u_data["party"] = picked
-                core.save_data(data)
 
-        await asyncio.to_thread(_save_picked)
-        self._build()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await core.async_mutate_data(_save_picked)
+            self._build()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_auto(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
             return
-        await core.safe_defer(interaction)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            gid = self.guild_id or (interaction.guild_id or 0)
+            uid = interaction.user.id
 
-        def _save_auto():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                u_data = genshin_core.ensure_genshin_user(data, self.guild_id, interaction.user.id)
+            def _save_auto(data: dict):
+                u_data = genshin_core.ensure_genshin_user(data, gid, uid)
                 chars = [
                     {**v, "item_key": str(v.get("item_key") or k)}
                     for k, v in core.as_dict(u_data.get("items")).items()
@@ -1958,31 +2012,32 @@ class GenshinPartyView(core.SafeView):
                 ]
                 chars.sort(key=lambda c: -genshin_core.compute_genshin_char_power(c))
                 u_data["party"] = [c["item_key"] for c in chars[:4]]
-                core.save_data(data)
 
-        await asyncio.to_thread(_save_auto)
-        self._build()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await core.async_mutate_data(_save_auto)
+            self._build()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_clear(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
             return
-        await core.safe_defer(interaction)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            gid = self.guild_id or (interaction.guild_id or 0)
+            uid = interaction.user.id
 
-        def _save_clear():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                u_data = genshin_core.ensure_genshin_user(data, self.guild_id, interaction.user.id)
+            def _save_clear(data: dict):
+                u_data = genshin_core.ensure_genshin_user(data, gid, uid)
                 u_data["party"] = []
-                core.save_data(data)
 
-        await asyncio.to_thread(_save_clear)
-        self._build()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await core.async_mutate_data(_save_clear)
+            self._build()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     def build_embed(self) -> discord.Embed:
-        data = core.load_data()
-        u_data = genshin_core.ensure_genshin_user(data, self.guild_id, self.user.id if self.user else 0)
+        _, u_data = _get_genshin_cached_state(self.guild_id, self.user.id if self.user else 0)
         items = core.as_dict(u_data.get("items"))
         raw_party = u_data.get("party") if isinstance(u_data.get("party"), list) else []
         party_keys = [k for k in raw_party if isinstance(items.get(k), dict)][:4]
@@ -2427,15 +2482,28 @@ class GenshinProfileView(core.SafeView):
         self.guild_id = int(guild_id or 0)
         self.target_user = target_user
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = int(interaction.guild_id)
+        msg = getattr(interaction, "message", None)
+        title = str(msg.embeds[0].title or "") if (msg and getattr(msg, "embeds", None)) else ""
+        m_name = re.match(r"^(?:🪪|🌠)?\s*(.+?)님의\s+원신", title)
+        if m_name and interaction.guild:
+            cand_name = m_name.group(1).strip()
+            member = discord.utils.find(
+                lambda mb: mb.display_name == cand_name or mb.name == cand_name,
+                getattr(interaction.guild, "members", []) or [],
+            )
+            if member is not None:
+                self.target_user = member
+        if self.target_user is None:
+            self.target_user = interaction.user
+
     async def _render_for(self, interaction: discord.Interaction, target: discord.abc.User):
         gid = self.guild_id or (interaction.guild_id or 0)
+        self.guild_id = int(gid)
         self.target_user = target
-
-        def _load_u() -> dict:
-            data = core.load_data()
-            return genshin_core.ensure_genshin_user(data, gid, target.id)
-
-        u_data = await asyncio.to_thread(_load_u)
+        _, u_data = await asyncio.to_thread(_get_genshin_cached_state, self.guild_id, target.id)
         emb = _build_genshin_profile_embed(target, u_data)
         await core.safe_edit_response(interaction, embed=emb, view=self)
 
@@ -2448,20 +2516,24 @@ class GenshinProfileView(core.SafeView):
         custom_id="norosi:GenshinProfileView:switch_member",
     )
     async def switch_member_select(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
         try:
             if not select.values:
                 await core.safe_send_response(interaction, "❌ 조회할 멤버를 선택해 주세요.", ephemeral=True)
                 return
-            picked = select.values[0]
-            if isinstance(picked, (str, int)):
-                uid = int(picked) if str(picked).isdigit() else 0
-                picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
-                    interaction.client.get_user(uid) if uid else None
-                ) or interaction.user
-            elif interaction.guild and not isinstance(picked, discord.Member):
-                picked = interaction.guild.get_member(picked.id) or picked
-            await core.safe_defer(interaction)
-            await self._render_for(interaction, picked)
+            async with lock:
+                picked = select.values[0]
+                if isinstance(picked, (str, int)):
+                    uid = int(picked) if str(picked).isdigit() else 0
+                    picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
+                        interaction.client.get_user(uid) if uid else None
+                    ) or interaction.user
+                elif interaction.guild and not isinstance(picked, discord.Member):
+                    picked = interaction.guild.get_member(picked.id) or picked
+                await core.safe_defer(interaction)
+                await self._render_for(interaction, picked)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 프로필 전환 오류: {e}", ephemeral=True)
 
@@ -2469,8 +2541,7 @@ class GenshinProfileView(core.SafeView):
     async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             gid = self.guild_id or (interaction.guild_id or 0)
-            data = core.get_cached_data_ro()
-            u_data = genshin_core.ensure_genshin_user(data, gid, interaction.user.id)
+            _, u_data = _get_genshin_cached_state(gid, interaction.user.id)
             u_items = core.as_dict(u_data.get("items"))
             p_key = u_data.get("profile_char")
             cur_char = str(u_items.get(p_key, {}).get("name", "")) if p_key and isinstance(u_items.get(p_key), dict) else ""
@@ -2503,20 +2574,28 @@ class GenshinProfileView(core.SafeView):
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:refresh")
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
         try:
-            await core.safe_defer(interaction)
-            await self._render_for(interaction, self.target_user or interaction.user)
+            async with lock:
+                await core.safe_defer(interaction)
+                await self._render_for(interaction, self.target_user or interaction.user)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 프로필 새로고침 오류: {e}", ephemeral=True)
 
     @discord.ui.button(label="🪪 통합 PNG 카드", style=discord.ButtonStyle.success, row=1, custom_id="norosi:GenshinProfileView:png_card")
     async def png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
         try:
-            await core.safe_defer(interaction)
-            from cogs import economy
-            target = self.target_user or interaction.user
-            gid = self.guild_id or (interaction.guild_id or 0)
-            await economy._send_profile_card(interaction.followup.send, target, gid)
+            async with lock:
+                await core.safe_defer(interaction)
+                from cogs import economy
+                target = self.target_user or interaction.user
+                gid = self.guild_id or (interaction.guild_id or 0)
+                await economy._send_profile_card(interaction.followup.send, target, gid)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
 
@@ -2648,12 +2727,16 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
             for k in chosen:
                 if k not in dedup:
                     dedup.append(k)
-            data = await asyncio.to_thread(core.load_data)
-            u_data = genshin_core.ensure_genshin_user(data, interaction.guild_id or 0, interaction.user.id)
-            u_items = core.as_dict(u_data.get("items"))
-            valid = [k for k in dedup if isinstance(u_items.get(k), dict) and u_items[k].get("kind") == "char"][:4]
-            u_data["party"] = valid
-            await asyncio.to_thread(core.save_data, data)
+            gid = interaction.guild_id or 0
+            uid = interaction.user.id
+
+            def _save_party(data: dict):
+                u_data = genshin_core.ensure_genshin_user(data, gid, uid)
+                u_items = core.as_dict(u_data.get("items"))
+                valid = [k for k in dedup if isinstance(u_items.get(k), dict) and u_items[k].get("kind") == "char"][:4]
+                u_data["party"] = valid
+
+            await core.async_mutate_data(_save_party)
         v = GenshinPartyView(interaction.guild_id or 0, interaction.user)
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
 
@@ -2761,31 +2844,33 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
             by_c = {c["id"]: c for c in chars}
             by_w = {w["id"]: w for w in weapons}
             by_a = {a["id"]: a for a in genshin_core.GENSHIN_ARTIFACTS}
-            data = await asyncio.to_thread(core.load_data)
-            cfg = dict(core.as_dict(data.get("genshin_pickup")))
-            if 프리셋 and 프리셋 not in ("reset", "time_rotation"):
-                pr = genshin_core.GENSHIN_BANNER_PRESETS.get(프리셋, {})
-                cfg.update({k: pr[k] for k in ("char1", "char2", "char_4_ids", "weapon_1", "weapon_2", "artifact_1", "artifact_2", "banner_name") if k in pr})
-            if 캐릭터1 and 캐릭터1 in by_c:
-                cfg["char1"] = 캐릭터1
-            if 캐릭터2 and 캐릭터2 in by_c:
-                cfg["char2"] = 캐릭터2
-            custom_4s = [x for x in (사성1, 사성2, 사성3) if x and x in by_c]
-            if custom_4s:
-                cfg["char_4_ids"] = custom_4s
-            if 무기1 and 무기1 in by_w:
-                cfg["weapon_1"] = 무기1
-            if 무기2 and 무기2 in by_w:
-                cfg["weapon_2"] = 무기2
-            if 성유물1 and 성유물1 in by_a:
-                cfg["artifact_1"] = 성유물1
-            if 성유물2 and 성유물2 in by_a:
-                cfg["artifact_2"] = 성유물2
-            if 배너이름:
-                cfg["banner_name"] = 배너이름.strip()[:60]
-            cfg["updated_at"] = datetime.datetime.now(core.KST).isoformat()
-            data["genshin_pickup"] = cfg
-            await asyncio.to_thread(core.save_data, data)
+            def _save_genshin_pickup(data: dict) -> dict:
+                cfg = dict(core.as_dict(data.get("genshin_pickup")))
+                if 프리셋 and 프리셋 not in ("reset", "time_rotation"):
+                    pr = genshin_core.GENSHIN_BANNER_PRESETS.get(프리셋, {})
+                    cfg.update({k: pr[k] for k in ("char1", "char2", "char_4_ids", "weapon_1", "weapon_2", "artifact_1", "artifact_2", "banner_name") if k in pr})
+                if 캐릭터1 and 캐릭터1 in by_c:
+                    cfg["char1"] = 캐릭터1
+                if 캐릭터2 and 캐릭터2 in by_c:
+                    cfg["char2"] = 캐릭터2
+                custom_4s = [x for x in (사성1, 사성2, 사성3) if x and x in by_c]
+                if custom_4s:
+                    cfg["char_4_ids"] = custom_4s
+                if 무기1 and 무기1 in by_w:
+                    cfg["weapon_1"] = 무기1
+                if 무기2 and 무기2 in by_w:
+                    cfg["weapon_2"] = 무기2
+                if 성유물1 and 성유물1 in by_a:
+                    cfg["artifact_1"] = 성유물1
+                if 성유물2 and 성유물2 in by_a:
+                    cfg["artifact_2"] = 성유물2
+                if 배너이름:
+                    cfg["banner_name"] = 배너이름.strip()[:60]
+                cfg["updated_at"] = datetime.datetime.now(core.KST).isoformat()
+                data["genshin_pickup"] = cfg
+                return cfg
+
+            cfg = await core.async_mutate_data(_save_genshin_pickup)
             eff = genshin_core.resolve_effective_genshin_pickup(cfg)
             msg = "✅ **원신 커스텀 픽업 설정이 적용되었습니다!**"
 

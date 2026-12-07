@@ -1186,6 +1186,15 @@ class NorosiBot(commands.Bot):
 
             await self.handle_persistent_button_fallback(interaction)
 
+    @staticmethod
+    def _safe_refresh_component_state(item, interaction: discord.Interaction, label: str) -> None:
+        if hasattr(item, "_refresh_state"):
+            try:
+                item._refresh_state(interaction, interaction.data)
+            except Exception as err:
+                core.record_runtime_error(f"refresh_state:{label}", err)
+                print(f"⚠️ [컴포넌트 상태 갱신 예외] {label}: {err}", flush=True)
+
     async def handle_persistent_button_fallback(self, interaction: discord.Interaction):
         """
         봇 재시작 또는 코드 업데이트로 인해 discord.py의 메모리 ViewStore에서 유실된
@@ -1323,7 +1332,9 @@ class NorosiBot(commands.Bot):
                                 if m_page:
                                     try:
                                         allowed = await view.interaction_check(interaction)
-                                    except Exception:
+                                    except Exception as chk_err:
+                                        core.record_runtime_error(f"{view_name}.interaction_check:page", chk_err)
+                                        print(f"⚠️ [권한 확인 예외] {view_name}: {chk_err}", flush=True)
                                         allowed = True
                                     if not allowed:
                                         return
@@ -1334,15 +1345,13 @@ class NorosiBot(commands.Bot):
                             if target_item and hasattr(target_item, "callback"):
                                 try:
                                     allowed = await view.interaction_check(interaction)
-                                except Exception:
+                                except Exception as chk_err:
+                                    core.record_runtime_error(f"{view_name}.interaction_check", chk_err)
+                                    print(f"⚠️ [권한 확인 예외] {view_name}: {chk_err}", flush=True)
                                     allowed = True
                                 if not allowed:
                                     return
-                                if hasattr(target_item, "_refresh_state"):
-                                    try:
-                                        target_item._refresh_state(interaction, interaction.data)
-                                    except Exception:
-                                        pass
+                                self._safe_refresh_component_state(target_item, interaction, f"{view_name}.{item_name}")
                                 try:
                                     await target_item.callback(interaction)
                                 except Exception as cb_err:
@@ -1421,11 +1430,7 @@ class NorosiBot(commands.Bot):
                         target_btn = view.jump_select
 
                     if target_btn and hasattr(target_btn, "callback"):
-                        if hasattr(target_btn, "_refresh_state"):
-                            try:
-                                target_btn._refresh_state(interaction, interaction.data)
-                            except Exception:
-                                pass
+                        self._safe_refresh_component_state(target_btn, interaction, f"legacy_voice:{clicked_label}")
                         try:
                             await target_btn.callback(interaction)
                         except Exception as cb_err:
@@ -1460,11 +1465,7 @@ class NorosiBot(commands.Bot):
                         if target_sel is None and select_children:
                             target_sel = select_children[0]
                         if target_sel is not None:
-                            if hasattr(target_sel, "_refresh_state"):
-                                try:
-                                    target_sel._refresh_state(interaction, interaction.data)
-                                except Exception:
-                                    pass
+                            self._safe_refresh_component_state(target_sel, interaction, "legacy_dashboard:select")
                             try:
                                 await target_sel.callback(interaction)
                             except Exception as cb_err:
@@ -1485,11 +1486,7 @@ class NorosiBot(commands.Bot):
                     else:
                         for child in view.children:
                             if getattr(child, "label", None) == clicked_label:
-                                if hasattr(child, "_refresh_state"):
-                                    try:
-                                        child._refresh_state(interaction, interaction.data)
-                                    except Exception:
-                                        pass
+                                self._safe_refresh_component_state(child, interaction, f"legacy_dashboard:{clicked_label}")
                                 try:
                                     await child.callback(interaction)
                                 except Exception as cb_err:
@@ -1516,11 +1513,7 @@ class NorosiBot(commands.Bot):
                             select_children[0] if select_children else None,
                         )
                         if target_sel is not None:
-                            if hasattr(target_sel, "_refresh_state"):
-                                try:
-                                    target_sel._refresh_state(interaction, interaction.data)
-                                except Exception:
-                                    pass
+                            self._safe_refresh_component_state(target_sel, interaction, "legacy_playlist:select")
                             try:
                                 await target_sel.callback(interaction)
                             except Exception as cb_err:
@@ -1530,11 +1523,7 @@ class NorosiBot(commands.Bot):
                             return
                     for child in view.children:
                         if clicked_label and getattr(child, "label", None) == clicked_label:
-                            if hasattr(child, "_refresh_state"):
-                                try:
-                                    child._refresh_state(interaction, interaction.data)
-                                except Exception:
-                                    pass
+                            self._safe_refresh_component_state(child, interaction, f"legacy_playlist:{clicked_label}")
                             try:
                                 await child.callback(interaction)
                             except Exception as cb_err:
@@ -1559,11 +1548,7 @@ class NorosiBot(commands.Bot):
                             select_children[0] if select_children else None,
                         )
                         if target_sel is not None:
-                            if hasattr(target_sel, "_refresh_state"):
-                                try:
-                                    target_sel._refresh_state(interaction, interaction.data)
-                                except Exception:
-                                    pass
+                            self._safe_refresh_component_state(target_sel, interaction, "legacy_help:select")
                             try:
                                 await target_sel.callback(interaction)
                             except Exception as cb_err:
@@ -1585,11 +1570,7 @@ class NorosiBot(commands.Bot):
                         if (custom_id and getattr(child, "custom_id", None) == custom_id) or (
                             clicked_label and getattr(child, "label", None) == clicked_label
                         ):
-                            if hasattr(child, "_refresh_state"):
-                                try:
-                                    child._refresh_state(interaction, interaction.data)
-                                except Exception:
-                                    pass
+                            self._safe_refresh_component_state(child, interaction, f"legacy_stats:{clicked_label or custom_id}")
                             try:
                                 await child.callback(interaction)
                             except Exception as cb_err:
@@ -1608,11 +1589,7 @@ class NorosiBot(commands.Bot):
                     view.message = msg
                     for child in view.children:
                         if getattr(child, "label", None) == clicked_label:
-                            if hasattr(child, "_refresh_state"):
-                                try:
-                                    child._refresh_state(interaction, interaction.data)
-                                except Exception:
-                                    pass
+                            self._safe_refresh_component_state(child, interaction, f"legacy_attendance:{clicked_label}")
                             try:
                                 await child.callback(interaction)
                             except Exception as cb_err:

@@ -477,15 +477,9 @@ async def _build_gacha_result_payload(
         pity_info=pity_info,
     )
     # 일러스트 임베드: 기본 ON(★3·★4·생일 모두 일러스트 출력, ★3 ➔ ★4·생일 순 정렬).
-    # 만약 해당 등급 카드가 없을 경우에도 뽑힌 카드 중 대표(스포트라이트) 카드 일러스트를 항상 출력합니다.
+    # 3성일러 OFF일 때는 ★4·생일 카드만 개별 일러스트 임베드를 출력하며 ★3 이하는 개별 임베드를 생략합니다.
     min_illust_star = 3 if show_3star_illust else 4
     all_high = [c for c in drawn if c.get("star_num", 0) >= min_illust_star or c.get("rarity_type") == "rarity_birthday"]
-    if not all_high and drawn:
-        if len(drawn) == 1:
-            all_high = [drawn[0]]
-        else:
-            spot = _pick_spotlight_card(drawn) or drawn[-1]
-            all_high = [spot]
     total_high = len(all_high)
     prioritized = sorted(
         enumerate(all_high),
@@ -498,7 +492,13 @@ async def _build_gacha_result_payload(
     display_high = [c for _, c in picked]
     high_cards = display_high + [c for _, c in prioritized[9:]]
     want_grid = len(drawn) >= 2
-    want_single_img = (not display_high) and (not want_grid) and len(drawn) == 1
+    is_hidden_3star_single = (
+        len(drawn) == 1
+        and drawn[0].get("star_num", 0) == 3
+        and drawn[0].get("rarity_type") != "rarity_birthday"
+        and not show_3star_illust
+    )
+    want_single_img = (not display_high) and (not want_grid) and len(drawn) == 1 and (not is_hidden_3star_single)
     if illust_mode == "dual":
         eff_mode = "dual"
     elif illust_mode == "after_training":
@@ -561,15 +561,15 @@ async def _build_gacha_result_payload(
                 else:
                     stage_lbl = "🌸 특훈 전 일러스트"
                 embed.set_footer(text=f"{embed.footer.text or ''} • {stage_lbl}".strip(" •"))
+            url_mode = "after_training" if (c0_mode in ("after_training", "dual") and core.can_card_awaken(c0)) else "normal"
             if img_bytes and img_fn and len(file_specs) < MAX_FILES and (total_bytes + len(img_bytes) <= MAX_TOTAL_BYTES):
                 safe_fn = f"pull_1_{c0_mode}_{img_fn}"
                 file_specs.append((img_bytes, safe_fn))
                 total_bytes += len(img_bytes)
                 embed.set_image(url=f"attachment://{safe_fn}")
             else:
-                url_mode = "after_training" if c0_mode in ("after_training", "dual") else "normal"
                 embed.set_image(url=core.get_proseka_card_image_url(c0, url_mode))
-            single_pairs.append((embed, c0, c0_mode))
+            single_pairs.append((embed, c0, url_mode))
         return [embed], file_specs, single_pairs, (grid_bytes, grid_fn)
 
     embeds = [embed]
@@ -865,20 +865,46 @@ class DuplicateConvertConfirmView(core.SafeView):
         msg = getattr(interaction, "message", None)
         if not msg:
             return
+        selected_opt_count = None
+        multi_checked: set[str] = set()
+        multi_unchecked: set[str] = set()
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []) or []:
                 cid = str(getattr(comp, "custom_id", "") or "")
                 opts = getattr(comp, "options", None)
                 if opts:
                     for opt in opts:
-                        if getattr(opt, "default", False):
-                            val = str(getattr(opt, "value", "") or "")
-                            if "filter" in cid or val in ("ALL", "SELECTED", "LOW_ONLY", "R3_DOWN", "MR5_ONLY", "R4_BDAY", "R3_ONLY"):
+                        val = str(getattr(opt, "value", "") or "")
+                        olbl = str(getattr(opt, "label", "") or "")
+                        if val == "SELECTED":
+                            m_cnt = re.search(r"\((\d+)종\)", olbl)
+                            if m_cnt:
+                                selected_opt_count = int(m_cnt.group(1))
+                        if getattr(opt, "default", False) and val:
+                            if cid.endswith(":filter_select") or val in ("ALL", "SELECTED", "LOW_ONLY", "R3_DOWN", "MR5_ONLY", "R4_BDAY", "R3_ONLY") or val in core.UNIT_ORDER:
                                 self.filter_mode = val
+                        if cid.endswith(":card_multi_select") or olbl.startswith(("✅ ", "☐ ")):
+                            if val and val != "NONE":
+                                if olbl.startswith("✅ "):
+                                    multi_checked.add(val)
+                                elif olbl.startswith("☐ "):
+                                    multi_unchecked.add(val)
                 lbl = str(getattr(comp, "label", "") or "")
-                m_page = re.search(r"(\d+)\s*/\s*(\d+)p", lbl)
+                m_page = re.search(r"📄\s*(\d+)\s*/\s*(\d+)", lbl)
                 if m_page:
                     self.page = max(0, int(m_page.group(1)) - 1)
+        if selected_opt_count == 0:
+            self.selected_ids.clear()
+        elif self.filter_mode in ("LOW_ONLY", "R3_DOWN", "MR5_ONLY"):
+            self.selected_ids = {
+                str(c.get("id"))
+                for c in self._get_all_cards()
+                if c.get("id") is not None and self._matches_filter(c, self.filter_mode)
+            }
+        if multi_checked:
+            self.selected_ids |= multi_checked
+        if multi_unchecked:
+            self.selected_ids -= multi_unchecked
         self._refresh_components()
 
     def _get_all_cards(self) -> list[dict]:
@@ -1243,6 +1269,18 @@ class DuplicateConvertConfirmView(core.SafeView):
     async def _execute_conversion(self, interaction: discord.Interaction, target_ids: set[str] | None):
         if not await self._check_owner(interaction):
             return
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(
+                interaction,
+                "⏳ 중복 카드 변환을 처리 중입니다. 잠시 후 다시 눌러주세요.",
+                ephemeral=True,
+            )
+            return
+        async with lock:
+            await self._execute_conversion_locked(interaction, target_ids)
+
+    async def _execute_conversion_locked(self, interaction: discord.Interaction, target_ids: set[str] | None):
         await core.safe_defer(interaction)
         gid = self.guild_id or (interaction.guild_id or 0)
         res = await asyncio.to_thread(core.execute_duplicate_card_conversion, gid, self.user.id, target_ids)
@@ -1561,10 +1599,11 @@ class GachaPullAgainView(core.SafeView):
         if not self.drawn_cards:
             return False
         min_star = 3 if self.show_3star_illust else 4
-        if any(c.get("star_num", 0) >= min_star and core.can_card_awaken(c) for c in self.drawn_cards):
-            return True
-        spot = _pick_spotlight_card(self.drawn_cards) or self.drawn_cards[-1]
-        return core.can_card_awaken(spot)
+        return any(
+            (c.get("star_num", 0) >= min_star or c.get("rarity_type") == "rarity_birthday")
+            and core.can_card_awaken(c)
+            for c in self.drawn_cards
+        )
 
     def bind_pull_result(
         self,
@@ -1592,15 +1631,99 @@ class GachaPullAgainView(core.SafeView):
 
     def _restore_from_message(self, interaction: discord.Interaction):
         msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+
+        btn_mode = None
+        norm_dis = None
+        train_dis = None
+        dual_dis = None
+        for row in getattr(msg, "components", []) or []:
+            row_children = getattr(row, "children", []) or []
+            for comp in row_children:
+                cid = str(getattr(comp, "custom_id", "") or "")
+                lbl = str(getattr(comp, "label", "") or "")
+                dis = bool(getattr(comp, "disabled", False))
+                if cid.endswith(":toggle_skip_anim") or "스킵:" in lbl:
+                    if "스킵: ON" in lbl:
+                        self.skip_anim = True
+                    elif "스킵: OFF" in lbl:
+                        self.skip_anim = False
+                elif cid.endswith(":toggle_3star_illust") or "3성일러:" in lbl:
+                    if "3성일러: OFF" in lbl:
+                        self.show_3star_illust = False
+                    elif "3성일러: ON" in lbl:
+                        self.show_3star_illust = True
+                elif cid.endswith(":banner_select"):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and str(getattr(opt, "value", "") or "") in core.BANNER_CONFIGS:
+                            self.banner_type = str(opt.value)
+                elif cid.endswith(":normal_illust_btn") or lbl == "🌸 특훈 전":
+                    norm_dis = dis
+                elif cid.endswith(":trained_illust_btn") or lbl == "✨ 특훈 후":
+                    train_dis = dis
+                elif cid.endswith(":dual_illust_btn") or lbl == "🖼️ 전·후 동시":
+                    dual_dis = dis
+        if dual_dis is True and (norm_dis is False or train_dis is False):
+            btn_mode = "dual"
+        elif train_dis is True and (norm_dis is False or dual_dis is False):
+            btn_mode = "after_training"
+        elif norm_dis is True and (train_dis is False or dual_dis is False):
+            btn_mode = "normal"
+
         embeds = getattr(msg, "embeds", None) or []
+        meta_user = getattr(getattr(msg, "interaction_metadata", None), "user", None)
+        if embeds and not isinstance(getattr(meta_user, "id", None), int) and interaction.guild:
+            author_name = getattr(getattr(embeds[0], "author", None), "name", None) or ""
+            m_auth = re.match(r"^(.+?)님의 가챠 결과$", author_name)
+            if m_auth:
+                t_name = m_auth.group(1).strip()
+                if t_name and t_name != getattr(self.user, "display_name", ""):
+                    matches = [mem for mem in getattr(interaction.guild, "members", []) if mem.display_name == t_name]
+                    if len(matches) == 1:
+                        self.user = matches[0]
+
         blob = "\n".join(
             f"{getattr(e, 'title', '') or ''}\n{getattr(e, 'description', '') or ''}\n{getattr(getattr(e, 'footer', None), 'text', '') or ''}"
             for e in embeds
         )
+        if embeds:
+            e0_title = getattr(embeds[0], "title", "") or ""
+            e0_desc = getattr(embeds[0], "description", "") or ""
+            if "셀렉트 리스트" in e0_title or "셀렉트 리스트" in e0_desc:
+                self.result_banner_type = "select_list"
+            elif "페스티벌" in e0_title:
+                self.result_banner_type = "fes"
+            elif "생일 스페셜" in e0_title:
+                self.result_banner_type = "birthday"
+            else:
+                self.result_banner_type = self.banner_type
+
+        data = core.get_cached_data_ro()
+        self.result_pickup_cfg = core.as_dict(data.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
+        uid = getattr(self.user, "id", 0) or 0
+        if uid:
+            self.pity_info = core.get_user_gacha_pity_state(self.guild_id, uid, data=data)
+
         if "가챠 대기 화면입니다" in blob:
             self._bound = True
             self.drawn_cards = []
-        if "🖼️ [특훈 전·후]" in blob or "특훈 전·후 동시" in blob:
+        elif embeds:
+            recovered = _parse_drawn_cards_from_gacha_embed(
+                embeds[0],
+                self.result_pickup_cfg,
+                self.result_banner_type,
+            )
+            if recovered:
+                self.drawn_cards = recovered
+                self.result_pull_count = len(recovered)
+                self._bound = True
+
+        if btn_mode:
+            self.illust_mode = btn_mode
+        elif "🖼️ [특훈 전·후]" in blob or "특훈 전·후 동시" in blob:
             self.illust_mode = "dual"
         elif "✨ [특훈 후]" in blob or "✨ 특훈 후 일러스트" in blob or "After Training" in blob:
             self.illust_mode = "after_training"
@@ -1694,7 +1817,7 @@ class GachaPullAgainView(core.SafeView):
             ),
         ]
 
-    async def _handle_repull(self, interaction: discord.Interaction, pull_count: int):
+    async def _handle_repull(self, interaction: discord.Interaction, pull_count: int, edit_in_place: bool = True):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
@@ -1704,46 +1827,55 @@ class GachaPullAgainView(core.SafeView):
             return
         if not self.user:
             self.user = interaction.user
-        if not await ensure_proseka_registered(interaction, interaction.guild_id or self.guild_id or 0):
-            return
-        can_pull, rem = check_and_update_gacha_cooldown(interaction.user.id, skip_anim=self.skip_anim)
-        if not can_pull:
+        lock = self.get_action_lock()
+        if lock.locked():
             await core.safe_send_response(
                 interaction,
-                content=f"⏳ **봇의 원활한 서비스를 위해, 뽑기 쿨타임입니다!** `{rem:.1f}초` 후에 다시 눌러주세요.",
-                ephemeral=True
+                content="⏳ 이전 뽑기를 처리 중입니다. 잠시 후 다시 눌러 주세요.",
+                ephemeral=True,
             )
             return
+        async with lock:
+            if not await ensure_proseka_registered(interaction, interaction.guild_id or self.guild_id or 0):
+                return
+            can_pull, rem = check_and_update_gacha_cooldown(interaction.user.id, skip_anim=self.skip_anim)
+            if not can_pull:
+                await core.safe_send_response(
+                    interaction,
+                    content=f"⏳ **봇의 원활한 서비스를 위해, 뽑기 쿨타임입니다!** `{rem:.1f}초` 후에 다시 눌러주세요.",
+                    ephemeral=True
+                )
+                return
 
-        await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
-        pickup_cfg = core.as_dict(data.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
-        active_banner = core.get_active_proseka_banner(pickup_cfg)
-        effective_banner = active_banner
-        self.banner_type = active_banner
-        guild_id = interaction.guild_id or self.guild_id or 0
+            await core.safe_defer(interaction)
+            data = await asyncio.to_thread(core.load_data)
+            pickup_cfg = core.as_dict(data.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
+            active_banner = core.get_active_proseka_banner(pickup_cfg)
+            effective_banner = active_banner
+            self.banner_type = active_banner
+            guild_id = interaction.guild_id or self.guild_id or 0
 
-        drawn, pity_info = await asyncio.to_thread(
-            core.execute_real_proseka_pull, guild_id, interaction.user.id, pickup_cfg, pull_count, effective_banner
-        )
-        if not drawn:
-            await interaction.followup.send("❌ 한국 서버 캐릭터 DB를 불러오지 못했습니다.", ephemeral=True)
-            return
+            drawn, pity_info = await asyncio.to_thread(
+                core.execute_real_proseka_pull, guild_id, interaction.user.id, pickup_cfg, pull_count, effective_banner
+            )
+            if not drawn:
+                await interaction.followup.send("❌ 한국 서버 캐릭터 DB를 불러오지 못했습니다.", ephemeral=True)
+                return
 
-        self.guild_id = guild_id
-        self.pity_info = pity_info
-        await send_gacha_pull_result(
-            interaction,
-            drawn,
-            pickup_cfg,
-            pull_count,
-            self,
-            banner_type=effective_banner,
-            skip_anim=self.skip_anim,
-            show_3star_illust=self.show_3star_illust,
-            pity_info=pity_info,
-            edit_in_place=True,
-        )
+            self.guild_id = guild_id
+            self.pity_info = pity_info
+            await send_gacha_pull_result(
+                interaction,
+                drawn,
+                pickup_cfg,
+                pull_count,
+                self,
+                banner_type=effective_banner,
+                skip_anim=self.skip_anim,
+                show_3star_illust=self.show_3star_illust,
+                pity_info=pity_info,
+                edit_in_place=edit_in_place,
+            )
 
     @discord.ui.button(label="🎵 1회 뽑기", style=discord.ButtonStyle.primary, row=0)
     async def pull_one_more(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1926,55 +2058,45 @@ class GachaPullAgainView(core.SafeView):
             return
         if not self.user:
             self.user = interaction.user
-        if not await ensure_proseka_registered(interaction):
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 뽑기를 처리 중입니다. 잠시 후 다시 눌러 주세요.", ephemeral=True)
             return
-        await core.safe_defer(interaction)
-        guild_id = interaction.guild_id or 0
-        ok, msg, bday_chars, drawn = await asyncio.to_thread(
-            core.draw_birthday_free_pull, guild_id, interaction.user.id
-        )
-        if not ok:
-            await interaction.followup.send(f"❌ {msg}", ephemeral=True)
-            return
-        data = await asyncio.to_thread(core.load_data)
-        pickup_cfg = core.as_dict(data.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
-        pity_info = core.get_user_gacha_pity_state(guild_id, interaction.user.id, data=data)
-        pity_info["added_badges"] = len(drawn)
-        is_owner = await _is_interaction_bot_owner(interaction)
-        next_banner = self.banner_type if is_owner else core.get_active_proseka_banner(pickup_cfg)
-        self.banner_type = next_banner
-        self.guild_id = guild_id
-        self.pity_info = pity_info
-        await send_gacha_pull_result(
-            interaction,
-            drawn,
-            pickup_cfg,
-            1,
-            self,
-            banner_type="birthday",
-            skip_anim=self.skip_anim,
-            show_3star_illust=self.show_3star_illust,
-            mode_note=msg,
-            pity_info=pity_info,
-            edit_in_place=True,
-        )
+        async with lock:
+            if not await ensure_proseka_registered(interaction, interaction.guild_id or self.guild_id or 0):
+                return
+            await core.safe_defer(interaction)
+            guild_id = interaction.guild_id or self.guild_id or 0
+            ok, msg, bday_chars, drawn = await asyncio.to_thread(
+                core.draw_birthday_free_pull, guild_id, interaction.user.id
+            )
+            if not ok:
+                await interaction.followup.send(f"❌ {msg}", ephemeral=True)
+                return
+            data = await asyncio.to_thread(core.load_data)
+            pickup_cfg = core.as_dict(data.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
+            pity_info = core.get_user_gacha_pity_state(guild_id, interaction.user.id, data=data)
+            pity_info["added_badges"] = len(drawn)
+            is_owner = await _is_interaction_bot_owner(interaction)
+            next_banner = self.banner_type if is_owner else core.get_active_proseka_banner(pickup_cfg)
+            self.banner_type = next_banner
+            self.guild_id = guild_id
+            self.pity_info = pity_info
+            await send_gacha_pull_result(
+                interaction,
+                drawn,
+                pickup_cfg,
+                1,
+                self,
+                banner_type="birthday",
+                skip_anim=self.skip_anim,
+                show_3star_illust=self.show_3star_illust,
+                mode_note=msg,
+                pity_info=pity_info,
+                edit_in_place=True,
+            )
 
-
-    async def _switch_result_illust(self, interaction: discord.Interaction, target_mode: str):
-        if self.user and interaction.user.id != self.user.id:
-            await core.safe_send_response(interaction, "❌ 가챠를 실행한 본인만 일러스트 모드를 전환할 수 있습니다.", ephemeral=True)
-            return
-        if not self.user:
-            self.user = interaction.user
-        await core.safe_defer(interaction)
-        if target_mode == "dual":
-            self.illust_mode = "dual"
-        elif target_mode == "after_training":
-            self.illust_mode = "after_training"
-        else:
-            self.illust_mode = "normal"
-        self._refresh_components()
-
+    async def _render_result_illust(self, interaction: discord.Interaction):
         if self.drawn_cards:
             embeds, file_specs, card_embed_pairs, grid_pair = await _build_gacha_result_payload(
                 self.drawn_cards,
@@ -2001,27 +2123,63 @@ class GachaPullAgainView(core.SafeView):
                 await core.safe_edit_response(interaction, embeds=embeds, attachments=[], view=self)
             return
 
-        # 봇 재시작 후 복원된 메시지에서도 임베드 이미지를 즉시 전환
+        # 봇 재시작 후 임베드 파싱이 불가한 예외 메시지에서도 일러스트를 전환
         orig_embeds = list(getattr(interaction.message, "embeds", None) or [])
         if not orig_embeds:
             await core.safe_edit_response(interaction, view=self)
             return
         new_embeds: list[discord.Embed] = []
+        fallback_files: list[discord.File] = []
         target_indices = range(1, len(orig_embeds)) if len(orig_embeds) > 1 else range(0, 1)
-        url_mode = "after_training" if self.illust_mode in ("after_training", "dual") else "normal"
         for idx, e in enumerate(orig_embeds):
             cloned = discord.Embed.from_dict(e.to_dict())
             if idx in target_indices:
                 matched = _resolve_proseka_card_from_embed(e)
                 if matched and core.can_card_awaken(matched):
+                    if self.illust_mode == "dual":
+                        d_bytes, d_fn = await asyncio.to_thread(core.build_dual_proseka_card_image_bytes, matched)
+                        if d_bytes and d_fn:
+                            safe_fn = f"pull_{idx}_dual_{d_fn}"
+                            fallback_files.append(discord.File(io.BytesIO(d_bytes), filename=safe_fn))
+                            cloned.set_image(url=f"attachment://{safe_fn}")
+                            new_tag = "🖼️ [특훈 전·후] "
+                        else:
+                            cloned.set_image(url=core.get_proseka_card_image_url(matched, "after_training"))
+                            new_tag = "✨ [특훈 후] "
+                    elif self.illust_mode == "after_training":
+                        cloned.set_image(url=core.get_proseka_card_image_url(matched, "after_training"))
+                        new_tag = "✨ [특훈 후] "
+                    else:
+                        cloned.set_image(url=core.get_proseka_card_image_url(matched, "normal"))
+                        new_tag = "🌸 [특훈 전] "
                     if cloned.title:
                         for old_tag in ("🌸 [특훈 전] ", "✨ [특훈 후] ", "🖼️ [특훈 전·후] "):
                             if old_tag in cloned.title:
-                                new_tag = "✨ [특훈 후] " if url_mode == "after_training" else "🌸 [특훈 전] "
                                 cloned.title = cloned.title.replace(old_tag, new_tag)
-                    cloned.set_image(url=core.get_proseka_card_image_url(matched, url_mode))
+                                break
             new_embeds.append(cloned)
-        await core.safe_edit_response(interaction, embeds=new_embeds, view=self)
+        await core.safe_edit_response(interaction, embeds=new_embeds, attachments=fallback_files, view=self)
+
+    async def _switch_result_illust(self, interaction: discord.Interaction, target_mode: str):
+        if self.user and interaction.user.id != self.user.id:
+            await core.safe_send_response(interaction, "❌ 가챠를 실행한 본인만 일러스트 모드를 전환할 수 있습니다.", ephemeral=True)
+            return
+        if not self.user:
+            self.user = interaction.user
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 일러스트 전환을 처리 중입니다. 잠시 후 다시 눌러 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            if target_mode == "dual":
+                self.illust_mode = "dual"
+            elif target_mode == "after_training":
+                self.illust_mode = "after_training"
+            else:
+                self.illust_mode = "normal"
+            self._refresh_components()
+            await self._render_result_illust(interaction)
 
     @discord.ui.button(label="💫 3성일러: ON", style=discord.ButtonStyle.success, row=4)
     async def toggle_3star_illust(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2030,14 +2188,19 @@ class GachaPullAgainView(core.SafeView):
             return
         if not self.user:
             self.user = interaction.user
-        await core.safe_defer(interaction)
-        self.show_3star_illust = not self.show_3star_illust
-        await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, 'pjsk_show_3star_illust_v2', self.show_3star_illust)
-        self._refresh_components()
-        if self.drawn_cards:
-            await self._switch_result_illust(interaction, self.illust_mode)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 설정 변경을 처리 중입니다. 잠시 후 다시 눌러 주세요.", ephemeral=True)
             return
-        await core.safe_edit_response(interaction, view=self)
+        async with lock:
+            await core.safe_defer(interaction)
+            self.show_3star_illust = not self.show_3star_illust
+            await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, 'pjsk_show_3star_illust_v2', self.show_3star_illust)
+            self._refresh_components()
+            if self.drawn_cards:
+                await self._render_result_illust(interaction)
+                return
+            await core.safe_edit_response(interaction, view=self)
 
     @discord.ui.button(label="🌸 특훈 전", style=discord.ButtonStyle.secondary, row=3)
     async def normal_illust_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2052,11 +2215,74 @@ class GachaPullAgainView(core.SafeView):
         await self._switch_result_illust(interaction, "dual")
 
 
+_PROSEKA_CARD_NAME_PREFIX_CACHE: dict[tuple[str, str], dict] = {}
+
+
+def _lookup_proseka_card_by_name_prefix(char_name: str, prefix: str) -> dict | None:
+    """(char_name, prefix) 쌍으로 PROSEKA_KR_CARDS에서 고유 카드 메타데이터를 O(1) 조회합니다."""
+    if len(_PROSEKA_CARD_NAME_PREFIX_CACHE) != len(core.PROSEKA_KR_CARDS):
+        _PROSEKA_CARD_NAME_PREFIX_CACHE.clear()
+        for c in core.PROSEKA_KR_CARDS:
+            if not isinstance(c, dict):
+                continue
+            cn_k = str(c.get("char_name") or "").strip()
+            pf_k = str(c.get("prefix") or "").strip()
+            if cn_k and pf_k:
+                _PROSEKA_CARD_NAME_PREFIX_CACHE[(cn_k, pf_k)] = c
+    matched = _PROSEKA_CARD_NAME_PREFIX_CACHE.get((str(char_name or "").strip(), str(prefix or "").strip()))
+    return dict(matched) if isinstance(matched, dict) else None
+
+
+def _parse_drawn_cards_from_gacha_embed(
+    emb: discord.Embed | None,
+    pickup_cfg: dict | None = None,
+    banner_type: str = "normal",
+) -> list[dict]:
+    """가챠 결과 요약 임베드 본문에서 뽑힌 카드 목록과 픽업/NEW/보너스 플래그를 복원합니다."""
+    desc = getattr(emb, "description", None) if emb is not None else None
+    if not desc:
+        return []
+    eff_banner = banner_type if banner_type in core.BANNER_CONFIGS else "normal"
+    cfg = core.as_dict(pickup_cfg) or core.DEFAULT_CONFIG["gacha_pickup"]
+    prob_cards = core.calculate_card_probabilities(cfg, banner_type=eff_banner)
+    prob_by_id = {
+        str(c.get("id")): c.get("prob", 0.0)
+        for c in prob_cards
+        if isinstance(c, dict) and c.get("id") is not None
+    }
+    line_pat = re.compile(r"^`\d{2}\.`\s+\S+\s+`[^`]+`\s+(?:\*\*(.+?)\*\*|(.+?))\s+\[([^\]]+)\](.*)$")
+    recovered: list[dict] = []
+    for raw_line in desc.splitlines():
+        m = line_pat.match(raw_line.strip())
+        if not m:
+            continue
+        cn = (m.group(1) or m.group(2) or "").strip()
+        pf = m.group(3).strip()
+        tail = m.group(4) or ""
+        card = _lookup_proseka_card_by_name_prefix(cn, pf)
+        if not card:
+            continue
+        cid_s = str(card.get("id") or "")
+        if cid_s in prob_by_id:
+            card["prob"] = prob_by_id[cid_s]
+        if "셀렉트확정" in tail:
+            card["bonus_trigger"] = "select_list"
+        elif "100pt확정" in tail:
+            card["bonus_trigger"] = "100pt"
+        elif "50pt보너스" in tail:
+            card["bonus_trigger"] = "50pt"
+        if "🎯" in tail or "`픽업`" in tail:
+            card["is_pickup"] = True
+        if "NEW" in tail:
+            card["is_new"] = True
+        recovered.append(card)
+    return recovered
+
+
 def _resolve_proseka_card_from_embed(emb: discord.Embed | None) -> dict | None:
     """임베드 텍스트(ID 또는 [카드명] 캐릭터명)로부터 프로세카 카드 메타데이터를 복원합니다."""
     if emb is None:
         return None
-    import re
     search_blob = "\n".join(
         [emb.title or "", emb.description or "", getattr(emb.footer, "text", "") or ""]
         + [f"{f.name or ''} {f.value or ''}" for f in getattr(emb, "fields", [])]
@@ -2098,10 +2324,36 @@ class SimpleCardIllustToggleView(core.SafeView):
             if found:
                 self.card = found
                 self.has_awakening = core.can_card_awaken(self.card)
-        if embeds:
+        btn_mode = None
+        for row in getattr(msg, "components", []) or []:
+            row_children = getattr(row, "children", []) or []
+            norm_dis = None
+            awak_dis = None
+            dual_dis = None
+            for comp in row_children:
+                cid = str(getattr(comp, "custom_id", "") or "")
+                lbl = str(getattr(comp, "label", "") or "")
+                dis = bool(getattr(comp, "disabled", False))
+                if cid.endswith(":normal_btn") or lbl == "🌸 특훈 전":
+                    norm_dis = dis
+                elif cid.endswith(":awakened_btn") or lbl == "✨ 특훈 후":
+                    awak_dis = dis
+                elif cid.endswith(":dual_btn") or lbl == "🖼️ 전·후 동시":
+                    dual_dis = dis
+            if dual_dis is True and (norm_dis is False or awak_dis is False):
+                btn_mode = "dual"
+            elif awak_dis is True and (norm_dis is False or dual_dis is False):
+                btn_mode = "after_training"
+            elif norm_dis is True and (awak_dis is False or dual_dis is False):
+                btn_mode = "normal"
+        if btn_mode:
+            self.current_mode = btn_mode
+        elif embeds:
             e0 = embeds[0]
             blob = f"{e0.title or ''}\n{e0.description or ''}\n{getattr(e0.footer, 'text', '') or ''}"
-            if "✨ [특훈 후]" in blob or "특훈 후 (After Training)" in blob or "✨ 특훈 후 일러스트" in blob:
+            if "🖼️ [특훈 전·후]" in blob or "특훈 전·후 동시" in blob:
+                self.current_mode = "dual"
+            elif "✨ [특훈 후]" in blob or "특훈 후 (After Training)" in blob or "✨ 특훈 후 일러스트" in blob:
                 self.current_mode = "after_training"
             else:
                 self.current_mode = "normal"
@@ -2594,13 +2846,57 @@ class GachaCeilingExchangeView(core.SafeView):
             self.unit_filter = "ALL"
             self._reload_state()
 
-    def _reload_state(self):
-        data = core.load_data()
-        self.pickup_cfg = core.as_dict(data.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        restored_cid = None
+        restored_page = None
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
+                lbl = str(getattr(comp, "label", "") or "")
+                if cid.endswith(":filter_select"):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and getattr(opt, "value", None):
+                            self.unit_filter = str(opt.value)
+                elif cid.endswith(":card_select"):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and getattr(opt, "value", None) not in (None, "NONE"):
+                            restored_cid = str(opt.value)
+                elif cid.endswith(":unowned_toggle_btn") or "미보유만:" in lbl:
+                    self.unowned_only = ("미보유만: ON" in lbl)
+                elif cid.endswith(":page_btn") or re.fullmatch(r"\d+\s*/\s*\d+", lbl.strip()):
+                    m_pg = re.search(r"(\d+)\s*/\s*(\d+)", lbl)
+                    if m_pg:
+                        restored_page = max(0, int(m_pg.group(1)) - 1)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            for f in getattr(embeds[0], "fields", []) or []:
+                fname = getattr(f, "name", "") or ""
+                if "선택된 교환 대상 카드" in fname:
+                    fval = getattr(f, "value", "") or ""
+                    m_card = re.search(r"\*\*(.+?)\*\*\s+\[([^\]]+)\]", fval)
+                    if m_card:
+                        card = _lookup_proseka_card_by_name_prefix(m_card.group(1), m_card.group(2))
+                        if card and card.get("id") is not None:
+                            restored_cid = str(card["id"])
+                    break
+        if restored_page is not None:
+            self.page = restored_page
+        if restored_cid is not None:
+            self.selected_card_id = restored_cid
+        self._reload_state(data=core.get_cached_data_ro())
+
+    def _reload_state(self, data: dict | None = None):
+        d = data if data is not None else core.get_cached_data_ro()
+        self.pickup_cfg = core.as_dict(d.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
         self.banner_type = core.get_active_proseka_banner(self.pickup_cfg)
         uid = self.user.id if self.user else 0
-        self.pity_state = core.get_user_gacha_pity_state(self.guild_id, uid, data=data)
-        self.owned_map = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(uid), "cards")
+        self.pity_state = core.get_user_gacha_pity_state(self.guild_id, uid, data=d)
+        self.owned_map = core.safe_get_dict(d, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(uid), "cards")
         self.pickup_cards, pool = core.get_ceiling_exchange_pool(
             self.pickup_cfg, banner_type=self.banner_type, unit_filter=self.unit_filter
         )
@@ -2736,9 +3032,14 @@ class GachaCeilingExchangeView(core.SafeView):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 천장 교환소를 연 본인만 조작할 수 있습니다.", ephemeral=True)
             return False
+        if not self.user:
+            self.user = interaction.user
+            self._restore_from_message(interaction)
         return True
 
     @discord.ui.select(placeholder="🎯 교환 풀 필터 (현재 픽업 / 전체 / 유닛별)...", row=0, options=[discord.SelectOption(label="전체", value="ALL")])
@@ -2880,11 +3181,12 @@ class GachaCeilingExchangeView(core.SafeView):
 class SelectListGachaView(core.SafeView):
     """봇주가 지급한 특수 티켓 1장으로 원하는 ★4 카드 10장을 직접 골라 확정 10연차를 돌리는 셀렉트 리스트 가챠 뷰"""
 
-    def __init__(self, user: discord.User | None = None, guild_id: int = 0, skip_anim: bool = False, parent_gacha_view=None):
+    def __init__(self, user: discord.User | None = None, guild_id: int = 0, skip_anim: bool | None = None, parent_gacha_view=None):
         super().__init__(timeout=600)
         self.user = user
         self.guild_id = guild_id
-        self.skip_anim = bool(skip_anim)
+        uid = user.id if user else 0
+        self.skip_anim = bool(skip_anim) if skip_anim is not None else bool(core.get_user_ui_pref(uid, "pjsk_skip_anim", False))
         self.parent_gacha_view = parent_gacha_view
         self.unit_filter = "ALL"
         self.unowned_only = False
@@ -2900,11 +3202,58 @@ class SelectListGachaView(core.SafeView):
         self.filtered_cards: list[dict] = []
         self._reload_state()
 
-    def _reload_state(self):
-        data = core.load_data()
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        restored_page = None
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
+                lbl = str(getattr(comp, "label", "") or "")
+                if cid.endswith(":unit_select"):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and getattr(opt, "value", None):
+                            self.unit_filter = str(opt.value)
+                elif cid.endswith(":unowned_btn") or "미보유만:" in lbl:
+                    self.unowned_only = ("미보유만: ON" in lbl)
+                elif cid.endswith(":skip_btn") or "스킵:" in lbl:
+                    if "스킵: ON" in lbl:
+                        self.skip_anim = True
+                    elif "스킵: OFF" in lbl:
+                        self.skip_anim = False
+                elif cid.endswith(":page_btn") or re.fullmatch(r"\d+\s*/\s*\d+", lbl.strip()):
+                    m_pg = re.search(r"(\d+)\s*/\s*(\d+)", lbl)
+                    if m_pg:
+                        restored_page = max(0, int(m_pg.group(1)) - 1)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            restored_ids: list[str] = []
+            seen: set[str] = set()
+            for f in getattr(embeds[0], "fields", []) or []:
+                fname = getattr(f, "name", "") or ""
+                if "선택 목록" in fname:
+                    fval = getattr(f, "value", "") or ""
+                    for cn, pf in re.findall(r"\*\*(.+?)\*\*\s+\[([^\]]+)\]", fval):
+                        card = _lookup_proseka_card_by_name_prefix(cn, pf)
+                        if card and card.get("id") is not None:
+                            cid_s = str(card["id"])
+                            if cid_s not in seen and len(restored_ids) < core.SELECT_LIST_REQUIRED_COUNT:
+                                seen.add(cid_s)
+                                restored_ids.append(cid_s)
+            if restored_ids:
+                self.selected_ids = restored_ids
+        if restored_page is not None:
+            self.page = restored_page
+        self._reload_state(data=core.get_cached_data_ro())
+
+    def _reload_state(self, data: dict | None = None):
+        d = data if data is not None else core.get_cached_data_ro()
         uid = self.user.id if self.user else 0
-        self.tickets = core.get_user_select_tickets(uid, data=data)
-        self.owned_map = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(uid), "cards")
+        self.tickets = core.get_user_select_tickets(uid, data=d)
+        self.owned_map = core.safe_get_dict(d, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(uid), "cards")
         self.all_star4 = [c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_4"]
         pool = list(self.all_star4)
         if self.unit_filter in core.UNIT_ORDER:
@@ -3031,9 +3380,14 @@ class SelectListGachaView(core.SafeView):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 셀렉트 리스트 가챠를 연 본인만 조작할 수 있습니다.", ephemeral=True)
             return False
+        if not self.user:
+            self.user = interaction.user
+            self._restore_from_message(interaction)
         return True
 
     @discord.ui.select(placeholder="🏷️ 유닛 필터 (전체 / 유닛별 ★4)...", row=0, options=[discord.SelectOption(label="전체", value="ALL")])
@@ -3195,6 +3549,7 @@ class SelectListGachaView(core.SafeView):
     async def skip_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.skip_anim = not self.skip_anim
+        await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, "pjsk_skip_anim", self.skip_anim)
         self._refresh_components()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -3403,11 +3758,44 @@ class CharacterRankView(core.SafeView):
             self.selected_unit = core.CHARACTER_MAP[self.selected_char_id]["unit"]
         self._reload_state()
 
-    def _reload_state(self):
-        data = core.load_data()
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        restored_unit = None
+        restored_char = None
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = getattr(comp, "custom_id", "") or ""
+                if cid.endswith(":unit_select"):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and getattr(opt, "value", None):
+                            restored_unit = str(opt.value)
+                elif cid.endswith(":char_select"):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and str(getattr(opt, "value", "")).isdigit():
+                            restored_char = int(opt.value)
+        if restored_char is None:
+            embeds = getattr(msg, "embeds", None) or []
+            if embeds and getattr(embeds[0], "title", None) and "— Rank " in embeds[0].title:
+                for map_cid, info in core.CHARACTER_MAP.items():
+                    if info.get("name") and info["name"] in embeds[0].title:
+                        restored_char = map_cid
+                        break
+        if restored_char is not None and restored_char in core.CHARACTER_MAP:
+            self.selected_char_id = restored_char
+            self.selected_unit = core.CHARACTER_MAP[restored_char]["unit"]
+        elif restored_unit is not None:
+            self.selected_unit = restored_unit
+        self._reload_state(data=core.get_cached_data_ro())
+
+    def _reload_state(self, data: dict | None = None):
+        d = data if data is not None else core.get_cached_data_ro()
         uid = self.user.id if self.user else 0
-        self.all_ranks = core.calculate_all_character_ranks(data, self.guild_id, uid)
-        self.equipped_flags = core.get_user_equipped_rank_flags(self.guild_id, uid, data=data)
+        self.all_ranks = core.calculate_all_character_ranks(d, self.guild_id, uid)
+        self.equipped_flags = core.get_user_equipped_rank_flags(self.guild_id, uid, data=d)
         self._refresh_components()
 
     def _get_selected_rank_info(self) -> dict | None:
@@ -3639,9 +4027,14 @@ class CharacterRankView(core.SafeView):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 캐릭터 랭크 창을 연 본인만 조작할 수 있습니다.", ephemeral=True)
             return False
+        if not self.user:
+            self.user = interaction.user
+            self._restore_from_message(interaction)
         return True
 
     @discord.ui.select(placeholder="🏷️ 유닛 선택 (전체 26인 요약 / 유닛별)...", row=0, options=[discord.SelectOption(label="요약", value="SUMMARY")])
@@ -3776,6 +4169,35 @@ class RerollSimulatorView(core.SafeView):
         self.total_pickup = sum(1 for c in self.drawn if c.get("star_num", 0) >= 4 and c.get("is_pickup"))
         self.last_auto_note: str | None = None
         self._lock = asyncio.Lock()
+        self._refresh_select()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = getattr(comp, "custom_id", "") or ""
+                if cid.endswith(":sim_banner_select") or getattr(comp, "options", None):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and str(getattr(opt, "value", "") or "") in core.BANNER_CONFIGS:
+                            self.banner_type = str(opt.value)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            emb0 = embeds[0]
+            if getattr(emb0, "title", None):
+                m_att = re.search(r"(\d+)회차", emb0.title)
+                if m_att:
+                    self.attempt_count = max(1, int(m_att.group(1)))
+            for f in getattr(emb0, "fields", []) or []:
+                fval = getattr(f, "value", "") or ""
+                m_tot = re.search(r"★4·생일\s*`([\d,]+)장`\s*·\s*픽업\s*`([\d,]+)장`", fval)
+                if m_tot:
+                    self.total_high = int(m_tot.group(1).replace(",", ""))
+                    self.total_pickup = int(m_tot.group(2).replace(",", ""))
+                    break
         self._refresh_select()
 
     def _refresh_select(self):
@@ -4129,6 +4551,9 @@ class DestinyRerollView(core.SafeView):
         if not self.user or interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 운명 다시 뽑기를 시작한 본인만 조작할 수 있습니다.", ephemeral=True)
             return
+        if not self.sets:
+            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다. `/설정`에서 다시 열어주세요.", ephemeral=True)
+            return
         if self._lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
             return
@@ -4154,6 +4579,9 @@ class DestinyRerollView(core.SafeView):
         if not self.user or interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인만 세트를 전환할 수 있습니다.", ephemeral=True)
             return
+        if not self.sets:
+            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다. `/설정`에서 다시 열어주세요.", ephemeral=True)
+            return
         if self._lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
             return
@@ -4170,6 +4598,9 @@ class DestinyRerollView(core.SafeView):
         if not self.user or interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인만 세트를 전환할 수 있습니다.", ephemeral=True)
             return
+        if not self.sets:
+            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다. `/설정`에서 다시 열어주세요.", ephemeral=True)
+            return
         if self._lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
             return
@@ -4185,6 +4616,9 @@ class DestinyRerollView(core.SafeView):
     async def confirm_set(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.user or interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인만 세트를 확정 수령할 수 있습니다.", ephemeral=True)
+            return
+        if not self.sets:
+            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다. `/설정`에서 다시 열어주세요.", ephemeral=True)
             return
         if self._lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
@@ -4512,7 +4946,14 @@ class CardTradeAcceptView(core.SafeView):
 
     @discord.ui.button(label="거절 / 취소", style=discord.ButtonStyle.danger, row=0)
     async def cancel_trade(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.target and self.requester and interaction.user.id not in (self.target.id, self.requester.id):
+        if not self.target or not self.requester or not self.req_card or not self.tgt_card or self.requester.id == self.target.id:
+            await core.safe_send_response(
+                interaction,
+                "⚠️ 교환 요청 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 신청해 주세요.",
+                ephemeral=True,
+            )
+            return
+        if interaction.user.id not in (self.target.id, self.requester.id):
             await core.safe_send_response(interaction, "❌ 교환 당사자만 취소하거나 거절할 수 있습니다.", ephemeral=True)
             return
         embed = discord.Embed(
@@ -4719,8 +5160,23 @@ class InteractiveCardTradeStudioView(core.SafeView):
         offer_embed.set_thumbnail(url=core.get_proseka_card_image_url(my_c, "auto"))
         offer_embed.set_footer(text=f"하단 [🖼️ 제공 카드] · [🖼️ 대상 카드] 버튼으로 양쪽 일러스트를 확인할 수 있습니다 • {core.ANTI_RMT_WARNING}")
         accept_view = CardTradeAcceptView(self.guild_id, self.requester, self.target, my_c, tgt_c)
+        if interaction.channel is None or not hasattr(interaction.channel, "send"):
+            await core.safe_send_response(
+                interaction,
+                "❌ 교환 신청서를 보낼 수 있는 채널이 아닙니다. 일반 텍스트 채널에서 다시 시도해 주세요.",
+                ephemeral=True,
+            )
+            return
+        try:
+            await interaction.channel.send(content=self.target.mention, embed=offer_embed, view=accept_view)
+        except Exception as e:
+            await core.safe_send_response(
+                interaction,
+                f"❌ 채널에 카드 교환 신청서를 발송하지 못했습니다 (`{e}`). 봇의 채널 메시지 전송 권한을 확인해 주세요.",
+                ephemeral=True,
+            )
+            return
         await core.safe_edit_response(interaction, content="✅ 채널에 1:1 카드 교환 신청서를 발송했습니다!", embed=None, view=None)
-        await interaction.channel.send(content=self.target.mention, embed=offer_embed, view=accept_view)
 
 
 class CardIllustToggleView(core.SafeView):
@@ -4967,21 +5423,45 @@ class CardIllustToggleView(core.SafeView):
         if not self.card or "id" not in self.card:
             await core.safe_send_response(interaction, "❌ 카드 정보를 찾을 수 없습니다.", ephemeral=True)
             return
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 강화를 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
+            return
         cog = interaction.client.get_cog("GachaCog")
         if cog is not None and hasattr(cog, "enhance_card_cmd"):
-            choice_max = app_commands.Choice(name="🚀 MAX 레벨 직행 강화", value="MAX")
-            await cog.enhance_card_cmd.callback(cog, interaction, str(self.card.get("id")), choice_max)
-            # 갱신된 카드 수치 반영
-            data = core.get_cached_data_ro()
-            u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(interaction.user.id), "cards")
-            updated = u_cards.get(str(self.card.get("id")))
-            if isinstance(updated, dict):
-                self.card.update(updated)
-                try:
-                    embeds, files = await self.build_embeds_and_files()
-                    await interaction.message.edit(embeds=embeds, attachments=files, view=self)
-                except Exception:
-                    pass
+            async with lock:
+                choice_max = app_commands.Choice(name="🚀 MAX 레벨 직행 강화", value="MAX")
+                await cog.enhance_card_cmd.callback(cog, interaction, str(self.card.get("id")), choice_max)
+                # 갱신된 카드 수치 반영
+                data = core.get_cached_data_ro()
+                u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, str(interaction.user.id), "cards")
+                updated = u_cards.get(str(self.card.get("id")))
+                if isinstance(updated, dict):
+                    self.card.update(updated)
+                    self.update_buttons()
+                    if self.parent_inventory_view:
+                        cid_str = str(self.card.get("id"))
+                        for pool_attr in ("all_cards", "cards"):
+                            for c in getattr(self.parent_inventory_view, pool_attr, []) or []:
+                                if isinstance(c, dict) and str(c.get("id")) == cid_str:
+                                    c.update(updated)
+                        if (
+                            self.parent_inventory_message
+                            and getattr(self.parent_inventory_message, "id", None) != getattr(getattr(interaction, "message", None), "id", None)
+                        ):
+                            try:
+                                await self.parent_inventory_message.edit(
+                                    embed=self.parent_inventory_view.build_embed(),
+                                    view=self.parent_inventory_view,
+                                )
+                            except Exception:
+                                pass
+                    if interaction.message and not getattr(getattr(interaction.message, "flags", None), "ephemeral", False):
+                        try:
+                            embeds, files = await self.build_embeds_and_files()
+                            await interaction.message.edit(embeds=embeds, attachments=files, view=self)
+                        except Exception:
+                            pass
         else:
             await core.safe_send_response(interaction, "❌ 가챠 모듈을 찾을 수 없습니다.", ephemeral=True)
 
@@ -5098,6 +5578,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []):
                 cid = getattr(comp, "custom_id", "") or ""
+                lbl = str(getattr(comp, "label", "") or "")
                 if cid.endswith(":unit_select"):
                     for opt in getattr(comp, "options", []):
                         if getattr(opt, "default", False) and getattr(opt, "value", None) in core.UNIT_ORDER:
@@ -5106,8 +5587,21 @@ class CharacterCostumeWardrobeView(core.SafeView):
                     for opt in getattr(comp, "options", []):
                         if getattr(opt, "default", False) and str(getattr(opt, "value", "")).isdigit():
                             restored_cid = int(opt.value)
+                elif cid.endswith(":btn_stage_toggle") or "특훈" in lbl:
+                    if "특훈 전 보기" in lbl:
+                        self.illust_stage = "after_training"
+                    elif "특훈 후 보기" in lbl:
+                        self.illust_stage = "normal"
+                elif cid.endswith(":btn_toggle_view") or "모델 보기" in lbl or "의상 원본 보기" in lbl:
+                    if "착용 모델 보기" in lbl:
+                        self.view_mode = "costume"
+                    elif "의상 원본 보기" in lbl:
+                        self.view_mode = "char"
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            if getattr(getattr(embeds[0], "footer", None), "text", None) and "일러스트: 의상 원작" in embeds[0].footer.text:
+                self.view_mode = "costume"
         if restored_cid is None:
-            embeds = getattr(msg, "embeds", None) or []
             if embeds and embeds[0].title:
                 for map_cid, info in core.CHARACTER_MAP.items():
                     if info["name"] in embeds[0].title:
@@ -5270,14 +5764,16 @@ class CharacterCostumeWardrobeView(core.SafeView):
 
     def build_embed(self):
         self.update_components()
+        uid = self.user.id if self.user else 0
+        u_name = self.user.display_name if self.user else "유저"
         char_info = core.CHARACTER_MAP.get(self.current_char_id, core.CHARACTER_MAP[1])
         gender_kr = "남성 모델 (Men)" if self.current_char_id in core.MALE_CHAR_IDS else "여성 모델 (Ladies)"
-        equipped = core.get_user_equipped_costume(self.guild_id, self.user.id, self.current_char_id)
-        unlocked = core.get_user_unlocked_costumes_for_char(self.guild_id, self.user.id, self.current_char_id)
-        purchasable = core.get_purchasable_costumes_for_char(self.guild_id, self.user.id, self.current_char_id)
+        equipped = core.get_user_equipped_costume(self.guild_id, uid, self.current_char_id)
+        unlocked = core.get_user_unlocked_costumes_for_char(self.guild_id, uid, self.current_char_id)
+        purchasable = core.get_purchasable_costumes_for_char(self.guild_id, uid, self.current_char_id)
 
-        data = core.load_data()
-        prof = core.ensure_user_profile(data, self.user.id, self.user.display_name)
+        data = core.get_cached_data_ro()
+        prof = core.safe_get_dict(data, "user_profiles", str(uid))
         crystals = prof.get("crystals", 0)
 
         parts_str = " / ".join(equipped.get("parts", ["body", "head"]))
@@ -5318,7 +5814,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
         embed.add_field(name="🛍️ 제작 가능", value=f"**`{len(purchasable)}벌`** (`{core.COSTUME_PURCHASE_PRICE}💎`)", inline=True)
 
         # 1. 착용 캐릭터(현재 선택한 캐릭터)의 대표 카드 찾기
-        u_key = str(self.user.id)
+        u_key = str(uid)
         user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
         my_char_cards = [
             c for c in user_cards_dict.values()
@@ -5350,7 +5846,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
             active_card = target_card
             if target_card:
                 embed.set_image(url=core.get_proseka_card_image_url(target_card, self.illust_stage))
-            embed.set_footer(text=f"{self.user.display_name} • 동일 체형 다른 캐릭터에게 {core.COSTUME_PURCHASE_PRICE}💎로 제작 가능")
+            embed.set_footer(text=f"{u_name} • 동일 체형 다른 캐릭터에게 {core.COSTUME_PURCHASE_PRICE}💎로 제작 가능")
         else:
             if self.view_mode == "char":
                 active_card = char_card
@@ -5514,6 +6010,67 @@ class ProsekaRatePaginationView(core.SafeView):
         self.current_filter = "전체"
         self.update_buttons()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        restored_banner = None
+        restored_filter = None
+        restored_page = None
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
+                lbl = str(getattr(comp, "label", "") or "")
+                if cid.endswith(":page_indicator") or "📄" in lbl:
+                    m_pg = re.search(r"(\d+)\s*/\s*(\d+)", lbl)
+                    if m_pg:
+                        restored_page = max(0, int(m_pg.group(1)) - 1)
+                elif cid.endswith(":banner_select"):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and str(getattr(opt, "value", "") or "") in core.BANNER_CONFIGS:
+                            restored_banner = str(opt.value)
+                elif cid.endswith(":filter_select"):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and getattr(opt, "value", None):
+                            restored_filter = str(opt.value)
+        embeds = getattr(msg, "embeds", None) or []
+        if restored_banner is None and embeds:
+            ttl = getattr(embeds[0], "title", "") or ""
+            if "페스티벌" in ttl:
+                restored_banner = "fes"
+            elif "생일" in ttl:
+                restored_banner = "birthday"
+            elif "일반" in ttl:
+                restored_banner = "normal"
+        if restored_filter is None and embeds and getattr(embeds[0], "description", None):
+            m_f = re.search(r"필터\s*`([^`]+)`", embeds[0].description)
+            if m_f:
+                f_lbl = m_f.group(1)
+                lbl_map = {
+                    "전체": "ALL",
+                    "픽업 대상만": "PICKUP",
+                    "한정/페스/생일만": "LIMITED",
+                    "★★★★ (4성)": "R4",
+                    "🎀 생일 한정": "RB",
+                    "★★★ (3성)": "R3",
+                }
+                if f_lbl in lbl_map:
+                    restored_filter = lbl_map[f_lbl]
+                elif f_lbl.startswith("유닛: "):
+                    restored_filter = f"U_{f_lbl[4:]}"
+        if restored_banner and restored_banner != self.banner_type:
+            self.banner_type = restored_banner
+            self.all_prob_cards = core.calculate_card_probabilities(self.pickup_cfg, banner_type=self.banner_type)
+        if restored_filter:
+            self._apply_filter(restored_filter)
+        else:
+            self._apply_filter(self.current_filter_val)
+        if restored_page is not None:
+            self.current_page = max(0, min(restored_page, self.max_page))
+        else:
+            self.current_page = max(0, min(self.current_page, self.max_page))
+        self.update_buttons()
+
     @property
     def max_page(self):
         if not self.filtered_cards:
@@ -5556,6 +6113,9 @@ class ProsekaRatePaginationView(core.SafeView):
         self.page_indicator.label = f"📄 {self.current_page + 1} / {self.max_page + 1}"
         self.next_page.disabled = is_last
         self.forward_5.disabled = is_last
+
+        for opt in getattr(self.filter_select, "options", []) or []:
+            opt.default = (opt.value == self.current_filter_val)
 
         self.banner_select.options = [
             discord.SelectOption(
@@ -5815,6 +6375,10 @@ class MyInventoryView(core.SafeView):
                         if getattr(opt, "default", False) and getattr(opt, "value", None):
                             val_s = str(opt.value)
                             self.selected_char_id = int(val_s) if val_s.isdigit() else None
+                elif cid.endswith(":sort_select"):
+                    for opt in getattr(comp, "options", []):
+                        if getattr(opt, "default", False) and getattr(opt, "value", None):
+                            self.sort_mode = str(opt.value)
         if embeds:
             emb = embeds[0]
             if emb.description:
@@ -5836,6 +6400,7 @@ class MyInventoryView(core.SafeView):
                     "획득일 최신순": "obtained_desc",
                     "획득일 오래된순": "obtained_asc",
                     "성(레어도) 높은순": "star_desc",
+                    "★★★ (3성) 우선": "star3_first",
                     "성(레어도) 낮은순": "star_asc",
                     "유닛 기준": "unit",
                     "캐릭터 이름순": "char_name",
@@ -6019,6 +6584,8 @@ class MyInventoryView(core.SafeView):
                 )
             )
         self.char_select.options = char_opts[:25]
+        for opt in getattr(self.sort_select, "options", []) or []:
+            opt.default = (opt.value == self.sort_mode)
 
     @property
     def max_page(self):
@@ -6849,11 +7416,16 @@ class AllGachaResetConfirmView(core.SafeView):
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        data["gacha_users"] = {}
-        data["gacha_hall_of_fame"] = {}
-        data["gacha_pickup"] = copy.deepcopy(core.DEFAULT_CONFIG["gacha_pickup"])
-        await asyncio.to_thread(core.save_data, data)
+
+        def _do_all_gacha_reset():
+            with core._DATA_LOCK:
+                data = core.load_data()
+                data["gacha_users"] = {}
+                data["gacha_hall_of_fame"] = {}
+                data["gacha_pickup"] = copy.deepcopy(core.DEFAULT_CONFIG["gacha_pickup"])
+                core.save_data(data)
+
+        await asyncio.to_thread(_do_all_gacha_reset)
 
         embed = discord.Embed(
             title="🚨 전체 서버 캐릭터 데이터 초기화 완료",
@@ -7202,11 +7774,13 @@ class MasterRankView(core.SafeView):
         restored_unit = None
         restored_char = None
         has_char_select = False
+        norm_dis = None
+        train_dis = None
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []):
                 cid = getattr(comp, "custom_id", "") or ""
-                if cid.endswith(":list_page_btn") or "📄" in (getattr(comp, "label", "") or ""):
-                    lbl = getattr(comp, "label", "") or ""
+                lbl = getattr(comp, "label", "") or ""
+                if cid.endswith(":list_page_btn") or "📄" in lbl:
                     parts = lbl.replace("📄", "").strip().split("/")
                     if parts and parts[0].strip().isdigit():
                         restored_page = max(0, int(parts[0].strip()) - 1)
@@ -7224,6 +7798,15 @@ class MasterRankView(core.SafeView):
                     for opt in getattr(comp, "options", []):
                         if getattr(opt, "default", False) and getattr(opt, "value", None) not in (None, "NONE"):
                             restored_cid = str(opt.value)
+                elif cid.endswith(":btn_stage_normal") or lbl == "🌸 특훈 전":
+                    norm_dis = bool(getattr(comp, "disabled", False))
+                elif cid.endswith(":btn_stage_trained") or lbl == "✨ 특훈 후":
+                    train_dis = bool(getattr(comp, "disabled", False))
+
+        if train_dis is True and norm_dis is False:
+            self.illust_stage = "after_training"
+        elif norm_dis is True and train_dis is False:
+            self.illust_stage = "normal"
 
         if restored_cid is None:
             embeds = getattr(msg, "embeds", None) or []
@@ -7434,7 +8017,7 @@ class MasterRankView(core.SafeView):
         return cards
 
     def _refresh(self, data: dict | None = None, sync_page_to_selected: bool = True) -> tuple[dict, list[dict], dict | None]:
-        d = data if data is not None else core.load_data()
+        d = data if data is not None else core.get_cached_data_ro()
         cards = self._get_sorted_cards(d)
 
         if sync_page_to_selected and self.selected_card_id is not None:
@@ -7521,11 +8104,11 @@ class MasterRankView(core.SafeView):
         return d, cards, selected
 
     def build_embed(self, data: dict | None = None, sync_page_to_selected: bool = True) -> discord.Embed:
-        d_in = data if data is not None else core.load_data()
+        d_in = data if data is not None else core.get_cached_data_ro()
         d, cards, selected = self._refresh(d_in, sync_page_to_selected=sync_page_to_selected)
         u_id = self.user.id if self.user else 0
         u_name = self.user.display_name if self.user else "유저"
-        prof = core.ensure_user_profile(d, u_id, u_name)
+        prof = core.safe_get_dict(d, "user_profiles", str(u_id))
         crystals = self._safe_int(prof.get("crystals", 0), 0)
 
         filter_names = {
@@ -7733,51 +8316,61 @@ class MasterRankView(core.SafeView):
 
     @discord.ui.button(label="🃏 중복 카드로 돌파 (0💎)", style=discord.ButtonStyle.success, row=3)
     async def btn_upgrade_dup(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        target_card_id = await self._ensure_selected_card_id(interaction)
-        if not target_card_id:
-            await core.safe_send_response(interaction, "❌ 선택된 카드가 없습니다. 위 목록에서 카드를 먼저 선택해 주세요.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 마스터 랭크 돌파를 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
             return
-        gid = self.guild_id or (interaction.guild_id or 0)
-        target_uid = self.user.id if self.user else interaction.user.id
-        ok, msg, info = await asyncio.to_thread(
-            core.upgrade_card_master_rank, gid, target_uid, target_card_id, True
-        )
-        if not ok:
-            await core.safe_send_response(interaction, f"❌ {msg}", ephemeral=True)
-            return
-        extra = ""
-        if info.get("unlocked_ac_now") and isinstance(info.get("costume"), dict):
-            extra += f"\n🎨 **[{info['costume'].get('name', '3D 의상')}] 어나더 컬러 3종 해금!**"
-        if info.get("unlocked_hair_now"):
-            extra += " 💇 **한정 헤어스타일 해금!**"
-        self.status_notice = f"{msg} (`+{info.get('diff_power', 0):,} ⚔️`){extra}"
-        data = await asyncio.to_thread(core.load_data)
-        await self._commit_ui_update(interaction, data=data, sync_page_to_selected=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            target_card_id = await self._ensure_selected_card_id(interaction)
+            if not target_card_id:
+                await core.safe_send_response(interaction, "❌ 선택된 카드가 없습니다. 위 목록에서 카드를 먼저 선택해 주세요.", ephemeral=True)
+                return
+            gid = self.guild_id or (interaction.guild_id or 0)
+            target_uid = self.user.id if self.user else interaction.user.id
+            ok, msg, info = await asyncio.to_thread(
+                core.upgrade_card_master_rank, gid, target_uid, target_card_id, True
+            )
+            if not ok:
+                await core.safe_send_response(interaction, f"❌ {msg}", ephemeral=True)
+                return
+            extra = ""
+            if info.get("unlocked_ac_now") and isinstance(info.get("costume"), dict):
+                extra += f"\n🎨 **[{info['costume'].get('name', '3D 의상')}] 어나더 컬러 3종 해금!**"
+            if info.get("unlocked_hair_now"):
+                extra += " 💇 **한정 헤어스타일 해금!**"
+            self.status_notice = f"{msg} (`+{info.get('diff_power', 0):,} ⚔️`){extra}"
+            data = await asyncio.to_thread(core.load_data)
+            await self._commit_ui_update(interaction, data=data, sync_page_to_selected=True)
 
     @discord.ui.button(label="💎 크리스탈로 돌파", style=discord.ButtonStyle.primary, row=3)
     async def btn_upgrade_crystal(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        target_card_id = await self._ensure_selected_card_id(interaction)
-        if not target_card_id:
-            await core.safe_send_response(interaction, "❌ 선택된 카드가 없습니다. 위 목록에서 카드를 먼저 선택해 주세요.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 마스터 랭크 돌파를 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
             return
-        gid = self.guild_id or (interaction.guild_id or 0)
-        target_uid = self.user.id if self.user else interaction.user.id
-        ok, msg, info = await asyncio.to_thread(
-            core.upgrade_card_master_rank, gid, target_uid, target_card_id, False
-        )
-        if not ok:
-            await core.safe_send_response(interaction, f"❌ {msg}", ephemeral=True)
-            return
-        extra = ""
-        if info.get("unlocked_ac_now") and isinstance(info.get("costume"), dict):
-            extra += f"\n🎨 **[{info['costume'].get('name', '3D 의상')}] 어나더 컬러 3종 해금!**"
-        if info.get("unlocked_hair_now"):
-            extra += " 💇 **한정 헤어스타일 해금!**"
-        self.status_notice = f"{msg} (`-{info.get('cost_crystals', 0):,}💎`, `+{info.get('diff_power', 0):,} ⚔️`){extra}"
-        data = await asyncio.to_thread(core.load_data)
-        await self._commit_ui_update(interaction, data=data, sync_page_to_selected=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            target_card_id = await self._ensure_selected_card_id(interaction)
+            if not target_card_id:
+                await core.safe_send_response(interaction, "❌ 선택된 카드가 없습니다. 위 목록에서 카드를 먼저 선택해 주세요.", ephemeral=True)
+                return
+            gid = self.guild_id or (interaction.guild_id or 0)
+            target_uid = self.user.id if self.user else interaction.user.id
+            ok, msg, info = await asyncio.to_thread(
+                core.upgrade_card_master_rank, gid, target_uid, target_card_id, False
+            )
+            if not ok:
+                await core.safe_send_response(interaction, f"❌ {msg}", ephemeral=True)
+                return
+            extra = ""
+            if info.get("unlocked_ac_now") and isinstance(info.get("costume"), dict):
+                extra += f"\n🎨 **[{info['costume'].get('name', '3D 의상')}] 어나더 컬러 3종 해금!**"
+            if info.get("unlocked_hair_now"):
+                extra += " 💇 **한정 헤어스타일 해금!**"
+            self.status_notice = f"{msg} (`-{info.get('cost_crystals', 0):,}💎`, `+{info.get('diff_power', 0):,} ⚔️`){extra}"
+            data = await asyncio.to_thread(core.load_data)
+            await self._commit_ui_update(interaction, data=data, sync_page_to_selected=True)
 
     @discord.ui.button(label="👗 의상실 바로가기", style=discord.ButtonStyle.secondary, row=3)
     async def btn_goto_wardrobe(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -7856,6 +8449,23 @@ class SekaiLiveView(core.SafeView):
         self._lock = asyncio.Lock()
         self._refresh_components()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        valid_ids = {s["id"] for s in core.PROSEKA_LIVE_SONGS}
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = getattr(comp, "custom_id", "") or ""
+                if cid.endswith(":song_select") or getattr(comp, "options", None):
+                    for opt in getattr(comp, "options", []) or []:
+                        if getattr(opt, "default", False) and str(getattr(opt, "value", "") or "") in valid_ids:
+                            self.selected_song_id = str(opt.value)
+                            break
+        self._refresh_components()
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
@@ -7870,6 +8480,7 @@ class SekaiLiveView(core.SafeView):
             return False
         if not self.user:
             self.user = interaction.user
+            self._restore_from_message(interaction)
         return True
 
     def _refresh_components(self):
@@ -7885,11 +8496,11 @@ class SekaiLiveView(core.SafeView):
 
     def build_embed(self) -> discord.Embed:
         self._refresh_components()
-        data = core.load_data()
+        data = core.get_cached_data_ro()
         u_id = self.user.id if self.user else 0
         u_name = self.user.display_name if self.user else "유저"
         u_key = str(u_id)
-        prof = core.ensure_user_profile(data, u_key, u_name)
+        prof = core.safe_get_dict(data, "user_profiles", u_key)
         g_user = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
         u_cards = core.as_dict(g_user.get("cards"))
 
@@ -8271,6 +8882,7 @@ class GachaCog(commands.Cog):
 
     @app_commands.command(name="프로세카등록", description="프로세카 가챠에 등록하고 ★1 카드 전체를 기본 지급받습니다 (등록 후 뽑기 가능).")
     async def proseka_register_cmd(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction, ephemeral=True)
         ok, msg, _ = await asyncio.to_thread(
             core.register_proseka_gacha_user, interaction.guild_id or 0, interaction.user.id
         )
@@ -8681,45 +9293,51 @@ class GachaCog(commands.Cog):
         멤버5: str = None
     ):
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
         u_key = str(interaction.user.id)
+        raw_slots = [리더, 멤버2, 멤버3, 멤버4, 멤버5]
 
-        user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
-        if not user_cards_dict:
+        def _apply_deck(data: dict):
+            user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
+            if not user_cards_dict:
+                return core.skip_save(("no_cards", None))
+            chosen_ids = []
+            chosen_chars = set()
+            for cid in raw_slots:
+                if not cid or cid not in user_cards_dict or cid in chosen_ids:
+                    continue
+                c = user_cards_dict[cid]
+                char_ident = c.get("char_id") or c.get("char_name")
+                if char_ident in chosen_chars:
+                    return core.skip_save(("dup_char", c.get("char_name")))
+                chosen_chars.add(char_ident)
+                chosen_ids.append(cid)
+            if not chosen_ids:
+                return core.skip_save(("no_chosen", None))
+            profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
+            profile["deck"] = chosen_ids
+            u_gacha = core.ensure_dict_path(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
+            u_gacha["deck"] = chosen_ids
+            return "ok", (chosen_ids, {cid: copy.deepcopy(user_cards_dict[cid]) for cid in chosen_ids})
+
+        status, res = await core.async_mutate_data(_apply_deck)
+        if status == "no_cards":
             await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🌈 프로세카 10회 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
             return
-
-        raw_slots = [리더, 멤버2, 멤버3, 멤버4, 멤버5]
-        chosen_ids = []
-        chosen_chars = set()
-        for cid in raw_slots:
-            if not cid or cid not in user_cards_dict or cid in chosen_ids:
-                continue
-            c = user_cards_dict[cid]
-            char_ident = c.get("char_id") or c.get("char_name")
-            if char_ident in chosen_chars:
-                await interaction.followup.send(
-                    f"❌ **동일 캐릭터 중복 편성 불가:** `{c.get('char_name')}` 카드가 덱에 2장 이상 포함되어 있습니다. 프로세카 덱은 서로 다른 5명의 캐릭터로만 구성할 수 있습니다!",
-                    ephemeral=True
-                )
-                return
-            chosen_chars.add(char_ident)
-            chosen_ids.append(cid)
-
-        if not chosen_ids:
+        if status == "dup_char":
+            await interaction.followup.send(
+                f"❌ **동일 캐릭터 중복 편성 불가:** `{res}` 카드가 덱에 2장 이상 포함되어 있습니다. 프로세카 덱은 서로 다른 5명의 캐릭터로만 구성할 수 있습니다!",
+                ephemeral=True
+            )
+            return
+        if status == "no_chosen":
             await interaction.followup.send("❌ 보유 중인 올바른 카드를 목록에서 선택해 주세요.", ephemeral=True)
             return
 
-        profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
-        profile["deck"] = chosen_ids
-        u_gacha = core.ensure_dict_path(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
-        u_gacha["deck"] = chosen_ids
-        await asyncio.to_thread(core.save_data, data)
-
+        chosen_ids, chosen_cards_map = res
         deck_lines = []
         total_deck_power = 0
         for idx, cid in enumerate(chosen_ids, start=1):
-            c = user_cards_dict[cid]
+            c = chosen_cards_map[cid]
             p_val = core.get_card_power(c)
             total_deck_power += p_val
             cur_lvl = c.get("level", 1)
@@ -8741,7 +9359,7 @@ class GachaCog(commands.Cog):
         embed.add_field(name="🌟 편성 멤버", value="\n".join(deck_lines)[:1024], inline=False)
         embed.set_footer(text="편성된 덱은 프로필 · 세카이 라이브에 자동 반영됩니다")
 
-        leader_card = user_cards_dict[chosen_ids[0]]
+        leader_card = chosen_cards_map[chosen_ids[0]]
         deck_view = SimpleCardIllustToggleView(leader_card, initial_mode="normal") if core.can_card_awaken(leader_card) else None
         img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, leader_card, "normal")
         send_kw = {"embed": embed}
@@ -8762,11 +9380,13 @@ class GachaCog(commands.Cog):
     @app_commands.describe(캐릭터="나의 최애(오시) 프로세카 캐릭터를 선택하세요.")
     async def set_oshi_cmd(self, interaction: discord.Interaction, 캐릭터: str):
         await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
         u_key = str(interaction.user.id)
-        profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
-        profile["oshi"] = 캐릭터
-        await asyncio.to_thread(core.save_data, data)
+
+        def _apply_oshi(data: dict):
+            profile = core.ensure_user_profile(data, u_key, interaction.user.display_name)
+            profile["oshi"] = 캐릭터
+
+        await core.async_mutate_data(_apply_oshi)
 
         embed = discord.Embed(
             title="💖 오시(최애) 캐릭터 설정 완료",
@@ -9414,6 +10034,41 @@ class MySekaiHubView(core.SafeView):
         self.data = data if data else core.get_cached_data()
         self.status_notice = ""
         self.illust_stage = "normal"
+        self._refresh_components()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        self.data = core.get_cached_data()
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds and getattr(embeds[0], "title", None) and interaction.guild:
+            m_owner = re.match(r"🏠\s+(.+?)님의 마이세카이 미니 룸", embeds[0].title)
+            if m_owner:
+                t_name = m_owner.group(1).strip()
+                if t_name and t_name != getattr(self.owner, "display_name", ""):
+                    matches = [mem for mem in getattr(interaction.guild, "members", []) if mem.display_name == t_name]
+                    if len(matches) == 1:
+                        self.owner = matches[0]
+        if self.caller is None:
+            self.caller = interaction.user
+        for row in getattr(msg, "components", []) or []:
+            row_children = getattr(row, "children", []) or []
+            norm_dis = None
+            train_dis = None
+            for comp in row_children:
+                cid = getattr(comp, "custom_id", "") or ""
+                lbl = getattr(comp, "label", "") or ""
+                if cid.endswith(":btn_stage_normal") or lbl == "🌸 특훈 전":
+                    norm_dis = bool(getattr(comp, "disabled", False))
+                elif cid.endswith(":btn_stage_trained") or lbl == "✨ 특훈 후":
+                    train_dis = bool(getattr(comp, "disabled", False))
+            if train_dis is True and norm_dis is False:
+                self.illust_stage = "after_training"
+            elif norm_dis is True and train_dis is False:
+                self.illust_stage = "normal"
         self._refresh_components()
 
     def _refresh_components(self):
