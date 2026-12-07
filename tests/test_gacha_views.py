@@ -216,6 +216,56 @@ class TestGachaDomainViews(unittest.TestCase):
 
             asyncio.run(_run())
 
+    def test_proseka_fallback_db_lookup_and_restore_disambiguation(self):
+        user = _make_fake_user(666, "FallbackTester")
+        orig_cards = core.PROSEKA_KR_CARDS
+        try:
+            fallback_cards = core.build_fallback_proseka_cards()
+            core.PROSEKA_KR_CARDS = fallback_cards
+            core._rebuild_proseka_card_index()
+
+            char1_cards = [dict(c) for c in fallback_cards if c.get("char_id") == 1]
+            self.assertEqual(len(char1_cards), 7)
+            expected_ids = [c["id"] for c in char1_cards]
+            self.assertEqual(expected_ids, [1, 2, 3, 4, 5, 6, 7])
+
+            # All 7 fallback cards of char 1 share (char_name, prefix); embed parser must disambiguate every rarity & limit_label
+            pickup_cfg = dict(core.DEFAULT_CONFIG["gacha_pickup"])
+            embed, _ = proseka_cog.build_gacha_pull_embed(char1_cards, pickup_cfg, 7, user=user, banner_type="normal")
+            parsed = proseka_cog._parse_drawn_cards_from_gacha_embed(embed, pickup_cfg=pickup_cfg, banner_type="normal")
+            self.assertEqual([c["id"] for c in parsed], expected_ids)
+
+            # GachaCeilingExchangeView embed fallback (no card_select default) must distinguish 페스한정 / 생일한정
+            for target_card in (char1_cards[2], char1_cards[3]):
+                ceil_v = proseka_cog.GachaCeilingExchangeView(user=user, guild_id=1)
+                ceil_v.unit_filter = "ALL"
+                ceil_v._reload_state()
+                ceil_v.selected_card_id = str(target_card["id"])
+                ceil_emb = ceil_v.build_embed()
+                filter_comp = types.SimpleNamespace(
+                    custom_id="norosi:GachaCeilingExchangeView:filter_select",
+                    options=[types.SimpleNamespace(value="ALL", default=True)],
+                )
+                ceil_msg = types.SimpleNamespace(
+                    embeds=[ceil_emb],
+                    components=[types.SimpleNamespace(children=[filter_comp])],
+                )
+                ceil_r = proseka_cog.GachaCeilingExchangeView(user=user, guild_id=1)
+                ceil_r._restore_from_message(_make_fake_interaction(user, msg=ceil_msg))
+                self.assertEqual(ceil_r.selected_card_id, str(target_card["id"]))
+
+            # SelectListGachaView embed restore must distinguish 통상 / 한정 / 페스한정 ★4 cards of the same character
+            sel_v = proseka_cog.SelectListGachaView(user=user, guild_id=1)
+            sel_v.selected_ids = [str(char1_cards[0]["id"]), str(char1_cards[1]["id"]), str(char1_cards[2]["id"])]
+            sel_emb = sel_v.build_embed()
+            sel_msg = types.SimpleNamespace(embeds=[sel_emb], components=[])
+            sel_r = proseka_cog.SelectListGachaView(user=user, guild_id=1)
+            sel_r._restore_from_message(_make_fake_interaction(user, msg=sel_msg))
+            self.assertEqual(sel_r.selected_ids, sel_v.selected_ids)
+        finally:
+            core.PROSEKA_KR_CARDS = orig_cards
+            core._rebuild_proseka_card_index()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2215,22 +2215,51 @@ class GachaPullAgainView(core.SafeView):
         await self._switch_result_illust(interaction, "dual")
 
 
-_PROSEKA_CARD_NAME_PREFIX_CACHE: dict[tuple[str, str], dict] = {}
+_PROSEKA_CARD_NAME_PREFIX_CACHE: dict[tuple[str, str], list[dict]] = {}
+_PROSEKA_CARD_NAME_PREFIX_CACHE_META: tuple[int, int] = (0, -1)
 
 
-def _lookup_proseka_card_by_name_prefix(char_name: str, prefix: str) -> dict | None:
-    """(char_name, prefix) 쌍으로 PROSEKA_KR_CARDS에서 고유 카드 메타데이터를 O(1) 조회합니다."""
-    if len(_PROSEKA_CARD_NAME_PREFIX_CACHE) != len(core.PROSEKA_KR_CARDS):
+def _lookup_proseka_card_by_name_prefix(
+    char_name: str,
+    prefix: str,
+    *,
+    rarity_type: str | None = None,
+    star_num: int | None = None,
+    limit_label: str | None = None,
+) -> dict | None:
+    """(char_name, prefix) 쌍 및 선택적 희귀도·한정 라벨 힌트로 PROSEKA_KR_CARDS에서 카드 메타데이터를 조회합니다."""
+    global _PROSEKA_CARD_NAME_PREFIX_CACHE_META
+    cards = core.PROSEKA_KR_CARDS
+    meta = (id(cards), len(cards))
+    if _PROSEKA_CARD_NAME_PREFIX_CACHE_META != meta:
         _PROSEKA_CARD_NAME_PREFIX_CACHE.clear()
-        for c in core.PROSEKA_KR_CARDS:
+        for c in cards:
             if not isinstance(c, dict):
                 continue
             cn_k = str(c.get("char_name") or "").strip()
             pf_k = str(c.get("prefix") or "").strip()
             if cn_k and pf_k:
-                _PROSEKA_CARD_NAME_PREFIX_CACHE[(cn_k, pf_k)] = c
-    matched = _PROSEKA_CARD_NAME_PREFIX_CACHE.get((str(char_name or "").strip(), str(prefix or "").strip()))
-    return dict(matched) if isinstance(matched, dict) else None
+                _PROSEKA_CARD_NAME_PREFIX_CACHE.setdefault((cn_k, pf_k), []).append(c)
+        _PROSEKA_CARD_NAME_PREFIX_CACHE_META = meta
+    candidates = _PROSEKA_CARD_NAME_PREFIX_CACHE.get((str(char_name or "").strip(), str(prefix or "").strip()))
+    if not candidates:
+        return None
+    pool = candidates
+    if len(pool) > 1:
+        if rarity_type:
+            narrowed = [c for c in pool if c.get("rarity_type") == rarity_type]
+            if narrowed:
+                pool = narrowed
+        elif star_num is not None:
+            narrowed = [c for c in pool if int(c.get("star_num") or 0) == int(star_num)]
+            if narrowed:
+                pool = narrowed
+    if len(pool) > 1 and limit_label:
+        lim_norm = str(limit_label).strip()
+        narrowed = [c for c in pool if str(c.get("limit_label") or "").strip() == lim_norm]
+        if narrowed:
+            pool = narrowed
+    return dict(pool[0]) if isinstance(pool[0], dict) else None
 
 
 def _parse_drawn_cards_from_gacha_embed(
@@ -2250,16 +2279,32 @@ def _parse_drawn_cards_from_gacha_embed(
         for c in prob_cards
         if isinstance(c, dict) and c.get("id") is not None
     }
-    line_pat = re.compile(r"^`\d{2}\.`\s+\S+\s+`[^`]+`\s+(?:\*\*(.+?)\*\*|(.+?))\s+\[([^\]]+)\](.*)$")
+    line_pat = re.compile(r"^`\d{2}\.`\s+\S+\s+`([^`]+)`\s+(?:\*\*(.+?)\*\*|(.+?))\s+\[([^\]]+)\](.*)$")
+    badge_to_rarity = {
+        "생일": "rarity_birthday",
+        "★4": "rarity_4",
+        "★3": "rarity_3",
+        "★2": "rarity_2",
+        "★1": "rarity_1",
+    }
     recovered: list[dict] = []
-    for raw_line in desc.splitlines():
+    raw_lines = desc.splitlines()
+    for idx, raw_line in enumerate(raw_lines):
         m = line_pat.match(raw_line.strip())
         if not m:
             continue
-        cn = (m.group(1) or m.group(2) or "").strip()
-        pf = m.group(3).strip()
-        tail = m.group(4) or ""
-        card = _lookup_proseka_card_by_name_prefix(cn, pf)
+        r_type_hint = badge_to_rarity.get(m.group(1).strip())
+        cn = (m.group(2) or m.group(3) or "").strip()
+        pf = m.group(4).strip()
+        tail = m.group(5) or ""
+        lim_hint = None
+        if idx + 1 < len(raw_lines):
+            m_lim = re.match(r"^└\s*`([^`]+)`\s*·\s*`", raw_lines[idx + 1].strip())
+            if m_lim:
+                lim_hint = m_lim.group(1).strip()
+        card = _lookup_proseka_card_by_name_prefix(
+            cn, pf, rarity_type=r_type_hint, limit_label=lim_hint
+        )
         if not card:
             continue
         cid_s = str(card.get("id") or "")
@@ -2873,14 +2918,31 @@ class GachaCeilingExchangeView(core.SafeView):
                     if m_pg:
                         restored_page = max(0, int(m_pg.group(1)) - 1)
         embeds = getattr(msg, "embeds", None) or []
-        if embeds:
+        if restored_cid is None and embeds:
             for f in getattr(embeds[0], "fields", []) or []:
                 fname = getattr(f, "name", "") or ""
                 if "선택된 교환 대상 카드" in fname:
                     fval = getattr(f, "value", "") or ""
                     m_card = re.search(r"\*\*(.+?)\*\*\s+\[([^\]]+)\]", fval)
                     if m_card:
-                        card = _lookup_proseka_card_by_name_prefix(m_card.group(1), m_card.group(2))
+                        r_type_hint = None
+                        lim_hint = None
+                        m_meta = re.search(r"└\s*`([^`]+)`\s*·\s*`([^`]+)`", fval)
+                        if m_meta:
+                            r_lbl = m_meta.group(1).strip()
+                            lim_hint = m_meta.group(2).strip()
+                            if "생일" in r_lbl or "🎀" in r_lbl or "🎂" in r_lbl:
+                                r_type_hint = "rarity_birthday"
+                            else:
+                                stars = r_lbl.count("★")
+                                if 1 <= stars <= 4:
+                                    r_type_hint = f"rarity_{stars}"
+                        card = _lookup_proseka_card_by_name_prefix(
+                            m_card.group(1),
+                            m_card.group(2),
+                            rarity_type=r_type_hint or "rarity_4",
+                            limit_label=lim_hint,
+                        )
                         if card and card.get("id") is not None:
                             restored_cid = str(card["id"])
                     break
@@ -3236,8 +3298,13 @@ class SelectListGachaView(core.SafeView):
                 fname = getattr(f, "name", "") or ""
                 if "선택 목록" in fname:
                     fval = getattr(f, "value", "") or ""
-                    for cn, pf in re.findall(r"\*\*(.+?)\*\*\s+\[([^\]]+)\]", fval):
-                        card = _lookup_proseka_card_by_name_prefix(cn, pf)
+                    for cn, pf, lim_lbl in re.findall(r"\*\*(.+?)\*\*\s+\[([^\]]+)\](?:\s*·\s*`([^`]+)`)?", fval):
+                        card = _lookup_proseka_card_by_name_prefix(
+                            cn,
+                            pf,
+                            rarity_type="rarity_4",
+                            limit_label=(lim_lbl.strip() if lim_lbl else None),
+                        )
                         if card and card.get("id") is not None:
                             cid_s = str(card["id"])
                             if cid_s not in seen and len(restored_ids) < core.SELECT_LIST_REQUIRED_COUNT:
