@@ -797,7 +797,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/낚시 수족관",
         "perm": "user",
         "settings_path": "🎮 미니게임 3p > 🐠 내 프라이빗 수족관",
-        "desc": "프라이빗 수족관(최대 20칸) 고화질 PNG 스냅샷 감상 · 4종 수조 테마 · 먹이주기(+35% 수익 & 전시어 성장) · 패시브 골드 수확",
+        "desc": "수족관(최대 20칸) 이미지 감상 · 수조 테마 · 먹이주기(+35% 수익 & 전시어 성장) · 패시브 골드 수확",
         "params": "유저: [@유저(선택)]",
         "example": "/낚시 수족관",
         "source": "cogs/fishing.py",
@@ -931,7 +931,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/프로필카드",
         "perm": "user",
         "settings_path": "👤 개인 1p > 🪪 통합 PNG 프로필카드",
-        "desc": "프로세카·원신·스타레일·낚시·생활·칭호·배지를 한 장에 담은 고화질 PNG 통합 프로필 카드 발급",
+        "desc": "프로세카·원신·스타레일·낚시·생활·칭호·배지를 한 장에 담은 통합 프로필 카드 발급",
         "params": "유저: [@멤버(선택)]",
         "example": "/프로필카드",
         "source": "cogs/economy.py",
@@ -1427,7 +1427,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/데이터삭제",
         "perm": "user",
         "settings_path": "🏠 홈 빠른 실행 > 🗑️ 내 데이터 영구 삭제 (또는 /데이터삭제)",
-        "desc": "개인정보 자기결정권(잊힐 권리)에 따라 봇에 저장된 내 모든 프로필·출석·가챠·낚시·농장 데이터를 즉시 영구 파기",
+        "desc": "봇에 저장된 내 모든 프로필·출석·가챠·낚시·농장 데이터를 영구 삭제",
         "params": "없음",
         "example": "/데이터삭제",
         "source": "cogs/stats.py",
@@ -1438,7 +1438,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/서버데이터삭제",
         "perm": "admin",
         "settings_path": "⚙️ 고급 3p > ⚠️ 서버 데이터초기화 > 🗑️ 서버 전체 데이터 영구 파기 (또는 /서버데이터삭제)",
-        "desc": "[서버 관리자] 현재 서버의 모든 설정·로그·티켓·디데이·공동농장·통계 데이터를 즉시 영구 파기 (전 서버 통합 가챠·낚시 기록은 유지)",
+        "desc": "[서버 관리자] 현재 서버의 모든 설정·로그·티켓·디데이·공동농장·통계 데이터를 영구 삭제 (전 서버 통합 가챠·낚시 기록은 유지)",
         "params": "없음",
         "example": "/서버데이터삭제",
         "source": "cogs/stats.py",
@@ -1627,7 +1627,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "⭐ 즐겨찾기 단축바",
         "perm": "user",
         "settings_path": "🏠 /설정 홈 드롭다운 > ⭐ 홈 즐겨찾기 단축바 편집",
-        "desc": "자주 쓰는 기능 최대 5개를 골라 `/설정` 홈 2번째 줄 원클릭 단축 버튼으로 개인 커스터마이징",
+        "desc": "자주 쓰는 기능 최대 5개를 골라 `/설정` 홈 단축 버튼으로 설정",
         "params": "없음",
         "example": "/설정 홈 드롭다운",
         "source": "cogs/dashboard.py",
@@ -1638,7 +1638,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "📻 무드 라디오",
         "perm": "user",
         "settings_path": "🌐 일반 2p > 📻 무드 음성 라디오",
-        "desc": "로파이·프세카·새벽감성·시티팝·게임OST·카페피아노 6대 분위기 음성 라디오 원클릭 스트리밍",
+        "desc": "로파이·프세카·새벽감성·시티팝·게임OST·카페피아노 음성 라디오 스트리밍",
         "params": "분위기: [로파이/프세카/새벽감성/시티팝/게임OST/카페피아노(선택)]",
         "example": "/설정 ➔ 🌐 일반 2p",
         "source": "cogs/music.py",
@@ -1660,7 +1660,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "통합 기능 검색",
         "perm": "user",
         "settings_path": "🏠 홈 빠른 실행 > 🔍 통합 기능 검색 (키워드 점프)",
-        "desc": "키워드 입력 한 번으로 /설정 내 90+ 기능 중 일치 항목을 찾아 버튼으로 즉시 실행",
+        "desc": "키워드로 `/설정` 내 일치 기능을 찾아 버튼으로 바로 실행",
         "params": "키워드: [디데이/낚시/라디오/티켓 등]",
         "example": "/설정 홈 드롭다운 > 🔍 통합 기능 검색",
         "source": "cogs/dashboard.py",
@@ -1683,10 +1683,10 @@ CATEGORY_META = [
     ("cards", "🎮 출석 & 프로세카 가챠", "출석체크, 프로세카등록(★1지급), 프로세카뽑기, 마스터랭크, 라이브(전체랭크), 마이세카이, 의상, 덱편성"),
     ("genshin", "🌠 원신 기원 & 도감 & 상점", "원신 기원, 운명의궤도, 보관함, 상점, 파티편성"),
     ("hsr", "🚄 스타레일 워프 & 편대 & 상점", "스타레일 워프, 상시300선택, 보관함, 상점, 파티편성"),
-    ("fishing", "🎣 통합 낚시 & 주말·제철 대회", "낚시 출조(3.6만종), 대회, 가방, 수족관, 상점, 퀘스트"),
-    ("economy", "💳 통합 경제 & 프로필 & 업적", "PNG 프로필카드, 송금, 칭호, 랭킹, 환전소, 쇼케이스, 13종 업적"),
+    ("fishing", "🎣 낚시 & 대회", "낚시 출조, 대회, 가방, 수족관, 상점, 퀘스트"),
+    ("economy", "💳 경제 · 프로필 · 업적", "프로필카드, 송금, 칭호, 랭킹, 환전소, 쇼케이스, 13종 업적"),
     ("life", "🌾 생활 (농장·펫·요리·루틴)", "생활 대시보드, 개인/공동농장, 펫, 요리, 일일루틴, 주간미션"),
-    ("other_life", "👶 타인의 삶 (1,000엔딩 RPG)", "인생 플레이, 엔딩 도감, 랭킹, 즉석미니대전"),
+    ("other_life", "👶 타인의 삶", "인생 플레이, 엔딩 도감, 랭킹, 미니대전"),
     ("tickets", "🎫 1:1 티켓 & 음성방 & 보안", "1:1 티켓, 임시음성방, 자동고정글, SNS 링크보정, 레이드 방어"),
     ("dday", "📅 D-Day & 생일 & 스터디", "D-Day 채널·전광판·9시알림, 생일, 파트너, 비밀디데이, 목표·집중"),
     ("games", "🎲 미니게임 & 파티·예약이벤트", "파티모집, 예약이벤트(RSVP), 끝말잇기, 러시안룰렛, 날씨, 알림예약"),
@@ -1700,8 +1700,8 @@ CATEGORY_DROPDOWN_OPTIONS = [
     ("cards", "출석 & 프로세카 가챠", "출석·가챠·마스터랭크·라이브·마이세카이", "🎮"),
     ("genshin", "원신 기원·도감·상점", "기원·운명의궤도·보관함·상점·파티", "🌠"),
     ("hsr", "스타레일 워프·편대", "워프·상시300·보관함·상점·편대", "🚄"),
-    ("fishing", "통합 낚시 & 대회", "출조·주말대회·가방·수족관·상점", "🎣"),
-    ("economy", "통합 경제 & 프로필", "프로필카드·송금·칭호·랭킹", "💳"),
+    ("fishing", "낚시 & 대회", "출조·대회·가방·수족관·상점", "🎣"),
+    ("economy", "경제 & 프로필", "프로필카드·송금·칭호·랭킹", "💳"),
     ("life", "생활 (농장·펫·요리)", "대시보드·농장·공동농장·펫·요리", "🌾"),
     ("other_life", "타인의 삶", "인생 시뮬·도감·랭킹", "👶"),
     ("tickets", "티켓 & 음성방 & 보안", "1:1티켓·임시음성방·고정·비상모드", "🎫"),
@@ -1758,13 +1758,13 @@ def build_help_embed(
             header_links,
             "",
             "### ⚙️ 핵심 명령어 7종: `/설정` · `/도움말` · `/초대` · `/후원` · `/약관` · `/데이터삭제` · `/서버데이터삭제`",
-            "> 💡 위 7종 외 모든 기능은 채팅 슬래시 입력 대신 **`/설정` 버튼 허브**에서 바로 실행합니다.",
+            "> 그 외 기능은 `/설정`에서 바로 실행할 수 있습니다.",
             f"• **`👤 일반` ({user_cnt}종)** — 출석 · 가챠 · 낚시 · 농장 · 음악 · 내 보관함",
             f"• **`🛡️ 관리자` ({admin_cnt}종)** — 역할 · 공지 · 티켓 · **D-Day 채널** · 보안 · 로그",
             f"• **`👑 봇주인` ({owner_cnt}종)** — 픽업 · GitHub 알림 · 봇 진단 · DB 백업",
         ]
         embed = discord.Embed(
-            title="📖 norosi 통합 도움말 & /설정 가이드",
+            title="📖 norosi 도움말",
             description="\n".join(desc_lines),
             color=discord.Color.from_rgb(88, 101, 242),
             timestamp=datetime.datetime.now(core.KST),
@@ -1790,9 +1790,7 @@ def build_help_embed(
                 inline=False,
             )
 
-        embed.set_footer(
-            text=f"총 {total_cmds}종 기능 수록  ·  ⚙️ /설정 통합 허브 지원"
-        )
+        embed.set_footer(text=f"총 {total_cmds}종 기능")
         return embed
 
     # 2. 상세 카드 보기 (카테고리 / 권한 필터 / 검색어 / 페이지 이동)
@@ -1809,7 +1807,6 @@ def build_help_embed(
             color=discord.Color.orange(),
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="norosi Help  ·  [🏠 요약]으로 돌아가기")
         return embed
 
     per_page = HELP_PER_PAGE
@@ -1853,15 +1850,13 @@ def build_help_embed(
             inline=False,
         )
 
-    embed.set_footer(
-        text=f"{display_curr_page}/{total_pages}p (총 {len(filtered)}개)  ·  🏠 요약  ·  ⚙️ /설정"
-    )
+    embed.set_footer(text=f"{display_curr_page}/{total_pages}p (총 {len(filtered)}개)")
     return embed
 
 
-class HelpSearchModal(core.SafeModal, title="🔍 도움말 키워드 검색"):
+class HelpSearchModal(core.SafeModal, title="🔍 도움말 검색"):
     keyword = discord.ui.TextInput(
-        label="검색어 입력 (기능 이름·설명·경로)",
+        label="검색어 (기능 이름·설명·경로)",
         placeholder="예: 디데이, 전광판, 라디오, 낚시, 티켓, 업적, 후원",
         required=False,
         max_length=40,
@@ -1891,7 +1886,7 @@ class HelpCategorySelect(discord.ui.Select):
     def __init__(self, parent_view: "HelpCategoryView"):
         self.parent_view = parent_view
         super().__init__(
-            placeholder="📂 열람할 기능 카테고리를 선택하세요...",
+            placeholder="📂 카테고리 선택...",
             min_values=1,
             max_values=1,
             options=self._build_options(parent_view.category),
@@ -1978,7 +1973,7 @@ class HelpPageQuickOpenSelect(discord.ui.Select):
                 )
             )
         super().__init__(
-            placeholder="⚡ 현재 페이지 기능을 /설정 해당 페이지로 바로 열기...",
+            placeholder="⚡ /설정으로 바로 열기...",
             min_values=1,
             max_values=1,
             options=opts,
@@ -2259,29 +2254,29 @@ class HelpCog(commands.Cog):
 
     @app_commands.command(
         name="도움말",
-        description="📖 norosi 통합 도움말 — /설정(일반·고급·미니게임·개인) 구조 및 권한별(일반·관리자·봇주인) 상세 가이드",
+        description="📖 norosi 기능 및 /설정 카테고리·권한별 도움말",
     )
     @app_commands.rename(category="카테고리", search="검색")
     @app_commands.describe(
-        category="열람할 카테고리 선택 (전체 요약 / 통합 설정 / 가챠 / 낚시 / 경제 / 생활 / 인생 / 티켓 / 음악 등)",
-        search="검색할 기능 이름 또는 키워드 (예: 설정, 마스터랭크, 원신, 스타레일, 낚시, 농장, 인생, 티켓)",
+        category="열람할 카테고리 선택",
+        search="검색할 기능 이름 또는 키워드",
     )
     @app_commands.choices(
         category=[
-            app_commands.Choice(name="🌟 전체 요약 & /설정 가이드 (홈)", value="all"),
-            app_commands.Choice(name="⚙️ 통합 설정(/설정) & 서버 관리", value="admin"),
+            app_commands.Choice(name="🌟 전체 요약 (홈)", value="all"),
+            app_commands.Choice(name="⚙️ 통합 설정 & 서버 관리", value="admin"),
             app_commands.Choice(name="🎮 출석 & 프로세카 가챠", value="cards"),
             app_commands.Choice(name="🌠 원신 기원 & 도감 & 상점", value="genshin"),
-            app_commands.Choice(name="🚄 스타레일 워프 & 아카이브 & 상점", value="hsr"),
-            app_commands.Choice(name="🎣 통합 낚시 & 주말·제철 대회", value="fishing"),
-            app_commands.Choice(name="💳 통합 경제 & 프로필카드 & 칭호", value="economy"),
+            app_commands.Choice(name="🚄 스타레일 워프 & 도감 & 상점", value="hsr"),
+            app_commands.Choice(name="🎣 낚시 & 대회", value="fishing"),
+            app_commands.Choice(name="💳 경제 & 프로필카드 & 칭호", value="economy"),
             app_commands.Choice(name="🌾 농장 & 공동농장 & 펫 & 요리", value="life"),
-            app_commands.Choice(name="👶 타인의 삶 — 인생 시뮬레이션", value="other_life"),
-            app_commands.Choice(name="🎫 1:1 티켓 & 임시음성방 & 커뮤니티 방어", value="tickets"),
-            app_commands.Choice(name="📅 D-Day & 생일 & 스터디·목표", value="dday"),
+            app_commands.Choice(name="👶 타인의 삶", value="other_life"),
+            app_commands.Choice(name="🎫 티켓 & 임시음성방 & 보안", value="tickets"),
+            app_commands.Choice(name="📅 D-Day & 생일 & 스터디", value="dday"),
             app_commands.Choice(name="🎲 미니게임 & 파티 모집 & 날씨", value="games"),
-            app_commands.Choice(name="📊 서버/유저 통계 & 건의 & 봇상태", value="stats"),
-            app_commands.Choice(name="🎵 음악 & 플레이리스트 & 음성재생", value="music"),
+            app_commands.Choice(name="📊 통계 & 건의 & 봇상태", value="stats"),
+            app_commands.Choice(name="🎵 음악 & 플레이리스트", value="music"),
         ]
     )
     async def help_cmd(

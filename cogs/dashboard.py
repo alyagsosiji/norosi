@@ -73,33 +73,33 @@ CATEGORY_INFO = {
         "label": "🌐 일반",
         "title": "🌐 일반 설정 & 공통 기능",
         "emoji": "🌐",
-        "perm_summary": "👤 일반 이용자 (누구나 사용 가능)",
+        "perm_summary": "👤 일반 이용자",
         "color": (0, 204, 221),
         "short_desc": "출석체크 · 달력 · D-Day · 생일 · 프로세카 미래시 · 음악 · 날씨 · 서버통계 · 파티모집",
     },
     "advanced": {
         "label": "⚙️ 고급",
-        "title": "⚙️ 고급 설정 (서버 관리자 & 봇 주인 제어판)",
+        "title": "⚙️ 고급 설정 (관리자 · 봇 주인)",
         "emoji": "⚙️",
-        "perm_summary": "🛡️ 서버 관리자 (1~3p)  ·  👑 봇 주인 전용 (4p)",
+        "perm_summary": "🛡️ 서버 관리자 (1~3p)  ·  👑 봇 주인 (4p)",
         "color": (237, 66, 69),
         "short_desc": "기능ON/OFF · 역할버튼 · 반응역할 · 공지 · 1:1티켓 · 카운트다운 · 임시음성방 · 고정글 · 링크보정 · 레이드방어 · 업스케일 · 감사로그 · 환영배너 · 청소 · 잠수감사 · D-Day/음악스케줄 · 초기화 · 백업 · 픽업",
     },
     "minigame": {
         "label": "🎮 미니게임",
-        "title": "🎮 미니게임 & 3대 가챠/생활 허브",
+        "title": "🎮 미니게임 & 가챠 · 생활",
         "emoji": "🎮",
-        "perm_summary": "👤 일반 이용자 (누구나 플레이 가능)",
+        "perm_summary": "👤 일반 이용자",
         "color": (87, 242, 135),
-        "short_desc": "프로세카 · 원신 · 스타레일 · 통합 낚시 & 대회 · 농장/펫/요리 · 타인의 삶 · 끝말잇기 · 룰렛 · 도감/랭킹",
+        "short_desc": "프로세카 · 원신 · 스타레일 · 낚시 & 대회 · 농장/펫/요리 · 타인의 삶 · 끝말잇기 · 룰렛 · 도감/랭킹",
     },
     "personal": {
         "label": "👤 개인",
-        "title": "👤 개인 맞춤 설정 & 보관함/집중 허브",
+        "title": "👤 개인 설정 & 보관함",
         "emoji": "👤",
-        "perm_summary": "👤 일반 이용자 (본인 데이터 관리)",
+        "perm_summary": "👤 일반 이용자",
         "color": (155, 89, 182),
-        "short_desc": "통합 PNG 프로필카드 · 오시 · 칭호/배지 · 송금 · 4대 보관함 & 덱/파티 · 오늘목표 · 집중모드 · 비밀디데이 · 파트너",
+        "short_desc": "프로필카드 · 오시 · 칭호/배지 · 송금 · 보관함 & 덱/파티 · 오늘목표 · 집중모드 · 비밀디데이 · 파트너",
     },
 }
 
@@ -1707,7 +1707,7 @@ HOME_SHORTCUT_CATALOG: List[Dict[str, Any]] = [
     {"key": "rank", "label": "통합 랭킹", "emoji": "🏆", "style": discord.ButtonStyle.primary, "desc": "전 분야 8종 서버 랭킹 허브", "cb_name": "_act_ranking_hub"},
     {"key": "routine", "label": "일일 루틴", "emoji": "☀️", "style": discord.ButtonStyle.success, "desc": "오늘의 일일 루틴 한눈에 보기", "cb_name": "_act_daily_routine"},
     {"key": "weekly", "label": "주간 미션", "emoji": "🎯", "style": discord.ButtonStyle.primary, "desc": "통합 주간 미션 & 올클리어 보상", "cb_name": "_act_weekly_missions"},
-    {"key": "radio", "label": "무드 라디오", "emoji": "📻", "style": discord.ButtonStyle.primary, "desc": "6대 분위기 원클릭 음성 라디오", "cb_name": "_act_mood_radio"},
+    {"key": "radio", "label": "무드 라디오", "emoji": "📻", "style": discord.ButtonStyle.primary, "desc": "분위기별 음성 라디오", "cb_name": "_act_mood_radio"},
     {"key": "event", "label": "예약 이벤트", "emoji": "🗓️", "style": discord.ButtonStyle.primary, "desc": "RSVP 참가 신청표 & 자동 리마인드", "cb_name": "_act_guild_events"},
     {"key": "pl", "label": "플리스튜디오", "emoji": "💿", "style": discord.ButtonStyle.secondary, "desc": "내 플레이리스트 제작 & 자동재생", "cb_name": "_act_playlist_studio"},
     {"key": "gi10", "label": "원신 10연", "emoji": "🌠", "style": discord.ButtonStyle.secondary, "desc": "원신 기원 10연차 뽑기", "cb_name": "_act_gi_pull_10"},
@@ -2193,7 +2193,6 @@ class HomeShortcutEditView(core.SafeView):
             color=0xF1C40F,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="내 계정에 저장되어 모든 서버의 /설정 홈에 자동 적용됩니다.")
         return embed
 
     async def _on_group_select_changed(self, interaction: discord.Interaction, group_keys: set[str]):
@@ -3191,7 +3190,6 @@ def build_guild_health_check_embed(
         value=fix_text[:1024],
         inline=False,
     )
-    embed.set_footer(text="채널 권한이나 역할 순서를 수정한 뒤 [🔄 다시 진단하기] 버튼을 눌러 확인하세요.")
     return embed
 
 
@@ -3738,7 +3736,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📻",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "로파이·프세카·새벽감성·시티팝·게임OST·피아노 6대 원클릭 라디오",
+                            "desc": "로파이·프세카·새벽감성·시티팝·게임OST·피아노 음성 라디오",
                             "cb": self._act_mood_radio,
                         },
                         {
@@ -3870,7 +3868,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📢",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "6대 테마 컬러·추천 템플릿·사전 미리보기 공지 스튜디오",
+                            "desc": "테마 컬러·추천 템플릿·사전 미리보기 공지 작성",
                             "cb": self._act_admin_announce,
                         },
                         {
@@ -4230,7 +4228,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "👶",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "0세부터 노년까지 살아가는 스토리 인생 시뮬레이션 (1,000종 멀티엔딩)",
+                            "desc": "타인의 일생을 살아가는 스토리 시뮬레이션",
                             "cb": self._act_other_life_play,
                         },
                         {
@@ -5425,7 +5423,7 @@ class MasterDashboardView(core.SafeView):
         ]
 
         embed = discord.Embed(
-            title="⚙️ norosi 통합 설정 허브",
+            title="⚙️ norosi 통합 설정",
             description="\n".join(desc_lines),
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST),
@@ -5442,7 +5440,7 @@ class MasterDashboardView(core.SafeView):
         embed.add_field(
             name="⚙️ 고급 (4p · 관리자/봇주)",
             value=(
-                "• **`1p`** 기능 ON/OFF · 역할버튼 · 반응역할 · 스마트 공지 · 1:1 티켓 · 카운트다운\n"
+                "• **`1p`** 기능 ON/OFF · 역할버튼 · 반응역할 · 공지 · 1:1 티켓 · 카운트다운\n"
                 "• **`2p`** 임시음성방 · 고정메시지 · 링크보정 · 레이드방어 · 업스케일 · 감사로그\n"
                 "• **`3p`** 환영배너 · 메시지청소 · 잠수감사 · D-Day 설정 · 음악스케줄 · 데이터초기화\n"
                 "• **`4p`** 👑 프세카/원신/스타레일 픽업 · 터미널/GitHub · DB백업/동기화 · 봇 상태"
@@ -5454,17 +5452,17 @@ class MasterDashboardView(core.SafeView):
             value=(
                 "• **`1p`** 프로세카 10연차 · 천장/셀렉트 · 세카이라이브 · 마스터랭크 · 3D의상 · 마이세카이\n"
                 "• **`2p`** 원신 10연차 · 원신 배너/무기 · 페이몬상점 · 스타레일 10연차 · 광추/유물 · 상점\n"
-                "• **`3p`** 낚시 출조(3.6만종) · 주말대회 · 수족관 · 낚시상점 · 생활 대시보드 · 농장/펫/요리\n"
-                "• **`4p`** 타인의 삶(1,000엔딩) · 엔딩도감 · 끝말잇기 · 러시안룰렛 · 통합 도감 · 통합 랭킹"
+                "• **`3p`** 낚시 출조 · 주말대회 · 수족관 · 낚시상점 · 생활 대시보드 · 농장/펫/요리\n"
+                "• **`4p`** 타인의 삶 · 엔딩도감 · 끝말잇기 · 러시안룰렛 · 통합 도감 · 통합 랭킹"
             ),
             inline=False,
         )
         embed.add_field(
             name="👤 개인 (4p)",
             value=(
-                "• **`1p`** PNG 프로필카드 · 프세카 프로필 · 최애(오시) · 칭호/배지 · 크리스탈 송금 · 내 정보\n"
+                "• **`1p`** 프로필카드 · 프세카 프로필 · 오시 · 칭호/배지 · 크리스탈 송금 · 내 정보\n"
                 "• **`2p`** 프세카 보관함 · 중복환전 · 5인 덱/강화 · 원신 보관함/파티 · 스타레일 편대 · 낚시가방\n"
-                "• **`3p`** 오늘목표 잔디 · 뽀모도로 · 하드코어 스터디 · 스마트 알림 · 비밀 D-Day · 생일/파트너\n"
+                "• **`3p`** 오늘목표 잔디 · 뽀모도로 · 하드코어 스터디 · 알림설정 · 비밀 D-Day · 생일/파트너\n"
                 "• **`4p`** 일일 루틴 · 주간 미션 · 골드⇄크리스탈 환전 · 수집품 쇼케이스 · 파트너 물주기 · 미니대전"
             ),
             inline=False,
@@ -5472,9 +5470,7 @@ class MasterDashboardView(core.SafeView):
         _avatar_url = getattr(getattr(self.user, "display_avatar", None), "url", None)
         if _avatar_url:
             embed.set_thumbnail(url=_avatar_url)
-        embed.set_footer(
-            text=f"전체 {flat_total}페이지 (90종 기능) · 드롭다운 [🔍 통합 기능 검색] 지원"
-        )
+        embed.set_footer(text=f"전체 {flat_total}페이지")
         return embed
 
     def _build_context_summary_for_page(self, category: str, page: int) -> str:
@@ -6701,7 +6697,7 @@ class MasterDashboardView(core.SafeView):
             color=0x10B981,
             timestamp=datetime.datetime.now(core.KST),
         )
-        emb.set_footer(text="드롭다운에서 스냅샷을 선택한 뒤 다운로드하거나 원클릭으로 DB를 복원할 수 있습니다.")
+        emb.set_footer(text="드롭다운에서 스냅샷을 선택해 다운로드하거나 DB를 복원할 수 있습니다.")
         await interaction.followup.send(embed=emb, view=bot_mod.OwnerSnapshotManageView(snaps), ephemeral=True)
 
     async def _sub_owner_maintenance_toggle(self, interaction: discord.Interaction):
@@ -7816,8 +7812,8 @@ class MasterDashboardView(core.SafeView):
             return
         view = FishingDuelTargetSelectView(interaction.user, interaction.guild.id)
         embed = discord.Embed(
-            title="⚔️ 1:1 대물 낚시 대결 — 상대 선택",
-            description="아래 드롭다운에서 대결할 서버 멤버를 선택하면 즉시 3라운드 무료 친선 낚시 대결을 시작합니다!",
+            title="⚔️ 1:1 낚시 대결 — 상대 선택",
+            description="대결할 서버 멤버를 선택하면 3라운드 낚시 대결이 시작됩니다.",
             color=discord.Color.from_rgb(56, 174, 248),
         )
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
@@ -7912,21 +7908,21 @@ class Dashboard(commands.Cog, name="설정"):
 
     @app_commands.command(
         name="설정",
-        description="⚙️ [일반 · 고급 · 미니게임 · 개인] 4대 카테고리 및 키워드 검색으로 모든 봇 기능을 제어합니다.",
+        description="⚙️ 기능 카테고리 및 키워드 검색으로 모든 봇 기능을 실행·관리합니다.",
     )
     @app_commands.describe(
-        카테고리="바로 진입할 카테고리 선택 (미선택 시 4대 카테고리 홈 화면 열림)",
-        검색="찾고 싶은 기능 키워드 입력 시 원클릭 실행 버튼 표시 (예: 로그, 환전, 일일루틴, 라디오, 주간추첨)",
+        카테고리="바로 진입할 카테고리 선택",
+        검색="기능 키워드 검색",
     )
     @app_commands.choices(
         카테고리=[
-            app_commands.Choice(name="🏠 [홈] 통합 설정 메인 (일반·고급·미니게임·개인)", value="home"),
-            app_commands.Choice(name="🌐 [일반] 출석·일정·음악·날씨·통계·모집 (3페이지)", value="general"),
-            app_commands.Choice(name="⚙️ [고급] 서버 관리자 & 봇 주인 전용 설정 (4페이지)", value="advanced"),
-            app_commands.Choice(name="🎮 [미니게임] 프로세카·원신·스타레일·낚시·농장·게임 (4페이지)", value="minigame"),
-            app_commands.Choice(name="👤 [개인] 프로필·보관함·목표·루틴·환전·대전 (4페이지)", value="personal"),
-            app_commands.Choice(name="🏆 [랭킹] 전 분야 서버 통합 랭킹 보드 바로가기 (8종)", value="ranking"),
-            app_commands.Choice(name="📖 [도감] 5대 게임 통합 도감 & 배너 확률표 바로가기", value="pokedex"),
+            app_commands.Choice(name="🏠 [홈] 통합 설정 메인", value="home"),
+            app_commands.Choice(name="🌐 [일반] 출석·일정·음악·날씨·통계·모집", value="general"),
+            app_commands.Choice(name="⚙️ [고급] 서버 관리자 & 봇 주인 설정", value="advanced"),
+            app_commands.Choice(name="🎮 [미니게임] 프로세카·원신·스타레일·낚시·농장·게임", value="minigame"),
+            app_commands.Choice(name="👤 [개인] 프로필·보관함·목표·루틴·환전·대전", value="personal"),
+            app_commands.Choice(name="🏆 [랭킹] 통합 랭킹 보드", value="ranking"),
+            app_commands.Choice(name="📖 [도감] 통합 도감 & 확률표", value="pokedex"),
         ]
     )
     async def slash_settings(

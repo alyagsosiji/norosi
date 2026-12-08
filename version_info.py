@@ -11,6 +11,28 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-08",
+        "title": "전 기능 UI 문구·안내 사족 일괄 정리 및 보안·오류 응답 개선",
+        "user_notes": {
+            "improved": [
+                "설정 허브, 도움말, 가챠·낚시·생활·타인의 삶·음악·티켓·역할·커뮤니티·통계·프로필 카드 등 전 기능 화면과 명령어 설명에서 불필요한 중복 문구, 버튼 반복 안내 푸터, 과장된 수식어와 개발 용어를 덜어내어 한눈에 핵심 정보만 보이도록 다듬었어요.",
+                "공지 기본 템플릿과 각종 만료·권한·상태 알림 문구를 깔끔하고 중립적인 안내로 정비했어요.",
+            ],
+            "fixed": [
+                "`/레이드 상태` 조회 시 상태와 최근 조치 필드가 두 번씩 중복 출력되던 문제를 수정했어요.",
+                "일반 이용자에게 내부 오류 상세나 서버 설정 경로, 웹훅·업데이트 관련 내부 정보가 노출되지 않도록 오류 및 알림 응답을 정비했고, 일부 안내에 남아 있던 실제 버튼명·폐기 명령어 불일치를 바로잡았어요.",
+            ],
+        },
+        "fixed": [
+            "cogs/community.py: raid_status_cmd 중복 필드 출력 제거 (RaidDefenseConfigView.build_embed 재사용 및 미사용 rate 변수 제거)",
+            "cogs/logger.py: _execute_github_webhook 푸터 웹훅 URL 노출 제거, build_announcement_embed 강제 문구 제거(구분선 유지로 _restore_from_message 호환), ANNOUNCEMENT_TEMPLATES 중립화",
+            "cogs/music.py: ensure_connected 및 오디오 진단의 서버 경로·pip 명령어 노출 제거, 미사용 has_nacl_flag/nacl_ver 정리, 불일치 버튼 인용('[🛠️ 나도 플리 만들기]') 및 /설정 안내 제거",
+            "bot.py: 일반 유저 오류 응답의 raw 예외 문자열 제거, GitHub 웹훅 !업데이트 대기 문구 제거, 운영/도움말의 폐기 명령어(/프로세카뽑기·/낚시 출조) 및 불일치 버튼명 정정, DM 푸터 간소화",
+            "전 코그 및 core.py·ticket_core.py: 불필요한 버튼 나열 푸터·중복 설명·개발/AI/PNG/무료·친선 수식어·/설정 경로 사족 정리 (기존 _restore_from_message·인바리언트·면책 고지 유지)",
+        ],
+    },
+    {
+        "commit": "fa7f7fe",
         "date": "2026-12-07",
         "title": "프로세카 가챠 💫 3성일러·버튼 오류 수정 및 전 봇 동시성·뷰 안정성·CI 전면 고도화",
         "user_notes": {

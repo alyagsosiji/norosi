@@ -184,7 +184,7 @@ class PersistentRoleButton(discord.ui.Button):
         if not core.is_guild_feature_enabled(guild.id, "feat_admin_roles"):
             await core.safe_send_response(
                 interaction,
-                "⛔ 현재 서버 관리자에 의해 **역할버튼 & 반응역할** 기능이 비활성화(OFF)되어 있습니다.",
+                "⛔ 현재 서버 관리자에 의해 **역할버튼 & 반응역할** 기능이 비활성화되어 있습니다.",
                 ephemeral=True,
             )
             return
@@ -329,27 +329,27 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
         max_length=50
     )
     m_btn_label = discord.ui.TextInput(
-        label="버튼 이름 (버튼에 표시될 텍스트)",
-        placeholder="예: [ 이용자 ] 또는 이용자 (비워두면 역할 이름)",
+        label="버튼 이름",
+        placeholder="비워두면 역할 이름 사용",
         required=False,
         max_length=50
     )
     m_emoji = discord.ui.TextInput(
-        label="버튼/반응 이모지 (선택 사항)",
-        placeholder="예: 🌑 또는 <:emoji:12345678> (비워둘 수 있음)",
+        label="이모지",
+        placeholder="예: 📢 또는 <:emoji:12345678>",
         required=False,
         max_length=100
     )
     m_style = discord.ui.TextInput(
         label="버튼 색상 (보라 / 초록 / 회색 / 빨강)",
-        placeholder="보라 (기본값)",
+        placeholder="보라",
         default="보라",
         required=False,
         max_length=10
     )
     m_desc = discord.ui.TextInput(
-        label="역할 한 줄 설명 (선택 사항)",
-        placeholder="예: 서버 규정을 숙지한 주민 역할입니다.",
+        label="역할 설명",
+        placeholder="예: 서버 공지 알림 역할",
         required=False,
         max_length=100
     )
@@ -462,35 +462,34 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
             )
 
 
-class QuickRoleButtonModal(core.SafeModal, title="🚀 역할 버튼 패널 생성 (사진 스타일)"):
+class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패널 생성"):
     m_title = discord.ui.TextInput(
         label="패널 제목",
-        placeholder="예: 🌑 | 어두운 세상의 주민 되기",
-        default="🌑 | 어두운 세상의 주민 되기",
+        placeholder="예: 📢 공지 알림 & 멤버 역할 안내",
+        default="📢 역할 선택 안내",
         max_length=100
     )
     m_desc = discord.ui.TextInput(
         label="본문 내용 (줄바꿈 가능)",
-        placeholder="예:\n⚠️ 본 역할 획득 시 서버 내 규정을 모두 숙지하신 것으로 간주합니다.\n\n✅ 아래 [ 이용자 ] 버튼을 눌러 이 어두운 세상의 주민이 되어주세요!",
-        default="⚠️ 본 역할 획득 시 서버 내 규정을 모두 숙지하신 것으로 간주합니다.\n\n✅ 아래 [ 이용자 ] 버튼을 눌러 이 어두운 세상의 주민이 되어주세요!",
+        placeholder="안내 문구를 입력하세요",
+        default="아래 버튼을 눌러 원하는 역할을 받거나 해제할 수 있습니다.",
         style=discord.TextStyle.paragraph,
         max_length=1500
     )
     m_role = discord.ui.TextInput(
         label="지급할 역할 이름 또는 ID",
-        placeholder="예: 이용자 또는 역할 ID",
+        placeholder="예: 공지알림 또는 역할 ID",
         max_length=50
     )
     m_btn_label = discord.ui.TextInput(
-        label="버튼에 표시될 이름 (버튼 텍스트)",
-        placeholder="예: [ 이용자 ] 또는 이용자 (비워두면 역할 이름)",
-        default="[ 이용자 ]",
+        label="버튼 이름",
+        placeholder="비워두면 역할 이름 사용",
         required=False,
         max_length=50
     )
     m_emoji = discord.ui.TextInput(
-        label="버튼 이모지 (선택 사항)",
-        placeholder="예: 🌑 또는 <:emoji:12345678> (비워둘 수 있음)",
+        label="버튼 이모지",
+        placeholder="예: 📢 또는 <:emoji:12345678>",
         required=False,
         max_length=100
     )
@@ -572,7 +571,7 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 역할 버튼 패널 생�
             "description": ""
         }]
 
-        # 사진 스타일 임베드 빌드 (불필요한 필드 없이 제목과 본문만 깔끔하게 노출)
+        # 간편 버튼 임베드 빌드 (제목과 본문만 표시)
         panel_embed = _build_reaction_role_embed(
             title=self.m_title.value.strip(),
             description=self.m_desc.value.strip(),
@@ -613,7 +612,7 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 역할 버튼 패널 생�
         await core.safe_send_response(
             interaction,
             (
-                f"🎉 **역할 버튼 패널이 성공적으로 발행되었습니다!**\n\n"
+                f"✅ **역할 버튼 패널을 발행했습니다.**\n\n"
                 f"• **게시 채널:** {out_channel.mention}\n"
                 f"• **역할:** {target_role.mention}\n"
                 f"• **버튼 라벨:** `{btn_label}`\n"
@@ -654,7 +653,7 @@ class ReactionRoleBuilderView(core.SafeView):
             description=(
                 f"• **패널 제목:** `{self.title}`\n"
                 f"• **안내 문구:** {self.description}\n"
-                f"• **선택 모드:** `{'단일 선택 (Unique)' if self.mode == 'unique' else '다중 선택 (Multiple)'}`\n"
+                f"• **선택 모드:** `{'단일 선택' if self.mode == 'unique' else '다중 선택'}`\n"
                 f"• **발행 대상 채널:** {self.target_channel.mention if self.target_channel else '*(미선택)*'}"
             ),
             color=discord.Color.blue()
@@ -948,7 +947,7 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
             return
 
         await core.safe_edit_response(interaction, content=(
-                f"✅ **기존 메시지에 반응역할이 성공적으로 추가되었습니다!**\n\n"
+                f"✅ **기존 메시지에 반응역할을 추가했습니다.**\n\n"
                 f"• **메시지:** [👉 바로가기]({target_msg.jump_url})\n"
                 f"• **추가된 이모지:** {emoji_disp}\n"
                 f"• **지급 역할:** {target_role.mention} (`{target_role.name}`)\n"
@@ -1028,8 +1027,8 @@ class ReactionRoleListView(core.SafeView):
 
     def build_embed(self) -> discord.Embed:
         embed = discord.Embed(
-            title="📋 서버 등록 반응역할 전체 목록",
-            description=f"현재 서버에 활성화된 반응역할 총 **`{len(self.entries)}개`**",
+            title="📋 서버 등록 반응역할 목록",
+            description=f"활성화된 반응역할 총 **`{len(self.entries)}개`**",
             color=discord.Color.teal()
         )
 
@@ -1059,7 +1058,6 @@ class ReactionRoleListView(core.SafeView):
                 inline=False
             )
 
-        embed.set_footer(text="하단 드롭다운에서 삭제할 반응역할을 선택하면 즉시 등록이 해제됩니다.")
         return embed
 
     @discord.ui.select(placeholder="🗑️ 등록 해제할 반응역할 메시지를 선택하세요...", row=0, options=[discord.SelectOption(label="없음", value="NONE")])
@@ -1076,7 +1074,7 @@ class ReactionRoleListView(core.SafeView):
             self.entries = [e for e in self.entries if e[0] != val]
             self.page = min(self.page, self.max_page)
             self._update_components()
-            await core.safe_edit_response(interaction, content=f"✅ 메시지 ID `{val}`의 반응역할 등록을 정상적으로 해제했습니다!",
+            await core.safe_edit_response(interaction, content=f"✅ 메시지 ID `{val}`의 반응역할 등록을 해제했습니다.",
                 embed=self.build_embed(),
                 view=self
             )
@@ -1120,7 +1118,7 @@ class ReactionRoleListView(core.SafeView):
                 pass
 
         if not dead_mids:
-            await interaction.followup.send("✅ 모든 반응역할 메시지가 정상 존재합니다! 정리할 항목이 없습니다.", ephemeral=True)
+            await interaction.followup.send("✅ 모든 반응역할 메시지가 유효합니다. 정리할 항목이 없습니다.", ephemeral=True)
             return
 
         def _prune_dead():
@@ -1140,7 +1138,7 @@ class ReactionRoleListView(core.SafeView):
         self.page = min(self.page, self.max_page)
         self._update_components()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-        await interaction.followup.send(f"🧹 삭제된 채널·메시지 반응역할 `{cnt}건`을 깔끔하게 정리했습니다!", ephemeral=True)
+        await interaction.followup.send(f"🧹 삭제된 채널·메시지 반응역할 `{cnt}건`을 정리했습니다.", ephemeral=True)
 
 
 class ReactionRoleStudioView(core.SafeView):
@@ -1171,25 +1169,17 @@ class ReactionRoleStudioView(core.SafeView):
         total_panels = len(guild_rr)
         total_roles = sum(len(c.get("roles", [])) for c in guild_rr.values())
 
-        embed = discord.Embed(
-            title="🎭 이모지 반응 역할 (Reaction Roles) 마스터 스튜디오",
+        return discord.Embed(
+            title="🎭 반응 역할 설정",
             description=(
-                f"📊 **현재 서버 ({self.guild.name}) 현황**\n"
-                f"• 📜 활성 반응역할 패널: **`{total_panels}개`** · 🛡️ 배정 중인 역할 총합: **`{total_roles}개`**\n\n"
-                "**💡 기능 안내**\n"
-                "• **`[🚀 사진 스타일 버튼 패널]`** : 제목·본문·버튼이름·이모지를 지정해 버튼 패널 즉시 제작\n"
-                "• **`[➕ 새 패널 발행]`** : 단계별 빌더로 다중 역할 안내 패널 발행\n"
-                "• **`[🔗 기존 메시지에 연결]`** : 기존 공지·규칙 메시지에 이모지 역할 추가\n"
-                "• **`[📋 등록 목록 & 관리]`** : 등록된 반응역할 조회 및 해제\n"
-                "• **`[🛡️ 봇 권한 상태 점검]`** : 봇 역할 서열 및 권한 사전 진단"
+                f"📊 **{self.guild.name}** 현황\n"
+                f"• 활성 반응역할 패널: **`{total_panels}개`** · 배정 역할: **`{total_roles}개`**"
             ),
             color=discord.Color.from_rgb(114, 137, 218),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_footer(text="서버 관리자 및 역할 관리 권한자 전용")
-        return embed
 
-    @discord.ui.button(label="🚀 사진 스타일 버튼 패널", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🚀 간편 역할 버튼 패널", style=discord.ButtonStyle.primary, row=0)
     async def quick_button_panel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(QuickRoleButtonModal())
 
@@ -1220,17 +1210,21 @@ class ReactionRoleStudioView(core.SafeView):
         has_manage_roles = bot_member.guild_permissions.manage_roles
         top_role = bot_member.top_role
 
-        status_icon = "✅ 정상" if has_manage_roles else "🚨 권한 부족 (Manage Roles 필요)"
+        status_icon = "✅ 정상" if has_manage_roles else "🚨 역할 관리 권한 필요"
+        desc = (
+            f"• **'역할 관리' 권한:** {status_icon}\n"
+            f"• **봇의 최고 역할:** {getattr(top_role, 'mention', '@everyone')} (`{getattr(top_role, 'name', '@everyone')}` / 서열 `{getattr(top_role, 'position', 0)}`)"
+        )
+        if not has_manage_roles:
+            desc += (
+                "\n\n💡 **확인 사항:**\n"
+                "1. 서버 설정 → [역할]에서 봇 역할이 부여할 역할보다 위에 있어야 합니다.\n"
+                "2. 봇에게 '메시지에 반응 추가하기' 및 '외부 이모지 사용' 권한이 필요합니다."
+            )
 
         embed = discord.Embed(
-            title="🛡️ 봇 역할 관리 권한 자가진단",
-            description=(
-                f"• **'역할 관리' 권한 여부:** {status_icon}\n"
-                f"• **봇의 최고 역할 위치:** {getattr(top_role, 'mention', '@everyone')} (`{getattr(top_role, 'name', '@everyone')}` / 서열 `{getattr(top_role, 'position', 0)}`)\n\n"
-                "💡 **반응 역할이 작동하지 않을 때 체크리스트:**\n"
-                "1. 서버 설정 → [역할]에서 봇 역할이 부여하려는 역할보다 **반드시 위에** 위치해야 합니다.\n"
-                "2. 봇에게 '메시지에 반응 추가하기' 및 '외부 이모지 사용' 권한이 켜져 있는지 확인해 주세요."
-            ),
+            title="🛡️ 봇 역할 관리 권한 진단",
+            description=desc,
             color=discord.Color.green() if has_manage_roles else discord.Color.red()
         )
         await core.safe_send_response(interaction, embed=embed, ephemeral=True)
@@ -1252,7 +1246,7 @@ class Roles(commands.Cog, name="역할"):
     # ----------------------------------------------------
     # 관리자 명령어
     # ----------------------------------------------------
-    @app_commands.command(name="반응역할", description="[관리자 전용] 이모지 반응 역할 생성, 조회, 삭제 종합 스튜디오를 엽니다.")
+    @app_commands.command(name="반응역할", description="[관리자 전용] 이모지 반응 역할 생성·조회·삭제 스튜디오를 엽니다.")
     async def slash_reaction_role_studio(self, interaction: discord.Interaction):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -1270,16 +1264,16 @@ class Roles(commands.Cog, name="역할"):
         await core.safe_send_response(interaction, embed=studio.build_dashboard_embed(), view=studio, ephemeral=True)
 
     # ----------------------------------------------------
-    # 사진 스타일 역할 버튼 패널 생성 (/역할버튼제작, /역할버튼생성)
+    # 간편 역할 버튼 패널 생성 (/역할버튼제작, /역할버튼생성)
     # ----------------------------------------------------
-    @app_commands.command(name="역할버튼제작", description="[관리자 전용] 팝업 창에서 제목, 본문, 버튼 이름과 이모지를 직접 적어 역할 버튼을 발행합니다.")
-    @app_commands.describe(채널="패널을 발행할 채널 (선택, 기본: 현재 채널)")
+    @app_commands.command(name="역할버튼제작", description="[관리자 전용] 제목, 본문, 버튼 이름과 이모지를 입력해 역할 버튼을 발행합니다.")
+    @app_commands.describe(채널="패널을 발행할 채널")
     async def slash_create_role_button_modal(
         self,
         interaction: discord.Interaction,
         채널: Optional[discord.TextChannel] = None
     ):
-        """[관리자 전용] 첨부 사진과 같은 형태의 역할 버튼 패널을 모달 대화창으로 간편 제작"""
+        """[관리자 전용] 간편 역할 버튼 패널을 모달로 제작"""
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
@@ -1295,43 +1289,43 @@ class Roles(commands.Cog, name="역할"):
         target_ch = 채널 or interaction.channel
         await interaction.response.send_modal(QuickRoleButtonModal(target_channel=target_ch))
 
-    @app_commands.command(name="역할버튼생성", description="[관리자 전용] 제목, 본문, 버튼 이름과 이모지를 직접 지정하여 역할 버튼 패널을 즉시 발행합니다.")
+    @app_commands.command(name="역할버튼생성", description="[관리자 전용] 제목, 본문, 버튼 이름과 이모지를 지정해 역할 버튼 패널을 발행합니다.")
     @app_commands.describe(
-        제목="패널 제목 (예: 🌑 | 어두운 세상의 주민 되기)",
-        본문="패널 본문 안내 문구 (줄바꿈 가능)",
-        역할="버튼 클릭 시 지급/회수할 디스코드 역할",
-        버튼이름="버튼에 표시될 텍스트 (예: [ 이용자 ] 또는 이용자, 비워두면 역할 이름)",
-        버튼이모지="버튼에 붙일 이모지 (예: 🌑, 선택 사항)",
-        버튼색상="버튼 색상 (보라, 초록, 회색, 빨강 중 선택, 기본: 보라)",
-        채널="패널을 게시할 텍스트 채널 (선택, 기본: 현재 채널)",
+        제목="패널 제목 (예: 📢 공지 알림 역할 안내)",
+        본문="패널 본문 안내 문구",
+        역할="버튼 클릭 시 지급/회수할 역할",
+        버튼이름="버튼에 표시될 이름 (비워두면 역할 이름)",
+        버튼이모지="버튼에 붙일 이모지",
+        버튼색상="버튼 색상 (기본: 보라)",
+        채널="패널을 게시할 채널 (기본: 현재 채널)",
         단일선택="다른 버튼 클릭 시 이전 역할 자동 해제 여부 (기본: 아니오)",
-        역할2="두 번째 역할 (선택)",
-        버튼이름2="두 번째 버튼 텍스트 (선택)",
-        버튼이모지2="두 번째 버튼 이모지 (선택)",
+        역할2="두 번째 역할",
+        버튼이름2="두 번째 버튼 이름",
+        버튼이모지2="두 번째 버튼 이모지",
         버튼색상2="두 번째 버튼 색상 (기본: 보라)",
-        역할3="세 번째 역할 (선택)",
-        버튼이름3="세 번째 버튼 텍스트 (선택)",
-        버튼이모지3="세 번째 버튼 이모지 (선택)",
+        역할3="세 번째 역할",
+        버튼이름3="세 번째 버튼 이름",
+        버튼이모지3="세 번째 버튼 이모지",
         버튼색상3="세 번째 버튼 색상 (기본: 보라)"
     )
     @app_commands.choices(
         버튼색상=[
-            app_commands.Choice(name="🟣 보라색 (Primary / Blurple)", value="보라"),
-            app_commands.Choice(name="🟢 초록색 (Success / Green)", value="초록"),
-            app_commands.Choice(name="⚪ 회색 (Secondary / Grey)", value="회색"),
-            app_commands.Choice(name="🔴 빨간색 (Danger / Red)", value="빨강")
+            app_commands.Choice(name="🟣 보라색", value="보라"),
+            app_commands.Choice(name="🟢 초록색", value="초록"),
+            app_commands.Choice(name="⚪ 회색", value="회색"),
+            app_commands.Choice(name="🔴 빨간색", value="빨강")
         ],
         버튼색상2=[
-            app_commands.Choice(name="🟣 보라색 (Primary / Blurple)", value="보라"),
-            app_commands.Choice(name="🟢 초록색 (Success / Green)", value="초록"),
-            app_commands.Choice(name="⚪ 회색 (Secondary / Grey)", value="회색"),
-            app_commands.Choice(name="🔴 빨간색 (Danger / Red)", value="빨강")
+            app_commands.Choice(name="🟣 보라색", value="보라"),
+            app_commands.Choice(name="🟢 초록색", value="초록"),
+            app_commands.Choice(name="⚪ 회색", value="회색"),
+            app_commands.Choice(name="🔴 빨간색", value="빨강")
         ],
         버튼색상3=[
-            app_commands.Choice(name="🟣 보라색 (Primary / Blurple)", value="보라"),
-            app_commands.Choice(name="🟢 초록색 (Success / Green)", value="초록"),
-            app_commands.Choice(name="⚪ 회색 (Secondary / Grey)", value="회색"),
-            app_commands.Choice(name="🔴 빨간색 (Danger / Red)", value="빨강")
+            app_commands.Choice(name="🟣 보라색", value="보라"),
+            app_commands.Choice(name="🟢 초록색", value="초록"),
+            app_commands.Choice(name="⚪ 회색", value="회색"),
+            app_commands.Choice(name="🔴 빨간색", value="빨강")
         ]
     )
     async def slash_create_custom_role_button(
@@ -1465,7 +1459,7 @@ class Roles(commands.Cog, name="역할"):
         )
 
         await core.safe_edit_response(interaction, content=(
-                f"🎉 **역할 버튼 패널이 성공적으로 발행되었습니다!**\n"
+                f"✅ **역할 버튼 패널을 발행했습니다.**\n"
                 f"• 채널: {target_ch.mention}\n"
                 f"• 배정 역할 수: `{len(roles_list)}개`\n"
                 f"• 바로가기: [👉 메시지로 이동]({panel_msg.jump_url})"
@@ -1475,7 +1469,7 @@ class Roles(commands.Cog, name="역할"):
     # ----------------------------------------------------
     # 단축 생성 명령어 (/반응역할생성)
     # ----------------------------------------------------
-    @app_commands.command(name="반응역할생성", description="[관리자 전용] 지정 채널에 새 반응역할 안내 패널을 즉시 발행합니다.")
+    @app_commands.command(name="반응역할생성", description="[관리자 전용] 지정 채널에 새 반응역할 안내 패널을 발행합니다.")
     @app_commands.describe(
         채널="반응역할 패널을 게시할 텍스트 채널",
         제목="패널의 제목 (예: 공지 알림 및 게임 역할 선택)",
@@ -1483,16 +1477,16 @@ class Roles(commands.Cog, name="역할"):
         단일선택="하나의 역할만 선택 가능하게 할지 여부 (기본: 아니오)",
         역할1="첫 번째로 지급할 역할",
         이모지1="첫 번째 역할의 클릭 이모지 (예: 📢 또는 🔥)",
-        버튼이름1="첫 번째 버튼 이름 (선택, 비워두면 역할 이름)",
-        역할2="두 번째 역할 (선택)",
-        이모지2="두 번째 이모지 (선택)",
-        버튼이름2="두 번째 버튼 이름 (선택)",
-        역할3="세 번째 역할 (선택)",
-        이모지3="세 번째 이모지 (선택)",
-        역할4="네 번째 역할 (선택)",
-        이모지4="네 번째 이모지 (선택)",
-        역할5="다섯 번째 역할 (선택)",
-        이모지5="다섯 번째 이모지 (선택)"
+        버튼이름1="첫 번째 버튼 이름 (비워두면 역할 이름)",
+        역할2="두 번째 역할",
+        이모지2="두 번째 이모지",
+        버튼이름2="두 번째 버튼 이름",
+        역할3="세 번째 역할",
+        이모지3="세 번째 이모지",
+        역할4="네 번째 역할",
+        이모지4="네 번째 이모지",
+        역할5="다섯 번째 역할",
+        이모지5="다섯 번째 이모지"
     )
     async def slash_create_reaction_role(
         self,
@@ -1614,7 +1608,7 @@ class Roles(commands.Cog, name="역할"):
         )
 
         await core.safe_edit_response(interaction, content=(
-                f"🎉 **반응역할 패널이 정상적으로 발행되었습니다!**\n"
+                f"✅ **반응역할 패널을 발행했습니다.**\n"
                 f"• 채널: {채널.mention}\n"
                 f"• 배정 역할 수: `{len(roles_list)}개`\n"
                 f"• 바로가기: [👉 메시지로 이동]({panel_msg.jump_url})"
@@ -1674,7 +1668,7 @@ class Roles(commands.Cog, name="역할"):
         await core.safe_defer(interaction, ephemeral=True)
         ok = await asyncio.to_thread(_remove_rr_entry_locked, m_id, interaction.guild.id)
         if ok:
-            await core.safe_edit_response(interaction, content=f"✅ 메시지 ID `{m_id}`의 반응역할 등록이 정상적으로 해제되었습니다.")
+            await core.safe_edit_response(interaction, content=f"✅ 메시지 ID `{m_id}`의 반응역할 등록을 해제했습니다.")
         else:
             await core.safe_edit_response(interaction, content="ℹ️ 현재 서버에 등록되어 있지 않거나 이미 삭제된 반응역할 메시지입니다.")
 

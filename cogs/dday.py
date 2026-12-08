@@ -390,7 +390,7 @@ class CommandRemoteSelect(discord.ui.Select):
             discord.SelectOption(label="🎰 프로세카 뽑기 (10회)", value="pull_10", description="프로세카 10회 연속 뽑기 (★3 이상 확정 / 시각별 유닛 픽업)"),
             discord.SelectOption(label="🌠 원신 기원 (10회)", value="genshin_10", description="원신 10회 기원 (캐릭터·신의 주조 무기·성유물 시각별 로테이션)"),
             discord.SelectOption(label="🚆 스타레일 워프 (10회)", value="hsr_10", description="붕괴: 스타레일 10회 워프 (캐릭터·광추·유물 시각별 로테이션)"),
-            discord.SelectOption(label="🎣 세카이 낚시 출조 (호수·강·바다)", value="fishing_cast", description="글로벌 실제 어종 36,700종 낚시·세부 수역 탐사·수족관·최대어 랭킹"),
+            discord.SelectOption(label="🎣 세카이 낚시 출조 (호수·강·바다)", value="fishing_cast", description="실제 어종 낚시 · 수역 탐사 · 수족관 · 최대어 랭킹"),
             discord.SelectOption(label="🏆 낚시 랭킹 (대물 보드)", value="fishing_rank", description="서버 내 물고기 최대 크기(cm)·무게(kg) 순위 & 랭커 정보"),
             discord.SelectOption(label="📅 프로세카 미래시", value="forecast", description="프로세카 한섭 이벤트 미래시 달력 & 일섭 비교 상세 타임라인"),
             discord.SelectOption(label="🎶 실시간 이벤트 정보", value="event_info", description="한섭/일섭 실시간 이벤트 및 가챠 배너 정보"),
@@ -405,14 +405,14 @@ class CommandRemoteSelect(discord.ui.Select):
             discord.SelectOption(label="📋 D-Day 잔디 전광판", value="dday_list", description="등록된 모든 D-Day 전광판 진행 상황 확인"),
             discord.SelectOption(label="💑 파트너 스튜디오", value="partner", description="연인·친구 파트너 맺기 및 공동 D-Day 관리"),
             discord.SelectOption(label="🎂 멤버 생일 전광판 & 등록", value="birthday", description="멤버 생일 전광판 조회 및 내 생일 등록 (+500💎 축하)"),
-            discord.SelectOption(label="⏰ 스마트 개인 알림 예약", value="reminder", description="잊지 않게 챙겨주는 스마트 개인 알리미 예약/관리"),
-            discord.SelectOption(label="🎮 게임 파티·팀원 모집", value="recruit", description="프로세카·원신·스타레일 등 모든 게임 파티/팀원 자유 모집"),
-            discord.SelectOption(label="🌤️ 실시간 기상청 날씨", value="weather", description="기상청/ECMWF 초정밀 실시간 날씨·미세먼지·강수확률"),
-            discord.SelectOption(label="🔤 실시간 끝말잇기", value="word_chain", description="표준 두음법칙 적용 실시간 끝말잇기 대결 (+80💎 · 일 3회)"),
+            discord.SelectOption(label="⏰ 개인 알림 예약", value="reminder", description="개인 알림 예약 및 목록 관리"),
+            discord.SelectOption(label="🎮 게임 파티·팀원 모집", value="recruit", description="프로세카·원신·스타레일 등 게임 파티/팀원 모집"),
+            discord.SelectOption(label="🌤️ 실시간 기상청 날씨", value="weather", description="기상청/ECMWF 실시간 날씨·미세먼지·강수확률"),
+            discord.SelectOption(label="🔤 실시간 끝말잇기", value="word_chain", description="표준 두음법칙 적용 끝말잇기 대결 (+80💎 · 일 3회)"),
             discord.SelectOption(label="❓ /도움말", value="help", description="norosi 봇 전체 명령어 카테고리별 상세 도움말"),
         ][:25]
         super().__init__(
-            placeholder="🔍 올인원 원클릭 리모컨 (기능 선택)...",
+            placeholder="🔍 리모컨 기능 선택...",
             min_values=1,
             max_values=1,
             options=options,
@@ -1032,7 +1032,7 @@ class RecurringTodoManageView(core.SafeView):
             ]
             body = "\n".join(lines)
         else:
-            body = "*(등록된 반복 루틴이 없습니다. 아래 `[➕ 반복 루틴 추가]`를 눌러보세요!)*"
+            body = "*(등록된 반복 루틴이 없습니다.)*"
         return discord.Embed(
             title=f"🔁 {self.user.display_name}님의 오늘 목표 반복 루틴 ({len(self.recurring)}/12)",
             description=(
@@ -1084,8 +1084,8 @@ class PersonalNotifySettingsView(core.SafeView):
             on = bool(self.prefs.get(k, True))
             lines.append(f"• {meta['label']} — **`{'🟢 ON' if on else '⚪ OFF'}`**\n  └ *{meta['desc']}*")
         return discord.Embed(
-            title=f"🔔 {self.user.display_name}님의 통합 개인 알림 설정 (DM)",
-            description="원하는 알림만 골라 켜고 끌 수 있습니다. 버튼 클릭 시 즉시 저장됩니다.\n\n" + "\n".join(lines),
+            title=f"🔔 {self.user.display_name}님의 개인 알림 설정 (DM)",
+            description="\n".join(lines),
             color=0x38BDF8,
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -1243,7 +1243,7 @@ class AttendanceRankingView(core.SafeView):
                 text=f"나의 순위: {my_rank}위 / {len(self.entries)}명 (누적 {my_info['total']}일 • 연속 {my_info['streak']}일)"
             )
         else:
-            embed.set_footer(text="나의 순위: 미등록 (/설정 ➔ 일일 출석체크로 출석을 시작해 보세요!)")
+            embed.set_footer(text="나의 순위: 미등록")
 
         return embed
 
@@ -2136,10 +2136,9 @@ class DDayListBoardView(core.SafeView):
         theme_rgb = core.get_dday_color_theme(min_diff)["rgb"] if upcoming else (0, 204, 221)
 
         embed = discord.Embed(
-            title="🌌 등록된 은하수 잔디 D-Day 막대 그래프 보드",
+            title="🌌 D-Day 은하수 잔디 보드",
             description=(
-                "남은 기간에 따라 **은하수 잔디 막대 그래프의 색상**이 자동으로 변화합니다!\n"
-                "• **색상 범례:** `🟨 D-Day(당일)` · `🟥 임박(D-1~3)` · `🟧 주의(D-4~7)` · `🟦 순항(D-8~30)` · `🟩 여유(D-31+)`\n"
+                "• **색상 범례:** `🟨 당일` · `🟥 임박(D-1~3)` · `🟧 주의(D-4~7)` · `🟦 순항(D-8~30)` · `🟩 여유(D-31+)`\n"
                 f"• **일정 분포:** 당일 `{counts['dday']}개` · 임박 `{counts['urgent']}개` · 주의 `{counts['soon']}개` · 순항 `{counts['normal']}개` · 여유 `{counts['relaxed']}개` · 지나간 일정 `{len(all_past)}개`"
             ),
             color=discord.Color.from_rgb(*theme_rgb),
@@ -2418,7 +2417,7 @@ class SecretDDayHubView(core.SafeView):
                 opts.append(discord.SelectOption(
                     label=str(s_name)[:95],
                     value=val,
-                    description=f"목표일: {s_info.get('date', '-')} | 선택 시 즉시 삭제",
+                    description=f"목표일: {s_info.get('date', '-')} | 선택 시 삭제",
                     emoji="🗑️"
                 ))
                 if len(opts) >= 25:
@@ -2437,7 +2436,7 @@ class SecretDDayHubView(core.SafeView):
 
     def build_embed(self):
         embed = discord.Embed(
-            title=f"🔒 {self.user.display_name}님의 비밀 디데이 & 타임캡슐 보드",
+            title=f"🔒 {self.user.display_name}님의 비밀 디데이 & 타임캡슐",
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST)
         )
@@ -2454,7 +2453,7 @@ class SecretDDayHubView(core.SafeView):
                 memo_preview = f"\n  └ 💌 타임캡슐: `{s_info['memo']}`" if s_info.get("memo") else ""
                 lines.append(f"• **{s_name}** (`{d_str}`) — **`{text}`**{plus_tag}\n  └ {bar_str}{memo_preview}")
             embed.description = "\n\n".join(lines)[:4000]
-        embed.set_footer(text="이 메시지는 본인에게만 보입니다 • 목표일 오전 9시 개인 DM으로 타임캡슐이 발송됩니다.")
+        embed.set_footer(text="목표일 오전 9시 DM으로 타임캡슐이 발송됩니다.")
         return embed
 
     @discord.ui.button(label="➕ 비밀 디데이 & 타임캡슐 추가", style=discord.ButtonStyle.primary, row=0)
@@ -2650,7 +2649,7 @@ class PartnerHubView(core.SafeView):
             separator="\n\n"
         )
 
-        embed.set_footer(text="목표일 당일 오전 9시에 두 사람 모두에게 축하 DM이 발송됩니다.")
+        embed.set_footer(text="목표일 오전 9시 축하 DM 발송")
         return embed
 
     @discord.ui.button(label="➕ 공동 D-Day 추가", style=discord.ButtonStyle.primary, row=0)

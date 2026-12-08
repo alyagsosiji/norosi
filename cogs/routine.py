@@ -107,7 +107,6 @@ class DailyRoutineHubView(core.SafeView):
             color=0xF59E0B if done_cnt < routine_core.DAILY_ROUTINE_MIN_COMPLETE else 0x10B981,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="🎁 [일괄 수령]: 낚시 의뢰 · 농장 · 공동농장 · 완주 보너스 통합 수령")
         return embed
 
     @discord.ui.button(label="🎁 일괄 수령", style=discord.ButtonStyle.success, row=0)
@@ -212,7 +211,7 @@ class DailyRoutineHubView(core.SafeView):
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        self.status_msg = "🔄 일일 루틴 현황을 최신으로 갱신했습니다."
+        self.status_msg = ""
         await self.reload()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -263,7 +262,7 @@ class CurrencyExchangeView(core.SafeView):
             color=0x38BDF8,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text=f"기준일: {st['today']} (KST 자정 초기화)  ·  방향별 일일 {st['limit']}회 제한")
+        embed.set_footer(text=f"기준일: {st['today']} (KST 자정 초기화)")
         return embed
 
     @discord.ui.button(label="🪙 500골드 ➔ 💎 100", style=discord.ButtonStyle.success, row=0)
@@ -607,7 +606,7 @@ class DiceDuelView(core.SafeView):
 
         res_block = f"\n\n{self.result_summary}" if self.result_summary else ""
         embed = discord.Embed(
-            title="🎲 하이로우 주사위 대결 (🎉 무료 친선전)",
+            title="🎲 하이로우 주사위 대결",
             description=(
                 f"• **개설자:** `{host_name}`  ·  **참가 인원:** `{len(self.rolls)}/6명`\n\n"
                 f"{body}{res_block}"
@@ -615,7 +614,7 @@ class DiceDuelView(core.SafeView):
             color=0x22C55E if self.finished else 0x6366F1,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="2d6 합계 최고점 승리 (최대 6명 · 건전 무료 친선전)")
+        embed.set_footer(text="2d6 합계 최고점 승리")
         return embed
 
     @discord.ui.button(label="🎲 참가 & 주사위 굴리기", style=discord.ButtonStyle.success, row=0)
@@ -626,7 +625,7 @@ class DiceDuelView(core.SafeView):
                 await interaction.followup.send("🏁 이미 종료된 대결입니다.", ephemeral=True)
                 return
             if interaction.user.id in self.rolls:
-                await interaction.followup.send("🎲 이미 주사위를 굴렸습니다! 다른 참가자를 기다려주세요.", ephemeral=True)
+                await interaction.followup.send("🎲 이미 주사위를 굴렸습니다.", ephemeral=True)
                 return
             if len(self.rolls) >= 6:
                 await interaction.followup.send("⚠️ 최대 6명까지 참가할 수 있습니다.", ephemeral=True)
@@ -740,7 +739,7 @@ class ChosungQuizView(core.SafeView):
 
     async def handle_guess(self, interaction: discord.Interaction, guess: str):
         if self.solved:
-            await core.safe_send_response(interaction, "✅ 이미 정답이 나온 문제입니다! `[⏭️ 다음 문제]`를 눌러주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "✅ 이미 정답이 나온 문제입니다.", ephemeral=True)
             return
 
         norm_guess = guess.replace(" ", "").lower()
@@ -768,7 +767,7 @@ class ChosungQuizView(core.SafeView):
     @discord.ui.button(label="✏️ 정답 입력", style=discord.ButtonStyle.success, row=0)
     async def btn_answer(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.solved:
-            await core.safe_send_response(interaction, "✅ 이미 맞힌 문제입니다. `[⏭️ 다음 문제]`를 눌러주세요!", ephemeral=True)
+            await core.safe_send_response(interaction, "✅ 이미 맞힌 문제입니다.", ephemeral=True)
             return
         await interaction.response.send_modal(ChosungAnswerModal(self))
 
@@ -859,7 +858,7 @@ class OXQuizView(core.SafeView):
     @discord.ui.button(label="⭕ O (맞다)", style=discord.ButtonStyle.success, row=0)
     async def btn_o(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.revealed:
-            return await core.safe_send_response(interaction, "✅ 이미 정답이 공개되었습니다. `[⏭️ 다음 문제]`를 눌러주세요!", ephemeral=True)
+            return await core.safe_send_response(interaction, "✅ 이미 정답이 공개되었습니다.", ephemeral=True)
         await core.safe_defer(interaction)
         self.votes[interaction.user.id] = (interaction.user.display_name, True)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
@@ -867,7 +866,7 @@ class OXQuizView(core.SafeView):
     @discord.ui.button(label="❌ X (틀리다)", style=discord.ButtonStyle.danger, row=0)
     async def btn_x(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.revealed:
-            return await core.safe_send_response(interaction, "✅ 이미 정답이 공개되었습니다. `[⏭️ 다음 문제]`를 눌러주세요!", ephemeral=True)
+            return await core.safe_send_response(interaction, "✅ 이미 정답이 공개되었습니다.", ephemeral=True)
         await core.safe_defer(interaction)
         self.votes[interaction.user.id] = (interaction.user.display_name, False)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
@@ -925,7 +924,7 @@ class NumberBaseballView(core.SafeView):
         self._lock = asyncio.Lock()
 
     def build_embed(self) -> discord.Embed:
-        hist_txt = "\n".join(self.history[-10:]) if self.history else "*(아직 시도 기록이 없습니다. `[⚾ 숫자 입력]`을 눌러보세요!)*"
+        hist_txt = "\n".join(self.history[-10:]) if self.history else "*(아직 시도 기록이 없습니다)*"
         banner = f"\n\n{self.winner_line}" if self.winner_line else ""
         return discord.Embed(
             title=f"⚾ 실시간 숫자 야구 ({self.digits}자리 · 중복 없음)",
@@ -937,7 +936,7 @@ class NumberBaseballView(core.SafeView):
     async def handle_guess(self, interaction: discord.Interaction, guess: str):
         async with self._lock:
             if self.finished:
-                return await core.safe_send_response(interaction, "✅ 이미 종료된 게임입니다! `[🔄 새 게임]`을 눌러주세요.", ephemeral=True)
+                return await core.safe_send_response(interaction, "✅ 이미 종료된 게임입니다.", ephemeral=True)
             ok, res_txt, strikes, _ = routine_core.evaluate_baseball_guess(self.secret, guess)
             if not ok:
                 return await core.safe_send_response(interaction, res_txt, ephemeral=True)
@@ -951,7 +950,7 @@ class NumberBaseballView(core.SafeView):
     @discord.ui.button(label="⚾ 숫자 입력", style=discord.ButtonStyle.success, row=0)
     async def btn_guess(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.finished:
-            return await core.safe_send_response(interaction, "✅ 이미 종료되었습니다! `[🔄 새 게임]`을 눌러주세요.", ephemeral=True)
+            return await core.safe_send_response(interaction, "✅ 이미 종료된 게임입니다.", ephemeral=True)
         await interaction.response.send_modal(BaseballGuessModal(self))
 
     @discord.ui.button(label="🔄 새 게임 (3자리)", style=discord.ButtonStyle.primary, row=0)
@@ -999,16 +998,14 @@ class LiarGameView(core.SafeView):
         p_list = ", ".join(f"**{nm}**" for nm in self.players.values())
         if not self.started:
             desc = (
-                f"• **참가자 ({len(self.players)}/10명):** {p_list}\n\n"
-                "3명 이상 모이면 개설자가 **`[🎬 게임 시작]`** 버튼을 눌러 주제어와 라이어를 배정하세요!"
+                f"• **참가자 ({len(self.players)}/10명):** {p_list}\n"
+                "• 최소 3명 참가 시 게임을 시작할 수 있습니다."
             )
             color = 0x6366F1
         elif not self.revealed:
             desc = (
                 f"• **주제 카테고리:** **`{self.category}`**\n"
-                f"• **참가자 ({len(self.players)}명):** {p_list}\n\n"
-                "🕵️ 각자 **`[🔐 내 역할 확인]`** 버튼을 눌러 제시어(또는 라이어 여부)를 비밀리에 확인한 뒤 토론하세요!\n"
-                "토론이 끝나면 개설자가 **`[🎭 라이어 공개]`** 버튼을 눌러 결과를 확인합니다."
+                f"• **참가자 ({len(self.players)}명):** {p_list}"
             )
             color = 0xF59E0B
         else:
@@ -1016,8 +1013,7 @@ class LiarGameView(core.SafeView):
             desc = (
                 f"• **주제 카테고리:** `{self.category}`\n"
                 f"• **정답 제시어:** **`{self.word}`**\n"
-                f"• **🎭 정체 공개 — 라이어는:** **`{liar_name}`** 님이었습니다!\n\n"
-                "-# 이어서 하려면 개설자가 `[🎬 게임 시작]`(같은 인원) 또는 `[🔄 새 모집]` 버튼을 눌러주세요."
+                f"• **🎭 라이어:** **`{liar_name}`**"
             )
             color = 0xEF4444
         return discord.Embed(
@@ -1031,7 +1027,7 @@ class LiarGameView(core.SafeView):
     async def btn_join(self, interaction: discord.Interaction, button: discord.ui.Button):
         async with self._lock:
             if self.started:
-                return await core.safe_send_response(interaction, "⚠️ 이미 게임이 진행 중입니다! 새 라운드는 개설자가 `[🔄 새 모집]`을 눌러주세요.", ephemeral=True)
+                return await core.safe_send_response(interaction, "⚠️ 이미 게임이 진행 중입니다.", ephemeral=True)
             await core.safe_defer(interaction)
             uid = interaction.user.id
             if uid in self.players:
@@ -1051,7 +1047,7 @@ class LiarGameView(core.SafeView):
         if interaction.user.id != self.host.id:
             return await core.safe_send_response(interaction, "❌ 개설자만 게임을 시작할 수 있습니다.", ephemeral=True)
         if self.started and not self.revealed:
-            return await core.safe_send_response(interaction, "⚠️ 이미 라운드가 진행 중입니다! 먼저 `[🎭 라이어 공개]`로 현재 판을 종료해 주세요.", ephemeral=True)
+            return await core.safe_send_response(interaction, "⚠️ 이미 라운드가 진행 중입니다.", ephemeral=True)
         if len(self.players) < 3:
             return await core.safe_send_response(interaction, "❌ 최소 **3명 이상** 모여야 라이어 게임을 시작할 수 있습니다!", ephemeral=True)
         async with self._lock:
@@ -1135,7 +1131,7 @@ class BingoGameView(core.SafeView):
         rank_lines = [f"• **{nm}** — `{ln}줄`" for ln, nm in ranks[:10]]
         win_txt = f"\n\n🎉 **빙고 우승 ({self.target_lines}줄 달성):** " + ", ".join(f"**{w}**" for w in self.winners) if self.winners else ""
         return discord.Embed(
-            title=f"🎯 스피드 3×3 빙고 ({len(self.boards)}/20명 참가 · {self.target_lines}줄 먼저 완성!)",
+            title=f"🎯 3×3 빙고 ({len(self.boards)}/20명 · {self.target_lines}줄 승리)",
             description=(
                 f"• **호출된 숫자 ({len(self.called)}/9):** {called_str}\n\n"
                 + "\n".join(rank_lines)
@@ -1168,7 +1164,7 @@ class BingoGameView(core.SafeView):
     async def btn_my_board(self, interaction: discord.Interaction, button: discord.ui.Button):
         uid = interaction.user.id
         if uid not in self.boards:
-            return await core.safe_send_response(interaction, "ℹ️ 먼저 `[🎟️ 빙고판 참가]`를 눌러 참가해 주세요!", ephemeral=True)
+            return await core.safe_send_response(interaction, "ℹ️ 아직 빙고판에 참가하지 않았습니다.", ephemeral=True)
         _, brd = self.boards[uid]
         ln = routine_core.count_bingo_lines(brd, set(self.called), self.size)
         await core.safe_send_response(
@@ -1204,14 +1200,14 @@ class MiniBattleHubView(core.SafeView):
 
     def build_embed(self) -> discord.Embed:
         embed = discord.Embed(
-            title="🎲 채널 즉석 미니 대전 & 파티 게임 허브",
+            title="🎲 채널 즉석 미니 대전",
             description=(
-                "• **🎲 하이로우 주사위 대결:** 2~6명 2d6 최고점 승자 결정 (무료 친선전)\n"
-                "• **🔤 실시간 초성 퀴즈:** 프로세카·원신·스타레일·음식·상식 72종 초성 맞히기 (`+30💎`/문제)\n"
-                "• **⭕ 실시간 OX 퀴즈:** 다함께 O/X 투표 후 정답 공개 & 해설\n"
-                "• **⚾ 숫자 야구:** 3자리/4자리 중복 없는 숫자 스트라이크·볼 추리전\n"
-                "• **🎭 라이어 게임:** 3~10명 비밀 역할·제시어 확인 및 라이어 색출전\n"
-                "• **🎯 스피드 빙고:** 3×3 개인 빙고판 배부 & 2줄 먼저 완성 대결"
+                "• **주사위 대결:** 2~6명 2d6 최고점 승리\n"
+                "• **초성 퀴즈:** 프로세카·원신·스타레일·음식·상식 (`+30💎`/문제)\n"
+                "• **OX 퀴즈:** O/X 투표 및 해설\n"
+                "• **숫자 야구:** 3자리·4자리 숫자 추리\n"
+                "• **라이어 게임:** 3~10명 제시어·라이어 찾기\n"
+                "• **스피드 빙고:** 3×3 2줄 완성 대결"
             ),
             color=0x6366F1,
             timestamp=datetime.datetime.now(core.KST),

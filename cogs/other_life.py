@@ -89,17 +89,17 @@ def _next_tick_text(life: Dict[str, Any]) -> str:
     ceiling = other_life_core._stage_age_ceiling(int(life.get("beat", 1) or 1), cur_age)
     idle_used_beat = int(life.get("idle_years_beat", 0) or 0)
     if cur_age >= ceiling or idle_used_beat >= other_life_core.MAX_IDLE_YEARS_PER_BEAT:
-        return f"⏸️ {cur_age}세 분기점 숙성 완료 (선택지 클릭 시 다음 챕터로)"
+        return f"⏸️ {cur_age}세 분기점 완료"
 
     now_f = datetime.datetime.now(core.KST).timestamp()
     last_f = float(life.get("last_tick_at") or now_f)
     rem = max(0, int(sec_per_year - max(0.0, now_f - last_f)))
     if rem == 0:
-        return "⏳ 다음 일상(+1세) 반영 대기 중 (`🔄 세월 확인` 클릭)"
+        return "⏳ 다음 +1세 반영 대기 중"
     if rem >= 60:
         m, s = divmod(rem, 60)
-        return f"⏳ 다음 +1세까지 `{m}분 {s:02d}초` *(상한 {ceiling}세 · 즉시 진행 가능)*"
-    return f"⏳ 다음 +1세까지 `{rem}초` *(상한 {ceiling}세 · 즉시 진행 가능)*"
+        return f"⏳ 다음 +1세까지 `{m}분 {s:02d}초` (상한 {ceiling}세)"
+    return f"⏳ 다음 +1세까지 `{rem}초` (상한 {ceiling}세)"
 
 
 def _progress_bar_str(cur: int, total: int, width: int = 10) -> str:
@@ -270,7 +270,7 @@ class OtherLifeConfirmResetView(core.SafeView):
         gv = self.parent_view or OtherLifeGameView(interaction.user, self.guild_id, user_state=u_state)
         gv.user_state = u_state
         gv.mode = "setup"
-        gv.status_msg = "🧬 새로운 타인의 인생을 시작하기 위해 출신과 배율을 선택해 주세요."
+        gv.status_msg = ""
         gv._rebuild()
         await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
 
@@ -303,7 +303,7 @@ class OtherLifeConfirmResetView(core.SafeView):
         gv.user_state = u_state
         gv.mode = "play"
         gv.idle_logs = logs
-        gv.status_msg = "📖 현재 살아가던 인생으로 돌아왔습니다."
+        gv.status_msg = ""
         gv._rebuild()
         await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
 
@@ -416,7 +416,7 @@ class OtherLifeCollectionCareerSelect(discord.ui.Select):
         self.parent_view = parent_view
         options_def = [
             ("all", "🎯 진로·계열: 전체 보기", "🎯"),
-            ("group_a", "🎭 공용 서사 276종 (Group A)", "🎭"),
+            ("group_a", "🎭 공용 서사 276종", "🎭"),
             ("artist", "🎨 예술·창작가 계열", "🎨"),
             ("scholar", "🔬 학자·연구자 계열", "🔬"),
             ("entrepreneur", "💼 사업·개척가 계열", "💼"),
@@ -424,7 +424,7 @@ class OtherLifeCollectionCareerSelect(discord.ui.Select):
             ("guardian", "⚖️ 수호·언론인 계열", "⚖️"),
             ("wanderer", "🧭 방랑·기록가 계열", "🧭"),
             ("shadow", "🕶️ 그림자 브로커 계열", "🕶️"),
-            ("myth", "🌠 출신 초월 신화 (Group C)", "🌠"),
+            ("myth", "🌠 출신 초월 신화", "🌠"),
         ]
         opts = [
             discord.SelectOption(
@@ -566,7 +566,7 @@ class OtherLifeCollectionView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 도감은 **{self.user.display_name}**님의 기록입니다. `/설정` (`🎮 미니게임 4p` ➔ `📜 타인의 삶 엔딩도감`)에서 열어주세요!",
+                "❌ 본인의 엔딩 도감만 조작할 수 있습니다.",
                 ephemeral=True,
             )
             return False
@@ -816,9 +816,9 @@ class OtherLifeCollectionView(core.SafeView):
                     f"최장 수명 **`{u.get('longest_age', 0)}세`**\n\n"
                     f"**🏆 전체 도감 달성률**\n"
                     f"`{_progress_bar_str(unlocked_cnt, total_endings, 14)}`\n"
-                    f"• 공용 서사(Group A): **`{group_unlocked['A']}/{group_totals['A']}`** · "
-                    f"세부 전공(Group B): **`{group_unlocked['B']}/{group_totals['B']}`** · "
-                    f"신화(Group C): **`{group_unlocked['C']}/{group_totals['C']}`**"
+                    f"• 공용 서사: **`{group_unlocked['A']}/{group_totals['A']}`** · "
+                    f"세부 전공: **`{group_unlocked['B']}/{group_totals['B']}`** · "
+                    f"신화: **`{group_unlocked['C']}/{group_totals['C']}`**"
                 )[:4000],
                 color=0xA855F7,
                 timestamp=datetime.datetime.now(core.KST),
@@ -855,7 +855,6 @@ class OtherLifeCollectionView(core.SafeView):
                 value="\n".join(career_lines)[:1024],
                 inline=False,
             )
-            embed.set_footer(text="📚 도감 탭에서 미해금 엔딩의 구체적 달성 힌트와 검색 기능을 이용할 수 있습니다")
             return embed
 
         # ── Tab 2: 1,000종 엔딩 도감 (필터·검색·힌트) ──
@@ -881,7 +880,7 @@ class OtherLifeCollectionView(core.SafeView):
                     if len(hint) > 150:
                         hint = hint[:149] + "…"
                     lines.append(
-                        f"🔒 **[{slot_tag}] ???** `[{em['rarity']}]` *(초회 +80💎)*\n"
+                        f"🔒 **[{slot_tag}] ???** `[{em['rarity']}]`\n"
                         f"> 💡 {hint}"
                     )
 
@@ -906,7 +905,7 @@ class OtherLifeCollectionView(core.SafeView):
                 filter_badges.append(f"검색:'{self.search_query}'")
 
             filter_line = f"🔎 **적용 필터 ({len(filtered_ids):,}건 일치):** " + " · ".join(filter_badges) + "\n" if filter_badges else f"🔎 **전체 목록:** `{len(filtered_ids):,}건` 표시 중\n"
-            body_txt = "\n\n".join(lines) if lines else "*(선택한 조건·검색어에 해당하는 엔딩이 없습니다. 필터를 완화하거나 검색어를 비워보세요!)*"
+            body_txt = "\n\n".join(lines) if lines else "*(선택한 조건·검색어에 해당하는 엔딩이 없습니다)*"
 
             embed = discord.Embed(
                 title=f"📚 {uname}님의 타인의 인생 엔딩 도감 ({unlocked_cnt}/{total_endings:,}종)",
@@ -921,7 +920,7 @@ class OtherLifeCollectionView(core.SafeView):
                 timestamp=datetime.datetime.now(core.KST),
             )
             embed.set_footer(
-                text=f"엔딩 도감 {self.page + 1} / {max_p + 1} 페이지 (필터 {len(filtered_ids):,}종)  •  초회 해금 시 +80💎 보너스"
+                text=f"엔딩 도감 {self.page + 1} / {max_p + 1} 페이지 ({len(filtered_ids):,}종) · 초회 해금 +80💎"
             )
             return embed
 
@@ -938,7 +937,7 @@ class OtherLifeCollectionView(core.SafeView):
 
         if not hist:
             if not blocks:
-                blocks.append("*(아직 완결된 타인의 인생 전기가 없습니다. 첫 생애를 끝까지 살아보세요!)*")
+                blocks.append("*(아직 완결된 타인의 인생 전기가 없습니다)*")
         else:
             per = 5
             start = self.page * per
@@ -958,7 +957,7 @@ class OtherLifeCollectionView(core.SafeView):
             color=0x0EA5E9,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text=f"전기 아카이브 {self.page + 1} / {self._max_page() + 1} 페이지 (최근 50생애 보존)")
+        embed.set_footer(text=f"전기 아카이브 {self.page + 1} / {self._max_page() + 1} 페이지 (최근 50생애)")
         return embed
 
     async def _on_tab_summary(self, interaction: discord.Interaction):
@@ -1168,7 +1167,7 @@ class OtherLifeChronicleView(core.SafeView):
                 )
 
         embed.set_footer(
-            text=f"{uname}님의 일대기 {self.page + 1} / {self._max_page() + 1} 페이지 · 매 선택과 흐른 세월이 보존됩니다"
+            text=f"{uname}님의 일대기 · {self.page + 1} / {self._max_page() + 1} 페이지"
         )
         return embed
 
@@ -1230,7 +1229,7 @@ class OtherLifeRankingView(core.SafeView):
                 f"{badge} **{r['user_name']}** — 엔딩 **`{r['endings_cnt']}/{total_endings}종`** · "
                 f"최고 **`{r['best_score']:,}점`** · 완결 `{r['lives_completed']}회` *(최장 {r['longest_age']}세)*"
             )
-        body = "\n".join(lines) if lines else "*(아직 이 서버에 완결된 타인의 인생 기록이 없습니다. 첫 엔딩의 주인공이 되어보세요!)*"
+        body = "\n".join(lines) if lines else "*(완결된 인생 기록이 없습니다.)*"
         embed = discord.Embed(
             title="🏆 타인의 인생 — 서버 랭킹 TOP 10",
             description=(
@@ -1306,7 +1305,7 @@ class OtherLifeGameView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 인생 이야기는 **{self.user.display_name}**님이 진행 중입니다. `/설정` (`🎮 미니게임 4p` ➔ `👶 타인의 삶 플레이`)에서 본인만의 인생을 시작해 보세요!",
+                f"❌ **{self.user.display_name}**님이 진행 중인 게임입니다.",
                 ephemeral=True,
             )
             return False
@@ -1614,16 +1613,16 @@ class OtherLifeGameView(core.SafeView):
                 other_life_core.TIME_SCALES[other_life_core.DEFAULT_TIME_SCALE],
             )
             if self.selected_origin == "random":
-                origin_preview = "🎲 **무작위 출신** *(바닷가 보육원·시장통 국수집·한옥 서재 등 6가지 운명 중 랜덤 시작)*"
+                origin_preview = "🎲 **무작위 출신** *(6종 중 랜덤)*"
             else:
                 orig = other_life_core.ORIGINS[self.selected_origin]
                 origin_preview = f"{orig['name']} — *{orig['hook']}*\n> 유품: `{orig['item']}`"
 
             status_banner = f"\n🔔 {self.status_msg}\n" if self.status_msg else ""
             embed = discord.Embed(
-                title="📖 타인의 인생 — 새로운 일생의 첫 페이지",
+                title="📖 타인의 인생 — 새로운 일생",
                 description=(
-                    f"**{uname}**님, 0세부터 노년까지 20개 세부 전공과 **1,000종 멀티 엔딩**으로 이어지는 일생을 시작합니다."
+                    f"**{uname}**님의 새로운 일생을 시작합니다."
                     f"{status_banner}\n\n"
                     f"🧬 **선택된 출신 배경**\n{origin_preview}\n\n"
                     f"⏱️ **선택된 시간 배율:** **{scale_meta['name']}**\n"
@@ -1683,7 +1682,7 @@ class OtherLifeGameView(core.SafeView):
                 inline=False,
             )
             seed_str = f" · 시드: {active.get('seed_code')}" if active.get("seed_code") else ""
-            embed.set_footer(text=f"{uname}님의 타인의 인생{seed_str} · '📖 전체 일대기'로 처음부터 끝까지 다시 읽을 수 있습니다")
+            embed.set_footer(text=f"{uname}님의 타인의 인생{seed_str}")
             return embed
 
         # ── Active Play Embed ──
@@ -1730,12 +1729,7 @@ class OtherLifeGameView(core.SafeView):
         last_out = str(active.get("last_outcome") or "").strip()
         outcome_sec = f"📜 **직전 선택의 여파**\n> {last_out}\n\n" if last_out else ""
 
-        allowed_specs = other_life_core.CAREER_SPECIALTIES.get(str(active.get("career") or "none"), [])
-        spec_tip = (
-            "\n\n> 🎯 **세부 전공 변경 가능:** 아래 선택 메뉴에서 세부 전공을 바꾸면 무대와 선택지가 즉시 바뀝니다!"
-            if cur_beat == 8 and len(allowed_specs) > 1
-            else ""
-        )
+        spec_tip = ""
 
         stage_colors = {
             "childhood": 0x4ADE80,
@@ -1787,7 +1781,7 @@ class OtherLifeGameView(core.SafeView):
         quiet_rem = max(0, max_q - int(active.get("quiet_in_stage", 0) or 0))
         seed_txt = f" · 🌱 시드: {active.get('seed_code')}" if active.get("seed_code") else ""
         embed.set_footer(
-            text=f"{uname}님의 타인의 인생{seed_txt} · 조용한 1년 {quiet_rem}회 남음 · '전체 일대기'에서 열람"
+            text=f"{uname}님의 타인의 인생{seed_txt} · 조용한 1년 {quiet_rem}회 남음"
         )
         return embed
 
@@ -1826,7 +1820,7 @@ class OtherLifeGameView(core.SafeView):
         self.user_state = u_state
         self.idle_logs = logs
         self.mode = "play"
-        self.status_msg = "📖 진행 중이던 인생을 다시 펼쳤습니다."
+        self.status_msg = ""
         self._rebuild()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -1852,7 +1846,7 @@ class OtherLifeGameView(core.SafeView):
 
     async def _on_goto_setup(self, interaction: discord.Interaction):
         self.mode = "setup"
-        self.status_msg = "🧬 새로운 출신과 시간 배율을 선택해 주세요."
+        self.status_msg = ""
         self._rebuild()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -1887,11 +1881,7 @@ class OtherLifeGameView(core.SafeView):
         )
         self.user_state = u_state
         self.idle_logs = logs
-        self.status_msg = (
-            f"⏳ {yrs}년의 일상이 자연스럽게 흘러 일기장에 기록되었습니다!"
-            if yrs > 0
-            else "🔄 현재 시점까지 세월 상태를 확인했습니다."
-        )
+        self.status_msg = f"⏳ {yrs}년의 세월이 흘렀습니다." if yrs > 0 else ""
         self._rebuild()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -1957,7 +1947,7 @@ class OtherLifeGameView(core.SafeView):
 
 class OtherLifeSeedModal(core.SafeModal, title="🌱 시드 공유 모드로 새 인생 시작"):
     seed_input = discord.ui.TextInput(
-        label="공유 시드 코드 (친구와 같은 코드 입력 시 동일 조건 시작)",
+        label="공유 시드 코드",
         placeholder="예: OL-123456 또는 NOROSI2026",
         required=True,
         max_length=20,
@@ -2045,19 +2035,19 @@ class OtherLifeSeasonChallengeView(core.SafeView):
 class OtherLifeCog(
     commands.GroupCog,
     name="타인의인생",
-    description="📖 0세부터 노년까지 타인의 일생을 살아가는 스토리 시뮬레이션 (시간 배율 · 1,000종 멀티 엔딩)",
+    description="📖 타인의 일생을 살아가는 스토리 시뮬레이션",
 ):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="플레이", description="📖 타인의 인생을 시작하거나 진행 중이던 생애를 이어갑니다.")
+    @app_commands.command(name="플레이", description="📖 타인의 인생을 시작하거나 이어갑니다.")
     @app_commands.describe(
-        출신="새 인생 시작 시 고를 출신 환경 (미선택 시 이어하기/랜덤 선택창 표시)",
-        시간배율="인생 세월이 흐르는 시간 배율 (표준 60초=1년 추천 / 쾌속 30초 / 슬로우 3분 / 턴제)",
+        출신="새 인생 출신 환경",
+        시간배율="세월 진행 배율",
     )
     @app_commands.choices(
         출신=[
-            app_commands.Choice(name="🎲 랜덤 출신 (운명에 맡기기)", value="random"),
+            app_commands.Choice(name="🎲 랜덤 출신", value="random"),
             app_commands.Choice(name="🌊 바닷가 보육원 '해송원'", value="orphanage"),
             app_commands.Choice(name="🍜 시장통 24시 멸치국수집", value="noodle_shop"),
             app_commands.Choice(name="📚 오래된 한옥 서재 집안", value="scholar_home"),
@@ -2066,10 +2056,10 @@ class OtherLifeCog(
             app_commands.Choice(name="⛰️ 안개 낀 산골 약초방", value="mountain_clinic"),
         ],
         시간배율=[
-            app_commands.Choice(name="⚖️ 표준 세월 배율 (60초=1년 · 추천)", value="balanced"),
-            app_commands.Choice(name="⚡ 쾌속 세월 배율 (30초=1년)", value="brisk"),
-            app_commands.Choice(name="🕰️ 슬로우 라이프 (3분=1년)", value="slow"),
-            app_commands.Choice(name="📖 턴제 정주행 (대기 없음)", value="turn"),
+            app_commands.Choice(name="⚖️ 표준 (60초=1년)", value="balanced"),
+            app_commands.Choice(name="⚡ 쾌속 (30초=1년)", value="brisk"),
+            app_commands.Choice(name="🕰️ 슬로우 (3분=1년)", value="slow"),
+            app_commands.Choice(name="📖 턴제 (대기 없음)", value="turn"),
         ],
     )
     async def play_cmd(
@@ -2115,7 +2105,7 @@ class OtherLifeCog(
             view.selected_scale = scale_val
         if origin_val and has_unfinished:
             view.selected_origin = origin_val
-            status_msg = "ℹ️ 이미 진행 중인 인생을 불러왔습니다. 새로 시작하려면 `🔁 새 인생` 버튼을 눌러주세요."
+            status_msg = "ℹ️ 이미 진행 중인 인생을 불러왔습니다."
         if status_msg:
             view.status_msg = status_msg
         view._rebuild()
@@ -2123,7 +2113,7 @@ class OtherLifeCog(
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
-    @app_commands.command(name="도감", description="📜 해금한 1,000종 멀티 엔딩 도감(필터·검색·수집요약)과 내가 살아온 인생 전기 아카이브를 봅니다.")
+    @app_commands.command(name="도감", description="📜 해금한 엔딩 도감과 인생 전기 기록을 봅니다.")
     async def collection_cmd(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         gid = interaction.guild_id or 0

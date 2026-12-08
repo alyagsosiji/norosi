@@ -3438,23 +3438,23 @@ class StatsCog(commands.Cog):
         embed = await asyncio.to_thread(view.build_embed, notice_msg)
         await ctx.send(embed=embed, view=view)
 
-    @app_commands.command(name="초대", description="🤖 내 서버에 norosi 봇을 초대하는 링크와 공식 서포트 서버 안내를 확인합니다.")
+    @app_commands.command(name="초대", description="🤖 norosi 봇 초대 링크와 서포트 서버 안내를 확인합니다.")
     async def invite_cmd(self, interaction: discord.Interaction):
         embed = build_invite_embed(self.bot.user)
         view = InviteHubView(self.bot.user)
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=False)
 
-    @app_commands.command(name="약관", description="📜 서비스 이용약관 · 개인정보 처리방침 · 저작권 면책 고지 · 건전 게임 운영 정책을 확인합니다.")
+    @app_commands.command(name="약관", description="📜 서비스 이용약관·개인정보 처리방침·저작권·운영 정책을 확인합니다.")
     async def terms_privacy_cmd(self, interaction: discord.Interaction):
         view = TermsPrivacyView(tab="tos")
         await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=False)
 
-    @app_commands.command(name="데이터삭제", description="🗑️ [개인정보 자기결정권] 봇에 저장된 내 모든 프로필·도감·포인트 데이터를 즉시 영구 삭제합니다.")
+    @app_commands.command(name="데이터삭제", description="🗑️ 봇에 저장된 내 모든 개인 데이터를 영구 삭제합니다.")
     async def delete_my_data_cmd(self, interaction: discord.Interaction):
         view = UserDataDeleteView(interaction.user)
         await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
 
-    @app_commands.command(name="서버데이터삭제", description="🗑️ [서버 관리자 전용] 현재 서버의 모든 설정·로그·통계·패널 데이터를 즉시 영구 삭제합니다.")
+    @app_commands.command(name="서버데이터삭제", description="🗑️ [관리자 전용] 현재 서버의 모든 설정·로그·통계 데이터를 영구 삭제합니다.")
     @app_commands.default_permissions(administrator=True)
     async def delete_guild_data_cmd(self, interaction: discord.Interaction):
         if not interaction.guild or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
@@ -3481,8 +3481,8 @@ class StatsCog(commands.Cog):
     # ==========================================
     # 카테고리 5 - 4: /유저정보 (멤버 상세 프로필 조회기)
     # ==========================================
-    @app_commands.command(name="유저정보", description="멤버의 디스코드 가입일, 서버 입장 순번, 보유 역할, 출석/크리스탈/채팅 활동량을 종합 조회합니다.")
-    @app_commands.describe(유저="(선택) 상세 정보를 조회할 서버 멤버 (미지정 시 본인 조회)")
+    @app_commands.command(name="유저정보", description="멤버의 가입일, 입장 순번, 보유 역할, 활동량을 조회합니다.")
+    @app_commands.describe(유저="조회할 서버 멤버 (미지정 시 본인)")
     async def user_profile_info_cmd(
         self,
         interaction: discord.Interaction,
@@ -3502,10 +3502,10 @@ class StatsCog(commands.Cog):
         )
 
     # ==========================================
-    # 카테고리 4 - 2: /날씨 (초정밀 실시간 기상 & 미세먼지 & 시간별 강수 예보)
+    # 카테고리 4 - 2: /날씨 (실시간 기상 & 미세먼지 & 시간별 강수 예보)
     # ==========================================
-    @app_commands.command(name="날씨", description="기상청/ECMWF 실시간 관측 데이터로 지역별 기온, 체감온도, 미세먼지, 시간별 강수확률 및 우산 가이드를 조회합니다.")
-    @app_commands.describe(지역="조회할 도시·시·군·구·동 이름 (예: 서울, 강남, 부산, 수원, 대전, 제주, 도쿄)")
+    @app_commands.command(name="날씨", description="지역별 실시간 기온, 체감온도, 미세먼지, 시간별 강수확률을 조회합니다.")
+    @app_commands.describe(지역="조회할 지역 이름 (예: 서울, 강남, 부산, 제주, 도쿄)")
     async def accurate_weather_cmd(
         self,
         interaction: discord.Interaction,
@@ -3523,10 +3523,10 @@ class StatsCog(commands.Cog):
     # ==========================================
     # 카테고리 1 - 2: /끝말잇기 (실시간 끝말잇기 배틀 — 두음법칙 완벽 적용)
     # ==========================================
-    @app_commands.command(name="끝말잇기", description="표준 두음법칙이 적용되는 실시간 끝말잇기 대결! (봇 1:1 대결 또는 서버 멤버와 턴제 배틀)")
+    @app_commands.command(name="끝말잇기", description="두음법칙이 적용되는 끝말잇기 대결을 시작합니다.")
     @app_commands.describe(
-        상대유저="(선택) 함께 대결할 서버 멤버 (비워두면 세카이 AI 봇과 1:1 대결!)",
-        시작단어="(선택) 첫 시작 단어 (2글자 이상 한글 명사, 미지정 시 랜덤 제시)"
+        상대유저="함께 대결할 서버 멤버 (비우면 봇과 1:1 대결)",
+        시작단어="첫 시작 단어 (2글자 이상 한글 명사)"
     )
     async def word_chain_game_cmd(
         self,
@@ -3551,11 +3551,11 @@ class StatsCog(commands.Cog):
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
     # ==========================================
-    # 카테고리 1 - 3: /러시안룰렛 (스릴 만점 6연발 리볼버 벌칙 서바이벌 게임 — 무료 친선전)
+    # 카테고리 1 - 3: /러시안룰렛
     # ==========================================
-    @app_commands.command(name="러시안룰렛", description="6연발 리볼버에 장난감 탄환을 장전하고 방아쇠를 당기는 무료 벌칙 서바이벌 파티 게임!")
+    @app_commands.command(name="러시안룰렛", description="6연발 리볼버 벌칙 파티 게임입니다.")
     @app_commands.describe(
-        실탄수="(선택) 6연발 실린더에 넣을 탄환 개수 (1~5발, 기본: 1발)",
+        실탄수="장전할 탄환 개수 (1~5발, 기본 1발)",
     )
     async def russian_roulette_cmd(
         self,
@@ -3568,18 +3568,18 @@ class StatsCog(commands.Cog):
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
     # ==========================================
-    # 카테고리 1 - 1: /건의 (익명/계정공개 선택 + 미디어 첨부 + 약관 안내)
+    # 카테고리 1 - 1: /건의
     # ==========================================
-    @app_commands.command(name="건의", description="봇 개발진 및 운영진에게 익명 또는 계정 공개로 건의사항이나 피드백을 전달합니다 (이미지/미디어 첨부 지원).")
+    @app_commands.command(name="건의", description="익명 또는 계정 공개로 건의사항이나 버그 제보를 전달합니다.")
     @app_commands.describe(
-        유형="건의 접수 방식 선택 (🔒 익명 건의: 정보 비공개 / 📢 계정 공개: 닉네임·ID 포함)",
-        제목="(선택) 건의 한줄 요약 제목 (미입력 시 상세 작성 모달 창 열기)",
-        내용="(선택) 상세 건의 내용",
-        첨부파일="(선택) 버그 스크린샷, 오류 화면 또는 참고 이미지/미디어 파일"
+        유형="접수 방식 (익명 / 계정 공개)",
+        제목="건의 제목 (미입력 시 작성 창 열기)",
+        내용="상세 건의 내용",
+        첨부파일="참고 이미지 또는 미디어 파일"
     )
     @app_commands.choices(유형=[
-        app_commands.Choice(name="🔒 익명 건의 (내 계정/ID 비공개, 순수 내용만 접수)", value="anonymous"),
-        app_commands.Choice(name="📢 계정 공개 건의 (닉네임·ID 포함, 답변/피드백 수신 가능)", value="public")
+        app_commands.Choice(name="🔒 익명 건의", value="anonymous"),
+        app_commands.Choice(name="📢 계정 공개 건의", value="public")
     ])
     async def suggestion_cmd(
         self,
@@ -3733,21 +3733,19 @@ class StatsCog(commands.Cog):
             file = discord.File(fp, filename=filename)
 
             embed = discord.Embed(
-                title=f"🏰 [{guild.name}] 서버 구조 안전 백업 완료",
+                title=f"🏰 [{guild.name}] 서버 구조 백업 완료",
                 description=(
-                    f"서버의 전체 역할, 카테고리, 채널 및 기본 설정 데이터를 JSON 파일로 정상 추출했습니다.\n\n"
+                    f"서버의 역할, 카테고리, 채널 및 설정 데이터를 JSON 파일로 추출했습니다.\n\n"
                     f"• **백업 생성 시각:** `{backup_data['timestamp']}`\n"
                     f"• **역할(Roles) 수:** `{len(backup_data['roles'])}개`\n"
                     f"• **카테고리 수:** `{len(backup_data['categories'])}개`\n"
-                    f"• **채널 수:** `{len(backup_data['channels'])}개` (텍스트/음성/포럼 등)\n"
+                    f"• **채널 수:** `{len(backup_data['channels'])}개`\n"
                     f"• **커스텀 이모지 수:** `{len(backup_data['emojis'])}개`\n"
-                    f"• **백업 파일 크기:** `{len(json_bytes) / 1024:.2f} KB`\n\n"
-                    "🔒 *첨부된 JSON 백업 파일은 서버 복구 및 템플릿 마이그레이션에 안전하게 사용하실 수 있습니다.*"
+                    f"• **백업 파일 크기:** `{len(json_bytes) / 1024:.2f} KB`"
                 ),
                 color=discord.Color.from_rgb(0, 204, 221),
                 timestamp=now_kst
             )
-            embed.set_footer(text="[봇주인 전용] norosi Safety Guard")
             await interaction.followup.send(embed=embed, file=file, ephemeral=True)
 
         else:
@@ -3762,9 +3760,9 @@ class StatsCog(commands.Cog):
             file = discord.File(fp, filename=filename)
 
             embed = discord.Embed(
-                title="💾 [norosi DB] 전체 데이터베이스 안전 백업 완료",
+                title="💾 전체 데이터베이스 백업 완료",
                 description=(
-                    "봇의 모든 D-Day, 출석, 크리스탈, 보유 카드, 랭킹 및 통계 데이터를 JSON 백업 파일로 생성했습니다.\n\n"
+                    "봇 데이터베이스를 JSON 파일로 추출했습니다.\n\n"
                     f"• **백업 생성 시각:** `{now_kst.strftime('%Y-%m-%d %H:%M:%S KST')}`\n"
                     f"• **유저 프로필 수:** `{len(core.as_dict(clean_db.get('user_profiles')))}개`\n"
                     f"• **D-Day 일정 수:** `{len(core.as_dict(clean_db.get('ddays')))}개`\n"
@@ -3775,7 +3773,6 @@ class StatsCog(commands.Cog):
                 color=discord.Color.green(),
                 timestamp=now_kst
             )
-            embed.set_footer(text="[봇주인 전용] norosi Cloud Backup")
             await interaction.followup.send(embed=embed, file=file, ephemeral=True)
 
     # ==========================================
@@ -3856,7 +3853,7 @@ class WeatherRefreshView(core.SafeView):
         hourly_str = "  |  ".join(hourly_lines) if hourly_lines else "예보 데이터 갱신 중"
 
         embed = discord.Embed(
-            title=f"{w.get('weather_emoji', '🌤️')} [{w.get('location', self.query or '서울')}] 초정밀 실시간 기상 & 대기질 리포트",
+            title=f"{w.get('weather_emoji', '🌤️')} [{w.get('location', self.query or '서울')}] 실시간 기상 & 대기질 리포트",
             description=(
                 f"📍 **관측 좌표:** `위도 {w.get('lat', '-')}, 경도 {w.get('lon', '-')}` · 🕒 **기준:** `{now_kst.strftime('%Y-%m-%d %H:%M KST')}`\n\n"
                 f"### 🌡️ 현재 기온: **`{w.get('temp', 0.0):.1f}°C`** ({w.get('weather_desc', '맑음')})\n"
@@ -4297,7 +4294,7 @@ class RussianRouletteView(core.SafeView):
         danger_pct = round((self.bullets / max(1, rem_slots)) * 100, 1) if not self.finished else 0.0
 
         embed = discord.Embed(
-            title="🔫 스릴 만점 노로시 러시안룰렛 (6연발 무료 서바이벌)",
+            title="🔫 노로시 러시안룰렛",
             description=(
                 f"🎯 **장전 탄환:** `6발 중 {self.bullets}발` (현재 격발 확률: **`{danger_pct}%`**)\n"
                 f"🔥 **연속 생존 기록:** **`{self.survivor_streak}연속 생존`** · **참가자:** `{len(self.participants)}명`\n\n"
@@ -4307,7 +4304,7 @@ class RussianRouletteView(core.SafeView):
             color=discord.Color.red() if self.finished else discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST)
         )
-        embed.set_footer(text=f"개설자: {self.host_user.display_name} • 재화 차감 없는 건전 파티 미니게임")
+        embed.set_footer(text=f"개설자: {self.host_user.display_name}")
         return embed
 
     @discord.ui.button(label="🔫 방아쇠 당기기", style=discord.ButtonStyle.danger, row=0)
@@ -4378,7 +4375,7 @@ class RussianRouletteView(core.SafeView):
         await interaction.response.send_modal(RouletteCustomSetupModal(self))
 
 
-class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 탄환 개수 설정 (무료 친선모드)"):
+class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 탄환 수 설정"):
     bullets_input = discord.ui.TextInput(
         label="장전할 탄환 개수 (1 ~ 5발, 기본 1발)",
         placeholder="예: 1, 2, 3",
@@ -4500,11 +4497,10 @@ async def save_and_notify_suggestion(
 def build_suggestion_result_embed(entry: dict) -> discord.Embed:
     is_anon = entry["is_anonymous"]
     embed = discord.Embed(
-        title=f"✅ 건의사항이 성공적으로 접수되었습니다! ({entry['id']})",
+        title=f"✅ 건의사항이 접수되었습니다. ({entry['id']})",
         description=(
-            "보내주신 소중한 의견은 norosi 봇 개발 및 서비스 개선에 적극 반영됩니다.\n\n"
             f"📌 **건의 제목:** `{entry['title']}`\n"
-            f"🔒 **공개 유형:** {'🔒 익명 건의 (내 계정 정보 비공개)' if is_anon else '📢 계정 공개 건의 (답변 및 피드백 가능)'}\n"
+            f"🔒 **공개 유형:** {'🔒 익명 건의 (정보 비공개)' if is_anon else '📢 계정 공개 건의'}\n"
             f"🕒 **접수 시각:** `{entry['created_at']}`\n\n"
             f"**접수된 내용 요약:**\n> {entry['content'][:250]}{'...' if len(entry['content']) > 250 else ''}\n\n"
             f"{SUGGESTION_TERMS_SUMMARY}"
@@ -4523,7 +4519,6 @@ def build_suggestion_result_embed(entry: dict) -> discord.Embed:
         if any(ext in url_lower for ext in (".png", ".jpg", ".jpeg", ".webp", ".gif")):
             embed.set_image(url=entry["attachment_url"])
 
-    embed.set_footer(text="이용약관 및 개인정보 처리방침에 따라 안전하게 보호·처리됩니다.")
     return embed
 
 
@@ -4544,24 +4539,24 @@ class SuggestionSubmitModal(core.SafeModal):
         self.attachment_name = attachment_name
 
         self.sugg_title = discord.ui.TextInput(
-            label="건의 제목 (한줄 요약)",
-            placeholder="예: 음악 추천 기능에 J-POP / 보컬로이드 태그 추가해 주세요",
+            label="건의 제목",
+            placeholder="예: 음악 추천 기능에 J-POP / 보컬로이드 태그 추가",
             default=(initial_title or "")[:80],
             min_length=2,
             max_length=80,
             required=True
         )
         self.sugg_content = discord.ui.TextInput(
-            label="상세 건의 내용 (약관 준수)",
+            label="상세 건의 내용",
             style=discord.TextStyle.paragraph,
-            placeholder="건의 사항이나 버그 내용, 제안 아이디어를 자유롭게 적어주세요. (욕설/비방 금지)",
+            placeholder="건의 사항이나 버그 내용을 입력해 주세요.",
             min_length=5,
             max_length=1500,
             required=True
         )
         self.sugg_media_url = discord.ui.TextInput(
-            label="추가 이미지/스크린샷 링크 (선택)",
-            placeholder="예: https://cdn.discordapp.com/... 또는 Imgur 링크 (미입력 가능)",
+            label="참고 이미지 URL (선택)",
+            placeholder="예: https://cdn.discordapp.com/...",
             default=attachment_url or "",
             required=False,
             max_length=500

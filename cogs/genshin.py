@@ -231,7 +231,7 @@ def _build_genshin_result_embed(result: dict, user: discord.abc.User | None) -> 
     embed.add_field(name="🧭 천장 스택 & 재화 현황", value=f"{pity_line}\n{wallet_line}", inline=False)
     if user:
         embed.set_author(name=f"{user.display_name}님의 티바트 기원", icon_url=getattr(getattr(user, "display_avatar", None), "url", None))
-    embed.set_footer(text=f"하단 버튼으로 현재 창에서 즉시 재기원·배너 전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
+    embed.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
 
     high_items = [it for it in drawn if it["rank"] >= 5]
     if not high_items and len(drawn) == 1:
@@ -503,15 +503,12 @@ async def return_to_genshin_gacha_view(
     )
     embed = discord.Embed(
         title=f"🌠 원신 티바트 기원 — {b_cfg['name']}",
-        description=(
-            f"👤 **{target_user.display_name}**님의 기원 대기 화면입니다.\n"
-            f"└ 하단 **`[🌠 10회 기원]`** 또는 **`[✨ 1회 기원]`** 버튼으로 바로 기원할 수 있습니다!"
-        ),
+        description=f"👤 **{target_user.display_name}**님의 기원 대기 화면입니다.",
         color=discord.Color.from_rgb(244, 198, 92),
         timestamp=datetime.datetime.now(core.KST),
     )
     embed.add_field(name="🧭 천장 스택 & 재화 현황", value=f"{pity_line}\n{wallet_line}", inline=False)
-    embed.set_footer(text=f"하단 버튼으로 현재 창에서 즉시 기원·배너 전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
+    embed.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
     await core.safe_edit_response(interaction, content=None, embeds=[embed], attachments=[], view=repull_view)
 
 
@@ -1750,7 +1747,7 @@ class GenshinPokedexView(core.SafeView):
                 f"{list_body}"
             )[:4050],
             color=discord.Color.from_rgb(244, 198, 92),
-        ).set_footer(text=f"페이지 {self.page + 1}/{max_page} • 공식 DB 전체 {stats['total_all']}종 동기화 완료")
+        ).set_footer(text=f"페이지 {self.page + 1}/{max_page}")
 
 
 class GenshinShopView(core.SafeView):
@@ -2240,7 +2237,7 @@ class GenshinRateView(core.SafeView):
                 f"• **픽업 ★★★★ 무기 (75% 확률업):** `{w4_txt}`\n"
                 f"• **공식 DB 구성:** ★5/★4 무기 · ★4 상시 캐릭터 · ★3 기원 무기 13종 (10회 내 ★4 이상 확정)\n"
                 f"• **기본 5성 확률:** `0.7%` (`63스택`부터 매회 +7% 소프트 천장 · `80스택` 확정)\n"
-                f"• **신의 궤도 (`0/1 ➔ 1/1`):** 원하는 무기 미획득 시 운명 포인트 1 적립, 다음 ★5는 **100% 목표 무기 확정!** (`/설정` ➔ `🧭 원신 신의 궤도`)"
+                f"• **신의 궤도 (`0/1 ➔ 1/1`):** 원하는 무기 미획득 시 운명 포인트 1 적립, 다음 ★5는 목표 무기 확정"
             )
         elif self.banner_key == "artifact":
             a1, a2 = eff.get("artifact_1"), eff.get("artifact_2")
@@ -2407,7 +2404,6 @@ def _build_genshin_profile_embed(target: discord.abc.User, u_data: dict) -> disc
             thumb_url = disp_av.url
     if thumb_url:
         emb.set_thumbnail(url=thumb_url)
-    emb.set_footer(text="하단 메뉴에서 다른 여행자 프로필 전환 · 대표캐/상태문구 편집이 가능합니다")
     return emb
 
 
@@ -2832,7 +2828,7 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
         if not await self.bot.is_bot_owner_user(interaction.user):
             return await core.safe_send_response(
                 interaction,
-                "⛔ **권한 부족:** 원신 픽업 설정(`/설정` ➔ `👑 원신 픽업`)은 **봇 주인(소유자) 전용** 기능입니다!",
+                "⛔ **권한 부족:** 원신 픽업 설정은 **봇 주인 전용** 기능입니다.",
                 ephemeral=True,
             )
 

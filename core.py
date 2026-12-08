@@ -11836,7 +11836,7 @@ GUILD_FEATURE_MODULES: list[dict] = [
         "emoji": "🎣",
         "category": "minigame",
         "default_on": True,
-        "desc": "3대수역 낚시 출조, 주말/제철 낚시대회, 프라이빗 수족관, 낚시 상점/강화 공방, 가방/시세/보스레이드, 어류도감/랭킹",
+        "desc": "낚시 출조, 낚시대회, 수족관, 상점/강화, 가방/시세/보스레이드, 어류도감/랭킹",
     },
     {
         "key": "mod_life",
@@ -11852,7 +11852,7 @@ GUILD_FEATURE_MODULES: list[dict] = [
         "emoji": "🎲",
         "category": "minigame",
         "default_on": True,
-        "desc": "타인의 삶 인생 시뮬레이션/엔딩도감, 실시간 끝말잇기, 스릴 러시안룰렛, 즉석 미니 대전, 통합 도감/랭킹 허브",
+        "desc": "타인의 삶, 끝말잇기, 러시안룰렛, 미니 대전, 도감/랭킹 허브",
     },
     {
         "key": "mod_personal_eco",
@@ -11860,7 +11860,7 @@ GUILD_FEATURE_MODULES: list[dict] = [
         "emoji": "🪪",
         "category": "personal",
         "default_on": True,
-        "desc": "통합 PNG 프로필카드, 프로세카 프로필/오시 설정, 칭호 상점/쇼케이스/업적, 크리스탈 송금, 골드⇄크리스탈 환전",
+        "desc": "프로필 카드, 프로세카 프로필/오시, 칭호/업적, 송금/환전",
     },
     {
         "key": "mod_routine_study",
@@ -11876,7 +11876,7 @@ GUILD_FEATURE_MODULES: list[dict] = [
         "emoji": "🛡️",
         "category": "advanced",
         "default_on": True,
-        "desc": "역할버튼/반응역할 스튜디오, 스마트 공지발송, 1:1 문의티켓, 실시간 카운트다운, 자동 고정메시지, 메시지청소/스케줄",
+        "desc": "역할버튼/반응역할, 공지발송, 문의티켓, 카운트다운, 자동 고정메시지, 메시지청소",
     },
     {
         "key": "mod_admin_auto_off",

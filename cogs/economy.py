@@ -118,7 +118,6 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
         if un_txt:
             embed.add_field(name="🎉 새 업적 칭호 자동 해금!", value=un_txt, inline=False)
 
-    embed.set_footer(text=f"norosi Unified Profile Card · 종합 티어 RANK {tier_rank} · 하단 메뉴로 멤버 전환/일일 패스/커스텀 명함/테마를 조작할 수 있습니다")
     return embed
 
 
@@ -192,8 +191,7 @@ class ProfileCardView(core.SafeView):
             embed = discord.Embed(
                 title="💖 내 최애(오시) 캐릭터 빠른 설정",
                 description=(
-                    f"현재 설정된 최애 캐릭터: **`{cur_oshi}`**\n"
-                    "아래에서 유닛을 고른 뒤 캐릭터를 선택하면 프로필 카드와 마이세카이에 즉시 반영됩니다."
+                    f"현재 설정된 최애 캐릭터: **`{cur_oshi}`**"
                 ),
                 color=0xF472B6,
             )
@@ -264,7 +262,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 일일미션 패스 보상 수령 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🪪 프세카 커스텀명함(PNG)",
+        label="🪪 프세카 커스텀명함",
         style=discord.ButtonStyle.primary,
         row=1,
         custom_id="norosi:ProfileCardView:pjsk_cuff",
@@ -279,7 +277,7 @@ class ProfileCardView(core.SafeView):
             t_info = stats.get("title") or {}
             accent_rgb = stats.get("custom_bg_rgb") or stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248))
             cuff_embed = discord.Embed(
-                title=f"🪪 {t_info.get('emoji', '🎤')} {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
+                title=f"🪪 {t_info.get('emoji', '🎤')} {stats.get('user_name', '유저')}님의 프로세카 커스텀 명함",
                 description=(
                     f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
                     f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`** (`{sek.get('unique_cards', 0)}종`)\n"
@@ -369,7 +367,7 @@ class ProfileCardView(core.SafeView):
 
     @discord.ui.select(
         cls=discord.ui.UserSelect,
-        placeholder="👤 다른 서버 멤버의 통합 PNG 프로필 카드로 전환...",
+        placeholder="👤 다른 멤버의 프로필 카드로 전환...",
         min_values=1,
         max_values=1,
         row=2,
@@ -531,7 +529,7 @@ class ProfileCustomHexModal(core.SafeModal, title="🎨 프로필 카드 배경 
         self.custom_view._rebuild()
         await core.safe_edit_response(interaction, embed=self.custom_view.build_embed(), view=self.custom_view)
         refreshed = await self.custom_view._refresh_parent_card(interaction.user)
-        suffix = "\n✨ 프로필 카드 PNG도 자동으로 새로고침되었습니다!" if refreshed else "\n💡 프로필 카드에서 `[🔄 카드 새로고침]`을 누르면 즉시 반영됩니다!"
+        suffix = "" if refreshed else "\n💡 프로필 카드에서 `[🔄 카드 새로고침]`을 누르면 반영됩니다."
         await interaction.followup.send(msg + suffix, ephemeral=True)
 
 
@@ -604,8 +602,7 @@ class ProfileCardCustomView(core.SafeView):
                 self.cur_hex = new_hex
                 self._rebuild()
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-                if await self._refresh_parent_card(interaction.user):
-                    msg += "\n✨ 프로필 카드 PNG도 자동으로 새로고침되었습니다!"
+                await self._refresh_parent_card(interaction.user)
             await interaction.followup.send(msg, ephemeral=True)
 
         sel_grad.callback = _on_grad
@@ -637,8 +634,7 @@ class ProfileCardCustomView(core.SafeView):
                 self.cur_game = chosen_g
                 self._rebuild()
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-                if await self._refresh_parent_card(interaction.user):
-                    msg += "\n✨ 프로필 카드 PNG도 자동으로 새로고침되었습니다!"
+                await self._refresh_parent_card(interaction.user)
             await interaction.followup.send(msg, ephemeral=True)
 
         sel_game.callback = _on_game
@@ -668,8 +664,7 @@ class ProfileCardCustomView(core.SafeView):
                 self.cur_game = "sekai"
                 self._rebuild()
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-                if await self._refresh_parent_card(interaction.user):
-                    msg += "\n✨ 프로필 카드 PNG도 자동으로 새로고침되었습니다!"
+                await self._refresh_parent_card(interaction.user)
             await interaction.followup.send(msg, ephemeral=True)
 
         btn_reset.callback = _on_reset
@@ -679,11 +674,10 @@ class ProfileCardCustomView(core.SafeView):
         rgb = economy_core.parse_hex_color(self.cur_hex) if self.cur_hex else (56, 189, 248)
         g_lbl = economy_core.PROFILE_PRIMARY_GAMES.get(self.cur_game, {}).get("label", "프로세카")
         return discord.Embed(
-            title="🎨 통합 프로필 카드 PNG 커스텀 설정",
+            title="🎨 프로필 카드 커스텀 설정",
             description=(
                 f"• **배경 그라데이션 색상:** **`{self.cur_hex or '테마/칭호 자동'}`**\n"
-                f"• **좌상단 대표 게임 패널:** **`{g_lbl}`**\n\n"
-                "💡 변경하면 열려 있는 프로필 카드 PNG가 자동으로 새로고침됩니다!"
+                f"• **좌상단 대표 게임 패널:** **`{g_lbl}`**"
             ),
             color=discord.Color.from_rgb(*(rgb or (56, 189, 248))),
             timestamp=datetime.datetime.now(core.KST),
@@ -797,7 +791,7 @@ class ProfileThemeSelect(discord.ui.Select):
                 )
             )
         super().__init__(
-            placeholder="🎨 프로필 카드(PNG) 커스텀 네온·프레임 테마 선택...",
+            placeholder="🎨 프로필 카드 테마 선택...",
             min_values=1,
             max_values=1,
             options=opts[:25],
@@ -886,7 +880,7 @@ class TitleStudioView(core.SafeView):
         self.add_item(btn_card)
 
         btn_cuff = discord.ui.Button(
-            label="🎤 프세카 커스텀명함(PNG)",
+            label="🎤 프세카 커스텀명함",
             style=discord.ButtonStyle.primary,
             row=2,
             custom_id="norosi:TitleStudioView:preview_cuff",
@@ -895,7 +889,7 @@ class TitleStudioView(core.SafeView):
         self.add_item(btn_cuff)
 
         btn_lotto = discord.ui.Button(
-            label="🎟️ 주간 무료 추첨",
+            label="🎟️ 주간 추첨",
             style=discord.ButtonStyle.success,
             row=2,
             custom_id="norosi:TitleStudioView:open_lottery",
@@ -926,7 +920,7 @@ class TitleStudioView(core.SafeView):
         sek = stats.get("sekai") or {}
         accent_rgb = stats.get("custom_bg_rgb") or stats.get("profile_theme_meta", {}).get("rgb", (56, 189, 248))
         cuff_embed = discord.Embed(
-            title=f"🪪 {stats.get('user_name', '유저')}님의 프로세카 커스텀 프로필 명함 (커프)",
+            title=f"🪪 {stats.get('user_name', '유저')}님의 프로세카 커스텀 명함",
             description=(
                 f"• **최애(오시):** **`{sek.get('oshi', '미설정')}`**  ·  **플레이어 랭크:** **`Rank.{sek.get('player_rank', 1)}`**\n"
                 f"• **5인 유닛 덱 종합력:** **`⚔️ {sek.get('deck_power', 0):,}`**  ·  **도감 수집률:** **`{sek.get('collect_pct', 0):.1f}%`**"
@@ -952,7 +946,7 @@ class TitleStudioView(core.SafeView):
 
     async def _on_refresh(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
-        self.status_msg = "🔄 칭호·테마 및 배지 보유 상태를 최신으로 갱신했습니다."
+        self.status_msg = ""
         await self.refresh()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -989,7 +983,7 @@ class TitleStudioView(core.SafeView):
             title=f"🏷️ {st['user_name']}님의 칭호 상점 · 프로필 테마 & 배지 쇼케이스",
             description=(
                 f"• **현재 장착 칭호:** {cur['emoji']} **`{cur['tag']}`**  ·  **보유 크리스탈:** **`{st['crystals']:,}💎`**\n"
-                f"• **적용된 카드 테마:** {theme_meta['emoji']} **`{theme_meta['name']}`** *(드롭다운 2열에서 변경 가능)*\n"
+                f"• **적용된 카드 테마:** {theme_meta['emoji']} **`{theme_meta['name']}`**\n"
                 f"• **보유 배지 ({len(badges)}/{len(economy_core.BADGE_CATALOG)}):** {badge_line}"
                 f"{banner}\n\n"
                 + "\n".join(lines)
@@ -997,14 +991,13 @@ class TitleStudioView(core.SafeView):
             color=discord.Color.from_rgb(*(st.get("custom_bg_rgb") or theme_meta.get("rgb", cur.get("rgb", (56, 189, 248))))),
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="장착 칭호와 프로필 카드 테마는 PNG 프로필 카드와 프세카 커스텀 명함에 즉시 반영됩니다.")
         return embed
 
 
 # ==========================================
-# 2-A. 주간 무료 행운 추첨 스튜디오 뷰 (사행성 제로 · 재화 차감 없음)
+# 2-A. 주간 행운 추첨 스튜디오 뷰
 # ==========================================
-class LotteryManualPickModal(core.SafeModal, title="🔢 주간 무료 추첨 번호 선택 (1~20 중 4개)"):
+class LotteryManualPickModal(core.SafeModal, title="🔢 주간 추첨 번호 선택 (1~20 중 4개)"):
     nums_input = discord.ui.TextInput(
         label="1~20 사이의 중복 없는 숫자 4개 입력",
         placeholder="예: 3 7 12 19 (공백 또는 쉼표로 구분)",
@@ -1062,7 +1055,7 @@ class LotteryStudioView(core.SafeView):
         if not await super().interaction_check(interaction):
             return False
         if self.user and interaction.user.id != self.user.id:
-            await core.safe_send_response(interaction, "❌ 본인의 추첨 창구만 조작할 수 있습니다! (`/설정`에서 직접 열어주세요)", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 본인의 추첨 창구만 조작할 수 있습니다.", ephemeral=True)
             return False
         if self.user is None:
             self.user = interaction.user
@@ -1077,7 +1070,7 @@ class LotteryStudioView(core.SafeView):
         my_lines = [
             f"• `#{t['ticket_id']}` — **`[ {', '.join(str(n) for n in (t.get('numbers') or []))} ]`**"
             for t in my_tickets[:10]
-        ] or ["*(이번 회차 응모한 무료 행운권이 없습니다)*"]
+        ] or ["*(이번 회차 응모권이 없습니다)*"]
 
         last_draw = ov.get("last_draw")
         if isinstance(last_draw, dict) and last_draw.get("winning_numbers"):
@@ -1091,9 +1084,9 @@ class LotteryStudioView(core.SafeView):
 
         notice = f"\n\n{self.status_msg}" if self.status_msg else ""
         embed = discord.Embed(
-            title=f"🎟️ 제 {ov.get('round', 1)}회차 노로시 주간 무료 행운 추첨",
+            title=f"🎟️ 제 {ov.get('round', 1)}회차 주간 행운 추첨",
             description=(
-                f"• **🎁 1등 행운 보너스:** **`{total_pot:,}💎`** *(100% 무료 응모 이벤트 · 포인트 차감 없음)*\n"
+                f"• **🎁 1등 행운 보너스:** **`{total_pot:,}💎`** *(무료 응모 · 회차당 최대 {economy_core.LOTTERY_MAX_TICKETS_PER_ROUND}장)*\n"
                 f"• **🎟️ 전체 응모 티켓:** `{ov.get('total_tickets', 0):,}장`  ·  **내 보유 크리스탈:** **`{ov.get('crystals', 0):,}💎`**\n"
                 f"• **🏆 당첨 기준 (1~{economy_core.LOTTERY_POOL_MAX_NUM} 중 {economy_core.LOTTERY_PICK_COUNT}개 일치):** "
                 "4개 일치 **1등(+1,000💎+칭호)** · 3개 **2등(+500💎+칭호)** · 2개 **3등(+120💎)**"
@@ -1103,15 +1096,14 @@ class LotteryStudioView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST),
         )
         embed.add_field(
-            name=f"🎫 {uname}님의 이번 회차 무료 응모권 ({len(my_tickets)}/{economy_core.LOTTERY_MAX_TICKETS_PER_ROUND}장)",
+            name=f"🎫 {uname}님의 응모권 ({len(my_tickets)}/{economy_core.LOTTERY_MAX_TICKETS_PER_ROUND}장)",
             value="\n".join(my_lines)[:1024],
             inline=False,
         )
         embed.add_field(name="📜 직전 회차 추첨 결과", value=last_txt[:1024], inline=False)
-        embed.set_footer(text=f"무료 응모 (0💎) • 회차당 최대 {economy_core.LOTTERY_MAX_TICKETS_PER_ROUND}장 • 매주 월요일 00:00 KST 자동 추첨")
         return embed
 
-    @discord.ui.button(label="🎲 무료 1장 응모", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🎲 1장 응모", style=discord.ButtonStyle.success, row=0)
     async def btn_auto_1(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():
@@ -1129,7 +1121,7 @@ class LotteryStudioView(core.SafeView):
             self.overview = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🎲 무료 5장 일괄 응모", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🎲 5장 일괄 응모", style=discord.ButtonStyle.primary, row=0)
     async def btn_auto_5(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():
@@ -1168,7 +1160,7 @@ class LotteryStudioView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         await asyncio.to_thread(economy_core.set_lottery_announce_channel, interaction.guild.id, interaction.channel_id)
         await interaction.followup.send(
-            f"✅ 매주 월요일 자정 주간 무료 행운 추첨 결과 발표 채널이 <#{interaction.channel_id}>로 설정되었습니다!",
+            f"✅ 주간 행운 추첨 결과 발표 채널이 <#{interaction.channel_id}>로 설정되었습니다.",
             ephemeral=True,
         )
 
@@ -1286,7 +1278,7 @@ class ProfileCardStandaloneCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="프로필카드", description="🪪 프로세카·원신·스타레일·낚시·생활·칭호·배지 통합 고화질 PNG 프로필 카드를 생성합니다.")
+    @app_commands.command(name="프로필카드", description="🪪 프로세카·원신·스타레일·낚시·생활·칭호·배지 프로필 카드를 생성합니다.")
     @app_commands.describe(유저="조회할 서버 멤버 (미입력 시 본인)")
     async def profile_card_slash(self, interaction: discord.Interaction, 유저: Optional[discord.Member] = None):
         await core.safe_defer(interaction)
@@ -1294,18 +1286,18 @@ class ProfileCardStandaloneCog(commands.Cog):
         guild_id = interaction.guild_id or 0
         await _send_profile_card(interaction.followup.send, target, guild_id)
 
-class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 통합 프로필 카드 · 크리스탈 송금 · 칭호 상점 · 주간 무료 추첨 · 통합 자산 랭킹"):
+class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 프로필 카드 · 크리스탈 송금 · 칭호 상점 · 주간 추첨 · 자산 랭킹"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="프로필카드", description="🪪 4대 게임·출석·칭호·배지 통합 고화질 PNG 프로필 카드를 발급합니다.")
+    @app_commands.command(name="프로필카드", description="🪪 게임·출석·칭호·배지 통합 프로필 카드를 발급합니다.")
     @app_commands.describe(유저="조회할 서버 멤버 (미입력 시 본인)")
     async def eco_profile_card(self, interaction: discord.Interaction, 유저: Optional[discord.Member] = None):
         await core.safe_defer(interaction)
         target = 유저 or interaction.user
         await _send_profile_card(interaction.followup.send, target, interaction.guild_id or 0)
 
-    @app_commands.command(name="송금", description="💸 다른 멤버에게 크리스탈을 송금합니다 (5% 세금 차감 · 일일 최대 5,000💎).")
+    @app_commands.command(name="송금", description="💸 다른 멤버에게 크리스탈을 송금합니다 (5% 세금 · 일일 최대 5,000💎).")
     @app_commands.describe(상대="크리스탈을 받을 서버 멤버", 금액="송금할 크리스탈 금액 (10 ~ 5,000)")
     async def eco_transfer(
         self,
@@ -1335,7 +1327,7 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 통합
         embed.set_footer(text="수수료 5% · 일일 한도 5,000💎")
         await interaction.followup.send(embed=embed)
 
-    @app_commands.command(name="칭호", description="🏷️ 칭호 상점 및 업적 자동 해금 배지 쇼케이스를 엽니다.")
+    @app_commands.command(name="칭호", description="🏷️ 칭호 상점 및 배지 쇼케이스를 엽니다.")
     async def eco_titles(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         stats = await asyncio.to_thread(
@@ -1348,7 +1340,7 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 통합
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
-    @app_commands.command(name="복권", description="🎟️ 매주 월요일 추첨되는 주간 무료 행운 추첨에 무료 응모하고 결과를 확인합니다.")
+    @app_commands.command(name="복권", description="🎟️ 매주 월요일 추첨되는 주간 행운 추첨에 응모하고 결과를 확인합니다.")
     async def eco_lottery(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         ov = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)

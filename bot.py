@@ -332,7 +332,7 @@ class NorosiBot(commands.Bot):
                 modified_cnt = len(head_commit.get("modified") or [])
                 removed_cnt = len(head_commit.get("removed") or [])
 
-                embed_title = f"📦 GitHub 커밋 푸시됨 (`!업데이트` 대기): {first_line}"
+                embed_title = f"📦 GitHub 커밋 푸시: {first_line}"
                 if len(embed_title) > 250:
                     embed_title = embed_title[:247] + "..."
 
@@ -353,7 +353,7 @@ class NorosiBot(commands.Bot):
                 ]
                 embed.description = "\n".join(desc_lines)
                 embed.set_thumbnail(url=sender_avatar)
-                embed.set_footer(text=f"GitHub Push ({len(commits)}개 커밋) • 봇주인이 !업데이트 입력 시 봇에 일괄 반영됩니다")
+                embed.set_footer(text=f"GitHub Push ({len(commits)}개 커밋)")
 
             elif event == "workflow_run":
                 action = payload.get("action", "")
@@ -1006,8 +1006,7 @@ class NorosiBot(commands.Bot):
         else:
             core.record_runtime_error(f"/{cmd_name}", error)
             print(f"⚠️ [슬래시 커맨드 예외 포착] /{cmd_name}: {error}", flush=True)
-            safe_err = core.redact_secrets(str(error))[:180]
-            err_msg = f"⚠️ `/{cmd_name}` 명령어 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.\n-# 사유: `{safe_err}`"
+            err_msg = f"⚠️ `/{cmd_name}` 명령어 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
 
         try:
             await core.safe_send_response(interaction, err_msg, ephemeral=True)
@@ -1360,7 +1359,7 @@ class NorosiBot(commands.Bot):
                                     traceback.print_exc()
                                     await core.safe_send_response(
                                         interaction,
-                                        f"⚠️ 버튼 처리 중 오류가 발생했습니다: `{cb_err}`",
+                                        "⚠️ 버튼 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
                                         ephemeral=True,
                                     )
                                 if msg and not view.is_finished():
@@ -1435,7 +1434,7 @@ class NorosiBot(commands.Bot):
                             await target_btn.callback(interaction)
                         except Exception as cb_err:
                             print(f"⚠️ [음성 플레이어 콜백 예외] {cb_err}", flush=True)
-                            await core.safe_send_response(interaction, f"⚠️ 버튼 처리 중 오류가 발생했습니다: `{cb_err}`", ephemeral=True)
+                            await core.safe_send_response(interaction, "⚠️ 버튼 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
                         if msg:
                             self.attach_view_to_message(view, message_id=msg.id)
                         return
@@ -1470,7 +1469,7 @@ class NorosiBot(commands.Bot):
                                 await target_sel.callback(interaction)
                             except Exception as cb_err:
                                 print(f"⚠️ [마스터 대시보드 셀렉트 콜백 예외] {cb_err}", flush=True)
-                                await core.safe_send_response(interaction, f"⚠️ 메뉴 처리 중 오류가 발생했습니다: `{cb_err}`", ephemeral=True)
+                                await core.safe_send_response(interaction, "⚠️ 메뉴 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
                             if msg:
                                 self.attach_view_to_message(view, message_id=msg.id)
                             return
@@ -1479,7 +1478,7 @@ class NorosiBot(commands.Bot):
                             await view._on_refresh_clicked(interaction)
                         except Exception as cb_err:
                             print(f"⚠️ [마스터 대시보드 새로고침 콜백 예외] {cb_err}", flush=True)
-                            await core.safe_send_response(interaction, f"⚠️ 새로고침 중 오류가 발생했습니다: `{cb_err}`", ephemeral=True)
+                            await core.safe_send_response(interaction, "⚠️ 새로고침 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
                         if msg:
                             self.attach_view_to_message(view, message_id=msg.id)
                         return
@@ -1491,7 +1490,7 @@ class NorosiBot(commands.Bot):
                                     await child.callback(interaction)
                                 except Exception as cb_err:
                                     print(f"⚠️ [마스터 대시보드 버튼 콜백 예외] {cb_err}", flush=True)
-                                    await core.safe_send_response(interaction, f"⚠️ 버튼 처리 중 오류가 발생했습니다: `{cb_err}`", ephemeral=True)
+                                    await core.safe_send_response(interaction, "⚠️ 버튼 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
                                 if msg:
                                     self.attach_view_to_message(view, message_id=msg.id)
                                 return
@@ -1594,7 +1593,7 @@ class NorosiBot(commands.Bot):
                                 await child.callback(interaction)
                             except Exception as cb_err:
                                 print(f"⚠️ [출석체크 콜백 예외] {cb_err}", flush=True)
-                                await core.safe_send_response(interaction, f"⚠️ 버튼 처리 중 오류가 발생했습니다: `{cb_err}`", ephemeral=True)
+                                await core.safe_send_response(interaction, "⚠️ 버튼 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
                             if msg:
                                 self.attach_view_to_message(view, message_id=msg.id)
                             return
@@ -2067,7 +2066,7 @@ class NorosiBot(commands.Bot):
                                         color=discord.Color.gold(),
                                         timestamp=datetime.datetime.now(core.KST),
                                     )
-                                    dm_lot.set_footer(text="개인 알림 설정은 /설정 ➔ 리마인더 또는 일일 루틴의 [🔔 개인 알림 설정]에서 끌 수 있습니다.")
+                                    dm_lot.set_footer(text="개인 알림 설정에서 알림 수신 여부를 변경할 수 있습니다.")
                                     await w_user.send(embed=dm_lot)
                             except Exception:
                                 pass
@@ -2340,14 +2339,11 @@ class NorosiBot(commands.Bot):
                 if u_obj:
                     f_emb = discord.Embed(
                         title="🌾 개인 농장 작물이 수확 준비를 마쳤습니다!",
-                        description=(
-                            f"밭에서 **`{ready_cnt}칸`** 작물이 다 자랐습니다! 🧺\n"
-                            "`/설정` ➔ **미니게임 3p** ➔ **농장·공동농장·펫·요리**에서 바로 수확해 보세요."
-                        ),
+                        description=f"밭에서 **`{ready_cnt}칸`** 작물이 다 자랐습니다. 🧺",
                         color=0x22C55E,
                         timestamp=now,
                     )
-                    f_emb.set_footer(text="이 알림은 [🔔 개인 알림 설정]에서 언제든 끌 수 있습니다.")
+                    f_emb.set_footer(text="개인 알림 설정에서 알림 수신 여부를 변경할 수 있습니다.")
                     await u_obj.send(embed=f_emb)
                     await asyncio.sleep(0.25)
             except Exception:
@@ -2360,14 +2356,11 @@ class NorosiBot(commands.Bot):
                 if u_obj:
                     a_emb = discord.Embed(
                         title="📅 오늘 출석체크를 아직 하지 않으셨어요!",
-                        description=(
-                            "자정이 지나기 전에 출석체크를 완료하고 연속 출석 기록과 크리스탈을 챙겨보세요! 💎\n"
-                            "`/설정` ➔ **오늘의 일일 루틴** 또는 **출석체크**에서 바로 참여할 수 있습니다."
-                        ),
+                        description="자정이 지나기 전에 출석체크를 완료하고 연속 출석 기록과 크리스탈을 챙겨보세요. 💎",
                         color=0x38BDF8,
                         timestamp=now,
                     )
-                    a_emb.set_footer(text="이 알림은 [🔔 개인 알림 설정]에서 언제든 끌 수 있습니다.")
+                    a_emb.set_footer(text="개인 알림 설정에서 알림 수신 여부를 변경할 수 있습니다.")
                     await u_obj.send(embed=a_emb)
                     await asyncio.sleep(0.25)
             except Exception:
@@ -4345,7 +4338,7 @@ def build_owner_ops_report_embed(report: dict) -> discord.Embed:
     if isinstance(latest_snap, dict):
         snap_badge = f"📦 `{snap_cnt}개` 보관 중 (최신: `{latest_snap.get('filename')}` · `{latest_snap.get('size_kb')}KB`)"
     else:
-        snap_badge = "📦 아직 생성된 스냅샷이 없습니다 (`[📦 DB 스냅샷 생성]` 버튼으로 즉시 생성 가능)"
+        snap_badge = "📦 아직 생성된 스냅샷이 없습니다."
 
     embed = discord.Embed(
         title="🛠️ [봇 주인 전용] 통합 운영 콘솔 · 7일 지표 & 오류 모니터",
@@ -4917,7 +4910,7 @@ def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -
             value=(
                 "`1단계` **`!점검 켜기 10분후 신규 기능 업데이트`** ➔ 일반 유저 명령/버튼 안전 차단\n"
                 "`2단계` **`!업데이트`** ➔ 사전 DB 자동 스냅샷(`pre_update`) + 최신 GitHub 코드 무중단 반영\n"
-                "`3단계` **봇 주인 계정으로 `/설정`, `/프로세카뽑기`, `/낚시 출조` 등 정상 작동 테스트**\n"
+                "`3단계` **봇 주인 계정으로 `/설정` 주요 기능 정상 작동 테스트**\n"
                 "`4단계` **`!점검 끄기`** ➔ 점검 해제 후 **`!업뎃공지 수정`** 으로 패치노트 검수 및 공지 발송"
             ),
             inline=False,
@@ -5014,7 +5007,7 @@ def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -
                 "• **`!업뎃공지 수정`** 또는 **`!업뎃공지 수정 <커밋해시>`**\n"
                 "  - 공지를 채널에 바로 올리지 않고 **편집 대시보드 뷰**를 엽니다.\n"
                 "  - 드롭다운으로 통합 공지 또는 개별 버전을 골라 **[✏️ 공지 내용 수정]** 모달에서 문구를 자유롭게 다듬고 저장할 수 있습니다.\n"
-                "  - 대시보드 내 **[📢 현재 채널에 발송]** 또는 **[🌐 등록된 전체 공지 채널 일괄 발송]** 버튼으로 원하는 곳에 전송하세요.\n"
+                "  - 대시보드 내 **[📢 이 내용으로 바로 발송]** 또는 **[🌐 지정 서버 일괄 발송]** 버튼으로 전송하세요.\n"
                 "• **`!업뎃공지 초기화`** 또는 **`!업뎃공지 초기화 <커밋해시>`**\n"
                 "  - 수동 편집해 둔 커스텀 공지 문구를 지우고 `version_info.py` 기반 자동 생성 문구로 되돌립니다."
             ),
@@ -5773,8 +5766,7 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError):
     core.record_runtime_error(cmd_label, error)
     print(f"⚠️ [일반 명령어 오류] {cmd_label}: {error}", flush=True)
     try:
-        safe_err = core.redact_secrets(str(error))[:180]
-        await ctx.send(f"⚠️ 명령어 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`", delete_after=10)
+        await ctx.send("⚠️ 명령어 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.", delete_after=10)
     except Exception:
         pass
 

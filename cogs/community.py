@@ -222,7 +222,6 @@ def _build_relay_active_embed(story: dict) -> discord.Embed:
         color=discord.Color.from_rgb(155, 89, 182),
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text="아래 [✍️ 다음 줄 이어쓰기] 버튼을 눌러 한 줄을 보태 보세요!")
     return embed
 
 
@@ -257,7 +256,6 @@ def _build_relay_completed_embed(completed: dict) -> discord.Embed:
         color=discord.Color.gold(),
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text="/설정 (🎮 미니게임 ➔ ✍️ 한 줄 릴레이 소설)에서 언제든 다시 읽어볼 수 있습니다.")
     return embed
 
 
@@ -1586,7 +1584,7 @@ def _build_temp_voice_panel_embed(
         color=discord.Color.from_rgb(88, 101, 242),
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text="방장 전용 리모컨 · /설정 (👤 개인 ➔ 🎛️ 내 임시음성방 리모컨)")
+    embed.set_footer(text="방장 전용 리모컨")
     return embed
 
 
@@ -3013,7 +3011,7 @@ class EventHubView(core.SafeView):
         if not self.events:
             body = (
                 "현재 예정된 예약 이벤트가 없습니다.\n\n"
-                "• ✅ 참가 / 🤔 보류 / ❌ 불참 원클릭 집계\n"
+                "• ✅ 참가 / 🤔 보류 / ❌ 불참 집계\n"
                 "• ⏳ 정원 초과 시 대기열 등록 및 빈자리 자동 승격\n"
                 "• ⏰ 시작 15분 전 참가자 자동 리마인드 알림"
             )
@@ -3788,7 +3786,7 @@ def _build_countdown_card_embed(timer: dict) -> discord.Embed:
         color=color,
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text=f"실시간 카운트다운 타이머  |  ID: {timer.get('timer_id', 'cd_00000000')}")
+    embed.set_footer(text=f"카운트다운  |  ID: {timer.get('timer_id', 'cd_00000000')}")
     return embed
 
 
@@ -5092,21 +5090,8 @@ class CommunityCog(commands.Cog):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
         cfg = community_core.get_raid_defense_config(data, interaction.guild.id)
-        rate = community_core.RAID_TRACKER.current_rate(interaction.guild.id, cfg["window_sec"])
         view = RaidDefenseConfigView(interaction.user.id, interaction.guild, cfg)
         embed = view.build_embed()
-        embed.add_field(
-            name="📈 실시간 입장 빈도",
-            value=f"최근 `{cfg['window_sec']}초` 내 입장: **`{rate}명`** (임계치: `{cfg['threshold']}명`)",
-            inline=False,
-        )
-        logs = cfg.get("blocked_log") or []
-        if logs:
-            recent_txt = "\n".join(
-                f"• `[{b.get('ts', '-')}]` `{b.get('user_name', '')}` — **{b.get('action', '')}** ({b.get('reason', '')})"
-                for b in reversed(logs[-5:])
-            )
-            embed.add_field(name="🛡️ 최근 방어 조치 (최대 5건)", value=recent_txt, inline=False)
         await interaction.followup.send(embed=embed, view=view, ephemeral=True, wait=True)
 
     # ------------------------------------------

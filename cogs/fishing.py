@@ -567,7 +567,7 @@ class FishingCastView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                "❌ 본인의 낚싯대만 조작할 수 있습니다! 직접 **`/설정`** (`🎮 미니게임` ➔ `🎣 세카이 낚시 출조`)으로 나만의 낚시터를 열어보세요.",
+                "❌ 본인의 낚싯대만 조작할 수 있습니다.",
                 ephemeral=True,
             )
             return False
@@ -672,7 +672,7 @@ class FishingCastView(core.SafeView):
         life_lines = life_buffs.get("summary_lines") or []
         if life_lines:
             embed.add_field(
-                name="🐾 생활 버프 적용 중 (/설정 ➔ 세카이 라이프 펫·요리·공동농장)",
+                name="🐾 생활 버프 적용 중",
                 value="\n".join(f"• {ln}" for ln in life_lines[:4])
                 + f"\n└ 통합: 쿨타임 `-{float(life_buffs.get('cooldown_reduce', 0.0)):.1f}초` · 희귀 `+{int(float(life_buffs.get('rare_bonus', 0.0))*100)}%` · 골드 `+{int(float(life_buffs.get('gold_bonus', 0.0))*100)}%`",
                 inline=False,
@@ -693,7 +693,7 @@ class FishingCastView(core.SafeView):
             ),
             inline=False,
         )
-        embed.set_footer(text=f"투척 쿨타임: {cd_note} • 시세·레이드·공방·대결은 /설정 (🎮 미니게임 3p)에서 이용 가능")
+        embed.set_footer(text=f"투척 쿨타임: {cd_note}")
         return embed
 
     def build_catch_embed(self, res: Dict[str, Any]) -> discord.Embed:
@@ -811,7 +811,7 @@ class FishingCastView(core.SafeView):
         # 폭풍우/피딩타임 서버 협동 보스 돌발 출현 알림
         b_spawn = res.get("boss_spawned")
         if isinstance(b_spawn, dict):
-            desc += f"\n\n🚨 **서버 대어 보스 출현!!** {b_spawn['emoji']} **{b_spawn['name']}** (HP `{b_spawn['max_hp']:,}`) 등장! `/설정` (`🎮 미니게임`)의 낚시 보스 레이드에서 서버원들과 협동 토벌하세요!"
+            desc += f"\n\n🚨 **서버 대어 보스 출현!** {b_spawn['emoji']} **{b_spawn['name']}** (HP `{b_spawn['max_hp']:,}`)"
 
         if res.get("bonus_reasons"):
             reasons_txt = ", ".join(res["bonus_reasons"][:5])
@@ -2315,7 +2315,7 @@ class FishingPokedexView(core.SafeView):
         if lines:
             body = "\n".join(lines)
         elif self.tab == "owned":
-            body = "🎣 *아직 이 조건으로 포획한 어종이 없습니다! `/설정` (`🎮 미니게임` ➔ `🎣 세카이 낚시 출조`)로 물고기를 낚아 도감을 채워보세요.*"
+            body = "🎣 *이 조건으로 포획한 어종이 없습니다.*"
         elif self.tab == "unowned" and self.rarity_filter == 0 and self.zone_filter == "all" and not self.search_query:
             body = "🎉 **축하합니다! 모든 어종을 도감에 수집했습니다!**"
         else:
@@ -2647,7 +2647,7 @@ class FishingAquariumView(core.SafeView):
         exp_txt = "최대 크기 달성!" if max_slots >= 20 else f"다음 확장(+2칸): `{next_cost:,}🪙`"
 
         emb = discord.Embed(
-            title=f"🐠 {self.target_user.display_name}님의 프라이빗 수족관 ({len(tank)}/{max_slots}칸)",
+            title=f"🐠 {self.target_user.display_name}님의 수족관 ({len(tank)}/{max_slots}칸)",
             description=(
                 f"• **수조 테마:** {theme['emoji']} **`{theme['name']}`**  ·  **어항 크기:** `{max_slots}/20칸` ({exp_txt})\n"
                 f"• **시간당 관람 수익:** **`+{hourly:,}🪙/시간`**  ·  **수확 대기 골드:** **`+{pending:,}🪙`** *(최대 24시간)*\n"
@@ -3017,7 +3017,7 @@ class FishingShopView(core.SafeView):
                     f"> {rec['desc']}"
                 )
         elif self.category == "tank_theme":
-            title = "🎨 낚시 상점 — 프라이빗 수족관 PNG 배경 테마"
+            title = "🎨 낚시 상점 — 수족관 배경 테마"
             owned_t = set(u.get("owned_tank_themes") or ["coral"])
             cur_t = str(u.get("tank_theme") or "coral")
             for t_id, t in fishing_core.TANK_THEMES.items():
@@ -4302,27 +4302,27 @@ class FishingDuelView(core.SafeView):
     def build_embed(self) -> discord.Embed:
         p1_tot = sum(int(r.get("score", 0)) for r in self.p1_rolls)
         p2_tot = sum(int(r.get("score", 0)) for r in self.p2_rolls)
-        wager_txt = "🤝 친선 대결 (건전 무료 대물 승부)"
+        wager_txt = "🤝 친선 대결"
 
         if self.phase == "pending":
-            status_txt = f"⏳ {self.opponent.mention}님의 수락을 기다리고 있습니다! (`[⚔️ 대결 수락]` 클릭)"
+            status_txt = f"⏳ {self.opponent.mention}님의 수락을 기다리고 있습니다."
             color = 0xF59E0B
         elif self.phase == "active":
-            status_txt = f"🔥 **대결 진행 중!** 두 분 모두 **`[🎣 대결 투척!]`** 버튼을 각 **{self.MAX_ROUNDS}회**씩 눌러 최고 점수를 겨루세요!"
+            status_txt = f"🔥 **대결 진행 중!** 각 **{self.MAX_ROUNDS}회**씩 투척해 최고 점수를 겨루세요."
             color = 0x0EA5E9
         elif self.phase == "finished":
-            status_txt = self.result_banner or "🏁 대결이 종료되었습니다!"
+            status_txt = self.result_banner or "🏁 대결이 종료되었습니다."
             color = 0x10B981
         else:
             status_txt = self.result_banner or "🛑 대결이 취소되었습니다."
             color = 0x64748B
 
         emb = discord.Embed(
-            title=f"⚔️ 1:1 대물 낚시 대결 — {self.challenger.display_name} vs {self.opponent.display_name}",
+            title=f"⚔️ 1:1 낚시 대결 — {self.challenger.display_name} vs {self.opponent.display_name}",
             description=(
                 f"{status_txt}\n"
                 f"• **참가자:** {self.challenger.mention} ⚔️ {self.opponent.mention}\n"
-                f"• {wager_txt}  ·  **방식:** 3라운드 총점제 (실제 장비·강화 반영)"
+                f"• {wager_txt}  ·  **방식:** 3라운드 총점제"
             ),
             color=color,
             timestamp=datetime.datetime.now(core.KST),
@@ -4337,7 +4337,7 @@ class FishingDuelView(core.SafeView):
             value=self._format_player_rolls(self.p2_rolls)[:1024],
             inline=True,
         )
-        emb.set_footer(text="💡 희귀도 · 체장 비율 · 월척 · 변이(황금/알비노/심해)가 점수에 반영됩니다!")
+        emb.set_footer(text="희귀도 · 체장 비율 · 월척 · 변이 반영")
         return emb
 
     @discord.ui.button(label="⚔️ 대결 수락", style=discord.ButtonStyle.success, row=0)
@@ -4610,7 +4610,6 @@ def _build_fishing_profile_embed(guild_id: int, target: discord.abc.User) -> dis
     disp_av = getattr(target, "display_avatar", None)
     if disp_av and getattr(disp_av, "url", None):
         embed.set_thumbnail(url=disp_av.url)
-    embed.set_footer(text="하단 메뉴에서 다른 낚시꾼 프로필 전환 및 출조·가방·수족관·도감 바로가기가 가능합니다")
     return embed
 
 
@@ -5156,7 +5155,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         boss_line = (
             f"🚨 **진행 중:** {b_act['emoji']} `{b_act['name']}` (HP `{b_act['hp']:,}/{b_act['max_hp']:,}` · 보스 레이드)"
             if isinstance(b_act, dict) and not b_act.get("defeated")
-            else "🌊 출현 보스 없음 (`/설정`에서 소환 가능)"
+            else "🌊 출현 보스 없음"
         )
 
         embed = discord.Embed(

@@ -30,68 +30,59 @@ ANNOUNCEMENT_BADGES = {
 
 ANNOUNCEMENT_TEMPLATES = {
     "maintenance": {
-        "title": "시스템 정기 점검 및 업데이트 안내",
+        "title": "정기 점검 및 업데이트 안내",
         "badge": "update",
         "color": "gold",
         "content": (
-            "안녕하세요, 서버 멤버 여러분.\n"
-            "더욱 쾌적하고 안정적인 환경을 제공해 드리기 위해 정기 점검 및 업데이트를 진행합니다.\n\n"
-            "⏰ **점검 일시:** 2026년 00월 00일 00:00 ~ 00:00 (약 0시간 소요 예정)\n"
-            "🛠️ **작업 내용:** 서버 봇 안정화, 신규 편의 기능 패치 및 데이터 최적화\n"
-            "⚠️ **영향 범위:** 점검 시간 동안 일부 봇 명령어 및 서비스 이용이 일시 중단될 수 있습니다.\n\n"
-            "> 작업이 예정보다 일찍 완료될 경우 즉시 재안내 드리겠습니다. 이용에 불편을 드려 죄송합니다."
+            "안녕하세요.\n"
+            "안정적인 운영을 위해 점검 및 업데이트를 진행합니다.\n\n"
+            "⏰ **점검 일시:** 2026년 00월 00일 00:00 ~ 00:00\n"
+            "🛠️ **작업 내용:** 시스템 안정화 및 기능 점검\n"
+            "⚠️ **영향 범위:** 점검 시간 동안 일부 기능 이용이 제한될 수 있습니다."
         )
     },
     "rules": {
-        "title": "서버 이용 수칙 및 커뮤니티 가이드라인",
+        "title": "서버 이용 수칙 안내",
         "badge": "rules",
         "color": "rose_pink",
         "content": (
-            "모든 멤버가 서로를 존중하며 쾌적하게 소통할 수 있도록 기본 수칙을 준수해 주세요.\n\n"
-            "1️⃣ **상호 존중:** 비방, 욕설, 차별적 언행 및 타인을 불쾌하게 하는 행동 금지\n"
-            "2️⃣ **채널 목적 준수:** 각 텍스트/음성 채널의 주제에 맞는 대화 및 미디어 공유\n"
-            "3️⃣ **스팸 및 홍보 금지:** 무단 광고, 초대 링크 배포, 무분별한 멘션 도배 금지\n"
-            "4️⃣ **개인정보 보호:** 본인 및 타인의 민감한 개인정보 공개 주의\n\n"
-            "> 수칙 위반 시 경고 및 활동 제한 조치가 취해질 수 있으니 협조 부탁드립니다."
+            "원활한 커뮤니티 운영을 위해 아래 수칙을 준수해 주세요.\n\n"
+            "1️⃣ **상호 존중:** 비방, 욕설, 차별적 언행 금지\n"
+            "2️⃣ **채널 목적 준수:** 각 채널 주제에 맞는 대화 및 자료 공유\n"
+            "3️⃣ **스팸 금지:** 무단 홍보, 초대 링크 도배, 과도한 멘션 금지\n"
+            "4️⃣ **개인정보 보호:** 본인 및 타인의 개인정보 공유 금지"
         )
     },
     "event": {
-        "title": "🎉 세카이 스페셜 이벤트 개최 안내",
+        "title": "🎉 서버 이벤트 안내",
         "badge": "event",
         "color": "cyan",
         "content": (
-            "서버 멤버 여러분을 위한 특별한 이벤트가 시작됩니다!\n"
-            "풍성한 보상과 즐거운 추억이 준비되어 있으니 많은 관심과 참여 부탁드립니다.\n\n"
+            "서버 이벤트가 진행됩니다.\n\n"
             "📅 **이벤트 기간:** 2026년 00월 00일 ~ 2026년 00월 00일\n"
-            "🎁 **참여 보상:** 5,000💎 크리스탈 + 전용 이벤트 한정 역할\n"
-            "🎯 **참여 방법:** 이벤트 채널에 인증샷 또는 소감을 남겨주시면 자동 응모!\n\n"
-            "> 세부 진행 규칙 및 일정은 이벤트 채널 핀(Pin) 메시지를 참고해 주세요."
+            "🎁 **참여 보상:** (보상 내용을 입력하세요)\n"
+            "🎯 **참여 방법:** (참여 방법을 입력하세요)"
         )
     },
     "reward": {
-        "title": "🎁 출석 감사 & 깜짝 보너스 선물 배포",
+        "title": "🎁 이벤트 보상 지급 안내",
         "badge": "reward",
         "color": "emerald",
         "content": (
-            "항상 저희 서버와 함께해 주시는 멤버 여러분께 진심으로 감사드립니다.\n"
-            "감사의 마음을 담아 모든 멤버분들께 특별 보너스를 지급해 드립니다!\n\n"
-            "💎 **지급 보상:** 전원 1,000💎 크리스탈 지급\n"
-            "📬 **수령 방법:** `/설정` (`📅 일일 출석체크`) 실행 시 추가 보너스 자동 합산\n\n"
-            "> 앞으로도 더욱 즐겁고 활기찬 세카이 커뮤니티를 만들어가겠습니다!"
+            "이벤트 참여 보상이 지급됩니다.\n\n"
+            "🎁 **지급 내용:** (보상 내용을 입력하세요)\n"
+            "📬 **수령 방법:** (수령 방법을 입력하세요)"
         )
     },
     "notice": {
-        "title": "서버 공식 소식 및 안내사항",
+        "title": "서버 공지사항",
         "badge": "normal",
         "color": "royal_blue",
         "content": (
-            "안녕하세요, 서버 멤버 여러분!\n\n"
-            "서버의 중요한 소식과 안내사항을 전달해 드립니다.\n"
-            "아래 세부 내용을 꼼꼼히 확인해 주시기 바랍니다.\n\n"
+            "안녕하세요.\n\n"
             "📌 **주요 안내:**\n"
-            "• 내용 1: 상세 안내 사항을 입력하세요.\n"
-            "• 내용 2: 필요한 세부 일정이나 지침을 입력하세요.\n\n"
-            "> 추가로 궁금한 점이 있으시다면 언제든 질문 채널 또는 관리진에게 문의해 주세요."
+            "• 내용 1: (안내 사항을 입력하세요)\n"
+            "• 내용 2: (세부 일정을 입력하세요)"
         )
     }
 }
@@ -1908,23 +1899,23 @@ class LoggerCog(commands.Cog):
     # ==========================================
     # 테마 5 - 2: /공지발송 [서버 관리자 전용] (가독성 & 디자인 극대화)
     # ==========================================
-    @app_commands.command(name="공지발송", description="[서버 관리자 전용] 세련된 디자인과 템플릿, 실시간 미리보기를 지원하는 고품격 공지 발송 스튜디오")
+    @app_commands.command(name="공지발송", description="[관리자 전용] 템플릿과 미리보기를 지원하는 공지 발송 기능입니다.")
     @app_commands.describe(
-        채널="(선택) 공지를 게시할 텍스트 채널 (미지정 시 현재 채널)",
-        중요도="(선택) 공지 배지 및 중요도 (📢 일반 / 🚨 필독 / 🎉 이벤트 / 🛠️ 점검 / 📜 규칙 / 🎁 보상)",
-        멘션="(선택) 공지 알림 멘션 대상 (없음 / @everyone / @here)",
-        테마색상="(선택) 공지 임베드 테두리 색상 (청록 / 로열블루 / 에메랄드 / 핑크 / 골드 / 네이비)",
-        제목="(선택) 공지 제목 (미입력 시 스튜디오에서 템플릿 선택 또는 모달 작성)",
-        내용="(선택) 공지 상세 본문 내용 (마크다운 지원)",
-        배너이미지="(선택) 공지 하단에 첨부할 이미지 파일"
+        채널="공지를 게시할 텍스트 채널 (미지정 시 현재 채널)",
+        중요도="공지 배지 및 분류",
+        멘션="공지 알림 멘션 대상 (없음 / @everyone / @here)",
+        테마색상="공지 임베드 색상",
+        제목="공지 제목",
+        내용="공지 본문 내용 (마크다운 지원)",
+        배너이미지="하단에 첨부할 이미지 파일"
     )
     @app_commands.choices(중요도=[
-        app_commands.Choice(name="📢 일반 공지 (안내 및 소식)", value="normal"),
-        app_commands.Choice(name="🚨 필독 / 긴급 공지 (규칙 및 필수 확인)", value="urgent"),
-        app_commands.Choice(name="🎉 이벤트 & 축제 공지 (참여 및 보상)", value="event"),
-        app_commands.Choice(name="🛠️ 시스템 점검 & 업데이트 안내", value="update"),
-        app_commands.Choice(name="📜 서버 이용 수칙 및 규정 안내", value="rules"),
-        app_commands.Choice(name="🎁 보상 및 깜짝 선물 배포 안내", value="reward")
+        app_commands.Choice(name="📢 일반 공지", value="normal"),
+        app_commands.Choice(name="🚨 필독 / 긴급 공지", value="urgent"),
+        app_commands.Choice(name="🎉 이벤트 공지", value="event"),
+        app_commands.Choice(name="🛠️ 점검 & 업데이트", value="update"),
+        app_commands.Choice(name="📜 이용 수칙 & 규정", value="rules"),
+        app_commands.Choice(name="🎁 보상 안내", value="reward")
     ])
     @app_commands.choices(멘션=[
         app_commands.Choice(name="🔕 멘션 없음 (조용히 게시)", value="none"),
@@ -2170,19 +2161,15 @@ class LoggerCog(commands.Cog):
             description=(
                 f"• 📢 **수신 채널:** {target_ch.mention} (`#{target_ch.name}`)\n"
                 f"• 👥 **멘션 역할:** {역할멘션.mention if 역할멘션 else '지정 안함'}\n"
-                f"• 🌐 **전체 연동 서버:** 총 {total_linked}개 서버 채널에 실시간 동시 전파됩니다.\n\n"
-                f"### 📋 GitHub 등록용 Webhook URL\n"
+                f"• 🌐 **연동 서버:** 총 `{total_linked}개` 채널\n\n"
+                f"### 📋 Webhook URL\n"
                 f"```{primary_url}```\n"
-                f"👉 깃허브 저장소 > **Settings** > **Webhooks** > **[Add webhook]** 에서\n"
-                f"**Payload URL**에 위 주소를 붙여넣고 Content type을 `application/json`으로 저장하면 연동된 **모든 서버 채널**에 동시 공지됩니다!"
+                f"GitHub 저장소 > Settings > Webhooks > Add webhook의 Payload URL에 입력하고 Content type을 `application/json`으로 설정하세요."
             ),
             color=discord.Color.from_rgb(46, 204, 113),
             timestamp=datetime.datetime.now(core.KST)
         )
-        if discord_webhook_url and discord_webhook_url != primary_url:
-            embed.set_footer(text=f"디스코드 개별 채널 웹훅: {discord_webhook_url}")
-        else:
-            embed.set_footer(text=f"총 {total_linked}개 연동 서버 채널 동시 방송 모드 활성화됨")
+        embed.set_footer(text=f"총 {total_linked}개 채널 연동됨")
 
         view = GithubWebhookView(interaction.user, target_ch, self.bot, 역할멘션)
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
@@ -4500,8 +4487,7 @@ def build_announcement_embed(
             f"{meta_line}\n"
             "━━━━━━━━━━━━━━━━\n\n"
             f"{content}\n\n"
-            "━━━━━━━━━━━━━━━━\n"
-            "💬 *공지사항 관련 문의 또는 건의사항은 서버 관리진에게 문의해 주세요.*"
+            "━━━━━━━━━━━━━━━━"
         ),
         color=color,
         timestamp=now_kst
@@ -4511,7 +4497,7 @@ def build_announcement_embed(
         embed.set_thumbnail(url=guild.icon.url)
 
     embed.set_author(
-        name=f"{guild.name} 공식 공지사항" if guild else "공식 공지사항",
+        name=f"{guild.name} 공지사항" if guild else "공지사항",
         icon_url=guild.icon.url if (guild and guild.icon) else None
     )
 
@@ -4519,7 +4505,7 @@ def build_announcement_embed(
         embed.set_image(url=banner_url)
 
     embed.set_footer(
-        text=f"작성 관리자: {author.display_name}  ·  norosi Notice Studio",
+        text=f"작성: {author.display_name}",
         icon_url=author.display_avatar.url if hasattr(author, "display_avatar") else None
     )
     return embed
@@ -4527,7 +4513,7 @@ def build_announcement_embed(
 
 class AnnouncementEditModal(core.SafeModal):
     def __init__(self, parent_view: "AnnouncementPreviewView", current_title: str, current_content: str, current_banner: str = None):
-        super().__init__(title="✏️ norosi 공지사항 본문/제목 수정")
+        super().__init__(title="✏️ 공지사항 수정")
         self.parent_view = parent_view
 
         self.title_input = discord.ui.TextInput(
@@ -4628,7 +4614,7 @@ class AnnouncementPreviewView(core.SafeView):
         ch_mention = getattr(self.target_channel, "mention", None) or "현재 채널"
 
         return (
-            "📢 **공지사항 스튜디오 (미리보기)**\n"
+            "📢 **공지사항 미리보기**\n"
             f"• **발송 채널:** {ch_mention} · **멘션 모드:** `{m_label}`\n"
             f"• **분류 배지:** `{badge_label}` · **테마 색상:** `{color_label}` · **배너:** `{'등록됨' if self.banner_url else '없음'}`"
         )
@@ -4958,7 +4944,7 @@ class InactiveUserListView(core.SafeView):
             color=discord.Color.from_rgb(235, 69, 158) if inactive_cnt > 0 else discord.Color.green(),
             timestamp=now_kst
         )
-        embed.set_footer(text=f"페이지 {self.page + 1}/{self.max_page + 1}  ·  총 {inactive_cnt}명 비활성 멤버 감지")
+        embed.set_footer(text=f"페이지 {self.page + 1}/{self.max_page + 1}  ·  비활성 {inactive_cnt}명")
         return embed
 
     @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=0)

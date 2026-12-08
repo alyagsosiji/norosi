@@ -148,14 +148,13 @@ class MusicRecommendView(core.SafeView):
         added, norm_trk, t_em, t_nm = await core.async_mutate_data(_add_rec_to_pl)
         if not added:
             await interaction.followup.send(
-                f"ℹ️ **{norm_trk['title']}** 곡은 이미 `{t_em} {t_nm}` 플레이리스트에 들어있습니다! (`/설정` ➔ `💿 플레이리스트 스튜디오`에서 확인)",
+                f"ℹ️ **{norm_trk['title']}** 곡은 이미 `{t_em} {t_nm}` 플레이리스트에 있습니다.",
                 ephemeral=True
             )
             return
 
         await interaction.followup.send(
-            f"💿 **{norm_trk['title']}** — `{norm_trk['artist']}` 곡을 **`{t_em} {t_nm}`** 플레이리스트에 추가했습니다!\n"
-            f"*(💡 `/설정` ➔ `💿 플레이리스트 스튜디오`에서 편집하거나 채널에 공유할 수 있습니다)*",
+            f"💿 **{norm_trk['title']}** — `{norm_trk['artist']}` 곡을 **`{t_em} {t_nm}`** 플레이리스트에 추가했습니다.",
             ephemeral=True
         )
 
@@ -1524,10 +1523,11 @@ class GuildVoicePlaylistPlayer:
             return True, "연결 성공"
         except Exception as e:
             err_str = str(e)
+            print(f"⚠️ [음성 연결 실패] {err_str}", flush=True)
             if "davey" in err_str:
-                err_str = "디스코드 최신 E2EE 음성 통신에 필요한 `davey` 라이브러리가 서버에 설치되어 있지 않거나 비호환 버전입니다. (서버 터미널에서 `pip install \"davey>=0.1.6,<0.2.0\" \"discord.py[voice]>=2.7.1\"` 실행 필요)"
+                err_str = "음성 암호화 모듈 호환 문제로 음성채널에 연결할 수 없습니다."
             elif "PyNaCl" in err_str or "nacl" in err_str:
-                err_str = "음성 패킷 암호화 라이브러리(`PyNaCl`)가 서버에 설치되어 있지 않습니다. (서버 터미널에서 `pip install PyNaCl` 실행 필요)"
+                err_str = "음성 암호화 모듈이 준비되지 않아 음성채널에 연결할 수 없습니다."
 
             return False, f"음성채널 연결 실패: {err_str}"
 
@@ -2103,11 +2103,8 @@ class VoicePlayerControlView(core.SafeView):
         self.update_components()
         if not self.player:
             return discord.Embed(
-                title="⏹️ 음성채널 자동재생 종료",
-                description=(
-                    "음성채널 자동재생 세션이 종료되었습니다.\n"
-                    "`/설정` (`🌐 일반` ➔ `💿 플리 스튜디오`)에서 **`[🔊 음성채널 순차 자동재생]`** 버튼을 누르면 언제든 다시 시작할 수 있습니다!"
-                ),
+                title="⏹️ 음성채널 재생 종료",
+                description="음성채널 재생 세션이 종료되었습니다.",
                 color=discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST),
             )
@@ -2131,11 +2128,9 @@ class VoicePlayerControlView(core.SafeView):
 
         if not connected or not cur_t:
             embed = discord.Embed(
-                title=f"⏹️ [{self.player.playlist_name}] 음성채널 자동재생 종료",
-                description=(
-                    "음성채널 자동재생이 정지되었거나 완료되었습니다.\n"
-                    "`/설정` (`🌐 일반` ➔ `💿 플리 스튜디오`)에서 **`[🔊 음성채널 순차 자동재생]`** 버튼을 누르면 언제든 다시 시작할 수 있습니다!"
-                ) + ("\n\n📻 **24/7 상주 모드가 켜져 있습니다.** 잠시 후 자동으로 원래 플레이리스트로 재접속합니다." if stay_247 else ""),
+                title=f"⏹️ [{self.player.playlist_name}] 음성채널 재생 종료",
+                description="음성채널 재생이 종료되었습니다."
+                + ("\n\n📻 **24/7 상주 모드가 켜져 있습니다.** 잠시 후 자동으로 원래 플레이리스트로 재접속합니다." if stay_247 else ""),
                 color=discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST)
             )
@@ -4343,7 +4338,7 @@ class SharedPlaylistView(core.SafeView):
         if not await self._guard_placeholder(interaction):
             return
         if interaction.user.id == self.owner.id:
-            await core.safe_send_response(interaction, "ℹ️ 본인이 만든 플레이리스트입니다! `/설정` (`💿 플레이리스트 스튜디오`)에서 관리할 수 있습니다.", ephemeral=True)
+            await core.safe_send_response(interaction, "ℹ️ 본인이 만든 플레이리스트입니다.", ephemeral=True)
             return
 
         await core.safe_defer(interaction, ephemeral=True)
@@ -4351,7 +4346,7 @@ class SharedPlaylistView(core.SafeView):
         cloned_pl = {
             "id": f"pl_{int(time.time())}_{random.randint(100, 999)}",
             "name": f"[{self.owner.display_name}] {self.playlist.get('name', '공유 플리')}"[:50],
-            "desc": self.playlist.get("desc", "공유받은 플레이리스트 ✨"),
+            "desc": self.playlist.get("desc", "공유받은 플레이리스트"),
             "emoji": self.playlist.get("emoji", "🎧"),
             "platform": self.playlist.get("platform", "YouTube"),
             "tracks": copy.deepcopy(self.playlist.get("tracks", [])),
@@ -4370,12 +4365,11 @@ class SharedPlaylistView(core.SafeView):
             return True
 
         if not await core.async_mutate_data(_clone_pl):
-            await interaction.followup.send("❌ 내 플레이리스트 슬롯(최대 20개)이 가득 찼습니다. `/설정` (`💿 플레이리스트 스튜디오`)에서 안 쓰는 플리를 정리해 주세요.", ephemeral=True)
+            await interaction.followup.send("❌ 내 플레이리스트 슬롯(최대 20개)이 가득 찼습니다.", ephemeral=True)
             return
 
         await interaction.followup.send(
-            f"📥 **{self.owner.display_name}**님의 **`{self.playlist.get('name')}`** 플레이리스트(`{len(cloned_pl['tracks'])}곡`)를 내 보관함으로 통째로 복사했습니다!\n"
-            f"👉 `/설정` (`💿 플레이리스트 스튜디오`)을 열거나 옆의 **`[🛠️ 나도 플리 만들기]`** 버튼을 눌러 확인해 보세요!",
+            f"📥 **{self.owner.display_name}**님의 **`{self.playlist.get('name')}`** 플레이리스트(`{len(cloned_pl['tracks'])}곡`)를 내 보관함으로 복사했습니다.",
             ephemeral=True
         )
 
@@ -4469,7 +4463,7 @@ class PlaylistStudioView(core.SafeView):
         if interaction.user.id != self.viewer.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 플레이리스트 스튜디오는 **{self.viewer.display_name}**님 전용입니다. `/설정` (`🌐 일반` ➔ `💿 플레이리스트 스튜디오`)에서 본인의 스튜디오를 열어보세요!",
+                f"❌ **{self.viewer.display_name}**님 전용 플레이리스트입니다.",
                 ephemeral=True
             )
             return False
@@ -5300,7 +5294,7 @@ class MusicCog(commands.Cog):
             if not 곡제목또는링크 or not 곡제목또는링크.strip():
                 studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl_id)
                 await interaction.followup.send(
-                    "ℹ️ 추가할 곡 제목이 입력되지 않아 플레이리스트 스튜디오를 열었습니다. 아래 **`[➕ 곡 추가]`** 버튼을 눌러보세요!",
+                    "ℹ️ 추가할 곡 제목이 입력되지 않아 플레이리스트를 열었습니다.",
                     embed=studio.build_embed(),
                     view=studio, wait=True
                 )
@@ -5713,8 +5707,7 @@ class MusicCog(commands.Cog):
         if status == "dup":
             t_em, t_nm = res
             await interaction.followup.send(
-                f"⚠️ `{resolved['title']}` 곡은 이미 `{t_em} {t_nm}`에 등록되어 있습니다!\n"
-                f"• `/설정` (`💿 플레이리스트 스튜디오`)에서 수록곡을 자유롭게 추가·관리할 수 있습니다.",
+                f"⚠️ `{resolved['title']}` 곡은 이미 `{t_em} {t_nm}`에 등록되어 있습니다.",
                 ephemeral=True
             )
             return
@@ -5732,8 +5725,8 @@ class MusicCog(commands.Cog):
             view=studio, wait=True
         )
 
-    @app_commands.command(name="플리목록", description="내(또는 특정 유저의) 모든 플레이리스트 목록과 수록곡 현황을 확인합니다.")
-    @app_commands.describe(유저="(선택) 플레이리스트 목록을 확인할 유저 (미지정 시 내 목록)")
+    @app_commands.command(name="플리목록", description="플레이리스트 목록과 수록곡 현황을 확인합니다.")
+    @app_commands.describe(유저="플레이리스트 목록을 확인할 유저 (미지정 시 본인)")
     async def list_playlists_cmd(self, interaction: discord.Interaction, 유저: Optional[discord.User] = None):
         target_user = 유저 or interaction.user
         data = await asyncio.to_thread(core.load_data)
@@ -5741,8 +5734,7 @@ class MusicCog(commands.Cog):
         pls = core.ensure_user_playlists(prof, target_user.display_name)
 
         embed = discord.Embed(
-            title=f"📁 {target_user.display_name}님의 플레이리스트 보관함 ({len(pls)}/20)",
-            description="원하는 플레이리스트를 선택하여 스튜디오를 열거나 바로 감상해 보세요 ✨",
+            title=f"📁 {target_user.display_name}님의 플레이리스트 ({len(pls)}/20)",
             color=0x5865F2,
             timestamp=datetime.datetime.now(core.KST)
         )
@@ -5984,7 +5976,7 @@ class MusicCog(commands.Cog):
         if not voice_state or not voice_state.channel:
             await core.safe_send_response(
                 interaction,
-                "❌ 먼저 오디오를 테스트할 **음성채널**에 입장하신 뒤 `/설정` (`🛠️ 관리자` ➔ `🔊 오디오 진단 테스트`)을 실행해 주세요!",
+                "❌ 먼저 음성채널에 입장해 주세요.",
                 ephemeral=True
             )
             return
@@ -5999,7 +5991,6 @@ class MusicCog(commands.Cog):
         opus_ok = core.ensure_opus_loaded()
         core.get_ffmpeg_executable()
         has_dave_flag = getattr(discord.voice_client, "has_dave", False)
-        has_nacl_flag = getattr(discord.voice_client, "has_nacl", False)
 
         player = get_voice_player(self.bot, interaction.guild)
         # 꼬인 기존 음성 세션(청각차단 잔여 플래그 등)을 강제 리셋하여 클린 세션 생성
@@ -6025,14 +6016,6 @@ class MusicCog(commands.Cog):
         except Exception:
             if has_dave_flag:
                 davey_ver = "정상 로드됨"
-
-        nacl_ver = "미설치"
-        try:
-            import importlib.metadata
-            nacl_ver = importlib.metadata.version("PyNaCl")
-        except Exception:
-            if has_nacl_flag:
-                nacl_ver = "정상 작동"
 
         transport_mode = getattr(vc, "mode", "알 수 없음")
 
@@ -6105,74 +6088,62 @@ class MusicCog(commands.Cog):
         is_actively_playing = vc.is_playing()
 
         embed = discord.Embed(
-            title="🔊 봇 오디오 및 음성 파이프라인 정밀 진단",
+            title="🔊 오디오 진단",
             description=(
-                f"**{voice_state.channel.name}** 음성채널에서 **5.0초간 고음량 C-메이저 팡파르 화음 멜로디(도-미-솔-도)** 를 재생 중입니다!\n\n"
-                f"### 🎧 소리가 정상적으로 들리시나요?\n"
-                f"• **도-미-솔-도 화음 멜로디가 들림:** 봇의 음성 송출 / 패킷 암호화 / 네트워크가 100% 정상 작동 중입니다. 이제 `/설정` (`💿 플레이리스트 스튜디오`)의 음성채널 자동재생을 마음껏 즐기실 수 있습니다!\n"
-                f"• **소리가 전혀 안 들림:** 아래 진단 결과 및 **[소리가 안 날 때 필수 조치]** 를 꼭 확인해 주세요."
+                f"**{voice_state.channel.name}** 음성채널에서 **5.0초간 테스트 화음(도-미-솔-도)** 을 재생 중입니다.\n\n"
+                f"• 소리가 들리면 음성 송출이 정상입니다.\n"
+                f"• 소리가 들리지 않으면 아래 진단 결과와 체크리스트를 확인해 주세요."
             ),
             color=discord.Color.green() if is_actively_playing else discord.Color.gold(),
             timestamp=datetime.datetime.now(core.KST)
         )
         embed.add_field(
-            name="📊 시스템 모듈 진단 결과",
+            name="📊 모듈 진단 결과",
             value=(
                 f"• **음성 채널 모드:** `{dave_desc}`\n"
                 f"• **트랜스포트 암호화:** `{transport_mode}`\n"
                 f"• **오디오 재생 엔진:** `{engine_name}`\n"
-                f"• **실시간 송출 상태:** `{'🟢 현재 음성 패킷 정상 송출 중 (is_playing: True)' if is_actively_playing else '⚠️ 송출 조기 종료됨 (원인 확인 필요)'}`\n"
-                f"• **라이브러리 버전:** `discord.py v{discord.__version__}` | `davey: {davey_ver}` | `PyNaCl: {nacl_ver}`\n"
-                f"• **libopus 오디오 인코더:** `{'✅ 정상 로드됨' if opus_ok else '❌ 미로드'}`\n"
-                f"• **헤드셋 상태:** `🔊 헤드셋 켬 (청각차단 해제됨)`"
+                f"• **송출 상태:** `{'🟢 송출 중' if is_actively_playing else '⚠️ 송출 중단'}`\n"
+                f"• **libopus 인코더:** `{'✅ 로드됨' if opus_ok else '❌ 미로드'}`\n"
+                f"• **헤드셋 상태:** `🔊 헤드셋 켬`"
             ),
             inline=False
         )
 
         if davey_ver.startswith("0.2"):
             embed.add_field(
-                name="🚨 치명적 버전 비호환 감지 (초록불만 켜지고 소리 안 나는 원인!)",
-                value=(
-                    f"현재 서버에 설치된 `davey v{davey_ver}`은 discord.py와의 호환성 버그(Issue #10549)로 인해 "
-                    f"음성 패킷이 깨져 디스코드 앱에서 무음(Silent) 처리됩니다!\n"
-                    f"서버 터미널에서 아래 명령어로 `davey 0.1.7`로 다운그레이드해야 정상 출력됩니다:\n"
-                    f"`/home/ubuntu/norosi/venv/bin/pip install \"davey>=0.1.6,<0.2.0\" && sudo systemctl restart norosi`"
-                ),
+                name="⚠️ 음성 암호화 모듈 호환 알림",
+                value="현재 음성 암호화 모듈 버전 호환 문제로 무음이 발생할 수 있습니다. 봇 관리자에게 문의해 주세요.",
                 inline=False
             )
 
         if play_error_box:
             embed.add_field(
-                name="🚨 실시간 오디오 스레드 오류 감지",
+                name="🚨 오디오 스레드 오류",
                 value=f"```\n{play_error_box[0]}\n```",
                 inline=False
             )
 
         embed.add_field(
-            name="⚠️ 소리가 안 날 때 필수 조치 (체크리스트)",
+            name="⚠️ 소리가 안 날 때 확인사항",
             value=(
-                "1. **디스코드 앱 봇 볼륨 확인 (가장 많은 원인!):**\n"
-                "   음성방 참가자 목록에서 **봇 프로필을 우클릭** ➔ **[사용자 음량]** 슬라이더가 0%로 되어 있지 않은지 확인 (100%로 올려주세요!)\n"
-                "2. **개인 음소거 확인:**\n"
-                "   봇 프로필 우클릭 시 **[음소거]** 항목에 체크가 되어 있다면 해제해 주세요.\n"
-                "3. **디스코드 출력 장치 확인:**\n"
-                "   디스코드 설정 ➔ [음성 및 비디오] ➔ [출력 장치]가 실제 이어폰/스피커로 올바르게 선택되어 있는지 확인\n"
-                "4. **Krisp 잡음 제거 필터:**\n"
-                "   통화방 우측 하단의 물결 모양 아이콘(잡음 제거)을 잠시 끄고 들어보세요.\n"
-                "5. **음성 채널 지역 설정:**\n"
-                "   음성 채널 우클릭 ➔ [채널 편집] ➔ [지역 재정의]를 `대한민국 (South Korea)` 또는 `싱가포르`로 변경해 보세요."
+                "1. **봇 사용자 음량 확인:** 음성방 목록에서 봇 우클릭 ➔ **[사용자 음량]** 항목이 0%가 아닌지 확인\n"
+                "2. **개인 음소거 확인:** 봇 우클릭 시 **[음소거]** 해제 여부 확인\n"
+                "3. **출력 장치 확인:** 디스코드 설정 ➔ [음성 및 비디오] ➔ [출력 장치] 확인\n"
+                "4. **잡음 제거(Krisp):** 통화방 하단 잡음 제거 옵션을 잠시 끄고 확인\n"
+                "5. **음성 채널 지역:** 채널 편집 ➔ [지역 재정의]를 `대한민국` 또는 `싱가포르`로 변경"
             ),
             inline=False
         )
-        embed.set_footer(text="오디오 진단 완료 • 5.0초 후 테스트 톤이 종료됩니다.")
+        embed.set_footer(text="5.0초 후 테스트 톤이 종료됩니다.")
         await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="헤드셋", description="봇의 헤드셋 끄기(청각 차단 / deafen) 상태를 켜거나 끕니다.")
     @app_commands.describe(모드="설정할 헤드셋 모드 ('토글', '끄기', '켜기' 중 선택)")
     @app_commands.choices(모드=[
         app_commands.Choice(name="🔄 현재 상태 반전 (토글)", value="toggle"),
-        app_commands.Choice(name="🎧 헤드셋 끄기 (빨간 사선 청각차단 On - 권장)", value="deaf_on"),
-        app_commands.Choice(name="🔊 헤드셋 켜기 (청각차단 해제 Off)", value="deaf_off"),
+        app_commands.Choice(name="🎧 헤드셋 끄기 (청각차단 On)", value="deaf_on"),
+        app_commands.Choice(name="🔊 헤드셋 켜기 (청각차단 Off)", value="deaf_off"),
     ])
     async def headset_toggle_cmd(self, interaction: discord.Interaction, 모드: Optional[app_commands.Choice[str]] = None):
         """봇의 헤드셋 끄기(청각 차단 / deafen) 상태를 실시간 제어"""
@@ -6194,15 +6165,11 @@ class MusicCog(commands.Cog):
         else:
             await player.toggle_deafen()
 
-        state_str = "🎧 **헤드셋 끄기 (청각 차단 On / 빨간 사선)**" if player.deaf_mode else "🔊 **헤드셋 켜기 (청각 차단 Off / 일반)**"
-        guide_str = (
-            "음악 봇은 서버 트래픽과 패킷 안정성을 위해 '헤드셋 끄기(청각 차단)'가 기본 권장 사양입니다.\n"
-            "언제든 `/설정` (`🎧 음성·배속·헤드셋 제어`) 또는 플레이리스트 제어 패널에서 자유롭게 변경하실 수 있습니다."
-        )
+        state_str = "🎧 **헤드셋 끄기 (청각 차단 On)**" if player.deaf_mode else "🔊 **헤드셋 켜기 (청각 차단 Off)**"
 
         embed = discord.Embed(
-            title="🎧 봇 헤드셋(청각 차단) 설정 변경",
-            description=f"현재 봇의 음성 상태가 {state_str} 상태로 변경되었습니다.\n\n💡 {guide_str}",
+            title="🎧 봇 헤드셋 설정 변경",
+            description=f"현재 봇의 음성 상태가 {state_str} 상태로 변경되었습니다.",
             color=discord.Color.blue(),
             timestamp=datetime.datetime.now(core.KST)
         )
@@ -6212,13 +6179,13 @@ class MusicCog(commands.Cog):
     @app_commands.command(name="배속", description="플레이리스트의 재생 속도(배속)를 조절합니다. (기본: 1.0배속)")
     @app_commands.describe(속도="설정할 재생 속도 (0.5배속 ~ 2.0배속)")
     @app_commands.choices(속도=[
-        app_commands.Choice(name="⚡ 1.0배속 (표준 / 기본값)", value="1.0"),
-        app_commands.Choice(name="⚡ 1.25배속 (조금 빠르게)", value="1.25"),
-        app_commands.Choice(name="⚡ 1.5배속 (빠르게)", value="1.5"),
-        app_commands.Choice(name="⚡ 1.75배속 (매우 빠르게)", value="1.75"),
-        app_commands.Choice(name="⚡ 2.0배속 (2배속)", value="2.0"),
-        app_commands.Choice(name="🐌 0.75배속 (조금 느리게)", value="0.75"),
-        app_commands.Choice(name="🐌 0.5배속 (0.5배속)", value="0.5"),
+        app_commands.Choice(name="⚡ 1.0배속 (기본값)", value="1.0"),
+        app_commands.Choice(name="⚡ 1.25배속", value="1.25"),
+        app_commands.Choice(name="⚡ 1.5배속", value="1.5"),
+        app_commands.Choice(name="⚡ 1.75배속", value="1.75"),
+        app_commands.Choice(name="⚡ 2.0배속", value="2.0"),
+        app_commands.Choice(name="🐌 0.75배속", value="0.75"),
+        app_commands.Choice(name="🐌 0.5배속", value="0.5"),
     ])
     async def playback_speed_cmd(self, interaction: discord.Interaction, 속도: str = "1.0"):
         if not interaction.guild:
@@ -6238,7 +6205,7 @@ class MusicCog(commands.Cog):
         ok, msg = await player.set_playback_speed(val)
         embed = discord.Embed(
             title="⚡ 플레이리스트 재생 배속 설정",
-            description=f"{msg}\n\n💡 리모컨 대시보드의 **`[⚡ 배속]`** 버튼으로도 원클릭 순환 변경이 가능합니다.",
+            description=msg,
             color=discord.Color.green() if val == 1.0 else discord.Color.gold(),
             timestamp=datetime.datetime.now(core.KST)
         )

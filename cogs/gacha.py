@@ -1821,7 +1821,7 @@ class GachaPullAgainView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                "❌ 가챠를 실행한 본인만 재뽑기 버튼을 사용할 수 있습니다. `/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)에서 직접 뽑아보세요!",
+                "❌ 가챠를 실행한 본인만 조작할 수 있습니다.",
                 ephemeral=True,
             )
             return
@@ -2647,7 +2647,7 @@ def _build_proseka_profile_payload(guild_id: int, target_user: discord.abc.User)
             )
         embed.add_field(name=f"🎸 5인 유닛 덱 (총 ⚔️ {total_deck_power:,})", value="\n".join(deck_lines)[:1024], inline=False)
     else:
-        embed.add_field(name="🎸 5인 유닛 덱", value="미편성 *(`/설정` ➔ 프로세카 ➔ 5인 유닛 덱 편성)*", inline=False)
+        embed.add_field(name="🎸 5인 유닛 덱", value="미편성", inline=False)
 
     live_stats = core.as_dict(profile.get("sekai_live"))
     today_str = core.get_today_str()
@@ -2669,7 +2669,7 @@ def _build_proseka_profile_payload(guild_id: int, target_user: discord.abc.User)
     else:
         embed.add_field(
             name=f"⚔️ 세카이 라이브 · 🎖️ Rank {pr_info['rank']}",
-            value="미플레이 *(`/설정` ➔ 프로세카 ➔ 세카이 라이브)*",
+            value="미플레이",
             inline=False,
         )
 
@@ -2724,8 +2724,6 @@ def _build_proseka_profile_payload(guild_id: int, target_user: discord.abc.User)
                 f"{rep_card.get('char_name', '')}"
             )
         )
-    else:
-        embed.set_footer(text="하단 메뉴에서 다른 서버 멤버의 프로세카 프로필을 바로 전환할 수 있습니다")
 
     return embed, rep_card
 
@@ -2855,7 +2853,7 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
             view = SekaiDeckManageView(interaction.user, interaction.client)
             embed = discord.Embed(
                 title="🎸 5인 유닛 덱 빠른 편성",
-                description="원클릭 최고 종합력 자동 편성 또는 5인 직접 편성을 선택해 주세요.",
+                description="최고 종합력 자동 편성 또는 5인 직접 편성을 선택해 주세요.",
                 color=discord.Color.from_rgb(0, 204, 221),
             )
             await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
@@ -3742,7 +3740,7 @@ class OwnerSelectTicketGrantView(core.SafeView):
                 top_lines.append(f"*…외 `{len(holders) - 8:,}명`*")
             embed.add_field(name="📋 현재 티켓 보유자", value="\n".join(top_lines)[:1024], inline=False)
 
-        embed.set_footer(text="대상 선택 후 +1 / +3 / +5 / 직접입력 / -1 회수 • 사용처: /설정 (🎮 미니게임 1p ➔ 🔮 가챠등록·천장·셀렉트)")
+        embed.set_footer(text="대상 선택 후 +1 / +3 / +5 / 직접입력 / -1 회수")
         return embed
 
     async def _quick_adjust(self, interaction: discord.Interaction, delta: int):
@@ -4619,7 +4617,7 @@ class DestinyRerollView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 운명 다시 뽑기를 시작한 본인만 조작할 수 있습니다.", ephemeral=True)
             return
         if not self.sets:
-            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다. `/설정`에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다.", ephemeral=True)
             return
         if self._lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
@@ -4647,7 +4645,7 @@ class DestinyRerollView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 본인만 세트를 전환할 수 있습니다.", ephemeral=True)
             return
         if not self.sets:
-            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다. `/설정`에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다.", ephemeral=True)
             return
         if self._lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
@@ -4666,7 +4664,7 @@ class DestinyRerollView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 본인만 세트를 전환할 수 있습니다.", ephemeral=True)
             return
         if not self.sets:
-            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다. `/설정`에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다.", ephemeral=True)
             return
         if self._lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
@@ -4685,7 +4683,7 @@ class DestinyRerollView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 본인만 세트를 확정 수령할 수 있습니다.", ephemeral=True)
             return
         if not self.sets:
-            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다. `/설정`에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 봇 재시작으로 임시 운명 다시 뽑기 세션이 만료되었습니다.", ephemeral=True)
             return
         if self._lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
@@ -4905,7 +4903,7 @@ class CardTradeAcceptView(core.SafeView):
     @discord.ui.button(label="🤝 교환 수락", style=discord.ButtonStyle.success, row=0)
     async def accept_trade(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target or not self.requester or not self.req_card or not self.tgt_card or self.requester.id == self.target.id:
-            await core.safe_send_response(interaction, "⚠️ 교환 요청 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 신청해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 교환 요청 정보가 만료되었습니다.", ephemeral=True)
             return
         if interaction.user.id != self.target.id:
             await core.safe_send_response(interaction, "❌ 교환 신청을 받은 당사자만 수락할 수 있습니다.", ephemeral=True)
@@ -4975,7 +4973,7 @@ class CardTradeAcceptView(core.SafeView):
     async def preview_req_card(self, interaction: discord.Interaction, button: discord.ui.Button):
         c = self.req_card
         if not c or "id" not in c:
-            await core.safe_send_response(interaction, "⚠️ 카드 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 확인해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 카드 정보가 만료되었습니다.", ephemeral=True)
             return
         req_name = self.requester.display_name if self.requester else "신청자"
         can_train = core.can_card_awaken(c)
@@ -4995,7 +4993,7 @@ class CardTradeAcceptView(core.SafeView):
     async def preview_tgt_card(self, interaction: discord.Interaction, button: discord.ui.Button):
         c = self.tgt_card
         if not c or "id" not in c:
-            await core.safe_send_response(interaction, "⚠️ 카드 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 확인해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 카드 정보가 만료되었습니다.", ephemeral=True)
             return
         tgt_name = self.target.display_name if self.target else "상대"
         can_train = core.can_card_awaken(c)
@@ -5016,7 +5014,7 @@ class CardTradeAcceptView(core.SafeView):
         if not self.target or not self.requester or not self.req_card or not self.tgt_card or self.requester.id == self.target.id:
             await core.safe_send_response(
                 interaction,
-                "⚠️ 교환 요청 정보가 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 신청해 주세요.",
+                "⚠️ 교환 요청 정보가 만료되었습니다.",
                 ephemeral=True,
             )
             return
@@ -5142,7 +5140,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
     )
     async def my_card_select(self, interaction: discord.Interaction, select: discord.ui.Select):
         if not self.requester or not self.req_cards:
-            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다.", ephemeral=True)
             return
         if interaction.user.id != self.requester.id:
             await core.safe_send_response(interaction, "❌ 교환 스튜디오를 연 본인만 조작할 수 있습니다.", ephemeral=True)
@@ -5162,7 +5160,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
     )
     async def tgt_card_select(self, interaction: discord.Interaction, select: discord.ui.Select):
         if not self.requester or not self.tgt_cards:
-            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다.", ephemeral=True)
             return
         if interaction.user.id != self.requester.id:
             await core.safe_send_response(interaction, "❌ 교환 스튜디오를 연 본인만 조작할 수 있습니다.", ephemeral=True)
@@ -5178,7 +5176,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
     @discord.ui.button(label="📨 교환 신청서 발송하기 (100💎)", style=discord.ButtonStyle.success, row=2, disabled=True)
     async def send_offer_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.requester or not self.target or self.requester.id == self.target.id:
-            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다. `/설정` (`👤 개인` ➔ `🎴 5인 덱 & 카드강화`)에서 다시 열어주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⚠️ 교환 스튜디오 세션이 만료되었습니다.", ephemeral=True)
             return
         if interaction.user.id != self.requester.id:
             await core.safe_send_response(interaction, "❌ 교환 스튜디오를 연 본인만 발송할 수 있습니다.", ephemeral=True)
@@ -5197,8 +5195,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
         offer_embed = discord.Embed(
             title="🔄 프로세카 1:1 카드 교환 신청 도착!",
             description=(
-                f"{self.target.mention}님, {self.requester.mention}님이 **1:1 카드 교환**을 요청했습니다.\n"
-                "아래 카드와 하단 미리보기를 확인한 뒤 **`[🤝 교환 수락]`** 버튼을 눌러주세요."
+                f"{self.target.mention}님, {self.requester.mention}님이 **1:1 카드 교환**을 요청했습니다."
             ),
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST)
@@ -5225,7 +5222,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
             inline=False,
         )
         offer_embed.set_thumbnail(url=core.get_proseka_card_image_url(my_c, "auto"))
-        offer_embed.set_footer(text=f"하단 [🖼️ 제공 카드] · [🖼️ 대상 카드] 버튼으로 양쪽 일러스트를 확인할 수 있습니다 • {core.ANTI_RMT_WARNING}")
+        offer_embed.set_footer(text=core.ANTI_RMT_WARNING)
         accept_view = CardTradeAcceptView(self.guild_id, self.requester, self.target, my_c, tgt_c)
         if interaction.channel is None or not hasattr(interaction.channel, "send"):
             await core.safe_send_response(
@@ -5413,7 +5410,7 @@ class CardIllustToggleView(core.SafeView):
 
     async def switch_mode(self, interaction: discord.Interaction, target_mode: str):
         if not self.card or "id" not in self.card:
-            await core.safe_send_response(interaction, "❌ 카드 정보를 찾을 수 없습니다. `/설정` (`👤 개인` ➔ `🎒 프로세카 보관함`)에서 다시 선택해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 카드 정보를 찾을 수 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         if self.has_awakening and target_mode in ("after_training", "dual"):
@@ -5694,7 +5691,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 의상실은 **{self.user.display_name}**님의 개인 의상실입니다. `/설정` (`🎮 미니게임` ➔ `👗 3D 의상실 & 헤어`)에서 본인의 의상실을 열어보세요!",
+                f"❌ **{self.user.display_name}**님의 의상실입니다.",
                 ephemeral=True
             )
             return False
@@ -6022,7 +6019,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
         ok, msg, v_info = await asyncio.to_thread(core.cycle_user_costume_color, self.guild_id, interaction.user.id, self.current_char_id)
         if ok:
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-            await core.safe_send_response(interaction, f"{msg}\n*(💡 어나더 컬러 적용 시 `/설정` (`⚔️ 세카이 라이브`) 보너스가 `+10%`로 강화됩니다!)*", ephemeral=True)
+            await core.safe_send_response(interaction, msg, ephemeral=True)
         else:
             await core.safe_send_response(interaction, msg, ephemeral=True)
 
@@ -6495,7 +6492,7 @@ class MyInventoryView(core.SafeView):
             owner_name = getattr(self.user, "display_name", "해당 유저")
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 보관함은 **{owner_name}**님의 개인 보관함입니다. `/설정` (`👤 개인` ➔ `🎒 프로세카 보관함`)에서 본인의 보관함을 열어보세요!",
+                f"❌ **{owner_name}**님의 보관함입니다.",
                 ephemeral=True
             )
             return False
@@ -6780,7 +6777,7 @@ class MyInventoryView(core.SafeView):
                     "-# 💡 검색어를 비우거나 더 짧은 키워드로 다시 조회해 보세요!"
                 )
             else:
-                empty_msg = "`/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)에서 첫 카드를 뽑아보세요!"
+                empty_msg = "보유한 카드가 없습니다."
             embed.add_field(name="📭 조회된 카드 없음", value=empty_msg, inline=False)
         else:
             lines = []
@@ -7057,7 +7054,7 @@ class CardPokedexView(core.SafeView):
             owner_name = getattr(self.user, "display_name", "해당 유저")
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 도감은 **{owner_name}**님의 개인 도감입니다. `/설정` (`🎮 미니게임` ➔ `📖 통합 도감 & 확률표`)에서 본인의 도감을 열어보세요!",
+                f"❌ **{owner_name}**님의 도감입니다.",
                 ephemeral=True
             )
             return False
@@ -7249,7 +7246,7 @@ class CardPokedexView(core.SafeView):
             if not page_items:
                 embed.add_field(
                     name="📭 보유한 카드가 없습니다",
-                    value="`/설정` (`🎮 미니게임` ➔ `🌈 프로세카 10회 뽑기`)에서 첫 카드를 수집해 보세요!",
+                    value="수집한 카드가 아직 없습니다.",
                     inline=False
                 )
             else:
@@ -7595,7 +7592,7 @@ class EventForecastView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 미래시 달력은 **{self.user.display_name}**님이 조회한 창입니다. `/설정`에서 직접 조회해 보세요!",
+                f"❌ **{self.user.display_name}**님이 조회한 미래시 달력입니다.",
                 ephemeral=True
             )
             return False
@@ -7910,7 +7907,7 @@ class MasterRankView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 마스터 랭크 메뉴는 **{self.user.display_name}**님 전용입니다. `/설정` (`🎮 미니게임` ➔ `🏆 마스터 랭크 돌파`)에서 열어보세요!",
+                f"❌ **{self.user.display_name}**님의 마스터 랭크 메뉴입니다.",
                 ephemeral=True
             )
             return False
@@ -8365,7 +8362,7 @@ class MasterRankView(core.SafeView):
     async def card_select(self, interaction: discord.Interaction, select: discord.ui.Select):
         val = select.values[0]
         if val == "NONE":
-            await core.safe_send_response(interaction, "ℹ️ 표시된 카드가 없습니다. 위 필터를 변경하거나 `/설정` (`🌈 프로세카 10회 뽑기`)에서 카드를 뽑아주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "ℹ️ 표시된 카드가 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         self.selected_card_id = str(val)
@@ -8541,7 +8538,7 @@ class SekaiLiveView(core.SafeView):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
                 interaction,
-                f"❌ 이 세카이 라이브 무대는 **{self.user.display_name}**님 전용입니다. `/설정` (`🎮 미니게임` ➔ `⚔️ 세카이 라이브`)에서 열어보세요!",
+                f"❌ **{self.user.display_name}**님의 세카이 라이브입니다.",
                 ephemeral=True
             )
             return False
@@ -8649,7 +8646,7 @@ class SekaiLiveView(core.SafeView):
             )
 
         if not deck_cards:
-            embed.add_field(name="🎸 출전 유닛 덱", value="보유한 카드가 없습니다! `/설정` (`🌈 프로세카 10회 뽑기`)에서 카드를 뽑아보세요.", inline=False)
+            embed.add_field(name="🎸 출전 유닛 덱", value="보유한 카드가 없습니다.", inline=False)
         else:
             deck_lines = []
             base_pwr = 0
@@ -9097,15 +9094,14 @@ class GachaCog(commands.Cog):
             my_crystals = req_prof.get("crystals", 0)
             if my_crystals < 100:
                 await interaction.followup.send(
-                    f"❌ **카드 교환에는 크리스탈 `100개`가 필요합니다!**\n"
-                    f"• 현재 보유 크리스탈: `{my_crystals:,}개` (`/설정`의 `📅 출석체크` 또는 `💎 중복 카드 변환`으로 획득 가능)",
+                    f"❌ 카드 교환에는 크리스탈 `100개`가 필요합니다. (보유: `{my_crystals:,}개`)",
                     ephemeral=True
                 )
                 return
             req_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, r_key, "cards")
             tgt_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, t_key, "cards")
             if not req_cards:
-                await interaction.followup.send("❌ 보유한 카드가 없습니다. `/설정` (`🌈 프로세카 10회 뽑기`)에서 먼저 캐릭터를 뽑아주세요!", ephemeral=True)
+                await interaction.followup.send("❌ 보유한 카드가 없습니다.", ephemeral=True)
                 return
             if not tgt_cards:
                 await interaction.followup.send(f"❌ **{상대유저.display_name}**님이 아직 이 서버에서 보유한 카드가 없습니다.", ephemeral=True)

@@ -2020,61 +2020,49 @@ def build_emoji_upscale_embed(
     channel: Optional[discord.abc.GuildChannel | discord.Thread],
     enabled: bool,
 ) -> discord.Embed:
-    status_badge = "🟢 **ON** (활성화됨)" if enabled else "🔴 **OFF** (비활성화됨 · 기본값)"
-    cdn_base = get_emote_cdn_base_url()
-    has_sig = bool(get_emote_cdn_signing_key())
-    sig_badge = "🔐 HMAC-SHA256 서명 활성" if has_sig else "⚡ 자동 WebP CDN 폴백 활성"
+    status_badge = "🟢 **ON**" if enabled else "🔴 **OFF** (기본값)"
     desc_lines = [
-        "커스텀 이모지(1~3개) 단독 채팅 또는 **커스텀 이모지 1개 + 일반 채팅** 전송 시 원본을 삭제하고,",
-        "투명 여백 없이 **원본 종횡비를 유지한 `160×160` WebP** (`emote-cdn-rust` · Lanczos3 · 24시간 캐시)로 변환하여 **발신자 프로필·닉네임**으로 전송합니다.",
-        "• **📱 모바일 & 데스크탑 호환:** 투명 패딩 없이 `160×160` 박스 내 원본 비율·애니메이션을 유지합니다.",
-        "• **🗑️ 삭제 방법:** 전송된 이모지 메시지에 `:x:`(❌) 반응을 추가하면 즉시 삭제됩니다.",
+        "커스텀 이모지를 보낸 메시지를 원본 비율로 확대해 발신자 프로필로 다시 전송합니다.",
+        "• **삭제:** 전송된 이모지 메시지에 ❌ 반응을 추가하면 삭제됩니다.",
         "",
-        f"• **🏠 대상 서버:** `{guild.name}`",
-        f"• **⚡ 현재 기능 상태:** {status_badge}",
-        f"• **🌐 연동 CDN 엔드포인트:** `{cdn_base}/e/{{id}}.webp` ({sig_badge})",
-        "• **🖼️ 리사이징 엔진:** `160×160 WebP` (투명 패딩 없음 · 원본 종횡비 유지 · Lanczos3 · Animated WebP / APNG 지원)",
-        "• **🛡️ 변경 권한:** 서버 관리자 (`Administrator` / `서버 관리`) · **기본값:** `OFF`",
+        f"• **대상 서버:** `{guild.name}`",
+        f"• **현재 상태:** {status_badge}",
     ]
 
     if channel and guild.me and hasattr(channel, "permissions_for"):
         perms = channel.permissions_for(guild.me)
         missing = []
         if not perms.manage_messages:
-            missing.append("메시지 관리(`Manage Messages` - 원본 이모지 삭제용)")
+            missing.append("메시지 관리")
         if not perms.manage_webhooks:
-            missing.append("웹후크 관리(`Manage Webhooks` - 발신자 프로필 재전송용)")
+            missing.append("웹후크 관리")
         can_send = perms.send_messages_in_threads if isinstance(channel, discord.Thread) else perms.send_messages
         if not can_send:
-            missing.append("메시지 보내기(`Send Messages` - 채널/스레드 전송용)")
+            missing.append("메시지 보내기")
         if missing:
             desc_lines.append("")
-            desc_lines.append("⚠️ **현재 채널 봇 권한 확인 필요:**")
+            desc_lines.append("⚠️ **현재 채널 봇 권한 부족:**")
             for m in missing:
                 desc_lines.append(f"  - ❌ `{m}`")
-        else:
-            desc_lines.append("• **🤖 현재 채널 봇 권한:** ✅ 정상 작동 가능 (메시지 관리 · 웹후크 보유)")
 
-    embed = discord.Embed(
-        title="🔍 커스텀 이모지 160×160 WebP 리사이저 설정",
+    return discord.Embed(
+        title="🔍 커스텀 이모지 확대 설정",
         description="\n".join(desc_lines),
         color=discord.Color.from_rgb(87, 242, 135) if enabled else discord.Color.from_rgb(149, 165, 166),
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text="/설정 → ⚙️ 고급 → 이모지 업스케일")
-    return embed
 
 
-class EmoteCdnConfigModal(core.SafeModal, title="🌐 Emote CDN 서버 & 서명 키 설정"):
+class EmoteCdnConfigModal(core.SafeModal, title="🌐 이미지 서버 & 서명 키 설정"):
     cdn_url_input = discord.ui.TextInput(
-        label="emote-cdn-rust 서버 주소 (비우면 기본값 복원)",
+        label="이미지 서버 주소 (비우면 기본값 복원)",
         placeholder="https://cdn.kamibot.app",
         required=False,
         max_length=200,
     )
     signing_key_input = discord.ui.TextInput(
-        label="SIGNING_KEY (선택 · HMAC-SHA256 서명 키)",
-        placeholder="비워두면 기존 키 유지 ('초기화' 입력 시 서명 키 삭제)",
+        label="서명 키",
+        placeholder="비워두면 기존 키 유지 ('초기화' 입력 시 삭제)",
         required=False,
         max_length=256,
     )
@@ -2089,7 +2077,7 @@ class EmoteCdnConfigModal(core.SafeModal, title="🌐 Emote CDN 서버 & 서명 
         if not bot_ref or not hasattr(bot_ref, "is_bot_owner_user") or not await bot_ref.is_bot_owner_user(interaction.user):
             await core.safe_send_response(
                 interaction,
-                "🚨 **권한 부족:** 전역 Emote CDN 서버 주소 및 서명 키 변경은 **👑 봇 주인(소유자) 전용**입니다.",
+                "🚨 봇 주인 전용 기능입니다.",
                 ephemeral=True,
             )
             return
@@ -2100,14 +2088,14 @@ class EmoteCdnConfigModal(core.SafeModal, title="🌐 Emote CDN 서버 & 서명 
             if not raw_url.startswith("https://"):
                 await core.safe_send_response(
                     interaction,
-                    "❌ 보안상 CDN 서버 주소는 `https://`로 시작해야 합니다. (예: `https://cdn.kamibot.app`)",
+                    "❌ 서버 주소는 `https://`로 시작해야 합니다. (예: `https://cdn.kamibot.app`)",
                     ephemeral=True,
                 )
                 return
             if not await asyncio.to_thread(core.is_safe_external_url, raw_url):
                 await core.safe_send_response(
                     interaction,
-                    "❌ 내부 네트워크(루프백·사설망·링크로컬) 또는 안전하지 않은 주소는 CDN 서버로 설정할 수 없습니다.",
+                    "❌ 내부 네트워크 또는 안전하지 않은 주소는 설정할 수 없습니다.",
                     ephemeral=True,
                 )
                 return
@@ -2135,7 +2123,7 @@ class EmoteCdnConfigModal(core.SafeModal, title="🌐 Emote CDN 서버 & 서명 
             emb = build_emoji_upscale_embed(interaction.guild, interaction.channel, enabled)
             await core.safe_edit_response(interaction, embed=emb, view=self.parent_view)
         await interaction.followup.send(
-            f"✅ **Emote CDN 설정이 적용되었습니다!** (주소: `{get_emote_cdn_base_url()}`)",
+            f"✅ 이미지 서버 설정을 적용했습니다. (`{get_emote_cdn_base_url()}`)",
             ephemeral=True,
         )
 
@@ -2166,13 +2154,13 @@ class EmojiUpscaleConfigView(core.SafeView):
         if not await _can_manage_upscale(bot_ref, interaction):
             await core.safe_send_response(
                 interaction,
-                "🚨 **권한 부족:** 이모지 업스케일 설정은 **서버 관리자**(`Administrator` / `서버 관리`)만 변경할 수 있습니다.",
+                "🚨 서버 관리자만 변경할 수 있습니다.",
                 ephemeral=True,
             )
             return False
         return True
 
-    @discord.ui.button(label="🟢 업스케일 켜기 (ON)", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🟢 켜기", style=discord.ButtonStyle.success, row=0)
     async def btn_enable(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         gid = self.guild_id or interaction.guild_id
@@ -2181,7 +2169,7 @@ class EmojiUpscaleConfigView(core.SafeView):
         emb = build_emoji_upscale_embed(interaction.guild, interaction.channel, True)
         await core.safe_edit_response(interaction, embed=emb, view=self)
 
-    @discord.ui.button(label="🔴 업스케일 끄기 (OFF)", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="🔴 끄기", style=discord.ButtonStyle.danger, row=0)
     async def btn_disable(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         gid = self.guild_id or interaction.guild_id
@@ -2190,13 +2178,13 @@ class EmojiUpscaleConfigView(core.SafeView):
         emb = build_emoji_upscale_embed(interaction.guild, interaction.channel, False)
         await core.safe_edit_response(interaction, embed=emb, view=self)
 
-    @discord.ui.button(label="🌐 CDN 서버 주소 설정 (봇주 전용)", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🌐 이미지 서버 주소 설정", style=discord.ButtonStyle.secondary, row=0)
     async def btn_cdn_config(self, interaction: discord.Interaction, button: discord.ui.Button):
         bot_ref = self.bot or interaction.client
         if not bot_ref or not hasattr(bot_ref, "is_bot_owner_user") or not await bot_ref.is_bot_owner_user(interaction.user):
             await core.safe_send_response(
                 interaction,
-                "🚨 **권한 부족:** 전역 Emote CDN 서버 주소 및 서명 키 설정은 **👑 봇 주인(소유자) 전용**입니다.",
+                "🚨 봇 주인 전용 기능입니다.",
                 ephemeral=True,
             )
             return
@@ -2953,13 +2941,13 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
         finally:
             self._deleting_msgs.discard(payload.message_id)
 
-    @app_commands.command(name="이모지업스케일", description="[서버 관리자 전용] 커스텀 이모지 자동 업스케일 기능을 켜거나 끕니다 (기본값: OFF).")
+    @app_commands.command(name="이모지업스케일", description="[서버 관리자] 커스텀 이모지 자동 확대를 켜거나 끕니다.")
     @app_commands.guild_only()
-    @app_commands.describe(동작="기능 켜기(ON) · 끄기(OFF) · 현재 상태 및 토글 패널 보기")
+    @app_commands.describe(동작="기능 켜기 · 끄기 · 설정 패널 열기")
     @app_commands.choices(동작=[
-        app_commands.Choice(name="🟢 켜기 (ON)", value="on"),
-        app_commands.Choice(name="🔴 끄기 (OFF)", value="off"),
-        app_commands.Choice(name="⚙️ 현재 상태 확인 / 버튼으로 설정", value="status"),
+        app_commands.Choice(name="🟢 켜기", value="on"),
+        app_commands.Choice(name="🔴 끄기", value="off"),
+        app_commands.Choice(name="⚙️ 설정 패널 열기", value="status"),
     ])
     async def emoji_upscale_cmd(
         self,
@@ -2967,13 +2955,13 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
         동작: Optional[app_commands.Choice[str]] = None,
     ):
         if not interaction.guild:
-            await core.safe_send_response(interaction, "❌ 이 명령어는 디스코드 서버 내에서만 사용할 수 있습니다.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
 
         if not await _can_manage_upscale(self.bot, interaction):
             await core.safe_send_response(
                 interaction,
-                "🚨 **권한 부족:** 이모지 업스케일 설정(`/설정` → **⚙️ 고급**)은 **서버 관리자**(`Administrator` / `서버 관리`)만 사용할 수 있습니다.",
+                "🚨 서버 관리자만 사용할 수 있습니다.",
                 ephemeral=True,
             )
             return

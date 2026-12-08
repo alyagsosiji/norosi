@@ -213,7 +213,7 @@ def _build_hsr_result_embed(result: dict, user: discord.abc.User | None) -> tupl
     emb.add_field(name="🧭 워프 스택 & 재화 현황", value=f"{pity_line}\n{wallet_line}", inline=False)
     if user:
         emb.set_author(name=f"{user.display_name}님의 은하열차 워프", icon_url=getattr(getattr(user, "display_avatar", None), "url", None))
-    emb.set_footer(text=f"하단 버튼으로 현재 창에서 즉시 재워프·배너 전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
+    emb.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
 
     high_items = [it for it in drawn if it["rank"] >= 5]
     if not high_items and len(drawn) == 1:
@@ -481,15 +481,12 @@ async def return_to_hsr_warp_view(
     )
     embed = discord.Embed(
         title=f"🌌 붕괴: 스타레일 은하열차 워프 — {b_cfg['name']}",
-        description=(
-            f"👤 **{target_user.display_name}**님의 워프 대기 화면입니다.\n"
-            f"└ 하단 **`[🚆 10회 워프]`** 또는 **`[🎫 1회 워프]`** 버튼으로 바로 도약할 수 있습니다!"
-        ),
+        description=f"👤 **{target_user.display_name}**님의 워프 대기 화면입니다.",
         color=discord.Color.from_rgb(174, 114, 255),
         timestamp=datetime.datetime.now(core.KST),
     )
     embed.add_field(name="🧭 워프 스택 & 재화 현황", value=f"{pity_line}\n{wallet_line}", inline=False)
-    embed.set_footer(text=f"하단 버튼으로 현재 창에서 즉시 재워프·배너 전환 • {core.FAN_SIMULATOR_DISCLAIMER}")
+    embed.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
     await core.safe_edit_response(interaction, content=None, embeds=[embed], attachments=[], view=rewarp_view)
 
 
@@ -1718,7 +1715,7 @@ class HSRPokedexView(core.SafeView):
                 f"{list_body}"
             )[:4050],
             color=discord.Color.from_rgb(174, 114, 255),
-        ).set_footer(text=f"페이지 {self.page + 1}/{max_page} • 공식 DB 전체 {stats['total_all']}종 동기화 완료")
+        ).set_footer(text=f"페이지 {self.page + 1}/{max_page}")
 
 
 class HSRShopView(core.SafeView):
@@ -2459,7 +2456,6 @@ def _build_hsr_profile_embed(target: discord.abc.User, u_data: dict) -> discord.
             thumb_url = disp_av.url
     if thumb_url:
         emb.set_thumbnail(url=thumb_url)
-    emb.set_footer(text="하단 메뉴에서 다른 개척자 프로필 전환 · 대표캐/상태문구 편집이 가능합니다")
     return emb
 
 
@@ -2882,7 +2878,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         if not await self.bot.is_bot_owner_user(interaction.user):
             return await core.safe_send_response(
                 interaction,
-                "⛔ **권한 부족:** 스타레일 픽업 설정(`/설정` ➔ `👑 스타레일 픽업`)은 **봇 주인(소유자) 전용** 기능입니다!",
+                "⛔ **권한 부족:** 스타레일 픽업 설정은 **봇 주인 전용** 기능입니다.",
                 ephemeral=True,
             )
 

@@ -55,7 +55,7 @@ def _add_life_tab_switcher(view: discord.ui.View, active_tab: str, guild_id: int
             if owner_u is not None and interaction.user.id != owner_u.id:
                 await core.safe_send_response(
                     interaction,
-                    "❌ 다른 유저의 생활 패널 탭은 전환할 수 없습니다. `/설정`에서 본인 패널을 열어주세요!",
+                    "❌ 다른 유저의 생활 패널은 전환할 수 없습니다.",
                     ephemeral=True,
                 )
                 return
@@ -98,7 +98,7 @@ class FarmSeedBuySelect(discord.ui.Select):
                 emoji=sp["emoji"],
             ))
         super().__init__(
-            placeholder=f"🛒 씨앗 구매 (빈 밭 맞춤 ×{self.buy_qty}개 구매)",
+            placeholder=f"🛒 씨앗 구매 (×{self.buy_qty}개)",
             min_values=1,
             max_values=1,
             options=opts,
@@ -142,14 +142,14 @@ class FarmPlantSelect(discord.ui.Select):
                 opts.append(discord.SelectOption(
                     label=f"🪴 {sp['name']} 빈 밭 일괄 심기 (보유 {cnt}개)"[:95],
                     value=sid,
-                    description=f"비어 있는 모든 밭에 파종 · 성장 {sp['growth_min']}분"[:95],
+                    description=f"성장 {sp['growth_min']}분"[:95],
                     emoji=sp["emoji"],
                 ))
         if not opts:
             opts.append(discord.SelectOption(
-                label="보유 중인 씨앗이 없습니다 (위 드롭다운 또는 자동구매+파종 이용)",
+                label="보유 중인 씨앗이 없습니다",
                 value="__none__",
-                description="상단 드롭다운에서 씨앗을 구매하거나 [🌱 빈밭 자동구매+파종]을 눌러보세요",
+                description="씨앗을 구매하거나 자동구매+파종을 이용하세요",
                 emoji="🌱",
             ))
         super().__init__(
@@ -165,7 +165,7 @@ class FarmPlantSelect(discord.ui.Select):
         pv = self.parent_view
         sid = self.values[0]
         if sid == "__none__":
-            await core.safe_send_response(interaction, "🌱 상단 `씨앗 구매` 드롭다운 또는 `[🌱 빈밭 자동구매+파종]` 버튼을 이용해 주세요!", ephemeral=True)
+            await core.safe_send_response(interaction, "🌱 보유 중인 씨앗이 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         ok, msg = await asyncio.to_thread(
@@ -223,7 +223,7 @@ class FarmView(core.SafeView):
             return False
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(
-                interaction, f"❌ 이 농장은 **{self.user.display_name}**님의 농장입니다. `/설정` (`🎮 미니게임 3p` ➔ `🌾 농장·공동농장·펫·요리`)에서 열어주세요!", ephemeral=True
+                interaction, "❌ 본인 농장만 조작할 수 있습니다.", ephemeral=True
             )
             return False
         return True
@@ -262,21 +262,19 @@ class FarmView(core.SafeView):
         crop_txt = ", ".join(f"{life_core.SEEDS[k]['emoji']}{life_core.SEEDS[k]['name']}×{v}" for k, v in crops_owned.items()) or "없음"
         banner = f"\n> {self.status_msg}\n" if self.status_msg else ""
 
-        embed = discord.Embed(
+        return discord.Embed(
             title=f"🌾 {lu['name']}님의 개인 농장 (농장 Lv.{lu['farm_level']})",
             description=(
                 f"• **🪙 낚시 골드:** **`{ov['gold']:,}🪙`**  ·  **💎 크리스탈:** **`{ov['crystals']:,}💎`**  ·  **밭 크기:** `{lu['plot_slots']}/6칸`\n"
                 f"• **📊 밭 현황:** 🌾 수확 가능 `{ready_cnt}` · 🌱 성장 중 `{growing_cnt}` · 🟫 빈 밭 `{empty_cnt}`\n"
                 f"• **🌱 보유 씨앗:** {seed_txt}\n"
-                f"• **🧺 수확 작물(요리 재료/판매):** {crop_txt}"
+                f"• **🧺 수확 작물:** {crop_txt}"
                 f"{banner}\n\n"
                 + "\n".join(plot_lines)
             )[:4096],
             color=0x84CC16,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="수확 작물은 즉시 판매하거나 요리 탭에서 버프 재료로 사용할 수 있습니다.")
-        return embed
 
     async def _run_farm_action(self, interaction: discord.Interaction, runner):
         lock = self.get_action_lock()
@@ -348,7 +346,7 @@ class FarmView(core.SafeView):
 
     async def _on_refresh(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
-        self.status_msg = "🔄 농장 성장 상태를 최신으로 갱신했습니다."
+        self.status_msg = ""
         await self.refresh()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -401,7 +399,7 @@ class CommunityFarmView(core.SafeView):
             key=lambda x: -int(x.get("points", 0) or 0),
         )[:5]
         c_lines = [f"`{i}.` **{c.get('name', '주민')}** — `{c.get('points', 0):,} 기여 EXP`" for i, c in enumerate(contribs, 1)]
-        c_val = "\n".join(c_lines) if c_lines else "*(아직 첫 물주기를 기다리고 있습니다!)*"
+        c_val = "\n".join(c_lines) if c_lines else "*(기여 기록 없음)*"
 
         gname = self.guild.name if self.guild else "서버"
         banner = f"\n> {self.status_msg}\n" if self.status_msg else ""
@@ -421,7 +419,6 @@ class CommunityFarmView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST),
         )
         embed.add_field(name="🏆 공동 농장 기여도 TOP 5", value=c_val, inline=False)
-        embed.set_footer(text="물주기(1일 3회 무료 +25🪙/+5💎) · 기부 시 펫 간식 지급")
         return embed
 
     async def _run_community_action(self, interaction: discord.Interaction, fn, *args):
@@ -476,7 +473,7 @@ class CommunityFarmView(core.SafeView):
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        self.status_msg = "🔄 공동 농장 현황을 최신으로 갱신했습니다."
+        self.status_msg = ""
         await self.refresh()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -559,7 +556,7 @@ class PetCareView(core.SafeView):
             ("💖 일괄 돌보기 (간식+놀기)", discord.ButtonStyle.success, 1, "quick_care", self._on_quick_care),
             ("🦴 간식 먹이기 (+35 EXP)", discord.ButtonStyle.primary, 1, "feed_food", self._on_feed_food),
             ("🐟 생선 먹이기 (★1~2)", discord.ButtonStyle.primary, 1, "feed_fish", self._on_feed_fish),
-            ("🎾 놀아주기 (1회)", discord.ButtonStyle.secondary, 1, "play", self._on_play),
+            ("🎾 놀아주기", discord.ButtonStyle.secondary, 1, "play", self._on_play),
             ("🛒 간식 5개 구매 (225🪙)", discord.ButtonStyle.secondary, 2, "buy_food", self._on_buy_food),
             ("🔄 새로고침", discord.ButtonStyle.secondary, 2, "refresh", self._on_refresh),
         ]
@@ -573,7 +570,7 @@ class PetCareView(core.SafeView):
         if not await super().interaction_check(interaction):
             return False
         if self.user and interaction.user.id != self.user.id:
-            await core.safe_send_response(interaction, "❌ 본인 펫만 관리할 수 있습니다. `/설정` (`🎮 미니게임 3p` ➔ `🌾 농장·공동농장·펫·요리`)에서 열어주세요!", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 본인 펫만 관리할 수 있습니다.", ephemeral=True)
             return False
         return True
 
@@ -602,7 +599,7 @@ class PetCareView(core.SafeView):
         owned_str = " · ".join(owned_lines) if owned_lines else "없음"
         banner = f"\n> {self.status_msg}\n" if self.status_msg else ""
 
-        embed = discord.Embed(
+        return discord.Embed(
             title=f"🐾 {lu['name']}님의 펫 하우스 & 동반자 버프",
             description=(
                 f"• **🪙 낚시 골드:** `{ov['gold']:,}🪙`  ·  **💎 크리스탈:** `{ov['crystals']:,}💎`\n"
@@ -614,8 +611,6 @@ class PetCareView(core.SafeView):
             color=0xEC4899,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="동반 펫 버프는 낚시 출조 쿨타임·희귀 확률·판매가와 일일 출석 보너스에 실시간 적용됩니다.")
-        return embed
 
     async def _run_pet_action(self, interaction: discord.Interaction, fn, *args):
         lock = self.get_action_lock()
@@ -658,7 +653,7 @@ class PetCareView(core.SafeView):
 
     async def _on_refresh(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
-        self.status_msg = "🔄 펫 정보를 갱신했습니다."
+        self.status_msg = ""
         await self.refresh()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -723,9 +718,9 @@ class EatDishSelect(discord.ui.Select):
                 ))
         if not opts:
             opts.append(discord.SelectOption(
-                label="보유 중인 완성 요리가 없습니다 (위에서 먼저 조리하세요)",
+                label="보유 중인 요리가 없습니다",
                 value="__none__",
-                description="조리 완료 후 여기서 먹으면 즉시 버프가 적용됩니다",
+                description="상단 레시피에서 먼저 조리하세요",
                 emoji="🍽️",
             ))
         super().__init__(
@@ -741,7 +736,7 @@ class EatDishSelect(discord.ui.Select):
         pv = self.parent_view
         rid = self.values[0]
         if rid == "__none__":
-            await core.safe_send_response(interaction, "🍳 먼저 상단 레시피에서 요리를 조리해 주세요!", ephemeral=True)
+            await core.safe_send_response(interaction, "🍳 보유 중인 요리가 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction)
         ok, msg = await asyncio.to_thread(life_core.consume_dish, pv.guild_id, interaction.user.id, rid, interaction.user.display_name)
@@ -794,7 +789,7 @@ class CookingView(core.SafeView):
         self.add_item(CookRecipeSelect(self))
         self.add_item(EatDishSelect(self, lu.get("dishes") or {}))
         btn_auto = discord.ui.Button(
-            label="⚡ 조리 후 즉시 취식: ON" if self.auto_eat else "📦 조리 후 보관 모드 (클릭 시 즉시취식 ON)",
+            label="⚡ 조리 후 즉시 취식: ON" if self.auto_eat else "📦 조리 후 보관 모드",
             style=discord.ButtonStyle.success if self.auto_eat else discord.ButtonStyle.primary,
             row=2,
             custom_id="norosi:CookingView:toggle_auto_eat",
@@ -809,11 +804,7 @@ class CookingView(core.SafeView):
     async def _on_toggle_auto_eat(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         self.auto_eat = not self.auto_eat
-        self.status_msg = (
-            "⚡ **조리 후 즉시 취식 모드 ON:** 이제 레시피 선택 시 조리 후 바로 먹어 버프가 즉시 적용됩니다!"
-            if self.auto_eat
-            else "📦 **조리 후 보관 모드:** 레시피 선택 시 완성 요리를 주방에 먼저 보관합니다."
-        )
+        self.status_msg = "⚡ 즉시 취식 모드 ON" if self.auto_eat else "📦 조리 후 보관 모드"
         self._rebuild()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -821,7 +812,7 @@ class CookingView(core.SafeView):
         if not await super().interaction_check(interaction):
             return False
         if self.user and interaction.user.id != self.user.id:
-            await core.safe_send_response(interaction, "❌ 본인 주방만 이용할 수 있습니다. `/설정` (`🎮 미니게임 3p` ➔ `🌾 농장·공동농장·펫·요리`)에서 열어주세요!", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 본인 주방만 이용할 수 있습니다.", ephemeral=True)
             return False
         return True
 
@@ -859,12 +850,11 @@ class CookingView(core.SafeView):
             f"골드 `+{int(round(buffs['gold_bonus']*100))}%` · 출석 `+{buffs['attendance_total_bonus']}💎`",
             inline=False,
         )
-        embed.set_footer(text="요리는 최대 3종까지 동시 버프 가능 · 파르페 먹으면 다음 출석체크 시 +80💎 자동 지급!")
         return embed
 
     async def _on_refresh(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
-        self.status_msg = "🔄 요리·재료·버프 현황을 갱신했습니다."
+        self.status_msg = ""
         await self.refresh()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -897,7 +887,7 @@ class LifeDashboardView(core.SafeView):
         ready_cnt = sum(1 for p in (lu.get("plots") or []) if p.get("seed_id") and p.get("ready_at", 0) <= now_ts)
         growing_cnt = sum(1 for p in (lu.get("plots") or []) if p.get("seed_id") and p.get("ready_at", 0) > now_ts)
         pet = buffs.get("pet")
-        pet_str = f"{pet['emoji']} **{pet['name']} Lv.{pet['level']}**" if pet else "미장착 (`/설정` ➔ `🎮 미니게임 3p` ➔ `🌾 농장·공동농장·펫·요리`)"
+        pet_str = f"{pet['emoji']} **{pet['name']} Lv.{pet['level']}**" if pet else "미장착"
 
         embed = discord.Embed(
             title=f"🌿 {lu['name']}님의 생활 컨텐츠 종합 허브",
@@ -1003,7 +993,7 @@ class LifeGroupCog(commands.GroupCog, name="생활", description="🌾 개인 �
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
-    @app_commands.command(name="펫", description="🐾 6종의 귀여운 펫을 입양·육성하고 낚시 및 출석체크 패시브 버프를 받습니다.")
+    @app_commands.command(name="펫", description="🐾 6종의 펫을 입양·육성하고 낚시 및 출석체크 패시브 버프를 받습니다.")
     async def life_pet(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         gid = interaction.guild_id or 0
