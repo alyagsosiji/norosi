@@ -399,7 +399,8 @@ class FishingCastView(core.SafeView):
         self.zone_filter = zone_filter or u_dict.get("selected_zone", "all")
         raw_spot = u_dict.get("selected_spot")
         self.spot_id: Optional[str] = raw_spot if raw_spot in fishing_core.SPECIAL_SPOTS else None
-        self.banner_id: str = fishing_core.get_fishing_banner(u_dict.get("selected_banner"))["id"]
+        banner_meta = self.summary.get("banner") or fishing_core.resolve_effective_fishing_banner()
+        self.banner_id: str = str(banner_meta.get("id") or fishing_core.DEFAULT_FISHING_BANNER_ID)
         self.last_catch: Optional[Dict[str, Any]] = None
         self.last_catches: List[Dict[str, Any]] = []
         self.catch_card_idx: int = 0
@@ -490,13 +491,14 @@ class FishingCastView(core.SafeView):
         self.zone_filter = u_dict.get("selected_zone", "all")
         raw_spot = u_dict.get("selected_spot")
         self.spot_id = raw_spot if raw_spot in fishing_core.SPECIAL_SPOTS else None
-        self.banner_id = fishing_core.get_fishing_banner(u_dict.get("selected_banner"))["id"]
+        banner_meta = self.summary.get("banner") or fishing_core.resolve_effective_fishing_banner()
+        self.banner_id = str(banner_meta.get("id") or fishing_core.DEFAULT_FISHING_BANNER_ID)
 
     def sync_controls(self, phase: str = "idle"):
         u = core.as_dict(self.summary.get("user"))
         auto_on = bool(u.get("auto_mode", False))
-        banner = fishing_core.get_fishing_banner(u.get("selected_banner") or self.banner_id)
-        self.banner_id = banner["id"]
+        banner = self.summary.get("banner") or fishing_core.resolve_effective_fishing_banner()
+        self.banner_id = str(banner.get("id") or fishing_core.DEFAULT_FISHING_BANNER_ID)
 
         # 드롭다운 최신화 (대기/입질 중에는 잠금해 혼선 차단)
         self.habitat_select.refresh()
@@ -589,7 +591,7 @@ class FishingCastView(core.SafeView):
         market = self.summary.get("market") or fishing_core.get_current_fish_market(env["now"])
         hab = fishing_core.HABITATS.get(self.habitat, fishing_core.HABITATS["lake"])
         spot_meta = fishing_core.SPECIAL_SPOTS.get(self.spot_id) if self.spot_id else None
-        banner = self.summary.get("banner") or fishing_core.get_fishing_banner(u.get("selected_banner") or self.banner_id)
+        banner = self.summary.get("banner") or fishing_core.resolve_effective_fishing_banner(None, env["now"])
         rod = self.summary.get("rod") or fishing_core.RODS["bamboo"]
         reel = self.summary.get("reel") or fishing_core.REELS["basic_reel"]
         net = self.summary.get("net")
@@ -643,10 +645,11 @@ class FishingCastView(core.SafeView):
             if combo >= 2
             else "• **⚡ 연속 콤보:** `0` *(연속 채집 성공 시 최대 20연승 보너스!)*"
         )
+        rot_note = f" · ⏰ 자동 ({banner['rotation_remain_str']})" if banner.get("is_auto_rotation") else ""
         banner_line = (
-            f"• **🎪 출조 배너:** {banner['emoji']} `{banner['name']}` *({banner['short_effect']})*"
+            f"• **🎪 현재 배너:** {banner['emoji']} `{banner['name']}`{rot_note} *({banner['short_effect']})*"
             if banner["id"] == "standard"
-            else f"• **🎪 출조 배너:** {banner['emoji']} **`{banner['name']}`** *({banner['short_effect']})*"
+            else f"• **🎪 현재 배너:** {banner['emoji']} **`{banner['name']}`**{rot_note} *({banner['short_effect']})*"
         )
 
         desc_lines = [
@@ -1231,12 +1234,14 @@ class FishingCastView(core.SafeView):
     async def btn_open_banner(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         await self.refresh_summary()
+        is_owner = await core.is_bot_owner_interaction(interaction)
         view = FishingBannerView(
             self.user,
             self.guild_id,
             summary=self.summary,
             parent_view=self,
             parent_message=interaction.message or self.message,
+            is_owner=is_owner,
         )
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
@@ -1398,7 +1403,7 @@ class FishingCastView(core.SafeView):
 
 
 class FishingBannerView(core.SafeView):
-    """낚시터 출조 배너 4종 선택 & 어시장 시세 바로가기 뷰"""
+    """글로벌 낚시터 배너 열람 & [봇 주인 전용] 자동 로테이션/고정 배너 제어 뷰"""
 
     def __init__(
         self,
@@ -1407,20 +1412,34 @@ class FishingBannerView(core.SafeView):
         summary: Optional[Dict[str, Any]] = None,
         parent_view: Optional["FishingCastView"] = None,
         parent_message: Optional[discord.Message] = None,
+        is_owner: Optional[bool] = None,
     ):
         super().__init__(timeout=None)
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.summary = summary or fishing_core.get_user_fishing_summary(self.guild_id, user.id, user.display_name)
-        u_dict = core.as_dict(self.summary.get("user"))
-        self.banner_id: str = fishing_core.get_fishing_banner(u_dict.get("selected_banner"))["id"]
+        env = self.summary.get("env") if isinstance(self.summary, dict) else None
+        now_dt = env.get("now") if isinstance(env, dict) else None
+        self.banner_info: Dict[str, Any] = dict(
+            (self.summary.get("banner") if isinstance(self.summary, dict) else None)
+            or fishing_core.resolve_effective_fishing_banner(None, now_dt)
+        )
+        self.banner_id: str = str(self.banner_info.get("id") or fishing_core.DEFAULT_FISHING_BANNER_ID)
         self.parent_view = parent_view
         self.parent_message = parent_message
+        self.is_owner: bool = bool(is_owner) if is_owner is not None else core.is_bot_owner_id(getattr(user, "id", 0))
         self._sync_buttons()
 
     def _sync_buttons(self):
-        cur = fishing_core.get_fishing_banner(self.banner_id)["id"]
+        eff = self.banner_info or fishing_core.resolve_effective_fishing_banner()
+        self.banner_info = dict(eff)
+        cur = str(eff.get("id") or fishing_core.DEFAULT_FISHING_BANNER_ID)
         self.banner_id = cur
+        is_auto = bool(eff.get("is_auto_rotation", False))
+
+        self.btn_banner_auto.style = discord.ButtonStyle.success if is_auto else discord.ButtonStyle.secondary
+        self.btn_banner_auto.disabled = not self.is_owner
+
         btn_map = {
             "standard": self.btn_banner_standard,
             "all_weather": self.btn_banner_all_weather,
@@ -1428,17 +1447,24 @@ class FishingBannerView(core.SafeView):
             "trophy_variant": self.btn_banner_trophy_variant,
         }
         for b_id, btn in btn_map.items():
-            btn.style = discord.ButtonStyle.success if b_id == cur else discord.ButtonStyle.secondary
+            if not is_auto and b_id == cur:
+                btn.style = discord.ButtonStyle.success
+            elif is_auto and b_id == cur:
+                btn.style = discord.ButtonStyle.primary
+            else:
+                btn.style = discord.ButtonStyle.secondary
+            btn.disabled = not self.is_owner
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
         if not self.guild_id and interaction.guild_id:
             self.guild_id = interaction.guild_id
-        if self.user and interaction.user.id != self.user.id:
+        is_owner = await core.is_bot_owner_interaction(interaction)
+        if self.user and interaction.user.id != self.user.id and not is_owner:
             await core.safe_send_response(
                 interaction,
-                "❌ 본인의 낚시 배너만 변경할 수 있습니다.",
+                "❌ 본인이 연 낚시 배너 창만 조작할 수 있습니다. (`/낚시 배너`로 직접 열어주세요)",
                 ephemeral=True,
             )
             return False
@@ -1447,13 +1473,14 @@ class FishingBannerView(core.SafeView):
         return True
 
     def build_embed(self) -> discord.Embed:
-        u = core.as_dict(self.summary.get("user"))
-        env = self.summary.get("env") or fishing_core.get_current_fishing_env()
-        cur = fishing_core.get_fishing_banner(u.get("selected_banner") or self.banner_id)
-        self.banner_id = cur["id"]
+        env = (self.summary.get("env") if isinstance(self.summary, dict) else None) or fishing_core.get_current_fishing_env()
+        cur = fishing_core.resolve_effective_fishing_banner(None, env.get("now"))
+        self.banner_info = dict(cur)
+        self.banner_id = str(cur.get("id") or fishing_core.DEFAULT_FISHING_BANNER_ID)
 
         lines = [
-            f"• **현재 적용 배너:** {cur['emoji']} **`{cur['name']}`**",
+            f"• **현재 적용 배너 (전 서버 공통):** {cur['emoji']} **`{cur['name']}`**",
+            f"• **운영 방식:** `{cur.get('mode_label', '📌 봇 주인 고정 배너')}`",
             f"• **현재 환경 (KST):** {env['time_label']} · {env['weather_emoji']} `{env['weather_name']}` *(희귀 ×{env['weather_rare_mult']:.2f})*",
             "",
         ]
@@ -1465,28 +1492,63 @@ class FishingBannerView(core.SafeView):
             lines.append(f"• 균형: {bn['tradeoff_desc']}")
 
         embed = discord.Embed(
-            title="🎪 낚시터 출조 배너 선택",
+            title="🎪 글로벌 낚시터 출조 배너 현황",
             description="\n".join(lines)[:4096],
             color=cur["discord_color"],
             timestamp=datetime.datetime.now(core.KST),
         )
+        embed.set_footer(text="글로벌 배너 변경은 봇 주인 전용입니다.")
         return embed
 
-    async def _apply_banner(self, interaction: discord.Interaction, banner_id: str):
+    async def _sync_parent_cast_view(self):
+        if self.parent_view is None:
+            return
+        try:
+            self.parent_view.summary = self.summary
+            self.parent_view.banner_id = self.banner_id
+            self.parent_view.sync_controls(phase="idle")
+            p_msg = self.parent_message or self.parent_view.message
+            if p_msg is not None:
+                await _safe_update_message_or_interaction(
+                    None,
+                    p_msg,
+                    embed=self.parent_view.build_dashboard_embed(),
+                    view=self.parent_view,
+                    clear_attachments=True,
+                )
+        except Exception:
+            pass
+
+    async def _apply_global_banner(
+        self,
+        interaction: discord.Interaction,
+        *,
+        banner_id: Optional[str] = None,
+        mode: str = "manual",
+    ):
+        if not await core.is_bot_owner_interaction(interaction):
+            await core.safe_send_response(
+                interaction,
+                "⛔ **권한 부족:** 낚시터 글로벌 배너 변경은 **봇 주인 전용** 기능입니다.",
+                ephemeral=True,
+            )
+            return
         async with self.get_action_lock():
             await core.safe_defer(interaction)
-            sess = _get_or_create_cast_session(self.guild_id, self.user.id)
-            if sess.phase in ("waiting_bite", "biting"):
-                await interaction.followup.send("⏳ 입질 대기·채집 중에는 배너를 변경할 수 없습니다.", ephemeral=True)
-                return
+            self.banner_info = await asyncio.to_thread(
+                fishing_core.set_global_fishing_banner,
+                banner_id,
+                mode=mode,
+                updated_by=str(interaction.user.id),
+            )
+            self.banner_id = str(self.banner_info.get("id") or fishing_core.DEFAULT_FISHING_BANNER_ID)
             self.summary = await asyncio.to_thread(
-                fishing_core.update_user_fishing_prefs,
+                fishing_core.get_user_fishing_summary,
                 self.guild_id,
                 self.user.id,
-                interaction.user.display_name,
-                banner_id=banner_id,
+                self.user.display_name,
             )
-            self.banner_id = fishing_core.get_fishing_banner(banner_id)["id"]
+            self.is_owner = True
             self._sync_buttons()
             await _safe_update_message_or_interaction(
                 interaction,
@@ -1494,38 +1556,47 @@ class FishingBannerView(core.SafeView):
                 embed=self.build_embed(),
                 view=self,
             )
-            if self.parent_view is not None:
-                try:
-                    self.parent_view.summary = self.summary
-                    self.parent_view.banner_id = self.banner_id
-                    self.parent_view.sync_controls(phase="idle")
-                    p_msg = self.parent_message or self.parent_view.message
-                    if p_msg is not None:
-                        await _safe_update_message_or_interaction(
-                            None,
-                            p_msg,
-                            embed=self.parent_view.build_dashboard_embed(),
-                            view=self.parent_view,
-                            clear_attachments=True,
-                        )
-                except Exception:
-                    pass
+            await self._sync_parent_cast_view()
+
+    @discord.ui.button(label="⏰ 자동로테이션", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_banner_auto(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._apply_global_banner(interaction, mode="time_rotation")
 
     @discord.ui.button(label="🎣 일반 출조", style=discord.ButtonStyle.secondary, row=0)
     async def btn_banner_standard(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._apply_banner(interaction, "standard")
+        await self._apply_global_banner(interaction, banner_id="standard", mode="manual")
 
     @discord.ui.button(label="🌈 전천후 기상", style=discord.ButtonStyle.secondary, row=0)
     async def btn_banner_all_weather(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._apply_banner(interaction, "all_weather")
+        await self._apply_global_banner(interaction, banner_id="all_weather", mode="manual")
 
     @discord.ui.button(label="⭐ 성급 UP", style=discord.ButtonStyle.secondary, row=0)
     async def btn_banner_star_up(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._apply_banner(interaction, "star_up")
+        await self._apply_global_banner(interaction, banner_id="star_up", mode="manual")
 
     @discord.ui.button(label="👑 대물·변이", style=discord.ButtonStyle.secondary, row=0)
     async def btn_banner_trophy_variant(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._apply_banner(interaction, "trophy_variant")
+        await self._apply_global_banner(interaction, banner_id="trophy_variant", mode="manual")
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.primary, row=1)
+    async def btn_refresh_banner(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.is_owner = await core.is_bot_owner_interaction(interaction)
+        self.summary = await asyncio.to_thread(
+            fishing_core.get_user_fishing_summary,
+            self.guild_id,
+            self.user.id,
+            self.user.display_name,
+        )
+        self.banner_info = dict(self.summary.get("banner") or fishing_core.resolve_effective_fishing_banner())
+        self._sync_buttons()
+        await _safe_update_message_or_interaction(
+            interaction,
+            interaction.message or self.message,
+            embed=self.build_embed(),
+            view=self,
+        )
+        await self._sync_parent_cast_view()
 
     @discord.ui.button(label="📈 어시장 시세", style=discord.ButtonStyle.secondary, row=1)
     async def btn_open_market(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4902,7 +4973,6 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         bait_val: Optional[str] = None,
         quick_mode: Optional[bool] = None,
         spot_val: Optional[str] = None,
-        banner_val: Optional[str] = None,
     ):
         await core.safe_defer(interaction)
         guild_id = interaction.guild_id or 0
@@ -4934,7 +5004,6 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             bait_id=bait_val,
             auto_mode=quick_mode,
             spot_id=spot_val,
-            banner_id=banner_val,
         )
         view = FishingCastView(interaction.user, guild_id=guild_id, summary=summary)
         msg = await interaction.followup.send(embed=view.build_dashboard_embed(), view=view, wait=True)
@@ -4945,7 +5014,6 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         장소="출조할 낚시터 (호수 / 강 / 바다 / 해금형 특수 낚시터 3종)",
         미끼="사용할 미끼 종류 (미선택 시 기존 설정 유지)",
         빠른모드="입질 대기 없이 바로 채집하는 자동채집 모드 여부",
-        배너="출조 배너 선택 (미선택 시 기존 설정 유지)",
     )
     @app_commands.choices(
         장소=[
@@ -4966,12 +5034,6 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             app_commands.Choice(name="🐟 특제 생미끼 (공방 제작)", value="live_minnow"),
             app_commands.Choice(name="🍖 대물 특제 집어제 (공방 제작)", value="trophy_chum"),
         ],
-        배너=[
-            app_commands.Choice(name="🎣 일반 출조 (기본 확률·보너스 유지)", value="standard"),
-            app_commands.Choice(name="🌈 전천후 기상 배너 (모든 날씨·시간대 출현)", value="all_weather"),
-            app_commands.Choice(name="⭐ 성급 확률 UP 배너 (★3~★5 대폭 상승)", value="star_up"),
-            app_commands.Choice(name="👑 대물·변이 특화 배너 (체장·변이·보물 특화)", value="trophy_variant"),
-        ],
     )
     async def fishing_cast_cmd(
         self,
@@ -4979,7 +5041,6 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         장소: Optional[app_commands.Choice[str]] = None,
         미끼: Optional[app_commands.Choice[str]] = None,
         빠른모드: Optional[bool] = None,
-        배너: Optional[app_commands.Choice[str]] = None,
     ):
         raw_loc = 장소.value if 장소 else None
         hab_v = None
@@ -4995,46 +5056,72 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             bait_val=미끼.value if 미끼 else None,
             quick_mode=빠른모드,
             spot_val=spot_v,
-            banner_val=배너.value if 배너 else None,
         )
 
-    @app_commands.command(name="배너", description="🎪 낚시터 출조 배너(일반 · 전천후 기상 · 성급 UP · 대물·변이)를 확인하고 전환합니다")
-    @app_commands.describe(배너="즉시 적용할 배너 (미선택 시 배너 선택 창 열기)")
+    @app_commands.command(name="배너", description="🎪 현재 적용 중인 글로벌 낚시터 출조 배너 현황과 효과를 확인합니다")
+    async def fishing_banner_cmd(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction, ephemeral=True)
+        guild_id = interaction.guild_id or 0
+        is_owner = await core.is_bot_owner_interaction(interaction)
+        summary = await asyncio.to_thread(
+            fishing_core.get_user_fishing_summary,
+            guild_id,
+            interaction.user.id,
+            interaction.user.display_name,
+        )
+        view = FishingBannerView(interaction.user, guild_id, summary=summary, is_owner=is_owner)
+        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        view.message = msg
+
+    @app_commands.command(name="배너설정", description="🔒 [봇 주인 전용] 전 서버 낚시터 글로벌 배너(자동 로테이션·전천후·성급UP·대물변이)를 설정합니다")
+    @app_commands.describe(배너="전 서버 낚시터에 적용할 배너 또는 KST 2시간 자동 로테이션 (미선택 시 제어창 열기)")
     @app_commands.choices(
         배너=[
-            app_commands.Choice(name="🎣 일반 출조 (기본 확률·보너스 유지)", value="standard"),
+            app_commands.Choice(name="⏰ KST 2시간 자동 로테이션 (4종 순환)", value="time_rotation"),
+            app_commands.Choice(name="🎣 일반 출조 (기본값 초기화)", value="standard"),
             app_commands.Choice(name="🌈 전천후 기상 배너 (모든 날씨·시간대 출현)", value="all_weather"),
             app_commands.Choice(name="⭐ 성급 확률 UP 배너 (★3~★5 대폭 상승)", value="star_up"),
             app_commands.Choice(name="👑 대물·변이 특화 배너 (체장·변이·보물 특화)", value="trophy_variant"),
         ],
     )
-    async def fishing_banner_cmd(
+    async def fishing_banner_setup_cmd(
         self,
         interaction: discord.Interaction,
         배너: Optional[app_commands.Choice[str]] = None,
     ):
+        if not await core.is_bot_owner_interaction(interaction):
+            await core.safe_send_response(
+                interaction,
+                "⛔ **권한 부족:** 낚시터 글로벌 배너 설정은 **봇 주인 전용** 기능입니다.",
+                ephemeral=True,
+            )
+            return
+
         await core.safe_defer(interaction, ephemeral=True)
         guild_id = interaction.guild_id or 0
-        if 배너 is not None:
-            sess = _get_or_create_cast_session(guild_id, interaction.user.id)
-            if sess.phase in ("waiting_bite", "biting"):
-                await interaction.followup.send("⏳ 입질 대기·채집 중에는 배너를 변경할 수 없습니다.", ephemeral=True)
-                return
-            summary = await asyncio.to_thread(
-                fishing_core.update_user_fishing_prefs,
-                guild_id,
-                interaction.user.id,
-                interaction.user.display_name,
-                banner_id=배너.value,
+        raw_val = 배너.value if isinstance(배너, app_commands.Choice) else 배너
+        if raw_val == "time_rotation":
+            await asyncio.to_thread(
+                fishing_core.set_global_fishing_banner,
+                None,
+                mode="time_rotation",
+                updated_by=str(interaction.user.id),
             )
-        else:
-            summary = await asyncio.to_thread(
-                fishing_core.get_user_fishing_summary,
-                guild_id,
-                interaction.user.id,
-                interaction.user.display_name,
+        elif raw_val in fishing_core.FISHING_BANNERS:
+            await asyncio.to_thread(
+                fishing_core.set_global_fishing_banner,
+                str(raw_val),
+                mode="manual",
+                updated_by=str(interaction.user.id),
             )
-        view = FishingBannerView(interaction.user, guild_id, summary=summary)
+
+        summary = await asyncio.to_thread(
+            fishing_core.get_user_fishing_summary,
+            guild_id,
+            interaction.user.id,
+            interaction.user.display_name,
+        )
+        view = FishingBannerView(interaction.user, guild_id, summary=summary, is_owner=True)
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 

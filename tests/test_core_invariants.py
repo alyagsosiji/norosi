@@ -2860,6 +2860,8 @@ class TestFishingBanners(unittest.TestCase):
         tmpdir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         orig_data_file = core.DATA_FILE
         orig_cache = core._DATA_CACHE
+        orig_owner_id = core.BOT_OWNER_ID
+        orig_runtime_owners = set(core._RUNTIME_OWNER_IDS)
         core.DATA_FILE = str(pathlib.Path(tmpdir.name) / "ddays_data.json")
         core._DATA_CACHE = None
         fishing_core.clear_fishing_cooldown()
@@ -2868,33 +2870,47 @@ class TestFishingBanners(unittest.TestCase):
             fishing_core.clear_fishing_cooldown()
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
+            core.BOT_OWNER_ID = orig_owner_id
+            core._RUNTIME_OWNER_IDS.clear()
+            core._RUNTIME_OWNER_IDS.update(orig_runtime_owners)
             tmpdir.cleanup()
 
         return _cleanup
 
-    def test_banner_schema_and_persistence(self):
+    def test_global_banner_schema_and_rotation(self):
+        import datetime
+
         cleanup = self._setup_temp_env()
         try:
             self.assertEqual(
                 set(fishing_core.FISHING_BANNERS.keys()),
                 {"standard", "all_weather", "star_up", "trophy_variant"},
             )
-            d = core.load_data()
-            u = fishing_core.ensure_fishing_user(d, 100, 2001, "낚시유저")
-            self.assertEqual(u["selected_banner"], "standard")
-            u["selected_banner"] = "invalid_banner"
-            u = fishing_core.ensure_fishing_user(d, 100, 2001, "낚시유저")
-            self.assertEqual(u["selected_banner"], "standard")
-            core.save_data(d)
+            norm = core.normalize_data({"fishing_banner": {"mode": "bad_mode", "banner_id": "invalid_banner"}})
+            self.assertEqual(norm["fishing_banner"]["mode"], "manual")
+            self.assertEqual(norm["fishing_banner"]["banner_id"], "standard")
 
             for b_id in fishing_core.FISHING_BANNERS:
-                summary = fishing_core.update_user_fishing_prefs(100, 2001, "낚시유저", banner_id=b_id)
-                self.assertEqual(summary["user"]["selected_banner"], b_id)
-                self.assertEqual(summary["banner"]["id"], b_id)
-                self.assertEqual(fishing_core.get_user_fishing_banner_id(100, 2001), b_id)
-                params = fishing_core.prepare_cast_parameters(100, 2001, "낚시유저")
-                self.assertEqual(params["banner_id"], b_id)
-                self.assertEqual(params["banner"]["id"], b_id)
+                eff = fishing_core.set_global_fishing_banner(b_id, mode="manual", updated_by="101")
+                self.assertEqual(eff["id"], b_id)
+                self.assertFalse(eff["is_auto_rotation"])
+                self.assertEqual(fishing_core.get_active_fishing_banner_id(), b_id)
+                # Verify global banner applies to different users equally
+                for uid in (2001, 2002):
+                    summary = fishing_core.get_user_fishing_summary(100, uid, f"유저{uid}")
+                    self.assertEqual(summary["banner"]["id"], b_id)
+                    params = fishing_core.prepare_cast_parameters(100, uid, f"유저{uid}")
+                    self.assertEqual(params["banner_id"], b_id)
+                    self.assertEqual(params["banner"]["id"], b_id)
+
+            # Verify KST 2-hour rotation covers all 4 banners across 4 consecutive 2-hour slots
+            rotated_ids = []
+            for h in (0, 2, 4, 6):
+                dt = datetime.datetime(2026, 12, 9, h, 30, tzinfo=core.KST)
+                eff_rot = fishing_core.resolve_effective_fishing_banner({"mode": "time_rotation"}, now_dt=dt)
+                self.assertTrue(eff_rot["is_auto_rotation"])
+                rotated_ids.append(eff_rot["id"])
+            self.assertEqual(set(rotated_ids), set(fishing_core.FISHING_BANNERS.keys()))
         finally:
             cleanup()
 
@@ -2935,7 +2951,7 @@ class TestFishingBanners(unittest.TestCase):
             now_ref = {"t": 1000.0}
             with patch.object(fishing_core.time, "time", side_effect=lambda: now_ref["t"]):
                 # standard: +0.0s -> 4.0s
-                fishing_core.update_user_fishing_prefs(100, uid, "쿨유저", banner_id="standard")
+                fishing_core.set_global_fishing_banner("standard", mode="manual")
                 self.assertEqual(fishing_core.check_and_update_fishing_cooldown(uid, 100), (True, 0.0))
                 now_ref["t"] = 1004.1
                 self.assertEqual(fishing_core.check_and_update_fishing_cooldown(uid, 100), (True, 0.0))
@@ -2943,7 +2959,7 @@ class TestFishingBanners(unittest.TestCase):
                 # star_up: +1.0s -> 5.0s
                 fishing_core.clear_fishing_cooldown(uid)
                 now_ref["t"] = 2000.0
-                fishing_core.update_user_fishing_prefs(100, uid, "쿨유저", banner_id="star_up")
+                fishing_core.set_global_fishing_banner("star_up", mode="manual")
                 self.assertEqual(fishing_core.check_and_update_fishing_cooldown(uid, 100), (True, 0.0))
                 now_ref["t"] = 2004.5
                 ok, rem = fishing_core.check_and_update_fishing_cooldown(uid, 100)
@@ -2955,7 +2971,7 @@ class TestFishingBanners(unittest.TestCase):
                 # trophy_variant: +0.5s -> 4.5s
                 fishing_core.clear_fishing_cooldown(uid)
                 now_ref["t"] = 3000.0
-                fishing_core.update_user_fishing_prefs(100, uid, "쿨유저", banner_id="trophy_variant")
+                fishing_core.set_global_fishing_banner("trophy_variant", mode="manual")
                 self.assertEqual(fishing_core.check_and_update_fishing_cooldown(uid, 100), (True, 0.0))
                 now_ref["t"] = 3004.2
                 ok2, rem2 = fishing_core.check_and_update_fishing_cooldown(uid, 100)
@@ -2968,7 +2984,7 @@ class TestFishingBanners(unittest.TestCase):
 
             u_obj = types.SimpleNamespace(id=uid, display_name="쿨유저", name="쿨유저")
             for b_id in ("standard", "all_weather", "star_up", "trophy_variant"):
-                fishing_core.update_user_fishing_prefs(100, uid, "쿨유저", banner_id=b_id)
+                fishing_core.set_global_fishing_banner(b_id, mode="manual")
                 res = fishing_core.finalize_fish_catch(100, uid, "쿨유저", "lake", "dough", 1.2)
                 self.assertEqual(res["banner"]["id"], b_id)
                 self.assertEqual(res["banner_id"], b_id)
@@ -2987,87 +3003,183 @@ class TestFishingBanners(unittest.TestCase):
         finally:
             cleanup()
 
-    def test_fishing_banner_view_safeview_and_ui_invariants(self):
+    def test_fishing_banner_owner_only_and_dashboard_controls(self):
         import types
         from unittest.mock import AsyncMock
         import discord
-        from cogs import fishing
+        from cogs import dashboard, fishing
 
         cleanup = self._setup_temp_env()
         try:
             self.assertIn("FishingCastView", core.SAFE_VIEW_REGISTRY)
             self.assertIn("FishingBannerView", core.SAFE_VIEW_REGISTRY)
+            for cb_nm in (
+                "_act_owner_fishing_banner_hub",
+                "_sub_owner_fishing_auto",
+                "_sub_owner_fishing_all_weather",
+                "_sub_owner_fishing_star_up",
+                "_sub_owner_fishing_trophy_variant",
+                "_sub_owner_fishing_reset",
+            ):
+                self.assertIn(cb_nm, core.OWNER_IMMUNE_CALLBACK_NAMES)
 
-            u_owner = types.SimpleNamespace(id=4004, display_name="배너유저", name="배너유저", bot=False)
-            guild = types.SimpleNamespace(id=100, name="테스트길드")
-            client = types.SimpleNamespace(user=types.SimpleNamespace(id=999, name="norosi"), get_user=lambda _: u_owner)
+            u_owner = types.SimpleNamespace(id=101, display_name="봇주인", name="봇주인", bot=False)
+            u_regular = types.SimpleNamespace(id=4004, display_name="일반유저", name="일반유저", bot=False)
+            core.BOT_OWNER_ID = u_owner.id
+            core.register_bot_owner_ids(u_owner.id)
 
-            async def _run():
-                cast_v = fishing.FishingCastView(u_owner, guild_id=100)
-                banner_v = fishing.FishingBannerView(u_owner, guild_id=100, parent_view=cast_v)
+            guild = types.SimpleNamespace(id=100, name="테스트길드", member_count=2, owner_id=9999)
+            u_map = {u_owner.id: u_owner, u_regular.id: u_regular}
+            client = types.SimpleNamespace(
+                user=types.SimpleNamespace(id=999, name="norosi"),
+                get_user=lambda uid: u_map.get(uid),
+                cogs={},
+                is_bot_owner_user=AsyncMock(side_effect=lambda u: getattr(u, "id", 0) == u_owner.id),
+            )
+            fish_cog = fishing.FishingCog(client)
 
-                for v in (cast_v, banner_v):
-                    comps = v.to_components()
-                    self.assertLessEqual(len(comps), 5)
-                    for row in comps:
-                        row_comps = row.get("components", []) if isinstance(row, dict) else getattr(row, "children", [])
-                        width = sum(
-                            5 if (
-                                isinstance(c, discord.ui.Select)
-                                or (isinstance(c, dict) and c.get("type", 2) in (3, 5, 6, 7, 8))
-                            ) else 1
-                            for c in row_comps
-                        )
-                        self.assertLessEqual(width, 5)
-                    for child in v.children:
-                        if isinstance(child, discord.ui.Button):
-                            # Never duplicate emoji between button.emoji and button.label
-                            if child.emoji and child.label:
-                                self.assertNotIn(str(child.emoji), str(child.label))
-
-                # Click star_up button on FishingBannerView and verify parent sync + persistence
-                msg_banner = types.SimpleNamespace(id=777, embeds=[], flags=types.SimpleNamespace(ephemeral=True))
-                banner_v.message = msg_banner
+            def _make_inter(user_obj, msg_obj=None):
                 done_flag = {"v": False}
 
                 async def _defer(*args, **kwargs):
                     done_flag["v"] = True
 
-                inter = types.SimpleNamespace(
-                    user=u_owner,
+                async def _send_msg(*args, **kwargs):
+                    done_flag["v"] = True
+                    return msg_obj
+
+                async def _edit_msg(*args, **kwargs):
+                    done_flag["v"] = True
+                    return msg_obj
+
+                return types.SimpleNamespace(
+                    user=user_obj,
                     guild=guild,
                     guild_id=100,
                     channel=None,
                     channel_id=10,
                     client=client,
-                    message=msg_banner,
+                    message=msg_obj,
                     response=types.SimpleNamespace(
                         is_done=lambda: done_flag["v"],
                         defer=AsyncMock(side_effect=_defer),
-                        send_message=AsyncMock(),
-                        edit_message=AsyncMock(),
+                        send_message=AsyncMock(side_effect=_send_msg),
+                        edit_message=AsyncMock(side_effect=_edit_msg),
                     ),
-                    followup=types.SimpleNamespace(send=AsyncMock()),
-                    edit_original_response=AsyncMock(),
+                    followup=types.SimpleNamespace(send=AsyncMock(return_value=msg_obj)),
+                    edit_original_response=AsyncMock(return_value=msg_obj),
                     data={},
                 )
-                await banner_v.btn_banner_star_up.callback(inter)
-                self.assertEqual(banner_v.banner_id, "star_up")
+
+            def _assert_view_ui(view):
+                comps = view.to_components()
+                self.assertLessEqual(len(comps), 5)
+                for row in comps:
+                    row_comps = row.get("components", []) if isinstance(row, dict) else getattr(row, "children", [])
+                    width = sum(
+                        5 if (
+                            isinstance(c, discord.ui.Select)
+                            or (isinstance(c, dict) and c.get("type", 2) in (3, 5, 6, 7, 8))
+                        ) else 1
+                        for c in row_comps
+                    )
+                    self.assertLessEqual(width, 5)
+                for child in view.children:
+                    if isinstance(child, discord.ui.Button) and child.emoji and child.label:
+                        self.assertNotIn(str(child.emoji), str(child.label))
+
+            async def _run():
+                fishing_core.set_global_fishing_banner("standard", mode="manual")
+
+                # 1) Regular user: Row 0 owner buttons disabled, callbacks blocked, command blocked, dashboard hub blocked
+                banner_v_reg = fishing.FishingBannerView(u_regular, guild_id=100, is_owner=False)
+                _assert_view_ui(banner_v_reg)
+                for btn in (
+                    banner_v_reg.btn_banner_auto,
+                    banner_v_reg.btn_banner_standard,
+                    banner_v_reg.btn_banner_all_weather,
+                    banner_v_reg.btn_banner_star_up,
+                    banner_v_reg.btn_banner_trophy_variant,
+                ):
+                    self.assertTrue(btn.disabled)
+                self.assertFalse(banner_v_reg.btn_refresh_banner.disabled)
+                self.assertFalse(banner_v_reg.btn_open_market.disabled)
+
+                inter_reg = _make_inter(u_regular, types.SimpleNamespace(id=701, embeds=[], flags=types.SimpleNamespace(ephemeral=True)))
+                await banner_v_reg.btn_banner_star_up.callback(inter_reg)
+                self.assertTrue(inter_reg.response.send_message.called)
+                self.assertIn("권한 부족", str(inter_reg.response.send_message.call_args))
+                self.assertEqual(fishing_core.get_active_fishing_banner_id(), "standard")
+
+                inter_cmd_reg = _make_inter(u_regular)
+                await fish_cog.fishing_banner_setup_cmd.callback(fish_cog, inter_cmd_reg, 배너="star_up")
+                self.assertTrue(inter_cmd_reg.response.send_message.called)
+                self.assertIn("권한 부족", str(inter_cmd_reg.response.send_message.call_args))
+                self.assertEqual(fishing_core.get_active_fishing_banner_id(), "standard")
+
+                dash_reg = dashboard.MasterDashboardView(bot=client, user=u_regular, guild=guild, data=core.load_data())
+                inter_dash_reg = _make_inter(u_regular)
+                await dash_reg._act_owner_fishing_banner_hub(inter_dash_reg)
+                self.assertIsNone(dash_reg.sub_mode)
+                await dash_reg._sub_owner_fishing_star_up(inter_dash_reg)
+                self.assertEqual(fishing_core.get_active_fishing_banner_id(), "standard")
+
+                # 2) Bot owner: Row 0 enabled, view/command/dashboard hub all switch global banner cleanly
+                cast_v = fishing.FishingCastView(u_owner, guild_id=100)
+                msg_banner = types.SimpleNamespace(id=777, embeds=[], flags=types.SimpleNamespace(ephemeral=True))
+                banner_v = fishing.FishingBannerView(u_owner, guild_id=100, parent_view=cast_v, is_owner=True)
+                banner_v.message = msg_banner
+                _assert_view_ui(cast_v)
+                _assert_view_ui(banner_v)
+                self.assertFalse(banner_v.btn_banner_star_up.disabled)
+
+                inter_owner = _make_inter(u_owner, msg_banner)
+                await banner_v.btn_banner_star_up.callback(inter_owner)
+                self.assertEqual(fishing_core.get_active_fishing_banner_id(), "star_up")
                 self.assertEqual(banner_v.btn_banner_star_up.style, discord.ButtonStyle.success)
-                self.assertEqual(banner_v.btn_banner_standard.style, discord.ButtonStyle.secondary)
                 self.assertEqual(cast_v.banner_id, "star_up")
                 self.assertEqual(cast_v.btn_open_banner.label, fishing_core.FISHING_BANNERS["star_up"]["button_label"])
-                self.assertEqual(fishing_core.get_user_fishing_banner_id(100, u_owner.id), "star_up")
 
-                # Reconstruct from registry after simulated restart
-                recon_cast = core.reconstruct_safe_view(fishing.FishingCastView, inter)
-                recon_banner = core.reconstruct_safe_view(fishing.FishingBannerView, inter)
+                # Auto rotation via button
+                await banner_v.btn_banner_auto.callback(inter_owner)
+                self.assertEqual(banner_v.btn_banner_auto.style, discord.ButtonStyle.success)
+                self.assertTrue(fishing_core.resolve_effective_fishing_banner()["is_auto_rotation"])
+
+                # /낚시 배너설정 as owner
+                inter_cmd_owner = _make_inter(u_owner)
+                await fish_cog.fishing_banner_setup_cmd.callback(fish_cog, inter_cmd_owner, 배너="trophy_variant")
+                self.assertEqual(fishing_core.get_active_fishing_banner_id(), "trophy_variant")
+
+                # /설정 dashboard advanced 4p (7 items) -> owner_fishing_banner sub-hub
+                dash_owner = dashboard.MasterDashboardView(bot=client, user=u_owner, guild=guild, data=core.load_data())
+                dash_owner.current_category = "advanced"
+                dash_owner.current_page = 3
+                dash_owner.refresh_components()
+                _assert_view_ui(dash_owner)
+                adv4_items = dash_owner._pages_cache["advanced"][3]["items"]
+                self.assertEqual(len(adv4_items), 7)
+                self.assertIn("[봇주인] 낚시 배너", [it["label"] for it in adv4_items])
+
+                inter_dash_owner = _make_inter(u_owner)
+                await dash_owner._act_owner_fishing_banner_hub(inter_dash_owner)
+                self.assertEqual(dash_owner.sub_mode, "owner_fishing_banner")
+                _assert_view_ui(dash_owner)
+                await dash_owner._sub_owner_fishing_all_weather(inter_dash_owner)
+                self.assertEqual(fishing_core.get_active_fishing_banner_id(), "all_weather")
+
+                # Reconstruct views from registry after simulated restart
+                recon_cast = core.reconstruct_safe_view(fishing.FishingCastView, inter_owner)
+                recon_banner = core.reconstruct_safe_view(fishing.FishingBannerView, inter_owner)
                 self.assertIsNotNone(recon_cast)
                 self.assertIsNotNone(recon_banner)
-                self.assertEqual(recon_cast.banner_id, "star_up")
-                self.assertEqual(recon_banner.banner_id, "star_up")
-                self.assertTrue(isinstance(recon_cast.to_components(), list))
-                self.assertTrue(isinstance(recon_banner.to_components(), list))
+                self.assertEqual(recon_cast.banner_id, "all_weather")
+                self.assertEqual(recon_banner.banner_id, "all_weather")
+                self.assertFalse(recon_banner.btn_banner_all_weather.disabled)
+
+                # Non-owner reconstruction must keep Row 0 controls locked
+                recon_banner_reg = core.reconstruct_safe_view(fishing.FishingBannerView, inter_reg)
+                self.assertIsNotNone(recon_banner_reg)
+                self.assertTrue(recon_banner_reg.btn_banner_all_weather.disabled)
 
             asyncio.run(_run())
         finally:

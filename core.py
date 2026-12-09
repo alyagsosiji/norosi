@@ -4297,6 +4297,12 @@ DEFAULT_CONFIG = {
     },
     "hsr_users": {},
     "hsr_hall_of_fame": {},
+    "fishing_banner": {
+        "mode": "manual",
+        "banner_id": "standard",
+        "updated_at": None,
+        "updated_by": None,
+    },
     "fishing_users": {},
     "fishing_records": {},
     "user_profiles": {},
@@ -5727,6 +5733,16 @@ def normalize_data(data):
         if p_key == "hsr_pickup" and not data[p_key].get("mode"):
             data[p_key]["mode"] = "time_rotation" if (not data[p_key].get("char1") and not data[p_key].get("char2")) else "preset"
 
+    if "fishing_banner" not in data or not isinstance(data["fishing_banner"], dict):
+        coerced_fb = coerce_dict_like(data.get("fishing_banner"))
+        data["fishing_banner"] = coerced_fb if coerced_fb else copy.deepcopy(DEFAULT_CONFIG["fishing_banner"])
+    for k, v in DEFAULT_CONFIG["fishing_banner"].items():
+        data["fishing_banner"].setdefault(k, v)
+    if data["fishing_banner"].get("mode") not in ("manual", "time_rotation"):
+        data["fishing_banner"]["mode"] = "manual"
+    if data["fishing_banner"].get("banner_id") not in ("standard", "all_weather", "star_up", "trophy_variant"):
+        data["fishing_banner"]["banner_id"] = "standard"
+
     for u_root_key in ("genshin_users", "hsr_users"):
         u_root = _normalize_guild_user_map(data.get(u_root_key))
         u_root = _unify_gacha_users_map(u_root, kind=("hsr" if u_root_key == "hsr_users" else "genshin"))
@@ -6084,7 +6100,7 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
                         if isinstance(l_m, dict) and (not isinstance(r_m, dict) or float(l_m.get("val", 0) or 0) > float(r_m.get("val", 0) or 0)):
                             rem_rec[fid][metric_k] = copy.deepcopy(l_m)
 
-    for p_key in ("gacha_pickup", "genshin_pickup", "hsr_pickup"):
+    for p_key in ("gacha_pickup", "genshin_pickup", "hsr_pickup", "fishing_banner"):
         l_obj = as_dict(local_norm.get(p_key))
         r_obj = as_dict(merged.get(p_key))
         l_ts = str(l_obj.get("updated_at") or l_obj.get("synced_at") or "")
@@ -11740,6 +11756,12 @@ OWNER_IMMUNE_CALLBACK_NAMES: frozenset[str] = frozenset({
     "_sub_owner_hsr_auto",
     "_sub_owner_hsr_custom_modal",
     "_sub_owner_hsr_reset",
+    "_act_owner_fishing_banner_hub",
+    "_sub_owner_fishing_auto",
+    "_sub_owner_fishing_all_weather",
+    "_sub_owner_fishing_star_up",
+    "_sub_owner_fishing_trophy_variant",
+    "_sub_owner_fishing_reset",
     "_act_owner_terminal_hub",
     "_sub_owner_term_bind_detailed",
     "_sub_owner_term_bind_summary",

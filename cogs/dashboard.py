@@ -120,6 +120,7 @@ SUB_MODE_PARENT_MAP: Dict[str, Tuple[str, int]] = {
     "life_personal_hub": ("minigame", 2),
     "music_voice": ("general", 1),
     "owner_backup_sync": ("advanced", 3),
+    "owner_fishing_banner": ("advanced", 3),
     "owner_gi_pickup": ("advanced", 3),
     "owner_hsr_pickup": ("advanced", 3),
     "owner_sekai_pickup": ("advanced", 3),
@@ -4026,6 +4027,14 @@ class MasterDashboardView(core.SafeView):
                             "cb": self._act_owner_hsr_pickup_hub,
                         },
                         {
+                            "label": "[봇주인] 낚시 배너",
+                            "emoji": "🎣",
+                            "style": discord.ButtonStyle.danger,
+                            "perm": PERM_OWNER,
+                            "desc": "낚시터 글로벌 출조 배너 KST 2시간 자동 로테이션 및 전천후·성급UP·대물변이 제어",
+                            "cb": self._act_owner_fishing_banner_hub,
+                        },
+                        {
                             "label": "[봇주인] 터미널·GitHub",
                             "emoji": "🖥️",
                             "style": discord.ButtonStyle.danger,
@@ -4711,9 +4720,11 @@ class MasterDashboardView(core.SafeView):
         page_obj = cat_pages[self.current_page]
         items = page_obj.get("items", [])
 
-        # Row 0 & Row 1: 현재 페이지의 기능 버튼 6개 (각 줄에 3개씩 깔끔하게 배치)
-        for idx, item in enumerate(items[:6]):
-            row_num = 0 if idx < 3 else 1
+        # Row 0 & Row 1: 현재 페이지의 기능 버튼 (6개 이하는 3개씩, 7~8개는 4개씩 깔끔하게 배치)
+        capped_items = items[:8]
+        per_row = 3 if len(capped_items) <= 6 else 4
+        for idx, item in enumerate(capped_items):
+            row_num = idx // per_row
             req_perm = item.get("perm", PERM_USER)
             btn_label = item["label"]
             btn_emoji = item["emoji"]
@@ -5097,6 +5108,24 @@ class MasterDashboardView(core.SafeView):
                     ("현재 스타레일 확률 & 픽업 확인", "📊", discord.ButtonStyle.secondary, self._sub_hsr_rates),
                 ],
             },
+            "owner_fishing_banner": {
+                "title": "🎣 [봇 주인 전용] 낚시터 글로벌 출조 배너 제어판",
+                "desc": (
+                    f"전 서버 낚시터에 동시 적용되는 출조 배너를 KST 2시간 자동 로테이션 또는 고정 배너로 설정합니다.\n"
+                    f"• 현재 적용: **{fishing_core.resolve_effective_fishing_banner(self.data.get('fishing_banner')).get('emoji', '🎣')} "
+                    f"{fishing_core.resolve_effective_fishing_banner(self.data.get('fishing_banner')).get('name', '일반 출조')}** "
+                    f"(`{fishing_core.resolve_effective_fishing_banner(self.data.get('fishing_banner')).get('mode_label', '')}`)"
+                ),
+                "perm": PERM_OWNER,
+                "buttons": [
+                    ("KST 2시간 자동 로테이션 적용", "⏰", discord.ButtonStyle.success, self._sub_owner_fishing_auto),
+                    ("전천후 기상 배너 (날씨·시간 무관)", "🌈", discord.ButtonStyle.primary, self._sub_owner_fishing_all_weather),
+                    ("성급 확률 UP 배너 (★3~★5 ↑)", "⭐", discord.ButtonStyle.primary, self._sub_owner_fishing_star_up),
+                    ("대물·변이 특화 배너 (체장·변이 ↑)", "👑", discord.ButtonStyle.primary, self._sub_owner_fishing_trophy_variant),
+                    ("일반 출조로 초기화 (기본값)", "🔄", discord.ButtonStyle.secondary, self._sub_owner_fishing_reset),
+                    ("현재 낚시 배너 상태 확인", "📊", discord.ButtonStyle.secondary, self._sub_fishing_banner_status),
+                ],
+            },
             "owner_terminal": {
                 "title": "🖥️ [봇 주인 전용] VM 터미널 로그 & GitHub 배포 알림 제어판",
                 "desc": "VM 서버의 실시간 터미널 출력(stdout/stderr)을 상세 버전 또는 요약 버전으로 중계하고, GitHub 배포 알림 채널을 연동·해제합니다.",
@@ -5443,7 +5472,7 @@ class MasterDashboardView(core.SafeView):
                 "• **`1p`** 기능 ON/OFF · 역할버튼 · 반응역할 · 공지 · 1:1 티켓 · 카운트다운\n"
                 "• **`2p`** 임시음성방 · 고정메시지 · 링크보정 · 레이드방어 · 업스케일 · 감사로그\n"
                 "• **`3p`** 환영배너 · 메시지청소 · 잠수감사 · D-Day 설정 · 음악스케줄 · 데이터초기화\n"
-                "• **`4p`** 👑 프세카/원신/스타레일 픽업 · 터미널/GitHub · DB백업/동기화 · 봇 상태"
+                "• **`4p`** 👑 프세카/원신/스타레일/낚시 배너·픽업 · 터미널/GitHub · DB백업/동기화 · 봇 상태"
             ),
             inline=False,
         )
@@ -5552,9 +5581,9 @@ class MasterDashboardView(core.SafeView):
         global_cur, global_tot = self._get_global_page_info(category, page)
         r, g, b = cat_meta["color"]
 
-        num_badges = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
+        num_badges = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣"]
         item_lines = []
-        for idx, it in enumerate(items[:6]):
+        for idx, it in enumerate(items[:8]):
             nb = num_badges[idx] if idx < len(num_badges) else "•"
             it_perm = it.get("perm", PERM_USER)
             perm_suffix = (
@@ -6497,6 +6526,101 @@ class MasterDashboardView(core.SafeView):
             await hsr_cog.setup_pickup_cmd.callback(hsr_cog, interaction, 프리셋="reset")
         else:
             await core.safe_send_response(interaction, "❌ 스타레일 모듈을 찾을 수 없습니다.", ephemeral=True)
+
+    async def _act_owner_fishing_banner_hub(self, interaction: discord.Interaction):
+        if not await self.check_bot_owner_permission(interaction, action_name="낚시터 글로벌 배너 설정"):
+            return
+        await self._enter_sub_mode(interaction, "owner_fishing_banner")
+
+    async def _apply_owner_fishing_banner(
+        self,
+        interaction: discord.Interaction,
+        *,
+        banner_id: Optional[str] = None,
+        mode: str = "manual",
+        action_name: str = "낚시터 글로벌 배너 설정",
+    ):
+        if not await self.check_bot_owner_permission(interaction, action_name=action_name):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        eff = await asyncio.to_thread(
+            fishing_core.set_global_fishing_banner,
+            banner_id,
+            mode=mode,
+            updated_by=str(interaction.user.id),
+        )
+        self.data = core.get_cached_data()
+        if self.sub_mode == "owner_fishing_banner":
+            self.refresh_components()
+            msg_obj = interaction.message or self.message
+            if msg_obj is not None and not getattr(getattr(msg_obj, "flags", None), "ephemeral", False):
+                try:
+                    await msg_obj.edit(embed=self.build_current_embed(), view=self)
+                except Exception:
+                    pass
+        await interaction.followup.send(
+            f"✅ **낚시터 글로벌 배너가 적용되었습니다!**\n"
+            f"• **적용 배너:** {eff['emoji']} **{eff['name']}** (`{eff['mode_label']}`)\n"
+            f"• **효과:** {eff['short_effect']}",
+            ephemeral=True,
+        )
+
+    async def _sub_owner_fishing_auto(self, interaction: discord.Interaction):
+        await self._apply_owner_fishing_banner(
+            interaction,
+            mode="time_rotation",
+            action_name="낚시 배너 KST 자동 로테이션 설정",
+        )
+
+    async def _sub_owner_fishing_all_weather(self, interaction: discord.Interaction):
+        await self._apply_owner_fishing_banner(
+            interaction,
+            banner_id="all_weather",
+            mode="manual",
+            action_name="낚시 전천후 기상 배너 설정",
+        )
+
+    async def _sub_owner_fishing_star_up(self, interaction: discord.Interaction):
+        await self._apply_owner_fishing_banner(
+            interaction,
+            banner_id="star_up",
+            mode="manual",
+            action_name="낚시 성급 확률 UP 배너 설정",
+        )
+
+    async def _sub_owner_fishing_trophy_variant(self, interaction: discord.Interaction):
+        await self._apply_owner_fishing_banner(
+            interaction,
+            banner_id="trophy_variant",
+            mode="manual",
+            action_name="낚시 대물·변이 특화 배너 설정",
+        )
+
+    async def _sub_owner_fishing_reset(self, interaction: discord.Interaction):
+        await self._apply_owner_fishing_banner(
+            interaction,
+            banner_id="standard",
+            mode="manual",
+            action_name="낚시 기본 배너 초기화",
+        )
+
+    async def _sub_fishing_banner_status(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction, ephemeral=True)
+        summary = await asyncio.to_thread(
+            fishing_core.get_user_fishing_summary,
+            interaction.guild_id or 0,
+            interaction.user.id,
+            interaction.user.display_name,
+        )
+        is_owner = await core.is_bot_owner_interaction(interaction)
+        v = fishing.FishingBannerView(
+            interaction.user,
+            interaction.guild_id or 0,
+            summary=summary,
+            is_owner=is_owner,
+        )
+        msg = await interaction.followup.send(embed=v.build_embed(), view=v, ephemeral=True, wait=True)
+        v.message = msg
 
     async def _act_owner_terminal_hub(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="VM 터미널 실시간 로그 연동"):

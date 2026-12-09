@@ -45,7 +45,7 @@ def check_and_update_fishing_cooldown(
 ) -> Tuple[bool, float]:
     """낚시 출조(낚기) 쿨타임(기본 4초 + 배너 보정 - 펫/요리 버프 감축, 최소 1.5초) 확인 및 갱신. (허용 여부, 남은 초) 반환."""
     uid = int(user_id)
-    eff_banner_id = banner_id if (banner_id in FISHING_BANNERS) else get_user_fishing_banner_id(guild_id, uid)
+    eff_banner_id = banner_id if (banner_id in FISHING_BANNERS) else get_active_fishing_banner_id()
     banner_cd = float(get_fishing_banner(eff_banner_id).get("cooldown_delta", 0.0) or 0.0)
     cd_sec = FISHING_CAST_COOLDOWN_SECONDS + banner_cd
     try:
@@ -697,24 +697,97 @@ def get_fishing_banner(banner_id: Optional[str]) -> Dict[str, Any]:
     return FISHING_BANNERS.get(str(banner_id or ""), FISHING_BANNERS[DEFAULT_FISHING_BANNER_ID])
 
 
-def get_user_fishing_banner_id(guild_id: int | str, user_id: int | str) -> str:
-    try:
-        data = core.get_cached_data_ro()
-        fu = data.get("fishing_users") if isinstance(data, dict) else None
-        if not isinstance(fu, dict):
-            return DEFAULT_FISHING_BANNER_ID
-        g_key = str(getattr(core, "GLOBAL_GACHA_BUCKET", "__global__"))
-        for k in (g_key, str(guild_id or 0)):
-            bucket = fu.get(k)
-            if isinstance(bucket, dict):
-                u = bucket.get(str(user_id))
-                if isinstance(u, dict):
-                    b_id = u.get("selected_banner")
-                    if b_id in FISHING_BANNERS:
-                        return str(b_id)
-    except Exception:
-        pass
-    return DEFAULT_FISHING_BANNER_ID
+FISHING_BANNER_ROTATION_ORDER: Tuple[str, ...] = ("standard", "all_weather", "star_up", "trophy_variant")
+
+
+def get_fishing_banner_rotation_context(now_dt: Optional[datetime.datetime] = None) -> Dict[str, Any]:
+    """KST 2시간 슬롯마다 4종 낚시 배너를 순서대로 로테이션합니다."""
+    if now_dt is None:
+        now_kst = datetime.datetime.now(core.KST)
+    elif now_dt.tzinfo is None:
+        now_kst = now_dt.replace(tzinfo=core.KST)
+    else:
+        now_kst = now_dt.astimezone(core.KST)
+
+    slot_idx = now_kst.hour // 2
+    start_h = slot_idx * 2
+    end_h = (start_h + 2) % 24
+    step_hours = 2 - (now_kst.hour % 2)
+    next_dt = now_kst.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(hours=step_hours)
+    rem_min = max(1, int(math.ceil((next_dt - now_kst).total_seconds() / 60.0)))
+    remain_str = f"{rem_min // 60}시간 {rem_min % 60}분" if rem_min >= 60 else f"{rem_min}분"
+    slot_seq = now_kst.toordinal() * 12 + slot_idx
+    banner_id = FISHING_BANNER_ROTATION_ORDER[slot_seq % len(FISHING_BANNER_ROTATION_ORDER)]
+    return {
+        "banner_id": banner_id,
+        "slot_seq": slot_seq,
+        "window_str": f"{start_h:02d}:00~{end_h:02d}:00 KST",
+        "remain_str": remain_str,
+    }
+
+
+def resolve_effective_fishing_banner(
+    banner_cfg: Optional[Dict[str, Any]] = None,
+    now_dt: Optional[datetime.datetime] = None,
+) -> Dict[str, Any]:
+    """봇 전체에 적용 중인 글로벌 낚시 배너(수동 고정 또는 KST 2시간 자동 로테이션)를 해석합니다."""
+    if banner_cfg is None:
+        try:
+            data = core.get_cached_data_ro()
+            banner_cfg = data.get("fishing_banner") if isinstance(data, dict) else {}
+        except Exception:
+            banner_cfg = {}
+    cfg = core.as_dict(banner_cfg)
+    raw_mode = str(cfg.get("mode") or "manual")
+    if raw_mode == "time_rotation":
+        rot = get_fishing_banner_rotation_context(now_dt)
+        eff = dict(get_fishing_banner(rot["banner_id"]))
+        eff["config_mode"] = "time_rotation"
+        eff["is_auto_rotation"] = True
+        eff["rotation_window_str"] = rot["window_str"]
+        eff["rotation_remain_str"] = rot["remain_str"]
+        eff["mode_label"] = f"⏰ KST 2시간 자동 로테이션 ({rot['window_str']} · 다음 전환 {rot['remain_str']})"
+    else:
+        b_id = cfg.get("banner_id")
+        eff = dict(get_fishing_banner(b_id if b_id in FISHING_BANNERS else DEFAULT_FISHING_BANNER_ID))
+        eff["config_mode"] = "manual"
+        eff["is_auto_rotation"] = False
+        eff["rotation_window_str"] = ""
+        eff["rotation_remain_str"] = ""
+        eff["mode_label"] = "📌 봇 주인 고정 배너"
+    eff["updated_at"] = cfg.get("updated_at")
+    eff["updated_by"] = cfg.get("updated_by")
+    return eff
+
+
+def get_active_fishing_banner_id(now_dt: Optional[datetime.datetime] = None) -> str:
+    return str(resolve_effective_fishing_banner(None, now_dt).get("id") or DEFAULT_FISHING_BANNER_ID)
+
+
+def get_user_fishing_banner_id(guild_id: int | str = 0, user_id: int | str = 0) -> str:
+    """하위 호환 래퍼: 전 서버 글로벌 활성 낚시 배너 ID를 반환합니다."""
+    return get_active_fishing_banner_id()
+
+
+def set_global_fishing_banner(
+    banner_id: Optional[str] = None,
+    *,
+    mode: str = "manual",
+    updated_by: Optional[str] = None,
+) -> Dict[str, Any]:
+    """[봇 주인 전용] 전 서버 글로벌 낚시터 배너를 저장하고 해석 결과를 반환합니다."""
+    with _FISHING_LOCK:
+        data = core.load_data()
+        eff_mode = "time_rotation" if mode == "time_rotation" else "manual"
+        eff_bid = str(banner_id) if (banner_id in FISHING_BANNERS) else DEFAULT_FISHING_BANNER_ID
+        data["fishing_banner"] = {
+            "mode": eff_mode,
+            "banner_id": eff_bid,
+            "updated_at": datetime.datetime.now(core.KST).isoformat(),
+            "updated_by": str(updated_by) if updated_by else None,
+        }
+        core.save_data(data)
+        return resolve_effective_fishing_banner(data["fishing_banner"])
 
 # ==========================================
 # 수족관 테마 & 먹이주기 상수
@@ -1888,7 +1961,7 @@ def get_user_fishing_summary(guild_id: int | str, user_id: int | str, user_name:
             "reel": REELS[u["reel_id"]],
             "net": NETS.get(u.get("net_id")),
             "bait": BAITS[u["selected_bait"]],
-            "banner": get_fishing_banner(u.get("selected_banner")),
+            "banner": resolve_effective_fishing_banner(data.get("fishing_banner"), env["now"]),
             "enhance": get_gear_enhance_bonuses(u),
             "selected_spot": SPECIAL_SPOTS.get(u.get("selected_spot") or ""),
             "unlocked_spots": get_unlocked_special_spots(u),
@@ -1913,7 +1986,6 @@ def update_user_fishing_prefs(
     auto_mode: Optional[bool] = None,
     zone_filter: Optional[str] = None,
     spot_id: Optional[str] = None,
-    banner_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     with _FISHING_LOCK:
         data = core.load_data()
@@ -1942,14 +2014,12 @@ def update_user_fishing_prefs(
             u["selected_bait"] = bait_id
         if auto_mode is not None:
             u["auto_mode"] = bool(auto_mode)
-        if banner_id is not None and banner_id in FISHING_BANNERS:
-            u["selected_banner"] = banner_id
         core.save_data(data)
     return get_user_fishing_summary(guild_id, user_id, user_name)
 
 
 def prepare_cast_parameters(guild_id: int | str, user_id: int | str, user_name: str = "") -> Dict[str, Any]:
-    """찌 던지기 시작 시 대기시간·당기기 허용시간·사용할 미끼·세부 수역·특수 낚시터·출조 배너 계산"""
+    """찌 던지기 시작 시 대기시간·당기기 허용시간·사용할 미끼·세부 수역·특수 낚시터·글로벌 배너 계산"""
     with _FISHING_LOCK:
         data = core.load_data()
         u = ensure_fishing_user(data, guild_id, user_id, user_name)
@@ -1967,8 +2037,8 @@ def prepare_cast_parameters(guild_id: int | str, user_id: int | str, user_name: 
             u["selected_bait"] = "dough"
             core.save_data(data)
         bait = BAITS[bait_id]
-        banner = get_fishing_banner(u.get("selected_banner"))
         env = get_current_fishing_env()
+        banner = resolve_effective_fishing_banner(data.get("fishing_banner"), env["now"])
 
         base_wait = random.uniform(1.8, 3.6)
         wait_sec = max(1.0, round(base_wait - reel["wait_reduce"] - enh["wait_reduce"], 2))
@@ -2258,8 +2328,8 @@ def finalize_fish_catch(
         prof = core.ensure_user_profile(data, user_id, user_name)
         env = get_current_fishing_env()
 
-        use_banner_id = banner_id if (banner_id in FISHING_BANNERS) else u.get("selected_banner", DEFAULT_FISHING_BANNER_ID)
-        banner = get_fishing_banner(use_banner_id)
+        eff_global_banner = resolve_effective_fishing_banner(data.get("fishing_banner"), env["now"])
+        banner = get_fishing_banner(banner_id) if (banner_id in FISHING_BANNERS) else eff_global_banner
 
         use_spot_id = spot_id if spot_id is not None else u.get("selected_spot")
         if use_spot_id and (use_spot_id not in SPECIAL_SPOTS or not is_special_spot_unlocked(u, use_spot_id)):

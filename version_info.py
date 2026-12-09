@@ -12,23 +12,25 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-09",
-        "title": "낚시터 출조 배너 4종 추가 (일반 · 전천후 기상 · 성급 확률 UP · 대물·변이 특화)",
+        "title": "낚시터 글로벌 배너 4종 & 봇 주인 전용 배너설정·KST 자동 로테이션 추가",
         "user_notes": {
             "added": [
-                "낚시터 출조 화면에 4종 배너 선택 기능을 추가했어요 (`🎪 배너` 버튼 및 `/낚시 배너` · `/낚시 출조 배너:...`).",
+                "전 서버에 공통 적용되는 낚시터 출조 배너 4종을 추가했어요 (`/낚시 배너` 및 낚시터 `[🎪 배너]` 버튼으로 현재 배너·효과 확인).",
+                "**[봇 주인 전용]** `/낚시 배너설정` 및 `/설정` → `⚙️ 고급 4p` → `🎣 [봇주인] 낚시 배너`에서 `KST 2시간 자동 로테이션` 또는 고정 배너(일반 · 전천후 · 성급UP · 대물·변이)를 전환할 수 있어요.",
                 "**🌈 전천후 기상 배너:** KST 날씨·낮밤 제약을 해제해 모든 날씨와 시간대의 어종이 고르게 출현하고 미보유 도감 재추첨 확률이 높아지는 대신, 판매가 10% 감소 및 체장·날씨 보물 보너스가 조정돼요.",
                 "**⭐ 성급 확률 UP 배너:** 희귀 계수와 ★4·★5 출현 비중이 크게 오르는 대신, 판매가 22% 감소·변이율 25% 감소·쿨타임 +1초 트레이드오프가 적용돼요.",
                 "**👑 대물·변이 특화 배너:** 체장·월척/금관·변이(황금/알비노/심해) 및 보물상자 인양률이 오르는 대신, 고성급 비중과 EXP가 소폭 낮아지고 쿨타임 +0.5초가 적용돼요.",
             ],
             "improved": [
-                "출조 대시보드, 포획 결과 임베드, 포획 카드, 도움말에서도 현재 적용 중인 낚시 배너와 효과를 바로 확인할 수 있으며, 기존 어시장 시세 이동 기능도 배너 선택 창과 가방·명령어를 통해 그대로 이용할 수 있어요.",
+                "출조 대시보드, 포획 결과 임베드, 포획 카드, 도움말에서도 현재 적용 중인 글로벌 낚시 배너와 로테이션 남은 시간을 바로 확인할 수 있어요.",
             ],
         },
         "added": [
-            "fishing_core.py: FISHING_BANNERS 4종(standard/all_weather/star_up/trophy_variant), get_fishing_banner, get_user_fishing_banner_id 신설 및 selected_banner 전역 상태 저장",
-            "fishing_core.py: _get_cached_species_cum_weights(ignore_weather_time), _roll_species_weighted(banner_id), _roll_fish_variant(하한 0.5), _roll_treasure_drop(banner), check_and_update_fishing_cooldown, finalize_fish_catch, build_catch_card_bytes 푸터 연동",
-            "cogs/fishing.py: FishingBannerView(SafeView) 신설, FishingCastView Row 2 배너 전환 버튼·대시보드/포획 임베드·세션/자동채집/당기기 연동, /낚시 출조 배너 옵션 및 /낚시 배너 명령어 추가",
-            "bot.py, cogs/help.py, tests/test_core_invariants.py: 이전 메시지의 FishingCastView 시세 버튼 호환 폴백 추가, 도움말 갱신 및 배너 4종·전천후·쿨타임·뷰 재구성 단위 테스트 보강",
+            "core.py: DEFAULT_CONFIG['fishing_banner'], normalize_data/Firebase 병합 및 OWNER_IMMUNE_CALLBACK_NAMES에 봇주인 낚시 배너 콜백 6종 등록",
+            "fishing_core.py: FISHING_BANNERS 4종, KST 2시간 로테이션(get_fishing_banner_rotation_context), resolve_effective_fishing_banner, set_global_fishing_banner, get_active_fishing_banner_id 신설 및 쿨타임·포획·도감·변이·보물·카드 푸터 연동",
+            "cogs/fishing.py: FishingBannerView(봇주인 전용 5버튼 제어 + 일반유저 열람/시세) · /낚시 배너설정 · /낚시 배너(열람) 및 FishingCastView 대시보드·포획 임베드 연동",
+            "cogs/dashboard.py: ⚙️ 고급 4p '[봇주인] 낚시 배너' 허브(owner_fishing_banner) 신설 및 7~8개 항목 4열 배치 지원",
+            "bot.py, cogs/help.py, tests/test_core_invariants.py: 이전 메시지 시세 버튼 호환 폴백, 도움말 갱신 및 글로벌 배너·비소유자 차단·대시보드 허브·뷰 재구성 단위 테스트 보강",
         ],
     },
     {
