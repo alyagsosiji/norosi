@@ -38,18 +38,25 @@ FISHING_CAST_COOLDOWN_SECONDS: float = 4.0
 FISHING_CAST_COOLDOWN: Dict[int, float] = {}
 
 
-def check_and_update_fishing_cooldown(user_id: int | str, guild_id: int | str = 0) -> Tuple[bool, float]:
-    """낚시 출조(낚기) 쿨타임(기본 4초 - 펫/요리 버프 감축, 최소 1.5초) 확인 및 갱신. (허용 여부, 남은 초) 반환."""
+def check_and_update_fishing_cooldown(
+    user_id: int | str,
+    guild_id: int | str = 0,
+    banner_id: Optional[str] = None,
+) -> Tuple[bool, float]:
+    """낚시 출조(낚기) 쿨타임(기본 4초 + 배너 보정 - 펫/요리 버프 감축, 최소 1.5초) 확인 및 갱신. (허용 여부, 남은 초) 반환."""
     uid = int(user_id)
-    cd_sec = FISHING_CAST_COOLDOWN_SECONDS
+    eff_banner_id = banner_id if (banner_id in FISHING_BANNERS) else get_user_fishing_banner_id(guild_id, uid)
+    banner_cd = float(get_fishing_banner(eff_banner_id).get("cooldown_delta", 0.0) or 0.0)
+    cd_sec = FISHING_CAST_COOLDOWN_SECONDS + banner_cd
     try:
         import life_core
         buffs = life_core.get_active_life_buffs(guild_id, uid)
         cd_reduce = float(buffs.get("cooldown_reduce", 0.0) or 0.0)
         if cd_reduce > 0:
-            cd_sec = max(1.5, round(FISHING_CAST_COOLDOWN_SECONDS - cd_reduce, 2))
+            cd_sec -= cd_reduce
     except Exception:
         pass
+    cd_sec = max(1.5, round(cd_sec, 2))
     with _FISHING_LOCK:
         now = time.time()
         last = FISHING_CAST_COOLDOWN.get(uid, 0.0)
@@ -576,6 +583,138 @@ SPECIAL_SPOTS: Dict[str, Dict[str, Any]] = {
         "desc": "빛이 닿지 않는 전설의 심연! 희귀 ×2.15 · 변이 ×2.40 · 보물 발견율 +10%",
     },
 }
+
+# ==========================================
+# 낚시터 출조 배너 (4종 — 기본/전천후/성급UP/대물·변이)
+# ==========================================
+DEFAULT_FISHING_BANNER_ID: str = "standard"
+
+FISHING_BANNERS: Dict[str, Dict[str, Any]] = {
+    "standard": {
+        "id": "standard",
+        "name": "일반 출조",
+        "short_name": "일반 배너",
+        "emoji": "🎣",
+        "button_label": "🎪 배너: 일반",
+        "discord_color": 0x38BDF8,
+        "short_effect": "기본 확률·날씨/시간대 보너스 그대로 · 쿨타임 4초",
+        "buff_desc": "모든 기본 수치 적용 (KST 날씨·물때 보너스 & 보물 인양 온전 유지)",
+        "tradeoff_desc": "없음 (안정적인 골드 파밍에 적합)",
+        "rare_mult": 1.0,
+        "star4_mult": 1.0,
+        "star5_mult": 1.0,
+        "ignore_weather_time": False,
+        "weather_rare_floor": 0.0,
+        "unowned_reroll_prob": 0.26,
+        "size_mu_delta": 0.0,
+        "trophy_bonus": 0.0,
+        "variant_mult": 1.0,
+        "gold_mult": 1.0,
+        "exp_mult": 1.0,
+        "treasure_bonus": 0.0,
+        "ignore_weather_treasure": False,
+        "cooldown_delta": 0.0,
+    },
+    "all_weather": {
+        "id": "all_weather",
+        "name": "전천후 기상 배너",
+        "short_name": "전천후 배너",
+        "emoji": "🌈",
+        "button_label": "🌈 배너: 전천후",
+        "discord_color": 0x0EA5E9,
+        "short_effect": "날씨·낮밤 무관 어종 출현 · 미보유 ↑ · 판매 -10%",
+        "buff_desc": "모든 날씨·낮/밤 제약 해제(폭풍·안개·심야 어종 상시 출현) · 날씨 희귀 하한 ×1.18 · 미보유 도감 재추첨 42%",
+        "tradeoff_desc": "판매가 -10% · 체장 보정 소폭 감소 · 날씨 보물 보너스 미적용",
+        "rare_mult": 1.0,
+        "star4_mult": 1.0,
+        "star5_mult": 1.0,
+        "ignore_weather_time": True,
+        "weather_rare_floor": 1.18,
+        "unowned_reroll_prob": 0.42,
+        "size_mu_delta": -0.03,
+        "trophy_bonus": 0.0,
+        "variant_mult": 1.0,
+        "gold_mult": 0.90,
+        "exp_mult": 1.0,
+        "treasure_bonus": 0.0,
+        "ignore_weather_treasure": True,
+        "cooldown_delta": 0.0,
+    },
+    "star_up": {
+        "id": "star_up",
+        "name": "성급 확률 UP 배너",
+        "short_name": "성급UP 배너",
+        "emoji": "⭐",
+        "button_label": "⭐ 배너: 성급UP",
+        "discord_color": 0xA855F7,
+        "short_effect": "희귀도 ×1.55 (★4·★5 대폭 ↑) · 판매 -22% · 쿨타임 +1초",
+        "buff_desc": "희귀 계수 ×1.55 · ★4 전설 가중 ×1.25 · ★5 신화 가중 ×1.35",
+        "tradeoff_desc": "판매가 -22% · 변이율 -25% · 체장 보정 -5% · 쿨타임 +1.0초",
+        "rare_mult": 1.55,
+        "star4_mult": 1.25,
+        "star5_mult": 1.35,
+        "ignore_weather_time": False,
+        "weather_rare_floor": 0.0,
+        "unowned_reroll_prob": 0.26,
+        "size_mu_delta": -0.05,
+        "trophy_bonus": 0.0,
+        "variant_mult": 0.75,
+        "gold_mult": 0.78,
+        "exp_mult": 1.0,
+        "treasure_bonus": 0.0,
+        "ignore_weather_treasure": False,
+        "cooldown_delta": 1.0,
+    },
+    "trophy_variant": {
+        "id": "trophy_variant",
+        "name": "대물·변이 특화 배너",
+        "short_name": "대물변이 배너",
+        "emoji": "👑",
+        "button_label": "👑 배너: 대물변이",
+        "discord_color": 0xF59E0B,
+        "short_effect": "월척 +7%p · 변이 ×1.45 · 보물 +3.5%p · 고성급 비율 ↓",
+        "buff_desc": "체장 평균 +8% · 월척/금관 확률 +7%p · 황금/알비노/심해 변이 ×1.45 · 보물상자 +3.5%p",
+        "tradeoff_desc": "희귀 계수 ×0.75 (★4·★5 비중 ↓) · 판매가 -6% · EXP -10% · 쿨타임 +0.5초",
+        "rare_mult": 0.75,
+        "star4_mult": 0.88,
+        "star5_mult": 0.82,
+        "ignore_weather_time": False,
+        "weather_rare_floor": 0.0,
+        "unowned_reroll_prob": 0.26,
+        "size_mu_delta": 0.08,
+        "trophy_bonus": 0.07,
+        "variant_mult": 1.45,
+        "gold_mult": 0.94,
+        "exp_mult": 0.90,
+        "treasure_bonus": 0.035,
+        "ignore_weather_treasure": False,
+        "cooldown_delta": 0.5,
+    },
+}
+
+
+def get_fishing_banner(banner_id: Optional[str]) -> Dict[str, Any]:
+    return FISHING_BANNERS.get(str(banner_id or ""), FISHING_BANNERS[DEFAULT_FISHING_BANNER_ID])
+
+
+def get_user_fishing_banner_id(guild_id: int | str, user_id: int | str) -> str:
+    try:
+        data = core.get_cached_data_ro()
+        fu = data.get("fishing_users") if isinstance(data, dict) else None
+        if not isinstance(fu, dict):
+            return DEFAULT_FISHING_BANNER_ID
+        g_key = str(getattr(core, "GLOBAL_GACHA_BUCKET", "__global__"))
+        for k in (g_key, str(guild_id or 0)):
+            bucket = fu.get(k)
+            if isinstance(bucket, dict):
+                u = bucket.get(str(user_id))
+                if isinstance(u, dict):
+                    b_id = u.get("selected_banner")
+                    if b_id in FISHING_BANNERS:
+                        return str(b_id)
+    except Exception:
+        pass
+    return DEFAULT_FISHING_BANNER_ID
 
 # ==========================================
 # 수족관 테마 & 먹이주기 상수
@@ -1580,6 +1719,7 @@ def ensure_fishing_user(data: dict, guild_id: int | str, user_id: int | str, use
     u.setdefault("selected_bait", "dough")
     u.setdefault("selected_habitat", "lake")
     u.setdefault("selected_zone", "all")
+    u.setdefault("selected_banner", DEFAULT_FISHING_BANNER_ID)
     if u.get("selected_spot") not in SPECIAL_SPOTS:
         u["selected_spot"] = None
     u["auto_mode"] = bool(u.get("auto_mode", False))
@@ -1645,6 +1785,8 @@ def ensure_fishing_user(data: dict, guild_id: int | str, user_id: int | str, use
         u["selected_zone"] = "all"
     if u.get("selected_spot") and not is_special_spot_unlocked(u, u["selected_spot"]):
         u["selected_spot"] = None
+    if u.get("selected_banner") not in FISHING_BANNERS:
+        u["selected_banner"] = DEFAULT_FISHING_BANNER_ID
     if "bamboo" not in u["owned_rods"]:
         u["owned_rods"].append("bamboo")
     if "basic_reel" not in u["owned_reels"]:
@@ -1746,6 +1888,7 @@ def get_user_fishing_summary(guild_id: int | str, user_id: int | str, user_name:
             "reel": REELS[u["reel_id"]],
             "net": NETS.get(u.get("net_id")),
             "bait": BAITS[u["selected_bait"]],
+            "banner": get_fishing_banner(u.get("selected_banner")),
             "enhance": get_gear_enhance_bonuses(u),
             "selected_spot": SPECIAL_SPOTS.get(u.get("selected_spot") or ""),
             "unlocked_spots": get_unlocked_special_spots(u),
@@ -1770,6 +1913,7 @@ def update_user_fishing_prefs(
     auto_mode: Optional[bool] = None,
     zone_filter: Optional[str] = None,
     spot_id: Optional[str] = None,
+    banner_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     with _FISHING_LOCK:
         data = core.load_data()
@@ -1798,12 +1942,14 @@ def update_user_fishing_prefs(
             u["selected_bait"] = bait_id
         if auto_mode is not None:
             u["auto_mode"] = bool(auto_mode)
+        if banner_id is not None and banner_id in FISHING_BANNERS:
+            u["selected_banner"] = banner_id
         core.save_data(data)
     return get_user_fishing_summary(guild_id, user_id, user_name)
 
 
 def prepare_cast_parameters(guild_id: int | str, user_id: int | str, user_name: str = "") -> Dict[str, Any]:
-    """찌 던지기 시작 시 대기시간·당기기 허용시간·사용할 미끼·세부 수역·특수 낚시터 계산"""
+    """찌 던지기 시작 시 대기시간·당기기 허용시간·사용할 미끼·세부 수역·특수 낚시터·출조 배너 계산"""
     with _FISHING_LOCK:
         data = core.load_data()
         u = ensure_fishing_user(data, guild_id, user_id, user_name)
@@ -1821,6 +1967,7 @@ def prepare_cast_parameters(guild_id: int | str, user_id: int | str, user_name: 
             u["selected_bait"] = "dough"
             core.save_data(data)
         bait = BAITS[bait_id]
+        banner = get_fishing_banner(u.get("selected_banner"))
         env = get_current_fishing_env()
 
         base_wait = random.uniform(1.8, 3.6)
@@ -1835,6 +1982,8 @@ def prepare_cast_parameters(guild_id: int | str, user_id: int | str, user_name: 
             "spot": SPECIAL_SPOTS.get(spot_id) if spot_id else None,
             "bait_id": bait_id,
             "bait": bait,
+            "banner_id": banner["id"],
+            "banner": banner,
             "rod": rod,
             "reel": reel,
             "net": net,
@@ -1861,7 +2010,7 @@ def reset_fishing_combo(guild_id: int | str, user_id: int | str) -> int:
 
 import itertools
 
-_SPECIES_CUM_WEIGHT_CACHE: Dict[Tuple[str, int, str, str, str, bool, str, str], Tuple[List[Dict[str, Any]], List[float]]] = {}
+_SPECIES_CUM_WEIGHT_CACHE: Dict[Tuple[str, int, str, str, str, bool, str, str, bool], Tuple[List[Dict[str, Any]], List[float]]] = {}
 
 
 def _get_cached_species_cum_weights(
@@ -1873,16 +2022,19 @@ def _get_cached_species_cum_weights(
     use_zone_focus: bool,
     zone_filter: str,
     spot_id: str = "",
+    ignore_weather_time: bool = False,
 ) -> Tuple[List[Dict[str, Any]], List[float]]:
+    eff_ignore_wt = bool(ignore_weather_time)
     cache_key = (
         habitat,
         chosen_rarity,
-        time_phase,
-        weather_id,
+        "all" if eff_ignore_wt else time_phase,
+        "all" if eff_ignore_wt else weather_id,
         bait_id,
         use_zone_focus,
         zone_filter if use_zone_focus else "all",
         spot_id or "",
+        eff_ignore_wt,
     )
     cached = _SPECIES_CUM_WEIGHT_CACHE.get(cache_key)
     if cached is not None:
@@ -1897,17 +2049,18 @@ def _get_cached_species_cum_weights(
     weights: List[float] = []
     for sp in bucket:
         w = 1.0
-        atime = sp["active_time"]
-        if atime == time_phase:
-            w *= 1.65
-        elif atime != "all":
-            w *= 0.50
+        if not eff_ignore_wt:
+            atime = sp["active_time"]
+            if atime == time_phase:
+                w *= 1.65
+            elif atime != "all":
+                w *= 0.50
 
-        pw = sp["prefer_weather"]
-        if pw == weather_id:
-            w *= 1.55
-        elif pw != "all" and weather_id != pw:
-            w *= 0.85
+            pw = sp["prefer_weather"]
+            if pw == weather_id:
+                w *= 1.55
+            elif pw != "all" and weather_id != pw:
+                w *= 0.85
 
         if sp["prefer_bait"] == bait_id:
             w *= 1.45
@@ -1944,28 +2097,36 @@ def _roll_species_weighted(
     life_rare_bonus: float = 0.0,
     extra_rare_bonus: float = 0.0,
     spot_id: Optional[str] = None,
+    banner_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """2단계 성급 정규화 추첨: (1) 장비·강화·콤보·특수터·미끼·날씨·생활버프 기반 성급 결정 → (2) 누적 가중치 캐시 기반 추첨"""
+    """2단계 성급 정규화 추첨: (1) 장비·강화·콤보·특수터·미끼·날씨·배너·생활버프 기반 성급 결정 → (2) 누적 가중치 캐시 기반 추첨"""
     spot_meta = SPECIAL_SPOTS.get(spot_id or "") if spot_id else None
     if spot_meta:
         habitat = spot_meta["base_habitat"]
     if habitat not in HABITATS:
         habitat = "lake"
+    banner = get_fishing_banner(banner_id)
+    w_floor = float(banner.get("weather_rare_floor", 0.0) or 0.0)
+    eff_weather_rare = max(float(env["weather_rare_mult"]), w_floor) if w_floor > 0 else float(env["weather_rare_mult"])
     net_rare = float((net or {}).get("rare_bonus", 0.0))
     spot_rare_mult = float(spot_meta["rare_mult"]) if spot_meta else 1.0
     rare_factor = (
         (1.0 + rod["rare_bonus"] + net_rare + max(0.0, float(life_rare_bonus or 0.0)) + max(0.0, float(extra_rare_bonus or 0.0)))
         * bait["rare_mult"]
-        * env["weather_rare_mult"]
+        * eff_weather_rare
         * env["feeding_mult"]
         * spot_rare_mult
+        * float(banner.get("rare_mult", 1.0) or 1.0)
     )
+    rare_factor = max(0.55, rare_factor)
     use_zone_focus = bool(not spot_meta and zone_filter and zone_filter != "all" and zone_filter in CANONICAL_ZONES.get(habitat, []))
 
     avail_rarities = [r for r in range(1, 6) if FISH_BY_HABITAT_RARITY.get((habitat, r))]
     if not avail_rarities:
         avail_rarities = [1]
 
+    star4_mult = float(banner.get("star4_mult", 1.0) or 1.0)
+    star5_mult = float(banner.get("star5_mult", 1.0) or 1.0)
     tier_weights: List[float] = []
     for r in avail_rarities:
         if r == 1:
@@ -1975,9 +2136,9 @@ def _roll_species_weighted(
         elif r == 3:
             tw = 13.0 * (1.0 + (rare_factor - 1.0) * 0.72)
         elif r == 4:
-            tw = 3.8 * (1.0 + (rare_factor - 1.0) * 1.35)
+            tw = 3.8 * (1.0 + (rare_factor - 1.0) * 1.35) * star4_mult
         else:
-            tw = 1.2 * (1.0 + (rare_factor - 1.0) * 1.75)
+            tw = 1.2 * (1.0 + (rare_factor - 1.0) * 1.75) * star5_mult
         tier_weights.append(max(0.2, tw))
 
     chosen_rarity = random.choices(avail_rarities, weights=tier_weights, k=1)[0]
@@ -1991,9 +2152,11 @@ def _roll_species_weighted(
         use_zone_focus,
         zone_filter,
         spot_id or "",
+        ignore_weather_time=bool(banner.get("ignore_weather_time", False)),
     )
     pick = random.choices(bucket, cum_weights=cum_weights, k=1)[0]
-    if pokedex_ids is not None and pick["id"] in pokedex_ids and random.random() < 0.26:
+    reroll_prob = float(banner.get("unowned_reroll_prob", 0.26) or 0.26)
+    if pokedex_ids is not None and pick["id"] in pokedex_ids and random.random() < reroll_prob:
         alt = random.choices(bucket, cum_weights=cum_weights, k=1)[0]
         if alt["id"] not in pokedex_ids:
             return alt
@@ -2002,7 +2165,7 @@ def _roll_species_weighted(
 
 def _roll_fish_variant(variant_mult: float = 1.0) -> str:
     """변이(이로치) 개체 추첨: 심해 발광 > 알비노 > 황금 > 일반"""
-    m = max(1.0, min(5.0, float(variant_mult or 1.0)))
+    m = max(0.5, min(5.0, float(variant_mult or 1.0)))
     r = random.random()
     p_abyssal = VARIANT_META["abyssal"]["base_prob"] * m
     if r < p_abyssal:
@@ -2022,15 +2185,19 @@ def _roll_treasure_drop(
     env: Dict[str, Any],
     spot_meta: Optional[Dict[str, Any]],
     combo: int,
+    banner: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """출조 성공 시 확률적으로 돌발 보물상자/표류물을 인양합니다."""
     chance = 0.095
-    if env.get("weather_id") == "storm":
-        chance += 0.055
-    elif env.get("weather_id") in ("rain", "fog"):
-        chance += 0.025
+    if not (banner and banner.get("ignore_weather_treasure")):
+        if env.get("weather_id") == "storm":
+            chance += 0.055
+        elif env.get("weather_id") in ("rain", "fog"):
+            chance += 0.025
     if spot_meta:
         chance += float(spot_meta.get("treasure_bonus", 0.0))
+    if banner:
+        chance += float(banner.get("treasure_bonus", 0.0) or 0.0)
     chance += min(0.05, combo * 0.0025)
     if random.random() >= chance:
         return None
@@ -2079,9 +2246,10 @@ def finalize_fish_catch(
     reaction_sec: Optional[float] = None,
     zone_filter: Optional[str] = None,
     spot_id: Optional[str] = None,
+    banner_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    채집 성공 시 어종·cm·kg·변이·금관/은관·콤보·보물상자·월척·신기록·도감·가방·일일퀘스트·크리스탈 보너스를 단일 락 안에서 원자적으로 저장합니다.
+    채집 성공 시 어종·cm·kg·변이·금관/은관·배너·콤보·보물상자·월척·신기록·도감·가방·일일퀘스트·크리스탈 보너스를 단일 락 안에서 원자적으로 저장합니다.
     그물 장착 시 1회 출조로 2~10마리를 동시 포획합니다.
     """
     with _FISHING_LOCK:
@@ -2089,6 +2257,9 @@ def finalize_fish_catch(
         u = ensure_fishing_user(data, guild_id, user_id, user_name)
         prof = core.ensure_user_profile(data, user_id, user_name)
         env = get_current_fishing_env()
+
+        use_banner_id = banner_id if (banner_id in FISHING_BANNERS) else u.get("selected_banner", DEFAULT_FISHING_BANNER_ID)
+        banner = get_fishing_banner(use_banner_id)
 
         use_spot_id = spot_id if spot_id is not None else u.get("selected_spot")
         if use_spot_id and (use_spot_id not in SPECIAL_SPOTS or not is_special_spot_unlocked(u, use_spot_id)):
@@ -2147,7 +2318,8 @@ def finalize_fish_catch(
         weather_var_mult = 1.35 if env["weather_id"] in ("storm", "fog") else (1.15 if env["weather_id"] == "rain" else 1.0)
         spot_var_mult = float(spot_meta["variant_mult"]) if spot_meta else 1.0
         bait_var_mult = float(bait.get("variant_mult", 1.0))
-        total_variant_mult = weather_var_mult * spot_var_mult * bait_var_mult * combo_variant_mult
+        banner_var_mult = float(banner.get("variant_mult", 1.0) or 1.0)
+        total_variant_mult = weather_var_mult * spot_var_mult * bait_var_mult * combo_variant_mult * banner_var_mult
 
         # 그물 장착 시 2~10마리 범위 내 랜덤 포획, 미장착 시 1마리
         if net:
@@ -2173,6 +2345,9 @@ def finalize_fish_catch(
         net_size_bonus = float((net or {}).get("size_bonus", 0.0))
         spot_size_mult = float(spot_meta["size_mult"]) if spot_meta else 1.0
         extra_rare_bonus = enh["rare_bonus"] + combo_rare_bonus
+        banner_size_delta = float(banner.get("size_mu_delta", 0.0) or 0.0)
+        banner_trophy_bonus = float(banner.get("trophy_bonus", 0.0) or 0.0)
+        banner_gold_mult = float(banner.get("gold_mult", 1.0) or 1.0)
 
         catches: List[Dict[str, Any]] = []
         just_caught_uids: set = set()
@@ -2194,9 +2369,10 @@ def finalize_fish_catch(
                 life_rare_bonus=life_rare_bonus,
                 extra_rare_bonus=extra_rare_bonus,
                 spot_id=use_spot_id,
+                banner_id=banner["id"],
             )
 
-            # 체장(cm) 계산: 정규분포 중심 + 장비·강화·그물·특수터·날씨·반응속도·생활버프 보정
+            # 체장(cm) 계산: 정규분포 중심 + 장비·강화·그물·특수터·날씨·배너·반응속도·생활버프 보정
             span = sp["max_cm"] - sp["min_cm"]
             mu_ratio = (
                 0.42
@@ -2204,11 +2380,13 @@ def finalize_fish_catch(
                 + (bait["size_mult"] - 1.0) * 0.25
                 + (env["weather_size_mult"] - 1.0) * 0.35
                 + (spot_size_mult - 1.0) * 0.35
+                + banner_size_delta
             )
             if perfect_hook:
                 mu_ratio += 0.08
-            ratio = random.gauss(min(0.82, mu_ratio), 0.21)
-            if random.random() < (0.07 + (reel["trophy_bonus"] + life_trophy_bonus + enh["trophy_bonus"]) * 0.20):
+            ratio = random.gauss(min(0.84, max(0.15, mu_ratio)), 0.21)
+            trophy_chance = max(0.02, 0.07 + (reel["trophy_bonus"] + life_trophy_bonus + enh["trophy_bonus"]) * 0.20 + banner_trophy_bonus)
+            if random.random() < trophy_chance:
                 ratio = random.uniform(0.84, 1.05)
 
             ratio = max(0.0, min(1.06, ratio))
@@ -2227,7 +2405,7 @@ def finalize_fish_catch(
             variant = _roll_fish_variant(total_variant_mult)
             v_meta = get_variant_meta(variant)
 
-            # 예상 판매 골드 산정 (+ 계절 제철 어종 1.25배 + 변이 + 금관/은관 + 강화 보너스)
+            # 예상 판매 골드 산정 (+ 계절 제철 어종 1.25배 + 변이 + 금관/은관 + 강화 보너스 + 배너 보정)
             is_seasonal = is_seasonal_bonus_species(sp, cur_season["id"])
             size_factor = 0.80 + (ratio * 0.70)
             gold_val = int(sp["base_gold"] * size_factor * (1.0 + rod["gold_bonus"] + life_gold_bonus + enh["gold_bonus"]))
@@ -2239,6 +2417,8 @@ def finalize_fish_catch(
                 gold_val = int(gold_val * CROWN_META[crown]["gold_mult"])
             if is_seasonal:
                 gold_val = int(gold_val * 1.25)
+            if banner_gold_mult != 1.0:
+                gold_val = int(gold_val * banner_gold_mult)
             gold_val = max(10, gold_val)
 
             uid_hex = uuid.uuid4().hex[:8]
@@ -2381,9 +2561,10 @@ def finalize_fish_catch(
                 if r_txt not in all_bonus_reasons:
                     all_bonus_reasons.append(r_txt)
 
-            # EXP 및 누적 통계 (콤보 보너스 반영)
+            # EXP 및 누적 통계 (콤보·배너 보너스 반영)
             raw_exp = 14 + sp["rarity"] * 12 + (18 if is_trophy else 0) + (20 if is_first_catch else 0) + (25 if variant != "normal" else 0)
-            item_exp = int(round(raw_exp * combo_exp_mult))
+            banner_exp_mult = float(banner.get("exp_mult", 1.0) or 1.0)
+            item_exp = max(1, int(round(raw_exp * combo_exp_mult * banner_exp_mult)))
             total_gain_exp += item_exp
             u["total_catches"] = _safe_int(u.get("total_catches"), 0) + 1
             if is_trophy:
@@ -2420,7 +2601,7 @@ def finalize_fish_catch(
             })
 
         # 돌발 보물상자 · 표류물 인양 체크
-        treasure_drop = _roll_treasure_drop(u, prof, env, spot_meta, new_combo)
+        treasure_drop = _roll_treasure_drop(u, prof, env, spot_meta, new_combo, banner=banner)
 
         # 가방 상한 초과 시 가장 오래된 미잠금 저등급부터 자동 판매 보전
         bag_cap = get_bag_capacity(u)
@@ -2509,6 +2690,8 @@ def finalize_fish_catch(
             "reel": reel,
             "net": net,
             "bait": bait,
+            "banner": banner,
+            "banner_id": banner["id"],
             "enhance": enh,
             "spot": spot_meta,
             "combo": new_combo,
@@ -4298,8 +4481,14 @@ def build_catch_card_bytes(
         time_txt = "낮" if env["time_phase"] == "day" else "밤"
         combo_val = _safe_int(catch_res.get("combo"), 0)
         combo_str = f"  |  {combo_val}콤보" if combo_val >= 2 else ""
+        banner_info = catch_res.get("banner")
+        banner_str = (
+            f"  |  {core._sanitize_grid_text(banner_info['short_name'])}"
+            if isinstance(banner_info, dict) and banner_info.get("id") not in (None, "", "standard")
+            else ""
+        )
         angler = core._sanitize_grid_text(user_name)[:16]
-        footer_txt = core._sanitize_grid_text(f"출조사: {angler}  |  장비: {rod_name}{net_str}{combo_str}  |  {time_txt} · {weather_name}  |  {fish['caught_at']} KST")
+        footer_txt = core._sanitize_grid_text(f"출조사: {angler}  |  장비: {rod_name}{net_str}{combo_str}{banner_str}  |  {time_txt} · {weather_name}  |  {fish['caught_at']} KST")
         max_footer_w = w - rx - 30
         if font_sm is not None and footer_txt:
             raw_ft = footer_txt

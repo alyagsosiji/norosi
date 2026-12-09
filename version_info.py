@@ -11,6 +11,28 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-09",
+        "title": "낚시터 출조 배너 4종 추가 (일반 · 전천후 기상 · 성급 확률 UP · 대물·변이 특화)",
+        "user_notes": {
+            "added": [
+                "낚시터 출조 화면에 4종 배너 선택 기능을 추가했어요 (`🎪 배너` 버튼 및 `/낚시 배너` · `/낚시 출조 배너:...`).",
+                "**🌈 전천후 기상 배너:** KST 날씨·낮밤 제약을 해제해 모든 날씨와 시간대의 어종이 고르게 출현하고 미보유 도감 재추첨 확률이 높아지는 대신, 판매가 10% 감소 및 체장·날씨 보물 보너스가 조정돼요.",
+                "**⭐ 성급 확률 UP 배너:** 희귀 계수와 ★4·★5 출현 비중이 크게 오르는 대신, 판매가 22% 감소·변이율 25% 감소·쿨타임 +1초 트레이드오프가 적용돼요.",
+                "**👑 대물·변이 특화 배너:** 체장·월척/금관·변이(황금/알비노/심해) 및 보물상자 인양률이 오르는 대신, 고성급 비중과 EXP가 소폭 낮아지고 쿨타임 +0.5초가 적용돼요.",
+            ],
+            "improved": [
+                "출조 대시보드, 포획 결과 임베드, 포획 카드, 도움말에서도 현재 적용 중인 낚시 배너와 효과를 바로 확인할 수 있으며, 기존 어시장 시세 이동 기능도 배너 선택 창과 가방·명령어를 통해 그대로 이용할 수 있어요.",
+            ],
+        },
+        "added": [
+            "fishing_core.py: FISHING_BANNERS 4종(standard/all_weather/star_up/trophy_variant), get_fishing_banner, get_user_fishing_banner_id 신설 및 selected_banner 전역 상태 저장",
+            "fishing_core.py: _get_cached_species_cum_weights(ignore_weather_time), _roll_species_weighted(banner_id), _roll_fish_variant(하한 0.5), _roll_treasure_drop(banner), check_and_update_fishing_cooldown, finalize_fish_catch, build_catch_card_bytes 푸터 연동",
+            "cogs/fishing.py: FishingBannerView(SafeView) 신설, FishingCastView Row 2 배너 전환 버튼·대시보드/포획 임베드·세션/자동채집/당기기 연동, /낚시 출조 배너 옵션 및 /낚시 배너 명령어 추가",
+            "bot.py, cogs/help.py, tests/test_core_invariants.py: 이전 메시지의 FishingCastView 시세 버튼 호환 폴백 추가, 도움말 갱신 및 배너 4종·전천후·쿨타임·뷰 재구성 단위 테스트 보강",
+        ],
+    },
+    {
+        "commit": "4d669a2",
         "date": "2026-12-08",
         "title": "전 기능 UI 문구·안내 사족 일괄 정리 및 보안·오류 응답 개선",
         "user_notes": {

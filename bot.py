@@ -1233,6 +1233,16 @@ class NorosiBot(commands.Bot):
             if len(parts) >= 3:
                 view_name = parts[1]
                 item_name = parts[2]
+                if view_name == "FishingCastView" and item_name == "btn_open_market":
+                    try:
+                        from cogs.fishing import FishingMarketView
+                        await core.safe_defer(interaction, ephemeral=True)
+                        mv = FishingMarketView(interaction.user, interaction.guild_id or 0)
+                        msg = await interaction.followup.send(embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
+                        mv.message = msg
+                        return
+                    except Exception as ex:
+                        print(f"⚠️ [낚시 시세 호환 폴백 예외] {ex}", flush=True)
                 view_cls = core.SAFE_VIEW_REGISTRY.get(view_name)
                 if view_cls:
                     try:
