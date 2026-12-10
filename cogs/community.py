@@ -1543,6 +1543,26 @@ class RelayArchiveView(core.SafeView):
         if self.novels:
             self.add_item(RelayArchiveSelect(self.novels))
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        gid = getattr(interaction, "guild_id", 0) or getattr(getattr(interaction, "guild", None), "id", 0) or 0
+        if not self.novels and gid:
+            getter = getattr(community_core, "get_completed_relay_novels", getattr(community_core, "get_relay_completed_list", None))
+            if getter:
+                self.novels = getter(core.get_cached_data_ro(), gid) or []
+            if self.novels and not any(isinstance(c, RelayArchiveSelect) for c in self.children):
+                self.add_item(RelayArchiveSelect(self.novels))
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds and self.novels:
+            title = str(getattr(embeds[0], "title", "") or "")
+            m = re.search(r"『(.+?)』", title)
+            if m:
+                t_name = m.group(1)
+                for idx, nv in enumerate(self.novels):
+                    if str(nv.get("title", "무제")) == t_name:
+                        self.current_idx = idx
+                        break
+
     def build_embed(self) -> discord.Embed:
         if self.novels:
             idx = min(self.current_idx, len(self.novels) - 1)

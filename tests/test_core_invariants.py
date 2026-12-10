@@ -3185,6 +3185,316 @@ class TestFishingBanners(unittest.TestCase):
         finally:
             cleanup()
 
+    def test_fishing_banner_fixes_callbacks_restore_and_legal_20261210(self):
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+        import datetime as _dt
+        import discord
+        import core
+        import fishing_core
+        from cogs import (
+            fishing,
+            dashboard,
+            stats,
+            dday,
+            economy,
+            music,
+            other_life,
+            routine,
+            roles,
+            logger as logger_cog,
+            community,
+        )
+
+        # 1) Rotation next_banner_id + dead selected_banner removal
+        rot = fishing_core.get_fishing_banner_rotation_context(_dt.datetime(2026, 12, 10, 12, 0, tzinfo=core.KST))
+        self.assertIn("next_banner_id", rot)
+        cur_idx = fishing_core.FISHING_BANNER_ROTATION_ORDER.index(rot["banner_id"])
+        expected_next = fishing_core.FISHING_BANNER_ROTATION_ORDER[(cur_idx + 1) % len(fishing_core.FISHING_BANNER_ROTATION_ORDER)]
+        self.assertEqual(rot["next_banner_id"], expected_next)
+
+        eff_rot = fishing_core.resolve_effective_fishing_banner({"mode": "time_rotation"})
+        self.assertEqual(eff_rot["next_banner_id"], expected_next)
+        self.assertTrue(eff_rot["next_banner_name"])
+        self.assertTrue(eff_rot["next_banner_emoji"])
+
+        eff_man = fishing_core.resolve_effective_fishing_banner({"mode": "manual", "banner_id": "star_up"})
+        self.assertEqual(eff_man["next_banner_id"], "")
+
+        fresh_data = core.normalize_data({})
+        u_rec = fishing_core.ensure_fishing_user(fresh_data, 100, 555, "테스터")
+        self.assertNotIn("selected_banner", u_rec)
+
+        # 2) Dashboard callback registry zero unmapped callbacks
+        client = MagicMock()
+        client.user = types.SimpleNamespace(id=9999, display_avatar=types.SimpleNamespace(url="https://example.com/a.png"))
+        client.get_user.return_value = None
+        client.is_bot_owner_user = AsyncMock(return_value=True)
+        owner_user = types.SimpleNamespace(id=int(core.BOT_OWNER_ID or 1), display_name="봇주인", name="owner", bot=False)
+        guild_mock = types.SimpleNamespace(
+            id=100,
+            name="테스트길드",
+            members=[owner_user],
+            get_member=lambda uid: owner_user if uid == owner_user.id else None,
+        )
+        dash = dashboard.MasterDashboardView(bot=client, user=owner_user, guild=guild_mock, data=fresh_data)
+        known_cbs = (
+            set(core.CALLBACK_TO_FEATURE_KEY.keys())
+            | set(core.OWNER_IMMUNE_CALLBACK_NAMES)
+            | set(core.SYSTEM_ALWAYS_ON_CALLBACK_NAMES)
+        )
+        for cat_pages in dash._pages_cache.values():
+            for p_obj in cat_pages:
+                for it in p_obj.get("items", []):
+                    cb = it.get("cb")
+                    cb_name = getattr(cb, "_feat_cb_name", None) or getattr(cb, "__name__", "")
+                    self.assertIn(cb_name, known_cbs, f"Unmapped page callback: {cb_name}")
+
+        sub_keys = [
+            "sekai_schedule", "music_voice", "routine_daily", "community_extra",
+            "game_extra", "gacha_sim", "admin_setup", "admin_auto", "admin_cleanup",
+            "owner_sekai_pickup", "owner_gi_pickup", "owner_hsr_pickup",
+            "owner_fishing_banner", "owner_terminal", "owner_backup_sync",
+            "pokedex_hub", "ranking_hub", "fishing_personal", "bday_partner",
+        ]
+        for sk in sub_keys:
+            sdef = dash._get_sub_mode_definition(sk)
+            for _lbl, _em, _st, b_cb in sdef.get("buttons", []):
+                cb_name = getattr(b_cb, "_feat_cb_name", None) or getattr(b_cb, "__name__", "")
+                self.assertIn(cb_name, known_cbs, f"Unmapped sub_mode ({sk}) callback: {cb_name}")
+
+        poke_def = dash._get_sub_mode_definition("pokedex_hub")
+        self.assertIn("_sub_fishing_banner_status", [cb.__name__ for _, _, _, cb in poke_def["buttons"]])
+
+        # 3) Async checks: btn_cast banner sync, active-bite overwrite guard, ephemeral dashboard refresh
+        cleanup = self._setup_temp_env()
+        try:
+            core.save_data(core.normalize_data({}))
+
+            async def _async_checks():
+                fishing_core.set_global_fishing_banner("standard", mode="manual")
+                cast_v = fishing.FishingCastView(owner_user, guild_id=100)
+                self.assertEqual(cast_v.banner_id, "standard")
+
+                # Owner changes global banner while cast_v is idle
+                fishing_core.set_global_fishing_banner("star_up", mode="manual")
+                cast_msg = MagicMock()
+                cast_msg.id = 888
+                cast_msg.embeds = []
+                cast_msg.flags = types.SimpleNamespace(ephemeral=False)
+                cast_msg.edit = AsyncMock(return_value=cast_msg)
+                cast_v.message = cast_msg
+
+                done_v = {"v": False}
+
+                async def _defer(*a, **kw):
+                    done_v["v"] = True
+
+                inter_cast = types.SimpleNamespace(
+                    user=owner_user,
+                    guild=guild_mock,
+                    guild_id=100,
+                    channel=None,
+                    channel_id=10,
+                    client=client,
+                    message=cast_msg,
+                    response=types.SimpleNamespace(
+                        is_done=lambda: done_v["v"],
+                        defer=AsyncMock(side_effect=_defer),
+                        send_message=AsyncMock(),
+                        edit_message=AsyncMock(),
+                    ),
+                    followup=types.SimpleNamespace(send=AsyncMock(return_value=cast_msg)),
+                    edit_original_response=AsyncMock(return_value=cast_msg),
+                    data={},
+                )
+                fishing_core.clear_fishing_cooldown(owner_user.id)
+                await cast_v.btn_cast.callback(inter_cast)
+                self.assertEqual(cast_v.banner_id, "star_up")
+                self.assertEqual(cast_v.summary["banner"]["id"], "star_up")
+
+                # Session is now waiting_bite -> _sync_parent_cast_view MUST NOT overwrite cast_msg
+                sess = fishing._get_or_create_cast_session(100, owner_user.id)
+                fishing._cancel_session_tasks(sess)
+                sess.phase = "biting"
+                banner_v = fishing.FishingBannerView(owner_user, guild_id=100, parent_view=cast_v, parent_message=cast_msg, is_owner=True)
+                cast_msg.edit.reset_mock()
+                await banner_v._sync_parent_cast_view()
+                self.assertFalse(cast_msg.edit.called)
+                sess.phase = "idle"
+
+                # Ephemeral /설정 refresh uses edit_original_response
+                eph_msg = types.SimpleNamespace(id=999, embeds=[], flags=types.SimpleNamespace(ephemeral=True), edit=AsyncMock())
+                done_e = {"v": False}
+
+                async def _defer_e(*a, **kw):
+                    done_e["v"] = True
+
+                inter_eph = types.SimpleNamespace(
+                    user=owner_user,
+                    guild=guild_mock,
+                    guild_id=100,
+                    channel=None,
+                    channel_id=10,
+                    client=client,
+                    message=eph_msg,
+                    response=types.SimpleNamespace(
+                        is_done=lambda: done_e["v"],
+                        defer=AsyncMock(side_effect=_defer_e),
+                        send_message=AsyncMock(),
+                    ),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                    edit_original_response=AsyncMock(return_value=eph_msg),
+                    data={},
+                )
+                dash_eph = dashboard.MasterDashboardView(bot=client, user=owner_user, guild=guild_mock, data=core.load_data())
+                dash_eph.sub_mode = "owner_fishing_banner"
+                dash_eph.message = eph_msg
+                await dash_eph._sub_owner_fishing_trophy_variant(inter_eph)
+                self.assertTrue(inter_eph.edit_original_response.called)
+                self.assertFalse(eph_msg.edit.called)
+
+                # 4) _restore_from_message checks for all 17 stateful views
+                other_mem = types.SimpleNamespace(id=222222, display_name="상대멤버", name="other_mem", bot=False)
+                guild_m2 = types.SimpleNamespace(
+                    id=100,
+                    name="테스트길드",
+                    members=[owner_user, other_mem],
+                    get_member=lambda uid: other_mem if uid == 222222 else (owner_user if uid == owner_user.id else None),
+                )
+
+                def _make_restore_inter(title="", desc="", footer="", fields=None, thumb="", comp_labels=None):
+                    emb = discord.Embed(title=title, description=desc)
+                    if footer:
+                        emb.set_footer(text=footer)
+                    for fn, fv in (fields or []):
+                        emb.add_field(name=fn, value=fv, inline=False)
+                    if thumb:
+                        emb.set_thumbnail(url=thumb)
+                    comps = []
+                    if comp_labels:
+                        comps.append(types.SimpleNamespace(children=[types.SimpleNamespace(label=lbl, disabled=dis) for lbl, dis in comp_labels]))
+                    msg = types.SimpleNamespace(id=300, embeds=[emb], components=comps)
+                    return types.SimpleNamespace(
+                        user=owner_user,
+                        guild=guild_m2,
+                        guild_id=100,
+                        client=client,
+                        message=msg,
+                    )
+
+                with core._DATA_LOCK:
+                    core._DATA_CACHE = core.normalize_data({
+                        "reaction_roles": {"111": {"guild_id": 100, "title": "A", "roles": []}, "222": {"guild_id": 100, "title": "B", "roles": []}, "333": {"guild_id": 100, "title": "C", "roles": []}, "444": {"guild_id": 100, "title": "D", "roles": []}, "555": {"guild_id": 100, "title": "E", "roles": []}, "666": {"guild_id": 100, "title": "F", "roles": []}},
+                        "relay_novels": {"100": {"completed": [{"title": "첫번째", "turns": []}, {"title": "은하철도", "turns": []}]}},
+                    })
+
+                v_aqua = fishing.FishingAquariumView(owner_user, owner_user, guild_id=100)
+                v_aqua._restore_from_message(_make_restore_inter(title="🐠 상대멤버님의 수족관 (0/4칸)"))
+                self.assertEqual(v_aqua.target_user.id, 222222)
+
+                v_tourney = fishing.FishingTournamentView(owner_user, guild_id=100, tab="live")
+                v_tourney._restore_from_message(_make_restore_inter(title="🏆 역대 낚시 토너먼트 명예의 전당"))
+                self.assertEqual(v_tourney.tab, "history")
+
+                v_fprof = fishing.FishingProfileView(guild_id=100, target_user=owner_user)
+                v_fprof._restore_from_message(_make_restore_inter(title="🎣 상대멤버님의 낚시꾼 라이선스 (Lv.3)", thumb="https://cdn.discordapp.com/avatars/222222/abc.png"))
+                self.assertEqual(v_fprof.target_user.id, 222222)
+
+                v_uprof = stats.UserProfileInspectView(author_id=owner_user.id, target_user=owner_user)
+                v_uprof._restore_from_message(_make_restore_inter(desc="• **고유 ID:** `222222`"))
+                self.assertEqual(v_uprof.target_user.id, 222222)
+
+                v_terms = stats.TermsPrivacyView(tab="tos")
+                v_terms._restore_from_message(_make_restore_inter(title="🔒 개인정보 처리방침 및 데이터 자기결정권 안내 (2026-12-10 개정)"))
+                self.assertEqual(v_terms.tab, "privacy")
+                link_urls = [c.url for c in v_terms.children if isinstance(c, discord.ui.Button) and c.url]
+                self.assertIn(core.TERMS_PRIVACY_DOC_URL, link_urls)
+                self.assertIn(core.PRIVACY_POLICY_DOC_URL, link_urls)
+
+                v_bstat = stats.BotStatusRefreshView(owner_id=owner_user.id, mode="detailed")
+                v_bstat._restore_from_message(_make_restore_inter(title="⚡ norosi 봇 시스템 상태 요약"))
+                self.assertEqual(v_bstat.mode, "summary")
+
+                v_wth = stats.WeatherRefreshView("서울", {}, user=owner_user)
+                v_wth._restore_from_message(_make_restore_inter(title="🌧️ [부산광역시] 실시간 기상 & 대기질 리포트"))
+                self.assertEqual(v_wth.query, "부산광역시")
+
+                att_entries_data = core.normalize_data({
+                    "guild_attendance": {
+                        "100": {
+                            str(i): {"total_days": 100 - i, "last_date": core.get_today_str(), "streak": i, "user_name": f"U{i}"}
+                            for i in range(1, 26)
+                        }
+                    }
+                })
+                inter_att = _make_restore_inter(
+                    title="🏆 🌍 전체 서버 통합 출석 랭킹",
+                    desc="• **정렬 기준:** `🔥 연속 출석일순`",
+                    comp_labels=[("📄 2 / 3", True)],
+                )
+                inter_att.guild = None
+                v_att = dday.AttendanceRankingView(
+                    types.SimpleNamespace(guild=None, user=owner_user),
+                    att_entries_data,
+                    initial_scope="global",
+                    initial_sort="total",
+                )
+                v_att._restore_from_message(inter_att)
+                self.assertEqual(v_att.sort_by, "streak")
+
+                v_dd = dday.DDayListBoardView(client, owner_user, core.get_cached_data_ro(), guild_m2)
+                v_dd._restore_from_message(_make_restore_inter(title="🌌 D-Day 은하수 잔디 보드", footer="정렬: 진행률 높은순 • 필터: 7일 이내 임박만"))
+                self.assertEqual(v_dd.sort_mode, "percent")
+                self.assertEqual(v_dd.filter_mode, "urgent")
+
+                v_gr = economy.GachaReportView(owner_user, guild_id=100, tab="summary")
+                v_gr._restore_from_message(_make_restore_inter(title="🚄 스타레일 워프 성적표 — 유저"))
+                self.assertEqual(v_gr.tab, "hsr")
+
+                v_elb = economy.EconomyLeaderboardView(owner_user, guild_id=100, mode="net_worth", lb={"by_crystal": [], "by_gold": [], "by_total": []})
+                v_elb._restore_from_message(_make_restore_inter(title="🪙 통합 낚시·생활 골드 랭킹 TOP 15"))
+                self.assertEqual(v_elb.mode, "gold")
+
+                songs = [{"title": f"Song {i}", "url": f"https://youtu.be/{i}", "added_at": f"2026-12-{i:02d}"} for i in range(1, 13)]
+                v_mlib = music.MusicLibraryPaginationView("❤️ 음악 보관함", songs, items_per_page=5, owner_id=owner_user.id)
+                v_mlib._restore_from_message(_make_restore_inter(title="❤️ 음악 보관함", footer="페이지 2 / 3 • 총 12곡 보관 중"))
+                self.assertEqual(v_mlib.current_page, 1)
+
+                chron_state = {
+                    "active_life": {
+                        "name": "주인공",
+                        "age": 40,
+                        "chronicle": [f"사건 {i}" for i in range(25)],
+                        "turning_points": [],
+                    }
+                }
+                v_ol = other_life.OtherLifeChronicleView(owner_user, guild_id=100, user_state=chron_state, page=0)
+                v_ol._restore_from_message(_make_restore_inter(fields=[("🕰️ 연대기 (11~15 / 총 25건)", "> ...")]))
+                self.assertEqual(v_ol.page, 1)
+
+                v_sc = routine.ShowcaseView(owner_user, guild_id=100, tab="summary")
+                v_sc._restore_from_message(_make_restore_inter(desc="🐠 **수족관 대표 대물 TOP 3**"))
+                self.assertEqual(v_sc.tab, "life")
+
+                v_rr = roles.ReactionRoleListView(100, [])
+                v_rr._restore_from_message(_make_restore_inter(comp_labels=[("📄 2 / 2", True)]))
+                self.assertEqual(v_rr.page, 1)
+
+                inact_dummy = [{"member": owner_user, "days_inactive": 40, "last_activity_str": "-"} for _ in range(15)]
+                v_inact = logger_cog.InactiveUserListView(owner_user, guild_m2, 30, inact_dummy, 20)
+                v_inact._restore_from_message(_make_restore_inter(desc="최근 **`45일 이상`** 활동", footer="페이지 2/2 · 비활성 15명"))
+                self.assertEqual(v_inact.days_threshold, 45)
+                self.assertEqual(v_inact.page, 1)
+
+                v_rel = community.RelayArchiveView()
+                v_rel._restore_from_message(_make_restore_inter(title="📕 완결 릴레이 소설: 『은하철도』"))
+                self.assertEqual(v_rel.current_idx, 1)
+
+            asyncio.run(_async_checks())
+        finally:
+            cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()

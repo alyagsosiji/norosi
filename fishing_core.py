@@ -718,8 +718,10 @@ def get_fishing_banner_rotation_context(now_dt: Optional[datetime.datetime] = No
     remain_str = f"{rem_min // 60}시간 {rem_min % 60}분" if rem_min >= 60 else f"{rem_min}분"
     slot_seq = now_kst.toordinal() * 12 + slot_idx
     banner_id = FISHING_BANNER_ROTATION_ORDER[slot_seq % len(FISHING_BANNER_ROTATION_ORDER)]
+    next_banner_id = FISHING_BANNER_ROTATION_ORDER[(slot_seq + 1) % len(FISHING_BANNER_ROTATION_ORDER)]
     return {
         "banner_id": banner_id,
+        "next_banner_id": next_banner_id,
         "slot_seq": slot_seq,
         "window_str": f"{start_h:02d}:00~{end_h:02d}:00 KST",
         "remain_str": remain_str,
@@ -742,10 +744,14 @@ def resolve_effective_fishing_banner(
     if raw_mode == "time_rotation":
         rot = get_fishing_banner_rotation_context(now_dt)
         eff = dict(get_fishing_banner(rot["banner_id"]))
+        next_b = get_fishing_banner(rot["next_banner_id"])
         eff["config_mode"] = "time_rotation"
         eff["is_auto_rotation"] = True
         eff["rotation_window_str"] = rot["window_str"]
         eff["rotation_remain_str"] = rot["remain_str"]
+        eff["next_banner_id"] = next_b["id"]
+        eff["next_banner_name"] = next_b["name"]
+        eff["next_banner_emoji"] = next_b["emoji"]
         eff["mode_label"] = f"⏰ KST 2시간 자동 로테이션 ({rot['window_str']} · 다음 전환 {rot['remain_str']})"
     else:
         b_id = cfg.get("banner_id")
@@ -754,6 +760,9 @@ def resolve_effective_fishing_banner(
         eff["is_auto_rotation"] = False
         eff["rotation_window_str"] = ""
         eff["rotation_remain_str"] = ""
+        eff["next_banner_id"] = ""
+        eff["next_banner_name"] = ""
+        eff["next_banner_emoji"] = ""
         eff["mode_label"] = "📌 봇 주인 고정 배너"
     eff["updated_at"] = cfg.get("updated_at")
     eff["updated_by"] = cfg.get("updated_by")
@@ -1792,7 +1801,6 @@ def ensure_fishing_user(data: dict, guild_id: int | str, user_id: int | str, use
     u.setdefault("selected_bait", "dough")
     u.setdefault("selected_habitat", "lake")
     u.setdefault("selected_zone", "all")
-    u.setdefault("selected_banner", DEFAULT_FISHING_BANNER_ID)
     if u.get("selected_spot") not in SPECIAL_SPOTS:
         u["selected_spot"] = None
     u["auto_mode"] = bool(u.get("auto_mode", False))
@@ -1858,8 +1866,6 @@ def ensure_fishing_user(data: dict, guild_id: int | str, user_id: int | str, use
         u["selected_zone"] = "all"
     if u.get("selected_spot") and not is_special_spot_unlocked(u, u["selected_spot"]):
         u["selected_spot"] = None
-    if u.get("selected_banner") not in FISHING_BANNERS:
-        u["selected_banner"] = DEFAULT_FISHING_BANNER_ID
     if "bamboo" not in u["owned_rods"]:
         u["owned_rods"].append("bamboo")
     if "basic_reel" not in u["owned_reels"]:

@@ -966,6 +966,35 @@ class ReactionRoleListView(core.SafeView):
         self.page_size = 5
         self._update_components()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        if not self.entries and self.guild_id:
+            self.entries = list(core.get_guild_reaction_roles(core.get_cached_data_ro(), self.guild_id).items())
+        msg = getattr(interaction, "message", None)
+        restored_page = 0
+        if msg:
+            found_comp = False
+            for row_comp in (getattr(msg, "components", None) or []):
+                for child in (getattr(row_comp, "children", None) or []):
+                    lbl = str(getattr(child, "label", "") or "")
+                    m = re.search(r"📄\s*(\d+)\s*/\s*(\d+)", lbl)
+                    if m:
+                        restored_page = max(0, int(m.group(1)) - 1)
+                        found_comp = True
+                        break
+                if found_comp:
+                    break
+            if not found_comp:
+                embeds = getattr(msg, "embeds", None) or []
+                fields = getattr(embeds[0], "fields", None) or [] if embeds else []
+                if fields:
+                    mf = re.search(r"`#(\d+)`", str(getattr(fields[0], "name", "") or ""))
+                    if mf:
+                        restored_page = max(0, (int(mf.group(1)) - 1) // self.page_size)
+        self.page = max(0, min(self.max_page, restored_page))
+        self._update_components()
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False

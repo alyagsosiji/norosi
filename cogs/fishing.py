@@ -10,6 +10,7 @@ import asyncio
 import datetime
 import io
 import math
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -981,6 +982,11 @@ class FishingCastView(core.SafeView):
             self.user.id,
             self.user.display_name,
         )
+        if isinstance(params.get("banner"), dict):
+            if not isinstance(self.summary, dict):
+                self.summary = {}
+            self.summary["banner"] = dict(params["banner"])
+        self.banner_id = str(params.get("banner_id") or fishing_core.DEFAULT_FISHING_BANNER_ID)
 
         sess = _get_or_create_cast_session(self.guild_id, self.user.id)
         async with sess.lock:
@@ -1481,9 +1487,15 @@ class FishingBannerView(core.SafeView):
         lines = [
             f"• **현재 적용 배너 (전 서버 공통):** {cur['emoji']} **`{cur['name']}`**",
             f"• **운영 방식:** `{cur.get('mode_label', '📌 봇 주인 고정 배너')}`",
+        ]
+        if cur.get("is_auto_rotation") and cur.get("next_banner_name"):
+            lines.append(
+                f"• **다음 예정 배너:** {cur['next_banner_emoji']} **`{cur['next_banner_name']}`** *({cur.get('rotation_remain_str', '')} 후 전환)*"
+            )
+        lines.extend([
             f"• **현재 환경 (KST):** {env['time_label']} · {env['weather_emoji']} `{env['weather_name']}` *(희귀 ×{env['weather_rare_mult']:.2f})*",
             "",
-        ]
+        ])
         for b_id in ("standard", "all_weather", "star_up", "trophy_variant"):
             bn = fishing_core.FISHING_BANNERS[b_id]
             active_tag = " `✅ 적용 중`" if b_id == cur["id"] else ""
@@ -1506,6 +1518,9 @@ class FishingBannerView(core.SafeView):
         try:
             self.parent_view.summary = self.summary
             self.parent_view.banner_id = self.banner_id
+            sess = _get_or_create_cast_session(self.guild_id, self.user.id)
+            if sess.phase in ("waiting_bite", "biting"):
+                return
             self.parent_view.sync_controls(phase="idle")
             p_msg = self.parent_message or self.parent_view.message
             if p_msg is not None:
@@ -2798,6 +2813,28 @@ class FishingAquariumView(core.SafeView):
         self.add_item(self.theme_select)
         self.sync_controls()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if not embeds:
+            return
+        title = str(getattr(embeds[0], "title", "") or "")
+        m = re.match(r"^🐠\s+(.+?)님의 수족관", title)
+        if not m:
+            return
+        target_name = m.group(1).strip()
+        guild = getattr(interaction, "guild", None)
+        if not guild:
+            return
+        matched_member = next(
+            (mem for mem in getattr(guild, "members", []) if getattr(mem, "display_name", None) == target_name or getattr(mem, "name", None) == target_name),
+            None,
+        )
+        if matched_member is not None and getattr(matched_member, "id", 0) != getattr(self.target_user, "id", 0):
+            self.target_user = matched_member
+            self.summary = fishing_core.get_user_fishing_summary(self.guild_id, matched_member.id, matched_member.display_name)
+            self.sync_controls()
+
     async def reload(self):
         self.summary = await asyncio.to_thread(
             fishing_core.get_user_fishing_summary,
@@ -3895,6 +3932,19 @@ class FishingTournamentView(core.SafeView):
         self.status = status or fishing_core.get_fishing_tournament_status(self.guild_id)
         self.sync_controls()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            title = str(getattr(embeds[0], "title", "") or "")
+            if "제철 보너스 어종" in title:
+                self.tab = "season"
+            elif "역대 낚시 토너먼트" in title:
+                self.tab = "history"
+            else:
+                self.tab = "live"
+        self.sync_controls()
+
     async def reload(self):
         self.status = await asyncio.to_thread(fishing_core.get_fishing_tournament_status, self.guild_id)
         self.sync_controls()
@@ -4866,6 +4916,33 @@ class FishingProfileView(core.SafeView):
         self.guild_id = int(guild_id or 0)
         self.target_user = target_user
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if not embeds:
+            return
+        emb = embeds[0]
+        guild = getattr(interaction, "guild", None)
+        client = getattr(interaction, "client", None)
+        thumb_url = str(getattr(getattr(emb, "thumbnail", None), "url", "") or "")
+        m_uid = re.search(r"/(?:avatars|users)/(\d+)/", thumb_url)
+        if m_uid:
+            uid = int(m_uid.group(1))
+            found = (guild.get_member(uid) if guild else None) or (client.get_user(uid) if client else None)
+            if found is not None:
+                self.target_user = found
+                return
+        title = str(getattr(emb, "title", "") or "")
+        m_name = re.match(r"^🎣\s+(.+?)님의 낚시꾼 라이선스", title)
+        if m_name and guild:
+            t_name = m_name.group(1).strip()
+            found = next(
+                (mem for mem in getattr(guild, "members", []) if getattr(mem, "display_name", None) == t_name or getattr(mem, "name", None) == t_name),
+                None,
+            )
+            if found is not None:
+                self.target_user = found
+
     async def _render_for(self, interaction: discord.Interaction, target: discord.abc.User):
         gid = self.guild_id or (interaction.guild_id or 0)
         self.target_user = target
@@ -5440,11 +5517,13 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
     async def fishing_env_cmd(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         env = fishing_core.get_current_fishing_env()
+        banner = fishing_core.resolve_effective_fishing_banner(None, env["now"])
         mk = fishing_core.get_current_fish_market(env["now"])
         boss_st = await asyncio.to_thread(fishing_core.get_fishing_boss_status, interaction.guild_id or 0)
         season = fishing_core.get_current_season_meta()
         feat_sp = fishing_core.get_seasonal_featured_species(season["id"], limit=6)
         feat_txt = ", ".join(f"{s['emoji']}{s['name']}" for s in feat_sp)
+        ignore_wx = bool(banner.get("ignore_weather_time", False))
 
         rec_lines = []
         for hab_id in ("lake", "river", "sea"):
@@ -5452,8 +5531,13 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             matched = [
                 sp for sp in fishing_core.FISH_BY_HABITAT[hab_id]
                 if sp["rarity"] >= 3
-                and (sp["active_time"] in (env["time_phase"], "all"))
-                and (sp["prefer_weather"] in (env["weather_id"], "all"))
+                and (
+                    ignore_wx
+                    or (
+                        sp["active_time"] in (env["time_phase"], "all")
+                        and sp["prefer_weather"] in (env["weather_id"], "all")
+                    )
+                )
             ]
             matched.sort(key=lambda x: (
                 0 if fishing_core._IS_HANGUL_SP_CACHE.get(x["id"], False) else 1,
@@ -5461,7 +5545,8 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
                 -x["max_cm"],
             ))
             names = ", ".join(f"★{s['rarity']} {s['name']}" for s in matched[:5]) or "전 어종 고르게 출현"
-            rec_lines.append(f"• {hab['emoji']} **{hab['name']} 추천 대물 (`{len(matched):,}종` 활발):** {names}")
+            wx_tag = "전천후 적용 · 전 어종 활발" if ignore_wx else f"`{len(matched):,}종` 활발"
+            rec_lines.append(f"• {hab['emoji']} **{hab['name']} 추천 대물 ({wx_tag}):** {names}")
 
         b_act = boss_st.get("active")
         boss_line = (
@@ -5469,10 +5554,23 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             if isinstance(b_act, dict) and not b_act.get("defeated")
             else "🌊 출현 보스 없음"
         )
+        if banner.get("is_auto_rotation"):
+            next_note = (
+                f" → 다음: {banner['next_banner_emoji']} {banner['next_banner_name']}"
+                if banner.get("next_banner_name")
+                else ""
+            )
+            banner_mode_txt = f"⏰ 자동 ({banner.get('rotation_remain_str', '')} 남음{next_note})"
+        else:
+            banner_mode_txt = "📌 봇 주인 고정"
+        banner_line = (
+            f"• **🎪 현재 글로벌 배너:** {banner['emoji']} **`{banner['name']}`** ({banner_mode_txt}) — *{banner['short_effect']}*\n"
+        )
 
         embed = discord.Embed(
             title=f"{env['weather_emoji']} 실시간 낚시 기상 · 시세 · 보스 조황 예보 (KST)",
             description=(
+                f"{banner_line}"
                 f"• **현재 시각/시간대:** `{env['now'].strftime('%Y-%m-%d %H:%M')} KST` — **{env['time_label']}**\n"
                 f"• **현재 계절 (제철 보너스):** {season['emoji']} **`{season['name']}`** ({feat_txt} `+25%🪙`)\n"
                 f"• **물때/피딩타임:** `{env['feeding_label']}`\n"

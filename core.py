@@ -11776,12 +11776,16 @@ OWNER_IMMUNE_CALLBACK_NAMES: frozenset[str] = frozenset({
     "_sub_owner_bot_banner",
     "_sub_owner_supporter_manage",
     "_sub_owner_blacklist_manage",
+    "_sub_owner_ops_console",
+    "_sub_owner_snapshot_hub",
+    "_sub_owner_maintenance_toggle",
     "_act_bot_host_status",
 })
 
 # ⚙️ 시스템 코어 네비게이션 콜백 (대시보드 탐색 · 기능 ON/OFF 제어판 · 법적 안내/데이터 삭제는 항상 활성)
 SYSTEM_ALWAYS_ON_CALLBACK_NAMES: frozenset[str] = frozenset({
     "_act_admin_feature_toggle",
+    "_sub_admin_health_check",
     "_act_open_help",
     "_act_feature_search",
     "_act_home_shortcuts",
@@ -12281,7 +12285,7 @@ GUILD_FEATURE_CATALOG: list[dict] = [
         "label": "낚시 어류도감 & 대물 랭킹",
         "emoji": "📖",
         "default_on": True,
-        "callbacks": ["_act_fishing_pokedex", "_act_fishing_rank"],
+        "callbacks": ["_act_fishing_pokedex", "_sub_fishing_banner_status", "_act_fishing_rank"],
     },
 
     # 8. mod_life (기본 ON)
@@ -13031,6 +13035,7 @@ MUSIC_COPYRIGHT_DISCLAIMER = (
 )
 SUPPORT_SERVER_URL = os.getenv("SUPPORT_SERVER_URL", "https://github.com/alyagsosiji/norosi/issues")
 TERMS_PRIVACY_DOC_URL = "https://app.notion.com/p/40f0518d0603809ea4bde601d93fbffb?source=copy_link"
+PRIVACY_POLICY_DOC_URL = "https://app.notion.com/p/40f0518d06038048b0c6ea1052ce23e7?source=copy_link"
 
 
 def get_bot_invite_url(bot_user_id: Optional[int] = None) -> str:

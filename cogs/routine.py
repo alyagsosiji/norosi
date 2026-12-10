@@ -432,6 +432,23 @@ class ShowcaseView(core.SafeView):
         self.ach = economy_core.evaluate_user_achievements(core.get_cached_data_ro(), self.guild_id, uid, uname)
         self._sync_tab_styles()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            desc = str(getattr(embeds[0], "description", "") or "")
+            if "업적 달성도:" in desc:
+                self.tab = "badges"
+            elif "편성된 5인 유닛 덱" in desc:
+                self.tab = "sekai"
+            elif "원신:" in desc and "스타레일:" in desc:
+                self.tab = "hoyoverse"
+            elif "수족관 대표 대물" in desc:
+                self.tab = "life"
+            else:
+                self.tab = "summary"
+        self._sync_tab_styles()
+
     def _sync_tab_styles(self):
         self.btn_summary.style = discord.ButtonStyle.primary if self.tab == "summary" else discord.ButtonStyle.secondary
         self.btn_sekai.style = discord.ButtonStyle.primary if self.tab == "sekai" else discord.ButtonStyle.secondary

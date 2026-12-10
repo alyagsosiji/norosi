@@ -180,6 +180,45 @@ class MusicLibraryPaginationView(core.SafeView):
         self.current_page = 0
         self.update_buttons()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        restored_page = 0
+        if embeds:
+            title = str(getattr(embeds[0], "title", "") or "")
+            if title:
+                self.title_str = title
+            if "공유 음악 보관함" in self.title_str:
+                self.owner_id = 0
+                d = core.get_cached_data_ro()
+                u_key = str(getattr(interaction.user, "id", 0))
+                my_prof = core.safe_get_dict(d, "user_profiles", u_key)
+                partner_id = str(my_prof.get("partner_id") or "")
+                if not partner_id:
+                    partners = core.as_dict(d.get("partners"))
+                    p_val = partners.get(u_key)
+                    if p_val:
+                        partner_id = str(p_val)
+                my_raw = my_prof.get("liked_music")
+                partner_raw = core.safe_get_dict(d, "user_profiles", partner_id).get("liked_music") if partner_id else []
+                my_music = [m for m in (my_raw or []) if isinstance(m, dict)] if isinstance(my_raw, list) else []
+                partner_music = [m for m in (partner_raw or []) if isinstance(m, dict)] if isinstance(partner_raw, list) else []
+                seen_urls = set()
+                shared_list = []
+                for m in (my_music + partner_music):
+                    u = m.get("url")
+                    if u and u not in seen_urls:
+                        seen_urls.add(u)
+                        shared_list.append(m)
+                self.music_list = sorted(shared_list, key=lambda x: x.get("added_at", ""), reverse=True)
+            footer = getattr(embeds[0], "footer", None)
+            ft = str(getattr(footer, "text", "") or "")
+            m = re.search(r"페이지\s*(\d+)\s*/\s*(\d+)", ft)
+            if m:
+                restored_page = max(0, int(m.group(1)) - 1)
+        self.current_page = max(0, min(self.max_page, restored_page))
+        self.update_buttons()
+
     @property
     def max_page(self):
         if not self.music_list:

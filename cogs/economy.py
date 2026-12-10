@@ -415,6 +415,21 @@ class GachaReportView(core.SafeView):
         self.tab = tab
         self._sync_styles()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            title = str(getattr(embeds[0], "title", "") or "")
+            if "프로세카 가챠 성적표" in title:
+                self.tab = "sekai"
+            elif "원신 기원 성적표" in title:
+                self.tab = "genshin"
+            elif "스타레일 워프 성적표" in title:
+                self.tab = "hsr"
+            else:
+                self.tab = "summary"
+        self._sync_styles()
+
     async def _ensure_report(self, interaction: discord.Interaction):
         if self.user is None:
             self.user = interaction.user
@@ -1190,6 +1205,19 @@ class EconomyLeaderboardView(core.SafeView):
         self.guild_id = int(guild_id or 0)
         self.mode = mode
         self.lb = lb if lb is not None else economy_core.get_economy_leaderboard(self.guild_id)
+        self._sync_tab_styles()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            title = str(getattr(embeds[0], "title", "") or "")
+            if "크리스탈 랭킹" in title:
+                self.mode = "crystal"
+            elif "골드 랭킹" in title:
+                self.mode = "gold"
+            else:
+                self.mode = "net_worth"
         self._sync_tab_styles()
 
     def _sync_tab_styles(self):

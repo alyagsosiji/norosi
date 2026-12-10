@@ -185,6 +185,21 @@ class UserProfileInspectView(core.SafeView):
         self.author_id = author_id
         self.target_user = target_user
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if not embeds:
+            return
+        desc = str(getattr(embeds[0], "description", "") or "")
+        m_id = re.search(r"고유 ID:\*\*\s*`(\d+)`", desc)
+        if m_id:
+            uid = int(m_id.group(1))
+            guild = getattr(interaction, "guild", None)
+            client = getattr(interaction, "client", None)
+            found = (guild.get_member(uid) if guild else None) or (client.get_user(uid) if client else None)
+            if found is not None:
+                self.target_user = found
+
     def _resolve_target(self, interaction: discord.Interaction) -> discord.abc.User:
         if self.target_user is not None:
             return self.target_user
@@ -2193,12 +2208,35 @@ class TermsPrivacyView(core.SafeView):
         self.tab = tab
         self.add_item(
             discord.ui.Button(
-                label="📄 노션 약관 전문 보기",
+                label="📄 이용약관 전문 (노션)",
                 style=discord.ButtonStyle.link,
                 url=core.TERMS_PRIVACY_DOC_URL,
                 row=1,
             )
         )
+        self.add_item(
+            discord.ui.Button(
+                label="🔒 개인정보처리방침 전문 (노션)",
+                style=discord.ButtonStyle.link,
+                url=core.PRIVACY_POLICY_DOC_URL,
+                row=1,
+            )
+        )
+        self._sync_styles()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            title = str(getattr(embeds[0], "title", "") or "")
+            if "개인정보" in title:
+                self.tab = "privacy"
+            elif "저작권" in title:
+                self.tab = "ip"
+            elif "건전" in title:
+                self.tab = "fair"
+            else:
+                self.tab = "tos"
         self._sync_styles()
 
     def _sync_styles(self):
@@ -2210,55 +2248,61 @@ class TermsPrivacyView(core.SafeView):
     def build_embed(self) -> discord.Embed:
         self._sync_styles()
         if self.tab == "privacy":
-            title = "🔒 개인정보 처리방침 및 데이터 자기결정권 안내"
+            title = "🔒 개인정보 처리방침 및 데이터 자기결정권 안내 (2026-12-10 개정)"
             desc = (
-                "**1. 수집하는 데이터 항목**\n"
-                "• **식별자:** 디스코드 유저 ID(숫자), 서버(Guild) ID, 채널 ID, 표시 닉네임\n"
-                "• **서비스 이용 기록:** 출석부, 인게임 활동 포인트(크리스탈·골드), 시뮬레이터 도감·인벤토리, 예약 알림, 서버 관리 설정값\n"
-                "• **민감 정보 미수집:** 실명, 이메일, 전화번호, 비밀번호, 결제정보 등 개인 민감정보는 일절 수집·저장하지 않습니다.\n\n"
+                "**1. 수집·저장하는 데이터 항목 (최소 수집 원칙)**\n"
+                "• **필수 식별자:** 디스코드 유저 ID, 서버(Guild) ID, 채널 ID, 표시 닉네임\n"
+                "• **개인 이용 데이터:** 출석부·생일·파트너·개인 알림·애청곡, 무료 활동 포인트(크리스탈·골드), 프로세카·원신·스타레일·낚시(가방·수족관·도감)·농장·펫·타인의 삶 진행 데이터\n"
+                "• **서버 관리·공개 통계:** 서버 설정값(기능별 ON/OFF, 역할·티켓·D-Day) 및 **일반 이용자에게 공개된 채널 기준** 채팅·음성 활동 통계(관리자 전용·비공개 채널 집계 제외)\n"
+                "• **건의사항(`/건의`):** 익명 선택 시 유저 ID·닉네임 일체 미수집 / 계정 공개 선택 시 ID·닉네임 포함 접수 후 **6개월** 보관\n"
+                "• **민감정보 미수집:** 실명, 이메일, 전화번호, 주민등록번호, 비밀번호, 금융·결제정보는 일절 수집하지 않습니다.\n\n"
                 "**2. 메시지 콘텐츠(Message Content Intent) 처리 원칙**\n"
-                "• 일반 채팅 내용은 별도 DB에 영구 저장하지 않으며, 서버 관리자가 명시적으로 활성화(Opt-in)한 기능(감사 로그, 이모지 업스케일, 링크 미리보기, 고정 메시지) 처리 시에만 실시간으로 참조됩니다.\n"
-                "• 서버 관리자가 메시지 감사 로그를 활성화한 경우, 해당 서버의 공지 등을 통해 멤버에게 로그 운영 사실을 고지할 책임은 서버 관리자에게 있습니다.\n\n"
-                "**3. 이용자 및 서버의 데이터 즉시 삭제권 (`Right to Erasure`)**\n"
-                "• **개인 데이터 파기:** 언제든 **`/데이터삭제`** 명령어를 실행하여 본인의 모든 프로필·도감·포인트 데이터를 즉시 영구 파기할 수 있습니다.\n"
-                "• **서버 데이터 파기:** 서버 관리자(Administrator)는 **`/서버데이터삭제`** 명령어로 해당 서버의 모든 설정·통계 데이터를 즉시 파기할 수 있습니다."
+                "• 일반 채팅 원문은 별도 DB에 영구 저장하지 않으며, 서버 관리자가 명시적으로 켠(기본 OFF 옵트인) **감사 로그·링크 보정·이모지 업스케일·고정 메시지** 동작 시에만 실시간으로 처리합니다.\n"
+                "• 감사 로그·티켓 아카이브·웹훅 대리 전송을 활성화한 서버 관리자는 서버 내 멤버에게 운영 사실을 사전 고지할 책임이 있습니다.\n\n"
+                "**3. 외부 연동 및 즉시 삭제권 (`Right to Erasure`)**\n"
+                "• **외부 API 연동:** Firebase(클라우드 DB 백업), 공개 팬 DB, 기상청/Open-Meteo, YouTube/Spotify/SoundCloud 외부 링크 연동 외 영리 목적 제3자 판매 없음\n"
+                "• **즉시 파기:** 개인 기록은 **`/데이터삭제`**, 서버 설정·통계는 관리자 전용 **`/서버데이터삭제`** 명령어로 즉시 영구 파기할 수 있습니다."
             )
             color = 0x10B981
         elif self.tab == "ip":
             title = "⚖️ 저작권 · 상표권 · 비공식 팬 콘텐츠 면책 고지"
             desc = (
-                "**1. 비공식 팬 시뮬레이터 면책 조항**\n"
-                "• 봇 내 포함된 프로젝트 세카이, 원신, 붕괴: 스타레일 관련 시뮬레이터 및 데이터베이스는 **원저작사(SEGA, Colorful Palette, Crypton Future Media, HoYoverse/COGNOSPHERE 등)와 제휴하거나 승인받지 않은 비공식 무료 팬 콘텐츠**입니다.\n"
-                "• 모든 캐릭터, 카드 일러스트, 명칭 및 관련 지식재산권(IP)은 각 원저작사에 귀속됩니다.\n\n"
-                "**2. 비영리 무료 제공 및 유료 재화 완전 분리**\n"
-                "• 모든 시뮬레이터와 미니게임은 100% 무료 활동 포인트(크리스탈 `CR`)로만 운영됩니다.\n"
-                "• 자발적 후원(`/후원`)은 서버 호스팅 유지비 충당 목적이며, 후원 여부나 금액에 따라 시뮬레이터 재화·뽑기 확률·아이템을 지급하거나 판매하지 않습니다.\n\n"
-                "**3. 음악 큐레이션 및 라디오 스트리밍 안내**\n"
-                "• 음악 추천 및 라디오 기능은 공식 스트리밍 플랫폼(YouTube, Spotify, SoundCloud) 외부 링크 연결 및 공개 라디오 스트림 중계 기능이며, 저작권 음원 파일을 불법 복제하거나 재배포하지 않습니다."
+                "**1. 비공식 무료 팬 시뮬레이터 면책 조항**\n"
+                "• 본 봇의 프로젝트 세카이, 원신, 붕괴: 스타레일 시뮬레이터 및 메타데이터는 **원저작사(SEGA, Colorful Palette, Crypton Future Media, COGNOSPHERE/HoYoverse)와 제휴·승인받지 않은 비공식 무료 팬 도구**입니다.\n"
+                "• 모든 캐릭터·일러스트·음원·명칭의 지식재산권은 각 원저작권자에게 있으며, 권리자 요청(DMCA/Takedown) 시 지체 없이 수정·삭제합니다.\n\n"
+                "**2. 자발적 후원 및 비영리 무료 원칙**\n"
+                "• 모든 시뮬레이터·미니게임은 100% 무료 활동 포인트로만 운영되며 유료 재화 판매·과금 상품이 없습니다.\n"
+                "• 자발적 후원(`/후원`, GitHub Sponsors)은 서버 유지비 보전 목적이며, 순수 장식 칭호·배지 외 재화·확률 우대 등 대가성 특혜는 일절 제공되지 않습니다.\n\n"
+                "**3. 음악 스트리밍 · 어종/기상 데이터 · 오픈소스 고지**\n"
+                "• 음악·라디오 기능은 공식 스트리밍 플랫폼 외부 링크 연결 및 공개 라디오 중계이며 음원 파일을 복제·저장하지 않습니다.\n"
+                "• 낚시 어종 DB 및 실시간 기상 데이터는 오락·편의용 참고 정보이므로 실제 항해·어업 안전이나 수산물 식용·독성 판별 근거로 사용하지 마세요. (소스 코드 라이선스: GNU AGPL-3.0)"
             )
             color = 0xF59E0B
         elif self.tab == "fair":
             title = "🛡️ 건전 게임 운영 정책 (사행성 · 현금거래 RMT 금지)"
             desc = (
-                "**1. 사행성 및 도박 요소 제로(Zero) 원칙**\n"
-                "• `norosi`는 대한민국 게임산업진흥에 관한 법률 및 Discord Developer Policy를 준수하여 **재화를 걸고 우연에 의해 판돈을 잃거나 따는 도박/베팅 기능을 일절 운영하지 않습니다.**\n"
-                "• 주사위 대결, 1:1 낚시 대결, 러시안룰렛은 모두 판돈 없는 **100% 무료 친선 모드**로만 제공되며, 주간 행운 추첨 또한 재화 차감 없는 **무료 출석 이벤트**로 운영됩니다.\n\n"
+                "**1. 사행성·도박 제로(Zero) 원칙 및 배너 투명성**\n"
+                "• `norosi`는 관련 법령 및 Discord Developer Policy를 준수하여 **판돈을 걸고 우연에 의해 재화를 잃거나 따는 도박·베팅 기능을 운영하지 않습니다.**\n"
+                "• 주사위 대결, 1:1 낚시 대결, 러시안룰렛은 판돈 없는 100% 무료 친선 모드이며, 주간 행운 추첨도 재화 차감 없는 무료 출석 이벤트입니다.\n"
+                "• 3대 가챠 픽업 및 낚시 글로벌 출조 배너 역시 전 서버 무료 콘텐츠 균형·순환 이벤트로 운영됩니다.\n\n"
                 "**2. 환금성 및 현금 거래(RMT) 엄격 금지**\n"
-                "• 봇 내 포인트(크리스탈 `CR`, 골드 `G`)와 수집품은 현금이나 외부 금전적 가치로 구매·환전할 수 없습니다.\n"
-                "• 유저 간 송금(`/설정` ➔ `💸 크리스탈 송금`), 카드 교환/선물, 물고기 선물을 현금이나 외부 대가와 결부하여 거래(RMT)하는 행위는 엄격히 금지되며, 적발 시 관련 계정의 모든 데이터가 영구 초기화 및 차단됩니다."
+                "• 봇 내 포인트(크리스탈, 골드)와 카드·물고기 등 모든 수집품은 현실 금전 가치가 없으며 현금·기프티콘 환전이 불가합니다.\n"
+                "• 크리스탈 송금, 카드 교환, 물고기 선물 등을 현금 또는 외부 대가와 결부해 거래(RMT)하는 행위는 금지되며 적발 시 데이터 영구 초기화 및 차단됩니다."
             )
             color = 0xEF4444
         else:
-            title = "📜 norosi (봉화) 서비스 이용약관"
+            title = "📜 norosi (봉화) 서비스 이용약관 (2026-12-10 개정)"
             desc = (
-                "**제1조 (목적 및 적용)**\n"
-                "본 약관은 팀 봉화(소유주: 아시)가 제공하는 디스코드 멀티 유틸리티 봇 `norosi`의 이용 조건, 권리·의무 및 책임 사항을 규정합니다.\n\n"
-                "**제2조 (이용 규칙 및 금지 행위)**\n"
-                "• 디스코드 서비스 이용약관(Discord ToS) 및 커뮤니티 가이드라인을 위반하는 용도로 봇을 사용할 수 없습니다.\n"
-                "• 매크로·자동화 스크립트를 이용한 악의적 API 스팸, 레이트 리밋 유발, 버그 악용, 타인 사칭 및 비방 행위 시 해당 계정 또는 서버의 봇 이용이 즉시 차단될 수 있습니다.\n\n"
-                "**제3조 (서비스 변경 및 면책)**\n"
-                "• 봇은 무료로 제공되며, 호스팅 환경·디스코드 API 정책 변경·권리자 요청 등에 따라 일부 기능이 수정되거나 중단될 수 있습니다.\n"
-                "• 하단 탭 버튼을 눌러 **[🔒 개인정보 처리방침]**, **[⚖️ 저작권·면책 고지]**, **[🛡️ 건전 운영 정책]** 을 확인하실 수 있습니다."
+                "**제1조 (목적 및 적용 범위)**\n"
+                "본 약관은 Team. 봉화(소유주: 아시)가 제공하는 디스코드 멀티 유틸리티 봇 `norosi`의 이용 조건, 권한 체계, 이용자·서버 관리자의 권리·의무를 규정합니다.\n\n"
+                "**제2조 (제공 서비스 및 권한 구분)**\n"
+                "• **주요 기능:** 출석·일정·통계(공개 채널 기준), 서버 관리·자동화(기본 OFF 6종 옵트인 및 기능별 ON/OFF 제어), 음악·라디오, 5대 무료 시뮬레이션(프로세카·원신·스타레일·통합 낚시 글로벌 배너·타인의 삶·농장/펫)\n"
+                "• **권한 경계:** 서버 관리 기능은 서버 관리자에게, 3대 가챠·낚시 글로벌 배너·백업·터미널·블랙리스트는 **봇 주인 전용**으로 분리됩니다.\n\n"
+                "**제3조 (금지 행위 및 이용 제한)**\n"
+                "• Discord ToS 및 커뮤니티 가이드라인 위반, 매크로·자동화 스팸, 레이트 리밋 유발, 버그·권한 우회 악용, 현금거래(RMT), 비방·허위 건의 시 계정 또는 서버 단위 이용이 제한될 수 있습니다.\n\n"
+                "**제4조 (서비스 변경·무보증 면책)**\n"
+                "• 본 서비스는 무료 오픈소스(GNU AGPL-3.0) 기반 현 상태 그대로(AS-IS) 제공되며, 외부 API 장애·점검 또는 운영상 필요에 따라 기능이 변경·중단될 수 있습니다.\n"
+                "• 전문 및 상세 방침은 아래 **`[🔒 개인정보처리방침]`** · **`[⚖️ 저작권·면책]`** · **`[🛡️ 건전운영·RMT금지]`** 버튼과 노션 전문 링크에서 확인하세요."
             )
             color = 0x38BDF8
 
@@ -2268,7 +2312,7 @@ class TermsPrivacyView(core.SafeView):
             color=color,
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_footer(text="norosi Legal & Privacy Center • 개인정보 삭제: /데이터삭제 · 서버설정 삭제: /서버데이터삭제")
+        embed.set_footer(text="norosi Legal & Privacy Center (개정: 2026-12-10) • /데이터삭제 · /서버데이터삭제")
         return embed
 
     @discord.ui.button(label="📜 이용약관", style=discord.ButtonStyle.primary, row=0)
@@ -2438,6 +2482,21 @@ class BotStatusRefreshView(core.SafeView):
         self.stats_cog = stats_cog
         self.owner_id = owner_id
         self.mode = "summary" if mode == "summary" else "detailed"
+        self._sync_mode_buttons()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds and "요약" in str(getattr(embeds[0], "title", "") or ""):
+            self.mode = "summary"
+        else:
+            for row_comp in (getattr(msg, "components", None) or []):
+                for child in (getattr(row_comp, "children", None) or []):
+                    if "요약 버전" in str(getattr(child, "label", "") or "") and getattr(child, "disabled", False):
+                        self.mode = "summary"
+                        break
         self._sync_mode_buttons()
 
     def _sync_mode_buttons(self) -> None:
@@ -3834,6 +3893,15 @@ class WeatherRefreshView(core.SafeView):
         self.query = query
         self.w = weather_info
         self.user = user
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            title = str(getattr(embeds[0], "title", "") or "")
+            m = re.search(r"\[([^\[\]]+?)\]\s*실시간 기상", title)
+            if m and m.group(1).strip():
+                self.query = m.group(1).strip()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):

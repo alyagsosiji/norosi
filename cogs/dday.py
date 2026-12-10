@@ -1108,6 +1108,34 @@ class AttendanceRankingView(core.SafeView):
         self.entries = []
         self.refresh_entries()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            return
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            title = str(getattr(embeds[0], "title", "") or "")
+            desc = str(getattr(embeds[0], "description", "") or "")
+            if "전체 서버 통합" in title:
+                self.scope = "global"
+            elif self.guild is not None:
+                self.scope = "guild"
+            if "연속 출석일순" in desc:
+                self.sort_by = "streak"
+            else:
+                self.sort_by = "total"
+        restored_page = 0
+        for row_comp in (getattr(msg, "components", None) or []):
+            for child in (getattr(row_comp, "children", None) or []):
+                lbl = str(getattr(child, "label", "") or "")
+                m = re.search(r"📄\s*(\d+)\s*/\s*(\d+)", lbl)
+                if m:
+                    restored_page = max(0, int(m.group(1)) - 1)
+                    break
+        self.refresh_entries()
+        self.current_page = min(restored_page, self.max_page)
+        self.update_buttons()
+
     def refresh_entries(self):
         today_str = core.get_today_str()
         yesterday_str = core.get_yesterday_str()
@@ -2085,6 +2113,25 @@ class DDayListBoardView(core.SafeView):
         self.message = None
         self.sort_mode = "diff"      # "diff" (남은 기간 임박순) | "percent" (진행률 높은순)
         self.filter_mode = initial_filter if initial_filter in ("all", "urgent", "past") else "all"
+        self._sync_sort_styles()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            title = str(getattr(embeds[0], "title", "") or "")
+            footer = getattr(embeds[0], "footer", None)
+            ft = str(getattr(footer, "text", "") or "")
+            if "추억 보관소" in title:
+                self.filter_mode = "past"
+            elif "7일 이내 임박만" in ft:
+                self.filter_mode = "urgent"
+            else:
+                self.filter_mode = "all"
+            if "진행률 높은순" in ft:
+                self.sort_mode = "percent"
+            elif "남은 기간 임박순" in ft:
+                self.sort_mode = "diff"
         self._sync_sort_styles()
 
     def build_embed(self):

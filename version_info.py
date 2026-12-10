@@ -11,6 +11,30 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-10",
+        "title": "낚시 배너 동기화·대시보드 콜백·17종 뷰 상태 복원 및 이용약관·개인정보처리방침 개정",
+        "user_notes": {
+            "fixed": [
+                "낚시 출조 창에서 배너 전환 직후 찌를 던졌을 때 입질 대기·입질 화면에 이전 배너가 표시되던 문제와, 입질 도중 배너 창 조작 시 `[🎣 지금 당기기!]` 버튼이 덮어써지던 문제를 수정했어요.",
+                "비공개(에페메랄) `/설정` → `낚시 배너` 화면에서 배너를 바꿀 때 본문 안내가 즉시 갱신되지 않던 문제를 해결했어요.",
+                "수족관·낚시 프로필·토너먼트·출석랭킹·D-Day 보드·가챠 성적표·부자랭킹·음악 보관함·날씨·프로필 조회·반응역할·약관 등 17종 화면이 봇 재시작 이후에도 페이지·탭·조회 대상을 잃지 않도록 복원 기능을 추가했어요.",
+            ],
+            "improved": [
+                "글로벌 낚시 배너 자동 로테이션 시 다음 예정 배너를 예고하고, `/낚시 환경` 및 `5대 게임 도감·확률표 허브`에서도 현재 낚시 배너 상태를 바로 볼 수 있도록 개선했어요.",
+                "이용약관·개인정보처리방침(`/약관`, `docs/TERMS_OF_SERVICE.md`, `docs/PRIVACY_POLICY.md`, `README.md`)을 공개 채널 통계·기본 OFF 옵트인·낚시 글로벌 배너·즉시 데이터 삭제권 기준으로 2026-12-10 최신화했어요.",
+            ],
+        },
+        "fixed": [
+            "cogs/fishing.py: FishingCastView.btn_cast summary/banner_id 최신 배너 동기화 및 FishingBannerView._sync_parent_cast_view 입질(waiting_bite/biting) 중 덮어쓰기 가드",
+            "cogs/dashboard.py: _apply_owner_fishing_banner 에페메랄 edit_original_response 즉시 갱신 및 _get_sub_mode_definition 배너 3중 호출 제거·다음 로테이션 예고",
+            "cogs/fishing.py, fishing_core.py, cogs/dashboard.py: get_fishing_banner_rotation_context next_banner_id 추가, /낚시 환경 글로벌 배너/전천후 연동, pokedex_hub 낚시 배너 버튼 추가, 미사용 selected_banner 기록 중단",
+            "core.py: 미등록 대시보드 콜백 5종(_sub_owner_ops_console·snapshot_hub·maintenance_toggle, _sub_admin_health_check, _sub_fishing_banner_status) 명시 등록",
+            "10개 코그 17개 상태 보유 SafeView _restore_from_message 구현 및 logger._scan_inactive_members 공용화",
+            "cogs/stats.py, core.py, docs/TERMS_OF_SERVICE.md, docs/PRIVACY_POLICY.md, README.md: 2026-12-10 이용약관·개인정보처리방침 전면 최신화 및 노션 개인정보처리방침 링크 추가",
+        ],
+    },
+    {
+        "commit": "a6ac512",
         "date": "2026-12-09",
         "title": "낚시터 글로벌 배너 4종 & 봇 주인 전용 배너설정·KST 자동 로테이션 추가",
         "user_notes": {

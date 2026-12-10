@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import re
 from typing import Any, Dict, List, Optional
 
 import discord
@@ -1038,6 +1039,18 @@ class OtherLifeChronicleView(core.SafeView):
             self.user_state = user_state
         self.parent_view = parent_view
         self.page = max(0, min(self._max_page(), int(page or 0)))
+        self._rebuild()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            for fld in (getattr(embeds[0], "fields", None) or []):
+                fname = str(getattr(fld, "name", "") or "")
+                m = re.search(r"연대기\s*\((\d+)~", fname)
+                if m:
+                    self.page = max(0, min(self._max_page(), (int(m.group(1)) - 1) // 10))
+                    break
         self._rebuild()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:

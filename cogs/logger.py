@@ -2005,76 +2005,8 @@ class LoggerCog(commands.Cog):
 
         await core.safe_defer(interaction, ephemeral=True)
         days_threshold = 기준일수.value if 기준일수 else 30
-        now_dt = datetime.datetime.now(core.KST)
-        g_key = str(interaction.guild_id)
-
         data = await asyncio.to_thread(core.load_data)
-        g_attendance = core.safe_get_dict(data, "guild_attendance", g_key)
-        u_profiles = core.as_dict(data.get("user_profiles"))
-        g_stats = core.safe_get_dict(data, "server_stats", g_key)
-        last_chat_dates = core.as_dict(g_stats.get("last_chat_dates"))
-
-        # 서버 멤버 스캔 (봇 제외)
-        members = [m for m in interaction.guild.members if not m.bot]
-        total_members = len(members)
-
-        inactive_list = []
-        for m in members:
-            m_key = str(m.id)
-            candidates: list[tuple[datetime.date, str]] = []
-
-            # 1. 서버 최근 채팅 날짜 확인 (날짜별 갱신)
-            chat_d = last_chat_dates.get(m_key)
-            if isinstance(chat_d, str) and chat_d:
-                try:
-                    c_dt = datetime.datetime.strptime(chat_d, "%Y-%m-%d").date()
-                    candidates.append((c_dt, f"{chat_d} (채팅)"))
-                except Exception:
-                    pass
-
-            # 2. 서버 출석 기록 확인
-            if m_key in g_attendance and isinstance(g_attendance[m_key], dict):
-                att_d = g_attendance[m_key].get("last_date")
-                if isinstance(att_d, str) and att_d:
-                    try:
-                        a_dt = datetime.datetime.strptime(att_d, "%Y-%m-%d").date()
-                        candidates.append((a_dt, f"{att_d} (출석)"))
-                    except Exception:
-                        pass
-
-            # 3. 글로벌 프로필 출석 기록 확인
-            if m_key in u_profiles and isinstance(u_profiles[m_key], dict):
-                att = core.as_dict(u_profiles[m_key].get("attendance"))
-                g_att_d = att.get("last_date")
-                if isinstance(g_att_d, str) and g_att_d:
-                    try:
-                        ga_dt = datetime.datetime.strptime(g_att_d, "%Y-%m-%d").date()
-                        candidates.append((ga_dt, f"{g_att_d} (출석)"))
-                    except Exception:
-                        pass
-
-            if candidates:
-                latest_dt, last_act_str = max(candidates, key=lambda x: x[0])
-                days_inactive = max(0, (now_dt.date() - latest_dt).days)
-            else:
-                # 출석/채팅 기록이 전혀 없는 경우 서버 가입일 기준
-                if m.joined_at:
-                    j_kst = m.joined_at.astimezone(core.KST)
-                    days_inactive = max(0, (now_dt.date() - j_kst.date()).days)
-                    last_act_str = f"{j_kst.strftime('%Y-%m-%d')} (가입 후 무활동)"
-                else:
-                    days_inactive = 999
-                    last_act_str = "활동 기록 없음"
-
-            if days_inactive >= days_threshold:
-                inactive_list.append({
-                    "member": m,
-                    "days_inactive": days_inactive,
-                    "last_activity_str": last_act_str
-                })
-
-        # 미활동 일수가 많은 순서대로 정렬
-        inactive_list.sort(key=lambda x: x["days_inactive"], reverse=True)
+        inactive_list, total_members = _scan_inactive_members(interaction.guild, data, days_threshold)
 
         view = InactiveUserListView(
             author=interaction.user,
@@ -4865,6 +4797,75 @@ class AnnouncementPreviewView(core.SafeView):
 # ==========================================
 # /비활성유저조회 관련 페이지네이션 뷰
 # ==========================================
+def _scan_inactive_members(
+    guild: discord.Guild,
+    data: dict,
+    days_threshold: int,
+) -> tuple[list[dict], int]:
+    now_dt = datetime.datetime.now(core.KST)
+    g_key = str(guild.id)
+    g_attendance = core.safe_get_dict(data, "guild_attendance", g_key)
+    u_profiles = core.as_dict(data.get("user_profiles"))
+    g_stats = core.safe_get_dict(data, "server_stats", g_key)
+    last_chat_dates = core.as_dict(g_stats.get("last_chat_dates"))
+
+    members = [m for m in getattr(guild, "members", []) if not getattr(m, "bot", False)]
+    total_members = len(members)
+    inactive_list: list[dict] = []
+
+    for m in members:
+        m_key = str(m.id)
+        candidates: list[tuple[datetime.date, str]] = []
+
+        chat_d = last_chat_dates.get(m_key)
+        if isinstance(chat_d, str) and chat_d:
+            try:
+                c_dt = datetime.datetime.strptime(chat_d, "%Y-%m-%d").date()
+                candidates.append((c_dt, f"{chat_d} (채팅)"))
+            except Exception:
+                pass
+
+        if m_key in g_attendance and isinstance(g_attendance[m_key], dict):
+            att_d = g_attendance[m_key].get("last_date")
+            if isinstance(att_d, str) and att_d:
+                try:
+                    a_dt = datetime.datetime.strptime(att_d, "%Y-%m-%d").date()
+                    candidates.append((a_dt, f"{att_d} (출석)"))
+                except Exception:
+                    pass
+
+        if m_key in u_profiles and isinstance(u_profiles[m_key], dict):
+            att = core.as_dict(u_profiles[m_key].get("attendance"))
+            g_att_d = att.get("last_date")
+            if isinstance(g_att_d, str) and g_att_d:
+                try:
+                    ga_dt = datetime.datetime.strptime(g_att_d, "%Y-%m-%d").date()
+                    candidates.append((ga_dt, f"{g_att_d} (출석)"))
+                except Exception:
+                    pass
+
+        if candidates:
+            latest_dt, last_act_str = max(candidates, key=lambda x: x[0])
+            days_inactive = max(0, (now_dt.date() - latest_dt).days)
+        elif getattr(m, "joined_at", None):
+            j_kst = m.joined_at.astimezone(core.KST)
+            days_inactive = max(0, (now_dt.date() - j_kst.date()).days)
+            last_act_str = f"{j_kst.strftime('%Y-%m-%d')} (가입 후 무활동)"
+        else:
+            days_inactive = 999
+            last_act_str = "활동 기록 없음"
+
+        if days_inactive >= days_threshold:
+            inactive_list.append({
+                "member": m,
+                "days_inactive": days_inactive,
+                "last_activity_str": last_act_str,
+            })
+
+    inactive_list.sort(key=lambda x: x["days_inactive"], reverse=True)
+    return inactive_list, total_members
+
+
 class InactiveUserListView(core.SafeView):
     def __init__(self, author: discord.Member, guild: discord.Guild, days_threshold: int, inactive_list: list, total_members: int):
         super().__init__(timeout=300)
@@ -4876,6 +4877,37 @@ class InactiveUserListView(core.SafeView):
         self.page = 0
         self.page_size = 10
         self.max_page = max(0, (len(inactive_list) - 1) // self.page_size)
+        self._update_buttons()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        restored_page = 0
+        if msg:
+            embeds = getattr(msg, "embeds", None) or []
+            if embeds:
+                desc = str(getattr(embeds[0], "description", "") or "")
+                m_days = re.search(r"최근\s*\*\*`(\d+)일 이상`\*\*", desc)
+                if m_days:
+                    self.days_threshold = max(1, int(m_days.group(1)))
+                footer = getattr(embeds[0], "footer", None)
+                ft = str(getattr(footer, "text", "") or "")
+                m_pg = re.search(r"페이지\s*(\d+)/(\d+)", ft)
+                if m_pg:
+                    restored_page = max(0, int(m_pg.group(1)) - 1)
+            if restored_page == 0:
+                for row_comp in (getattr(msg, "components", None) or []):
+                    for child in (getattr(row_comp, "children", None) or []):
+                        lbl = str(getattr(child, "label", "") or "")
+                        mc = re.search(r"📄\s*(\d+)\s*/\s*(\d+)", lbl)
+                        if mc:
+                            restored_page = max(0, int(mc.group(1)) - 1)
+                            break
+        if not self.inactive_list and self.guild:
+            self.inactive_list, self.total_members = _scan_inactive_members(
+                self.guild, core.get_cached_data_ro(), self.days_threshold
+            )
+            self.max_page = max(0, (len(self.inactive_list) - 1) // self.page_size)
+        self.page = max(0, min(self.max_page, restored_page))
         self._update_buttons()
 
     def _update_buttons(self):

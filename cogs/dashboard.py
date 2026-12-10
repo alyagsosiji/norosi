@@ -4972,6 +4972,22 @@ class MasterDashboardView(core.SafeView):
     # 🧩 3단계 세부 제어판(Sub-Mode) 버튼 구성
     # ----------------------------------------------------
     def _get_sub_mode_definition(self, sub_key: Optional[str] = None) -> Dict[str, Any]:
+        target_key = sub_key if sub_key is not None else (self.sub_mode or "")
+        if target_key == "owner_fishing_banner":
+            fb = fishing_core.resolve_effective_fishing_banner(self.data.get("fishing_banner"))
+            next_rot_line = (
+                f"\n• 다음 예정: {fb['next_banner_emoji']} **{fb['next_banner_name']}** *({fb.get('rotation_remain_str', '')} 후)*"
+                if fb.get("is_auto_rotation") and fb.get("next_banner_name")
+                else ""
+            )
+            owner_fishing_desc = (
+                f"전 서버 낚시터에 동시 적용되는 출조 배너를 KST 2시간 자동 로테이션 또는 고정 배너로 설정합니다.\n"
+                f"• 현재 적용: **{fb.get('emoji', '🎣')} {fb.get('name', '일반 출조')}** (`{fb.get('mode_label', '')}`)"
+                f"{next_rot_line}"
+            )
+        else:
+            owner_fishing_desc = "전 서버 낚시터에 동시 적용되는 출조 배너를 KST 2시간 자동 로테이션 또는 고정 배너로 설정합니다."
+
         defs: Dict[str, Dict[str, Any]] = {
             "sekai_schedule": {
                 "title": "🔭 프로세카 미래시 & 실시간 이벤트 제어판",
@@ -5110,12 +5126,7 @@ class MasterDashboardView(core.SafeView):
             },
             "owner_fishing_banner": {
                 "title": "🎣 [봇 주인 전용] 낚시터 글로벌 출조 배너 제어판",
-                "desc": (
-                    f"전 서버 낚시터에 동시 적용되는 출조 배너를 KST 2시간 자동 로테이션 또는 고정 배너로 설정합니다.\n"
-                    f"• 현재 적용: **{fishing_core.resolve_effective_fishing_banner(self.data.get('fishing_banner')).get('emoji', '🎣')} "
-                    f"{fishing_core.resolve_effective_fishing_banner(self.data.get('fishing_banner')).get('name', '일반 출조')}** "
-                    f"(`{fishing_core.resolve_effective_fishing_banner(self.data.get('fishing_banner')).get('mode_label', '')}`)"
-                ),
+                "desc": owner_fishing_desc,
                 "perm": PERM_OWNER,
                 "buttons": [
                     ("KST 2시간 자동 로테이션 적용", "⏰", discord.ButtonStyle.success, self._sub_owner_fishing_auto),
@@ -5169,6 +5180,7 @@ class MasterDashboardView(core.SafeView):
                     ("프로세카 배너 확률표", "📊", discord.ButtonStyle.secondary, self._sub_sekai_rates),
                     ("원신 기원 확률표", "📊", discord.ButtonStyle.secondary, self._sub_gi_rates),
                     ("스타레일 워프 확률표", "📊", discord.ButtonStyle.secondary, self._sub_hsr_rates),
+                    ("낚시 현재 배너 현황", "🎪", discord.ButtonStyle.secondary, self._sub_fishing_banner_status),
                 ],
             },
             "ranking_hub": {
@@ -5322,7 +5334,6 @@ class MasterDashboardView(core.SafeView):
                 ],
             },
         }
-        target_key = sub_key if sub_key is not None else (self.sub_mode or "")
         return defs.get(target_key, defs["pokedex_hub"])
 
     def _build_sub_mode_components(self, caller_tier: str):
@@ -6553,11 +6564,14 @@ class MasterDashboardView(core.SafeView):
         if self.sub_mode == "owner_fishing_banner":
             self.refresh_components()
             msg_obj = interaction.message or self.message
-            if msg_obj is not None and not getattr(getattr(msg_obj, "flags", None), "ephemeral", False):
-                try:
+            is_eph = bool(getattr(getattr(msg_obj, "flags", None), "ephemeral", False)) if msg_obj is not None else False
+            try:
+                if is_eph:
+                    await interaction.edit_original_response(embed=self.build_current_embed(), view=self)
+                elif msg_obj is not None:
                     await msg_obj.edit(embed=self.build_current_embed(), view=self)
-                except Exception:
-                    pass
+            except Exception:
+                pass
         await interaction.followup.send(
             f"✅ **낚시터 글로벌 배너가 적용되었습니다!**\n"
             f"• **적용 배너:** {eff['emoji']} **{eff['name']}** (`{eff['mode_label']}`)\n"
