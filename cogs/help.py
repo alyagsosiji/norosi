@@ -1404,9 +1404,9 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "cat_label": "📊 서버/유저 통계 & 건의",
         "name": "/건의",
         "perm": "user",
-        "settings_path": "🌐 일반 3p > 📬 봇 건의 & 피드백",
-        "desc": "봇 개발진/운영진에게 익명 또는 계정 공개로 건의 및 버그 제보 접수 (스크린샷 첨부 지원)",
-        "params": "유형: [익명/계정공개] 제목: [한줄요약(선택)] 내용: [상세내용(선택)]",
+        "settings_path": "🌐 일반 3p > 📬 봇 건의 & 피드백 (또는 /건의)",
+        "desc": "개발진/운영진에게 버그 제보·기능 제안·개선 의견 접수 (분류 선택 · 본인 이메일 필수 / 미작성 시 계정 공개 + 봇 DM 수신 허용 필요)",
+        "params": "분류: [버그/기능제안/편의성/기타(선택)] 유형: [계정공개/익명(선택)] 이메일: [회신이메일] 제목·내용·첨부파일(선택)",
         "example": "/건의",
         "source": "cogs/stats.py",
     },
@@ -1779,7 +1779,7 @@ def build_help_embed(
         desc_lines = [
             header_links,
             "",
-            "### ⚙️ 핵심 명령어 7종: `/설정` · `/도움말` · `/초대` · `/후원` · `/약관` · `/데이터삭제` · `/서버데이터삭제`",
+            "### ⚙️ 핵심 명령어 8종: `/설정` · `/도움말` · `/건의` · `/초대` · `/후원` · `/약관` · `/데이터삭제` · `/서버데이터삭제`",
             "> 그 외 기능은 `/설정`에서 바로 실행할 수 있습니다.",
             f"• **`👤 일반` ({user_cnt}종)** — 출석 · 가챠 · 낚시 · 농장 · 음악 · 내 보관함",
             f"• **`🛡️ 관리자` ({admin_cnt}종)** — 역할 · 공지 · 티켓 · **D-Day 채널** · 보안 · 로그",
@@ -1862,7 +1862,7 @@ def build_help_embed(
         perm_key = item.get("perm", "user")
         perm_tag = "" if perm_key == "user" else f" `{PERM_SHORT_BADGE.get(perm_key, '').strip('[]')}`"
         settings_loc = str(item.get("settings_path") or "⚙️ /설정 허브").replace("`", "")
-        cmd_label = item["name"] if item["name"] in ("/설정", "/도움말", "/후원", "/초대", "/약관", "/데이터삭제", "/서버데이터삭제") else item["name"].lstrip("/")
+        cmd_label = item["name"] if item["name"] in ("/설정", "/도움말", "/건의", "/후원", "/초대", "/약관", "/데이터삭제", "/서버데이터삭제") else item["name"].lstrip("/")
         desc_clean = re.sub(r"^\[(?:서버\s*관리자|봇\s*주인(?:\s*전용)?)\]\s*", "", str(item.get("desc") or "")).strip()
         params_str = str(item.get("params") or "").strip().replace("`", "")
         param_line = f"\n　• 옵션: `{params_str}`" if params_str and params_str != "없음" else ""

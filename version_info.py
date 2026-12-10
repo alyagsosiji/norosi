@@ -12,6 +12,26 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-10",
+        "title": "`/건의` 단독 슬래시 명령어 승격 · 분류 선택 · 본인 이메일 필수 및 봇 DM 답장 안내 강화",
+        "user_notes": {
+            "added": [
+                "이제 `/설정` 내부뿐 아니라 채팅창에서 바로 **`/건의`** 슬래시 명령어를 사용할 수 있어요 (핵심 슬래시 8종 편입).",
+                "`/건의` 실행 시 분류 선택 드롭다운(`🐛 버그 제보` · `💡 기능 제안` · `🎨 UI·편의성` · `💬 기타`)과 즉시 입력 자동 채움을 지원해요.",
+                "봇 주인이 공개 건의에 대해 봇 DM으로 바로 답변을 보낼 수 있는 원클릭 답장 버튼을 추가했어요.",
+            ],
+            "improved": [
+                "답장 전달을 위해 **본인 이메일 작성**을 필수로 적용하고, 미작성(`DM` 입력, 계정 공개 전용) 시 **봇의 DM을 받을 수 있도록 허용되어 있어야 답장을 드릴 수 있다**는 안내를 명확히 표시했어요.",
+            ],
+        },
+        "fixed": [
+            "bot.py, deploy/force_resync.py, cogs/help.py, README.md: prune_slash_tree_to_core 허용 목록에 '건의' 추가 및 핵심 슬래시 8종 동기화·안내 일원화",
+            "cogs/stats.py: /건의 분류·이메일·자동채움 모달 개선, _validate_suggestion_contact 이메일/DM 검증, _check_and_consume_suggestion_rate 공용 도배방지, SuggestionOwnerReplyView + _restore_from_message 추가",
+            "cogs/stats.py, docs/PRIVACY_POLICY.md: /건의 회신용 이메일 수집·보관·파기 고지 최신화",
+        ],
+    },
+    {
+        "commit": "1c9504e",
+        "date": "2026-12-10",
         "title": "낚시 배너 동기화·대시보드 콜백·17종 뷰 상태 복원 및 이용약관·개인정보처리방침 개정",
         "user_notes": {
             "fixed": [

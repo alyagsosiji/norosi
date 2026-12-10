@@ -537,7 +537,7 @@ class NorosiBot(commands.Bot):
         나머지 모든 개별 슬래시 명령어를 트리에서 제거합니다.
         (각 Cog 인스턴스와 내부 커맨드 콜백은 그대로 보존되어 '/설정'에서 100% 정상 작동합니다.)
         """
-        allowed_names = {"설정", "도움말", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
+        allowed_names = {"설정", "도움말", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
         for cmd in list(self.tree.get_commands()):
             if cmd.name not in allowed_names:
                 self.tree.remove_command(cmd.name)
@@ -1641,7 +1641,7 @@ class NorosiBot(commands.Bot):
 
     async def _safe_startup_sync(self):
         """
-        봇 부팅 시 백그라운드에서 슬래시 명령어를 핵심 7종('/설정', '/도움말', '/후원', '/초대', '/약관', '/데이터삭제', '/서버데이터삭제')으로 단일화하여 동기화합니다.
+        봇 부팅 시 백그라운드에서 슬래시 명령어를 핵심 8종('/설정', '/도움말', '/건의', '/후원', '/초대', '/약관', '/데이터삭제', '/서버데이터삭제')으로 단일화하여 동기화합니다.
         기존 길드별 잔류 슬래시 캐시도 정리하여 디스코드에서 핵심 슬래시 명령어 외의 항목이 남지 않게 합니다.
         """
         try:
@@ -1655,7 +1655,7 @@ class NorosiBot(commands.Bot):
                 except Exception:
                     pass
             synced_cmds = await self.tree.sync()
-            synced_names = ", ".join(f"/{c.name}" for c in synced_cmds) or "/설정, /도움말, /후원, /초대, /약관, /데이터삭제, /서버데이터삭제"
+            synced_names = ", ".join(f"/{c.name}" for c in synced_cmds) or "/설정, /도움말, /건의, /후원, /초대, /약관, /데이터삭제, /서버데이터삭제"
             print(f"✅ [동기화 완료] 슬래시 명령어 총 {len(synced_cmds)}개({synced_names}) 글로벌 등록 완료!", flush=True)
         except discord.HTTPException as e:
             if e.status == 429:
@@ -1729,7 +1729,7 @@ class NorosiBot(commands.Bot):
 
         await self.change_presence(
             status=discord.Status.online,
-            activity=discord.Game(name="🌠ㅣ/설정 · /도움말 · /후원")
+            activity=discord.Game(name="🌠ㅣ/설정 · /도움말 · /건의 · /후원")
         )
 
         if not self._commands_synced:
@@ -1775,6 +1775,7 @@ class NorosiBot(commands.Bot):
                     "### 🚀 빠른 시작 안내\n"
                     "• **`/설정`** — 일반 · 고급 · 미니게임 · 개인 4대 분류 통합 대시보드\n"
                     "• **`/도움말`** — 전체 기능 목록 및 키워드 검색\n"
+                    "• **`/건의`** — 개발진에게 버그 제보·기능 제안 전달 *(이메일 필수 / 봇 DM 답장 지원)*\n"
                     "• **`/약관`** — 이용약관 · 개인정보 처리방침 · 비공식 팬 시뮬레이터 면책 고지\n"
                     "• **`/데이터삭제` / `/서버데이터삭제`** — 언제든 원클릭으로 개인/서버 데이터를 즉시 파기할 수 있습니다.\n"
                     "• **`/후원`** — 24시간 서버 호스팅 유지를 위한 순수 자발적 후원 안내 *(인게임 재화/확률 혜택 없음)*"
@@ -2868,7 +2869,7 @@ class SyncControlView(core.SafeView):
 
             synced_global = await bot.tree.sync()
 
-            core_list_txt = "`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
+            core_list_txt = "`/설정`, `/도움말`, `/건의`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
             embed = discord.Embed(
                 title="⚡ 슬래시 명령어 현재 서버에 0초 즉시 반영 완료!",
                 description=(
@@ -2893,7 +2894,7 @@ class SyncControlView(core.SafeView):
         try:
             bot.prune_slash_tree_to_core()
             synced = await bot.tree.sync()
-            core_list_txt = "`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
+            core_list_txt = "`/설정`, `/도움말`, `/건의`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
             embed = discord.Embed(
                 title="🌐 글로벌 슬래시 명령어 전역 동기화 완료!",
                 description=(
@@ -2929,7 +2930,7 @@ class SyncControlView(core.SafeView):
                     pass
 
             synced_global = await bot.tree.sync()
-            core_list_txt = "`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
+            core_list_txt = "`/설정`, `/도움말`, `/건의`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
 
             embed = discord.Embed(
                 title="✨ 슬래시 명령어 중복 정리 완료!",
@@ -2972,7 +2973,7 @@ class SyncControlView(core.SafeView):
                 except Exception:
                     pass
             synced = await bot.tree.sync()
-            sync_ok = f"글로벌 `{len(synced)}개` (`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`) 갱신 완료"
+            sync_ok = f"글로벌 `{len(synced)}개` (`/설정`, `/도움말`, `/건의`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`) 갱신 완료"
         except Exception as e:
             sync_ok = f"동기화 오류: {e}"
 
@@ -4991,7 +4992,7 @@ def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -
             name="⚡ `!sync` (슬래시 명령어 트리 동기화 마스터)",
             value=(
                 "• **사용법 및 모드 옵션:**\n"
-                "  - `!sync` : 현재 서버의 중복 길드 커맨드 캐시를 비우고 **글로벌 핵심 슬래시 명령어 7종**으로 단일화 동기화\n"
+                "  - `!sync` : 현재 서버의 중복 길드 커맨드 캐시를 비우고 **글로벌 핵심 슬래시 명령어 8종**으로 단일화 동기화\n"
                 "  - `!sync 길드` (또는 `!sync 서버`) : 글로벌 반영 대기 없이 **현재 서버에 즉시 길드 전용 슬래시 명령어 등록**\n"
                 "  - `!sync 정리` (또는 `!sync 초기화`) : 현재 서버에 남아 있는 구버전 길드 명령어 캐시 강제 삭제\n"
                 "  - `!sync 리로드` : 전체 18개 Cog를 먼저 리로드한 뒤 슬래시 명령어를 동기화"
@@ -5588,7 +5589,7 @@ async def sync_guild_command(ctx: commands.Context, *args):
             synced_global = await bot.tree.sync()
 
         view = SyncControlView(author=ctx.author, guild=ctx.guild)
-        core_list_str = "`/설정`, `/도움말`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
+        core_list_str = "`/설정`, `/도움말`, `/건의`, `/후원`, `/초대`, `/약관`, `/데이터삭제`, `/서버데이터삭제`"
         if is_guild_only:
             reg_status = (
                 f"• 🏠 현재 서버({g_name}) 즉시 등록: **`{guild_cnt}개`** ({core_list_str})\n"
@@ -5611,9 +5612,10 @@ async def sync_guild_command(ctx: commands.Context, *args):
                 "📊 **등록 상태:**\n"
                 f"{reg_status}\n\n"
                 "━━━━━━━━━━━━━━━━\n"
-                "💡 **핵심 슬래시 명령어 7종 안내**\n"
+                "💡 **핵심 슬래시 명령어 8종 안내**\n"
                 "• `/설정` : 일반 · 고급 · 미니게임 · 개인 4대 분류 통합 설정 대시보드\n"
                 "• `/도움말` : 전체 기능의 `/설정` 경로 및 권한별 가독성 가이드\n"
+                "• `/건의` : 개발자 버그 제보 · 기능 제안 (이메일/DM 답장 안내)\n"
                 "• `/초대` : 외부 서버 봇 초대 링크 및 공식 서포트 서버 안내\n"
                 "• `/후원` : norosi 24시간 서버 운영비 순수 후원 및 치장 보상 안내\n"
                 "• `/약관` : 이용약관 · 개인정보 처리방침 · 저작권/사행성 면책 고지\n"

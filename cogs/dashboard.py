@@ -3823,7 +3823,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📬",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_USER,
-                            "desc": "개발진/운영진에게 익명 또는 계정 공개로 건의사항 전달",
+                            "desc": "개발진/운영진에게 버그 제보·기능 제안 전달 (/건의 지원 · 이메일/봇DM 답장)",
                             "cb": self._act_suggestion,
                         },
                     ],

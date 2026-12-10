@@ -3495,6 +3495,149 @@ class TestFishingBanners(unittest.TestCase):
         finally:
             cleanup()
 
+    def test_suggestion_core_slash_email_dm_and_owner_reply(self):
+        import re
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import discord
+        from discord import app_commands
+        import bot as bot_mod
+        import core
+        from cogs import stats
+
+        # 1) Both bot.py and deploy/force_resync.py keep '/건의' among the 8 core slash commands
+        expected_core = {"설정", "도움말", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
+        b = bot_mod.NorosiBot()
+
+        @app_commands.command(name="건의", description="test")
+        async def _dummy_sugg(inter):
+            pass
+
+        @app_commands.command(name="설정", description="test")
+        async def _dummy_cfg(inter):
+            pass
+
+        @app_commands.command(name="기타제거대상", description="test")
+        async def _dummy_drop(inter):
+            pass
+
+        b.tree.add_command(_dummy_sugg)
+        b.tree.add_command(_dummy_cfg)
+        b.tree.add_command(_dummy_drop)
+        kept = set(b.prune_slash_tree_to_core())
+        self.assertIn("건의", kept)
+        self.assertIn("설정", kept)
+        self.assertNotIn("기타제거대상", kept)
+
+        fr_src = (ROOT / "deploy" / "force_resync.py").read_text(encoding="utf-8")
+        m_fr = re.search(r"allowed\s*=\s*(\{[^\}]+\})", fr_src)
+        self.assertIsNotNone(m_fr)
+        self.assertEqual(eval(m_fr.group(1)), expected_core)
+
+        # 2) Email / DM validation logic
+        ok1, rm1, em1, _ = stats._validate_suggestion_contact("tester@example.com", is_anonymous=True)
+        self.assertTrue(ok1)
+        self.assertEqual(rm1, "email")
+        self.assertEqual(em1, "tester@example.com")
+
+        ok2, rm2, em2, _ = stats._validate_suggestion_contact("DM", is_anonymous=False)
+        self.assertTrue(ok2)
+        self.assertEqual(rm2, "dm")
+        self.assertEqual(em2, "")
+
+        ok3, _, _, err3 = stats._validate_suggestion_contact("DM", is_anonymous=True)
+        self.assertFalse(ok3)
+        self.assertIn("봇 DM으로 답장을 보낼 수 없습니다", err3)
+
+        ok4, _, _, err4 = stats._validate_suggestion_contact("invalid-email", is_anonymous=False)
+        self.assertFalse(ok4)
+        self.assertIn("봇의 DM을 받을 수 있도록", err4)
+
+        ok5, _, _, _ = stats._validate_suggestion_contact("", is_anonymous=True)
+        self.assertFalse(ok5)
+
+        cleanup = self._setup_temp_env()
+        try:
+            async def _run():
+                # 3) Modal & View UI constraints + email/DM guidance
+                m_anon = stats.SuggestionSubmitModal(b, is_anonymous=True, category="bug")
+                m_pub = stats.SuggestionSubmitModal(b, is_anonymous=False, category="feature", initial_email="u@test.kr")
+                self.assertTrue(m_anon.sugg_email.required)
+                self.assertTrue(m_pub.sugg_email.required)
+                self.assertEqual(m_pub.sugg_email.default, "u@test.kr")
+
+                v_sel = stats.SuggestionTypeSelectView(b, category="ux")
+                ov_emb = v_sel.build_overview_embed()
+                self.assertIn("본인 이메일", ov_emb.description or "")
+                self.assertIn("봇의 DM", ov_emb.description or "")
+                self.assertLessEqual(len(v_sel.to_components()), 5)
+
+                # Category restore
+                v_sel_restored = stats.SuggestionTypeSelectView(b)
+                v_sel_restored._restore_from_message(
+                    types.SimpleNamespace(message=types.SimpleNamespace(embeds=[ov_emb]))
+                )
+                self.assertEqual(v_sel_restored.category, "ux")
+
+                # 4) save_and_notify_suggestion persists fields and attaches SuggestionOwnerReplyView for public
+                owner_user = types.SimpleNamespace(id=int(core.BOT_OWNER_ID or 123456789012345678), send=AsyncMock())
+                fake_bot = MagicMock()
+                fake_bot.get_user = MagicMock(return_value=owner_user)
+                fake_bot.fetch_user = AsyncMock(return_value=owner_user)
+                sender_user = types.SimpleNamespace(id=777888999000111222, display_name="건의유저", mention="<@777888999000111222>")
+                guild_mock = types.SimpleNamespace(id=100, name="테스트서버")
+
+                core.save_data(core.normalize_data({}))
+                with patch.object(core, "BOT_OWNER_ID", owner_user.id):
+                    entry_pub = await stats.save_and_notify_suggestion(
+                        fake_bot,
+                        sender_user,
+                        guild_mock,
+                        "건의 제목",
+                        "상세 건의 내용입니다.",
+                        False,
+                        category="bug",
+                        reply_email="",
+                        reply_method="dm",
+                    )
+                    self.assertEqual(entry_pub["category"], "bug")
+                    self.assertEqual(entry_pub["reply_method"], "dm")
+                    self.assertIsNone(entry_pub["reply_email"])
+                    self.assertTrue(owner_user.send.called)
+                    send_kw = owner_user.send.call_args.kwargs
+                    self.assertIsInstance(send_kw["view"], stats.SuggestionOwnerReplyView)
+
+                    # Restore owner reply view from DM embed
+                    dm_emb = send_kw["embed"]
+                    v_reply_recon = stats.SuggestionOwnerReplyView()
+                    v_reply_recon._restore_from_message(
+                        types.SimpleNamespace(message=types.SimpleNamespace(embeds=[dm_emb]))
+                    )
+                    self.assertEqual(v_reply_recon.sugg_id, entry_pub["id"])
+                    self.assertEqual(v_reply_recon.target_user_id, sender_user.id)
+                    self.assertEqual(v_reply_recon.sugg_title, "건의 제목")
+
+                    # Anonymous does not attach owner reply DM view
+                    owner_user.send.reset_mock()
+                    entry_anon = await stats.save_and_notify_suggestion(
+                        fake_bot,
+                        sender_user,
+                        guild_mock,
+                        "익명 제목",
+                        "익명 내용입니다.",
+                        True,
+                        category="feature",
+                        reply_email="anon@example.com",
+                        reply_method="email",
+                    )
+                    self.assertEqual(entry_anon["reply_email"], "anon@example.com")
+                    self.assertEqual(entry_anon["reply_method"], "email")
+                    self.assertIsNone(owner_user.send.call_args.kwargs["view"])
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()

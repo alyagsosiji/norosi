@@ -2254,8 +2254,8 @@ class TermsPrivacyView(core.SafeView):
                 "• **필수 식별자:** 디스코드 유저 ID, 서버(Guild) ID, 채널 ID, 표시 닉네임\n"
                 "• **개인 이용 데이터:** 출석부·생일·파트너·개인 알림·애청곡, 무료 활동 포인트(크리스탈·골드), 프로세카·원신·스타레일·낚시(가방·수족관·도감)·농장·펫·타인의 삶 진행 데이터\n"
                 "• **서버 관리·공개 통계:** 서버 설정값(기능별 ON/OFF, 역할·티켓·D-Day) 및 **일반 이용자에게 공개된 채널 기준** 채팅·음성 활동 통계(관리자 전용·비공개 채널 집계 제외)\n"
-                "• **건의사항(`/건의`):** 익명 선택 시 유저 ID·닉네임 일체 미수집 / 계정 공개 선택 시 ID·닉네임 포함 접수 후 **6개월** 보관\n"
-                "• **민감정보 미수집:** 실명, 이메일, 전화번호, 주민등록번호, 비밀번호, 금융·결제정보는 일절 수집하지 않습니다.\n\n"
+                "• **건의사항(`/건의`):** 익명 선택 시 유저 ID·닉네임 미수집(회신용 이메일 필수) / 계정 공개 선택 시 ID·닉네임 및 회신용 이메일(미작성 시 봇 DM 수신 허용 필요) 포함 접수 후 **6개월** 보관\n"
+                "• **민감정보 미수집:** 실명, 전화번호, 주민등록번호, 비밀번호, 금융·결제정보 및 일반 이용 시 이메일 주소는 수집하지 않습니다 (`/건의` 회신용으로 직접 입력한 이메일은 답변 처리 목적으로만 사용).\n\n"
                 "**2. 메시지 콘텐츠(Message Content Intent) 처리 원칙**\n"
                 "• 일반 채팅 원문은 별도 DB에 영구 저장하지 않으며, 서버 관리자가 명시적으로 켠(기본 OFF 옵트인) **감사 로그·링크 보정·이모지 업스케일·고정 메시지** 동작 시에만 실시간으로 처리합니다.\n"
                 "• 감사 로그·티켓 아카이브·웹훅 대리 전송을 활성화한 서버 관리자는 서버 내 멤버에게 운영 사실을 사전 고지할 책임이 있습니다.\n\n"
@@ -3629,32 +3629,62 @@ class StatsCog(commands.Cog):
     # ==========================================
     # 카테고리 1 - 1: /건의
     # ==========================================
-    @app_commands.command(name="건의", description="익명 또는 계정 공개로 건의사항이나 버그 제보를 전달합니다.")
+    @app_commands.command(name="건의", description="📬 버그 제보·기능 제안·개선 의견을 전달합니다 (본인 이메일 필수 / 미작성 시 봇 DM 수신 허용 필요).")
     @app_commands.describe(
-        유형="접수 방식 (익명 / 계정 공개)",
-        제목="건의 제목 (미입력 시 작성 창 열기)",
-        내용="상세 건의 내용",
+        분류="건의 분류 선택 (버그 제보 / 기능 제안 / UI·편의성 / 기타)",
+        유형="접수 방식 선택 (익명 건의 시 회신용 이메일 필수 · 계정 공개 시 봇 DM 답장 가능)",
+        이메일="답변 받을 본인 이메일 주소 (계정 공개 시 'DM' 입력 가능 — 봇 DM 수신 허용 필요)",
+        제목="건의 제목 (일부만 입력해도 작성 창에 자동 채워집니다)",
+        내용="상세 건의 내용 (분류·이메일·제목·내용 입력 시 즉시 접수)",
         첨부파일="참고 이미지 또는 미디어 파일"
     )
-    @app_commands.choices(유형=[
-        app_commands.Choice(name="🔒 익명 건의", value="anonymous"),
-        app_commands.Choice(name="📢 계정 공개 건의", value="public")
-    ])
+    @app_commands.choices(
+        분류=[
+            app_commands.Choice(name="🐛 버그 제보 (오류·오작동 신고)", value="bug"),
+            app_commands.Choice(name="💡 기능 제안 (신규 기능 아이디어)", value="feature"),
+            app_commands.Choice(name="🎨 UI·편의성 개선 의견", value="ux"),
+            app_commands.Choice(name="💬 기타 문의·피드백", value="other"),
+        ],
+        유형=[
+            app_commands.Choice(name="📢 계정 공개 건의 (이메일 · 봇 DM 답장 지원)", value="public"),
+            app_commands.Choice(name="🔒 익명 건의 (본인 이메일 필수 · ID 미수집)", value="anonymous"),
+        ],
+    )
     async def suggestion_cmd(
         self,
         interaction: discord.Interaction,
-        유형: app_commands.Choice[str] = None,
-        제목: str = None,
-        내용: str = None,
-        첨부파일: discord.Attachment = None
+        분류: Optional[app_commands.Choice[str]] = None,
+        유형: Optional[app_commands.Choice[str]] = None,
+        이메일: Optional[str] = None,
+        제목: Optional[str] = None,
+        내용: Optional[str] = None,
+        첨부파일: Optional[discord.Attachment] = None,
     ):
         attach_url = 첨부파일.url if 첨부파일 else None
         attach_name = 첨부파일.filename if 첨부파일 else None
+        cat_key = (분류.value if isinstance(분류, app_commands.Choice) else 분류) or "feature"
+        if cat_key not in SUGGESTION_CATEGORIES:
+            cat_key = "feature"
 
-        # 1. 제목과 내용이 모두 제공된 경우 즉시 접수 처리
-        if 제목 and 내용:
+        # 1. 제목·내용·이메일(또는 DM)이 모두 제공된 경우 검증 후 즉시 접수
+        if 제목 and 내용 and 이메일 is not None:
+            is_anon = (유형.value == "anonymous") if isinstance(유형, app_commands.Choice) else (유형 == "anonymous")
+            ok_c, reply_method, norm_email, err_msg = _validate_suggestion_contact(이메일, is_anonymous=is_anon)
+            if not ok_c:
+                await core.safe_send_response(interaction, err_msg, ephemeral=True)
+                return
+
+            allowed_rate, rate_msg = await asyncio.to_thread(
+                _check_and_consume_suggestion_rate,
+                int(interaction.user.id),
+                interaction.user.display_name,
+                consume=True,
+            )
+            if not allowed_rate:
+                await core.safe_send_response(interaction, rate_msg, ephemeral=True)
+                return
+
             await core.safe_defer(interaction, ephemeral=True)
-            is_anon = (유형.value == "anonymous") if 유형 else True
             entry = await save_and_notify_suggestion(
                 self.bot,
                 interaction.user,
@@ -3663,28 +3693,39 @@ class StatsCog(commands.Cog):
                 내용,
                 is_anon,
                 attachment_url=attach_url,
-                attachment_name=attach_name
+                attachment_name=attach_name,
+                category=cat_key,
+                reply_email=norm_email,
+                reply_method=reply_method,
             )
             embed = build_suggestion_result_embed(entry)
             await interaction.followup.send(embed=embed, ephemeral=True)
             return
 
-        # 2. 유형이 이미 지정된 경우 모달 창을 바로 전송 (첨부파일 전달 보존)
-        if 유형:
-            is_anon = (유형.value == "anonymous")
+        # 2. 유형·제목·내용·이메일 중 하나라도 입력되었으면 작성 창을 바로 열어(기존 입력 자동 채움) 편의성 극대화
+        if 유형 or 제목 or 내용 or (이메일 is not None):
+            is_anon = (유형.value == "anonymous") if isinstance(유형, app_commands.Choice) else (유형 == "anonymous")
             await interaction.response.send_modal(
                 SuggestionSubmitModal(
                     self.bot,
                     is_anonymous=is_anon,
                     initial_title=제목 or "",
+                    initial_content=내용 or "",
+                    initial_email=이메일 or "",
+                    category=cat_key,
                     attachment_url=attach_url,
-                    attachment_name=attach_name
+                    attachment_name=attach_name,
                 )
             )
             return
 
-        # 3. 옵션이 비어있는 경우 이용약관 안내와 함께 [익명 건의] / [계정 공개 건의] 선택 버튼 패널 표시
-        view = SuggestionTypeSelectView(self.bot, attachment_url=attach_url, attachment_name=attach_name)
+        # 3. 기본 실행 시 분류 선택 드롭다운 + 이메일/봇DM 필수 안내 + [공개 건의 작성]/[익명 건의 작성] 패널 표시
+        view = SuggestionTypeSelectView(
+            self.bot,
+            attachment_url=attach_url,
+            attachment_name=attach_name,
+            category=cat_key,
+        )
         embed = view.build_overview_embed()
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
 
@@ -4474,17 +4515,242 @@ class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 탄�
 
 
 # ==========================================
-# /건의 관련 약관 및 모달 & 뷰
+# /건의 관련 약관 · 연락처 검증 · 모달 & 뷰
 # ==========================================
+SUGGESTION_CATEGORIES: dict[str, dict[str, str]] = {
+    "bug": {"label": "버그 제보", "emoji": "🐛", "desc": "오류·오작동·버튼/명령어 문제 신고"},
+    "feature": {"label": "기능 제안", "emoji": "💡", "desc": "새로운 기능·콘텐츠·배너 아이디어"},
+    "ux": {"label": "UI·편의성 개선", "emoji": "🎨", "desc": "화면 구성·문구·조작감 개선 의견"},
+    "other": {"label": "기타 문의·피드백", "emoji": "💬", "desc": "운영 관련 기타 의견 및 문의"},
+}
+
+_SUGGESTION_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,24}$")
+_SUGGESTION_DM_KEYWORDS = {"dm", "디엠", "봇디엠", "봇 dm", "디엠수신", "디엠으로", "dm수신", "dm으로"}
+
 SUGGESTION_TERMS_SUMMARY = (
     "📜 **[norosi 건의 및 피드백 처리 이용약관]**\n"
-    "1. **수집 및 이용 목적**: 서비스 품질 향상, 시스템 버그 해결 및 유저 제안 신규 기능 검토\n"
-    "2. **수집 항목**:\n"
-    "   • **익명 건의**: 건의 접수 번호, 제목, 상세 내용, 접수 일시 (*디스코드 유저 ID 및 닉네임 일체 미수집*)\n"
-    "   • **계정 공개**: 건의 접수 번호, 제목, 상세 내용, 접수 일시, 디스코드 유저 ID 및 닉네임\n"
-    "3. **금지 행위**: 타인에 대한 모욕·비방, 욕설, 허위 사실 유포, 음란물, 개인정보 노출, 스팸성 반복 전송 시 봇 이용이 제한될 수 있습니다.\n"
-    "4. **보관 기간**: 처리 완료 및 통계 목적으로 접수일로부터 6개월간 안전하게 보관된 후 파기됩니다."
+    "1. **수집 및 이용 목적**: 서비스 품질 향상, 버그 해결, 신규 기능 검토 및 **건의 답변 회신**\n"
+    "2. **수집 항목 및 회신 수단**:\n"
+    "   • **익명 건의**: 건의 번호, 분류, 제목, 내용, **회신용 본인 이메일(필수)**, 접수 일시 (*유저 ID·닉네임 미수집*)\n"
+    "   • **계정 공개**: 건의 번호, 분류, 제목, 내용, **회신용 본인 이메일**(또는 `DM` 선택 시 봇 DM 수신 허용 필요), 유저 ID·닉네임, 접수 일시\n"
+    "3. **답장 수신 안내**: 본인 이메일을 적지 않는 경우(`DM` 입력) **봇의 다이렉트 메시지(DM)를 받을 수 있어야** 답장을 드릴 수 있습니다.\n"
+    "4. **금지 행위 · 보관**: 모욕·비방, 허위사실, 스팸 반복 전송 시 이용이 제한될 수 있으며 접수일로부터 **6개월** 보관 후 파기됩니다."
 )
+
+
+def _validate_suggestion_contact(
+    raw_contact: Optional[str],
+    *,
+    is_anonymous: bool,
+) -> tuple[bool, str, str, str]:
+    """
+    건의 회신용 이메일(필수) 또는 계정 공개 건의 시 'DM' 키워드를 검증합니다.
+    반환값: (유효여부, reply_method['email'|'dm'], normalized_email, 오류메시지)
+    """
+    raw = str(raw_contact or "").strip()
+    if _SUGGESTION_EMAIL_RE.match(raw) and len(raw) <= 120:
+        return True, "email", raw, ""
+    if raw.lower() in _SUGGESTION_DM_KEYWORDS:
+        if is_anonymous:
+            return (
+                False,
+                "",
+                "",
+                "❌ **본인 이메일 주소를 입력해 주세요.**\n"
+                "• **익명 건의**는 디스코드 ID를 저장하지 않으므로 **봇 DM으로 답장을 보낼 수 없습니다.**\n"
+                "• 답장을 받으시려면 **본인 이메일 주소**를 입력하시거나, 이메일 대신 봇 DM 답장을 원하시면 **📢 계정 공개 건의**를 선택해 주세요. *(봇 DM 수신 허용 필수)*",
+            )
+        return True, "dm", "", ""
+    if is_anonymous:
+        return (
+            False,
+            "",
+            "",
+            "❌ **올바른 본인 이메일 주소(`example@email.com`)를 입력해 주세요.**\n"
+            "• 익명 건의는 디스코드 ID를 수집하지 않아 봇 DM 답장이 불가하며, 회신을 위해 **본인 이메일 작성**이 필수입니다.",
+        )
+    return (
+        False,
+        "",
+        "",
+        "❌ **올바른 본인 이메일 주소(`example@email.com`)를 입력해 주세요.**\n"
+        "• 이메일 작성이 어려운 경우 `DM` 또는 `디엠`을 입력할 수 있으며, 이 경우 **봇의 DM을 받을 수 있도록 설정되어 있어야 답장을 받으실 수 있습니다.**",
+    )
+
+
+def _check_and_consume_suggestion_rate(
+    uid_int: int,
+    display_name: str = "",
+    *,
+    consume: bool = False,
+) -> tuple[bool, str]:
+    """건의사항 도배 방지(3분 쿨타임 · 일일 최대 5건) 확인 및 선택적 차감."""
+    now_kst = datetime.datetime.now(core.KST)
+    today_prefix = now_kst.strftime("%Y-%m-%d")
+    now_ts = time.time()
+    is_owner = bool(core.BOT_OWNER_ID and uid_int == int(core.BOT_OWNER_ID))
+
+    with core._DATA_LOCK:
+        d = core.load_data() if consume else core.get_cached_data_ro()
+        u_prof = (
+            core.ensure_user_profile(d, str(uid_int), display_name or f"User({uid_int})")
+            if consume
+            else core.safe_get_dict(d, "user_profiles", str(uid_int))
+        )
+        if not is_owner:
+            last_sugg_ts = float(u_prof.get("last_suggestion_ts", 0) or 0)
+            if now_ts - last_sugg_ts < 180:
+                rem_sec = max(1, int(180 - (now_ts - last_sugg_ts)))
+                return False, f"⏳ 건의사항 도배 방지를 위해 **`{rem_sec}초`** 후에 다시 제출할 수 있습니다."
+            if u_prof.get("last_suggestion_date") == today_prefix and int(u_prof.get("daily_suggestion_count", 0) or 0) >= 5:
+                return False, "⚠️ 건의사항은 하루 최대 **5건**까지만 접수할 수 있습니다. 추가 문의는 공식 서포트 서버(`/초대`)를 이용해 주세요."
+
+        if consume:
+            u_prof["last_suggestion_ts"] = now_ts
+            if u_prof.get("last_suggestion_date") == today_prefix:
+                u_prof["daily_suggestion_count"] = int(u_prof.get("daily_suggestion_count", 0) or 0) + 1
+            else:
+                u_prof["last_suggestion_date"] = today_prefix
+                u_prof["daily_suggestion_count"] = 1
+            core.save_data(d)
+    return True, ""
+
+
+class SuggestionOwnerReplyModal(core.SafeModal):
+    def __init__(self, reply_view: "SuggestionOwnerReplyView"):
+        super().__init__(title=f"💬 건의 답변 전송 ({reply_view.sugg_id})"[:45])
+        self.reply_view = reply_view
+        self.reply_body = discord.ui.TextInput(
+            label="답변 내용 (유저 봇 DM으로 전송됩니다)",
+            style=discord.TextStyle.paragraph,
+            placeholder="건의해 주신 이용자에게 보낼 답변 내용을 작성해 주세요.",
+            min_length=2,
+            max_length=1500,
+            required=True,
+        )
+        self.add_item(self.reply_body)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not await core.is_bot_owner_interaction(interaction):
+            await core.safe_send_response(interaction, "⛔ 봇 주인만 답장을 보낼 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        uid = int(self.reply_view.target_user_id or 0)
+        if not uid:
+            await interaction.followup.send("❌ 익명 건의이거나 대상 유저 ID를 복원할 수 없어 봇 DM으로 답장할 수 없습니다.", ephemeral=True)
+            return
+        client = interaction.client
+        target_user = client.get_user(uid)
+        if target_user is None:
+            try:
+                target_user = await client.fetch_user(uid)
+            except Exception:
+                target_user = None
+        if target_user is None:
+            await interaction.followup.send(f"❌ 대상 유저(`{uid}`)를 찾을 수 없습니다.", ephemeral=True)
+            return
+
+        now_kst = datetime.datetime.now(core.KST)
+        reply_txt = str(self.reply_body.value or "").strip()[:1500]
+        reply_emb = discord.Embed(
+            title=f"📬 [norosi 건의 답변 도착] {self.reply_view.sugg_id}",
+            description=(
+                f"• **원래 건의 제목:** `{self.reply_view.sugg_title or '건의사항'}`\n\n"
+                f"**개발진 답변:**\n{reply_txt}"
+            )[:4096],
+            color=0x10B981,
+            timestamp=now_kst,
+        )
+        reply_emb.set_footer(text="추가 문의는 /건의 또는 공식 서포트 서버(/초대)를 이용해 주세요.")
+        try:
+            await target_user.send(embed=reply_emb)
+        except discord.Forbidden:
+            email_hint = f"\n• **작성된 회신 이메일:** `{self.reply_view.reply_email}`" if self.reply_view.reply_email else ""
+            await interaction.followup.send(
+                f"❌ **{getattr(target_user, 'display_name', uid)}**님이 봇 DM 수신을 차단(또는 서버 DM 비허용)하여 DM 발송에 실패했습니다.{email_hint}",
+                ephemeral=True,
+            )
+            return
+        except Exception as e:
+            await interaction.followup.send(f"⚠️ DM 답장 전송 중 오류: `{e}`", ephemeral=True)
+            return
+
+        s_id = self.reply_view.sugg_id
+
+        def _mark_replied():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                for item in (d.get("suggestions") or []):
+                    if isinstance(item, dict) and str(item.get("id", "")) == s_id:
+                        item["status"] = "답변 완료"
+                        item["replied_at"] = now_kst.strftime("%Y-%m-%d %H:%M:%S KST")
+                        break
+                core.save_data(d)
+
+        if s_id:
+            await asyncio.to_thread(_mark_replied)
+
+        await interaction.followup.send(
+            f"✅ **{getattr(target_user, 'display_name', uid)}** (`{uid}`)님에게 `{s_id}` 건의 답변을 봇 DM으로 전송했습니다!",
+            ephemeral=True,
+        )
+
+
+class SuggestionOwnerReplyView(core.SafeView):
+    """봇 주인에게 전달된 건의 알림 DM에서 즉시 답장을 보낼 수 있는 영구 뷰"""
+
+    def __init__(
+        self,
+        sugg_id: str = "",
+        target_user_id: int = 0,
+        sugg_title: str = "",
+        reply_email: str = "",
+    ):
+        super().__init__(timeout=None)
+        self.sugg_id = str(sugg_id or "")
+        self.target_user_id = int(target_user_id or 0)
+        self.sugg_title = str(sugg_title or "")
+        self.reply_email = str(reply_email or "")
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if not embeds:
+            return
+        emb = embeds[0]
+        title = str(getattr(emb, "title", "") or "")
+        m_id = re.search(r"(SUGG-[\w-]+)", title)
+        if m_id:
+            self.sugg_id = m_id.group(1)
+        desc = str(getattr(emb, "description", "") or "")
+        m_t = re.search(r"\*\*제목:\*\*\s*(.+)", desc)
+        if m_t:
+            self.sugg_title = m_t.group(1).strip()[:100]
+        for fld in (getattr(emb, "fields", None) or []):
+            fname = str(getattr(fld, "name", "") or "")
+            fval = str(getattr(fld, "value", "") or "")
+            if "보낸 사람" in fname:
+                mu = re.search(r"`(\d{15,22})`", fval)
+                if mu:
+                    self.target_user_id = int(mu.group(1))
+            elif "회신" in fname:
+                me = re.search(r"`([^`\s]+@[^`\s]+)`", fval)
+                if me:
+                    self.reply_email = me.group(1)
+
+    @discord.ui.button(label="봇 DM으로 답장 보내기", style=discord.ButtonStyle.primary, emoji="💬", row=0, custom_id="norosi:SuggestionOwnerReplyView:reply")
+    async def reply_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await core.is_bot_owner_interaction(interaction):
+            await core.safe_send_response(interaction, "⛔ 봇 주인만 답장을 보낼 수 있습니다.", ephemeral=True)
+            return
+        if not self.target_user_id:
+            await core.safe_send_response(
+                interaction,
+                "ℹ️ 익명 건의이거나 유저 ID가 없어 봇 DM으로 답장할 수 없습니다. 작성된 회신 이메일로 답변해 주세요.",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_modal(SuggestionOwnerReplyModal(self))
 
 
 async def save_and_notify_suggestion(
@@ -4495,9 +4761,16 @@ async def save_and_notify_suggestion(
     content: str,
     is_anonymous: bool,
     attachment_url: str = None,
-    attachment_name: str = None
+    attachment_name: str = None,
+    category: str = "other",
+    reply_email: str = "",
+    reply_method: str = "email",
 ) -> dict:
     now_kst = datetime.datetime.now(core.KST)
+    cat_key = category if category in SUGGESTION_CATEGORIES else "other"
+    cat_meta = SUGGESTION_CATEGORIES[cat_key]
+    clean_email = (reply_email or "").strip()[:120] or None
+    eff_reply_method = "dm" if (reply_method == "dm" and not is_anonymous and not clean_email) else "email"
 
     def _save_suggestion_atomic() -> tuple[str, dict]:
         with core._DATA_LOCK:
@@ -4506,6 +4779,7 @@ async def save_and_notify_suggestion(
             sugg_id = f"SUGG-{now_kst.strftime('%Y%m%d')}-{len(suggestions) + 1:04d}"
             entry = {
                 "id": sugg_id,
+                "category": cat_key,
                 "is_anonymous": is_anonymous,
                 "user_id": 0 if is_anonymous else user.id,
                 "user_name": "익명의 세카이 멤버" if is_anonymous else user.display_name,
@@ -4513,10 +4787,12 @@ async def save_and_notify_suggestion(
                 "guild_name": guild.name if guild else "개인 DM",
                 "title": title.strip()[:100],
                 "content": content.strip()[:1500],
+                "reply_email": clean_email,
+                "reply_method": eff_reply_method,
                 "attachment_url": (attachment_url or "").strip() or None,
                 "attachment_name": (attachment_name or "첨부 파일").strip(),
                 "created_at": now_kst.strftime("%Y-%m-%d %H:%M:%S KST"),
-                "status": "접수 완료"
+                "status": "접수 완료",
             }
             suggestions.append(entry)
             core.save_data(data)
@@ -4533,29 +4809,45 @@ async def save_and_notify_suggestion(
             if owner:
                 owner_embed = discord.Embed(
                     title=f"📬 [새로운 건의사항 도착] {sugg_id}",
-                    description=f"**제목:** {entry['title']}\n\n**내용:**\n```{entry['content']}```",
+                    description=f"**분류:** {cat_meta['emoji']} {cat_meta['label']}\n**제목:** {entry['title']}\n\n**내용:**\n```{entry['content']}```",
                     color=discord.Color.from_rgb(0, 204, 221),
-                    timestamp=now_kst
+                    timestamp=now_kst,
                 )
                 owner_embed.add_field(
                     name="보낸 사람",
                     value="🔒 익명 (비공개 보호)" if is_anonymous else f"👤 {user.mention} (`{user.id}`)",
-                    inline=True
+                    inline=True,
                 )
                 owner_embed.add_field(name="접수 서버", value=f"🏰 {entry['guild_name']}", inline=True)
                 owner_embed.add_field(name="접수 일시", value=f"🕒 `{entry['created_at']}`", inline=True)
+                contact_val = (
+                    f"📧 `{clean_email}`"
+                    if clean_email
+                    else "💬 봇 DM 회신 요청 (유저 DM 수신 허용 필요)"
+                )
+                owner_embed.add_field(name="회신 연락처", value=contact_val, inline=False)
 
                 if entry.get("attachment_url"):
                     owner_embed.add_field(
                         name="📎 첨부 미디어 파일",
                         value=f"[{entry['attachment_name']}]({entry['attachment_url']})",
-                        inline=False
+                        inline=False,
                     )
                     url_lower = entry["attachment_url"].lower()
                     if any(ext in url_lower for ext in (".png", ".jpg", ".jpeg", ".webp", ".gif")):
                         owner_embed.set_image(url=entry["attachment_url"])
 
-                await owner.send(embed=owner_embed)
+                reply_view = (
+                    SuggestionOwnerReplyView(
+                        sugg_id=sugg_id,
+                        target_user_id=user.id,
+                        sugg_title=entry["title"],
+                        reply_email=clean_email or "",
+                    )
+                    if (not is_anonymous and getattr(user, "id", 0))
+                    else None
+                )
+                await owner.send(embed=owner_embed, view=reply_view)
         except Exception as e:
             print(f"ℹ️ 봇 소유자 건의 알림 DM 전송 생략: {e}", flush=True)
 
@@ -4564,24 +4856,33 @@ async def save_and_notify_suggestion(
 
 def build_suggestion_result_embed(entry: dict) -> discord.Embed:
     is_anon = entry["is_anonymous"]
+    cat_meta = SUGGESTION_CATEGORIES.get(str(entry.get("category") or "other"), SUGGESTION_CATEGORIES["other"])
+    reply_email = entry.get("reply_email")
+    if reply_email:
+        contact_line = f"📧 **회신 이메일:** `{reply_email}` *(필요 시 이메일 또는 봇 DM으로 회신됩니다)*"
+    else:
+        contact_line = "💬 **회신 수단:** 봇 DM 회신 — ⚠️ **봇의 DM을 받을 수 있어야 답장을 받으실 수 있습니다!**"
+
     embed = discord.Embed(
         title=f"✅ 건의사항이 접수되었습니다. ({entry['id']})",
         description=(
+            f"🗂️ **건의 분류:** {cat_meta['emoji']} `{cat_meta['label']}`\n"
             f"📌 **건의 제목:** `{entry['title']}`\n"
             f"🔒 **공개 유형:** {'🔒 익명 건의 (정보 비공개)' if is_anon else '📢 계정 공개 건의'}\n"
+            f"{contact_line}\n"
             f"🕒 **접수 시각:** `{entry['created_at']}`\n\n"
             f"**접수된 내용 요약:**\n> {entry['content'][:250]}{'...' if len(entry['content']) > 250 else ''}\n\n"
             f"{SUGGESTION_TERMS_SUMMARY}"
         ),
         color=discord.Color.green(),
-        timestamp=datetime.datetime.now(core.KST)
+        timestamp=datetime.datetime.now(core.KST),
     )
 
     if entry.get("attachment_url"):
         embed.add_field(
             name="📎 첨부 미디어",
             value=f"[{entry['attachment_name']}]({entry['attachment_url']})",
-            inline=False
+            inline=False,
         )
         url_lower = entry["attachment_url"].lower()
         if any(ext in url_lower for ext in (".png", ".jpg", ".jpeg", ".webp", ".gif")):
@@ -4596,11 +4897,16 @@ class SuggestionSubmitModal(core.SafeModal):
         bot,
         is_anonymous: bool = True,
         initial_title: str = "",
+        initial_content: str = "",
+        initial_email: str = "",
+        category: str = "feature",
         attachment_url: str = None,
-        attachment_name: str = None
+        attachment_name: str = None,
     ):
-        mode_str = "익명 건의" if is_anonymous else "계정 공개 건의"
-        super().__init__(title=f"📝 norosi {mode_str} 작성"[:45])
+        self.category = category if category in SUGGESTION_CATEGORIES else "feature"
+        cat_meta = SUGGESTION_CATEGORIES[self.category]
+        mode_str = "익명" if is_anonymous else "계정 공개"
+        super().__init__(title=f"📝 {cat_meta['label']} ({mode_str})"[:45])
         self.bot = bot
         self.is_anonymous = is_anonymous
         self.attachment_url = attachment_url
@@ -4612,52 +4918,63 @@ class SuggestionSubmitModal(core.SafeModal):
             default=(initial_title or "")[:80],
             min_length=2,
             max_length=80,
-            required=True
+            required=True,
+        )
+        if is_anonymous:
+            email_label = "회신받을 본인 이메일 (필수)"
+            email_ph = "예: name@email.com (익명 건의는 이메일을 적어야 답장을 받을 수 있어요)"
+        else:
+            email_label = "회신받을 본인 이메일 (필수 · DM 시 'DM' 입력)"
+            email_ph = "예: name@email.com (메일 대신 'DM' 입력 시 봇 DM 수신 허용 필수)"
+        self.sugg_email = discord.ui.TextInput(
+            label=email_label,
+            placeholder=email_ph,
+            default=(initial_email or "")[:120],
+            min_length=2,
+            max_length=120,
+            required=True,
         )
         self.sugg_content = discord.ui.TextInput(
             label="상세 건의 내용",
             style=discord.TextStyle.paragraph,
             placeholder="건의 사항이나 버그 내용을 입력해 주세요.",
+            default=(initial_content or "")[:1500],
             min_length=5,
             max_length=1500,
-            required=True
+            required=True,
         )
         self.sugg_media_url = discord.ui.TextInput(
             label="참고 이미지 URL (선택)",
             placeholder="예: https://cdn.discordapp.com/...",
             default=attachment_url or "",
             required=False,
-            max_length=500
+            max_length=500,
         )
         self.add_item(self.sugg_title)
+        self.add_item(self.sugg_email)
         self.add_item(self.sugg_content)
         self.add_item(self.sugg_media_url)
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
-        now_kst = datetime.datetime.now(core.KST)
-        today_prefix = now_kst.strftime("%Y-%m-%d")
-        uid_int = int(interaction.user.id)
+        ok_c, reply_method, norm_email, err_msg = _validate_suggestion_contact(
+            self.sugg_email.value,
+            is_anonymous=self.is_anonymous,
+        )
+        if not ok_c:
+            await interaction.followup.send(err_msg, ephemeral=True)
+            return
 
-        # 건의사항 도배/테러 방지 (유저당 3분 쿨타임 및 일일 최대 5건)
-        data_ro = core.get_cached_data_ro()
-        u_prof = core.safe_get_dict(data_ro, "user_profiles", str(uid_int))
-        last_sugg_ts = float(u_prof.get("last_suggestion_ts", 0) or 0)
-        now_ts = time.time()
-        if not (core.BOT_OWNER_ID and uid_int == int(core.BOT_OWNER_ID)):
-            if now_ts - last_sugg_ts < 180:
-                rem_sec = int(180 - (now_ts - last_sugg_ts))
-                await interaction.followup.send(
-                    f"⏳ 건의사항 도배 방지를 위해 **`{rem_sec}초`** 후에 다시 제출할 수 있습니다.",
-                    ephemeral=True,
-                )
-                return
-            if u_prof.get("last_suggestion_date") == today_prefix and int(u_prof.get("daily_suggestion_count", 0) or 0) >= 5:
-                await interaction.followup.send(
-                    "⚠️ 건의사항은 하루 최대 **5건**까지만 접수할 수 있습니다. 추가 문의는 공식 서포트 서버(`/초대`)를 이용해 주세요.",
-                    ephemeral=True,
-                )
-                return
+        uid_int = int(interaction.user.id)
+        allowed_rate, rate_msg = await asyncio.to_thread(
+            _check_and_consume_suggestion_rate,
+            uid_int,
+            interaction.user.display_name,
+            consume=False,
+        )
+        if not allowed_rate:
+            await interaction.followup.send(rate_msg, ephemeral=True)
+            return
 
         raw_media = (self.sugg_media_url.value or "").strip()
         final_media_url = self.attachment_url
@@ -4683,19 +5000,15 @@ class SuggestionSubmitModal(core.SafeModal):
 
         final_media_name = self.attachment_name or ("첨부 이미지" if final_media_url else None)
 
-        def _record_sugg_rate():
-            with core._DATA_LOCK:
-                d = core.load_data()
-                p = core.ensure_user_profile(d, str(uid_int), interaction.user.display_name)
-                p["last_suggestion_ts"] = now_ts
-                if p.get("last_suggestion_date") == today_prefix:
-                    p["daily_suggestion_count"] = int(p.get("daily_suggestion_count", 0) or 0) + 1
-                else:
-                    p["last_suggestion_date"] = today_prefix
-                    p["daily_suggestion_count"] = 1
-                core.save_data(d)
-
-        await asyncio.to_thread(_record_sugg_rate)
+        allowed_consume, consume_msg = await asyncio.to_thread(
+            _check_and_consume_suggestion_rate,
+            uid_int,
+            interaction.user.display_name,
+            consume=True,
+        )
+        if not allowed_consume:
+            await interaction.followup.send(consume_msg, ephemeral=True)
+            return
 
         entry = await save_and_notify_suggestion(
             self.bot,
@@ -4705,76 +5018,137 @@ class SuggestionSubmitModal(core.SafeModal):
             self.sugg_content.value,
             self.is_anonymous,
             attachment_url=final_media_url,
-            attachment_name=final_media_name
+            attachment_name=final_media_name,
+            category=self.category,
+            reply_email=norm_email,
+            reply_method=reply_method,
         )
         embed = build_suggestion_result_embed(entry)
         await interaction.followup.send(embed=embed, ephemeral=True)
 
 
 class SuggestionTypeSelectView(core.SafeView):
-    def __init__(self, bot, attachment_url: str = None, attachment_name: str = None):
+    def __init__(
+        self,
+        bot=None,
+        attachment_url: str = None,
+        attachment_name: str = None,
+        category: str = "feature",
+    ):
         super().__init__(timeout=600)
         self.bot = bot
         self.attachment_url = attachment_url
         self.attachment_name = attachment_name
+        self.category = category if category in SUGGESTION_CATEGORIES else "feature"
+        self._sync_category_options()
 
-        # 이용약관 공식 노션 링크 버튼 추가
         self.add_item(discord.ui.Button(
-            label="📜 이용약관 전문 보기",
+            label="📜 이용약관 전문",
             style=discord.ButtonStyle.link,
-            url="https://app.notion.com/p/40f0518d0603809ea4bde601d93fbffb?source=copy_link"
+            url=core.TERMS_PRIVACY_DOC_URL,
+            row=1,
+        ))
+        self.add_item(discord.ui.Button(
+            label="🔒 개인정보처리방침",
+            style=discord.ButtonStyle.link,
+            url=core.PRIVACY_POLICY_DOC_URL,
+            row=1,
         ))
 
+    def _sync_category_options(self):
+        opts = [
+            discord.SelectOption(
+                label=meta["label"],
+                value=cat_k,
+                description=meta["desc"],
+                emoji=meta["emoji"],
+                default=(cat_k == self.category),
+            )
+            for cat_k, meta in SUGGESTION_CATEGORIES.items()
+        ]
+        self.category_select.options = opts
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        msg = getattr(interaction, "message", None)
+        embeds = getattr(msg, "embeds", None) or []
+        if embeds:
+            desc = str(getattr(embeds[0], "description", "") or "")
+            for cat_k, meta in SUGGESTION_CATEGORIES.items():
+                if meta["label"] in desc:
+                    self.category = cat_k
+                    break
+        self._sync_category_options()
+
     def build_overview_embed(self) -> discord.Embed:
+        cat_meta = SUGGESTION_CATEGORIES.get(self.category, SUGGESTION_CATEGORIES["feature"])
         desc_lines = [
-            "원하시는 건의 방식을 선택해 주세요.",
-            ""
+            f"📌 **선택된 분류:** {cat_meta['emoji']} **{cat_meta['label']}** *({cat_meta['desc']})*",
+            "원하시는 분류와 건의 방식을 선택해 바로 작성해 주세요. *(단독 명령어 `/건의` 도 지원)*",
+            "",
         ]
         if self.attachment_name:
             desc_lines.extend([
                 f"📎 **미리 첨부된 미디어:** `{self.attachment_name}` (건의 작성 시 함께 전송됩니다)",
-                ""
+                "",
             ])
         desc_lines.extend([
-            "### 🔒 익명 건의",
-            "• 사용자의 디스코드 프로필, 유저 ID, 아바타 정보를 일체 수집하지 않습니다.",
+            "### 📮 회신 연락처 및 봇 DM 안내 (필독)",
+            "• 건의 시 답변을 전달해 드리기 위해 **본인 이메일 작성**이 필수입니다.",
+            "• 이메일을 작성하지 않는 경우(계정 공개 건의에서 `DM` 입력)에는 **봇의 DM을 받을 수 있도록 허용되어 있어야 답장을 드릴 수 있습니다.**",
             "",
-            "### 📢 계정 공개 건의",
-            "• 닉네임과 디스코드 ID가 포함되어 접수됩니다.",
-            "• 개발진이 필요시 추가 확인이나 답변, 보상 크리스탈(💎)을 드릴 수 있습니다.",
+            "### 📢 공개 건의 작성 *(이메일 또는 봇 DM 선택 가능)*",
+            "• 닉네임과 디스코드 ID가 함께 접수되며, **이메일** 또는 **봇 DM**(DM 허용 필요)으로 답장을 받으실 수 있습니다.",
             "",
-            SUGGESTION_TERMS_SUMMARY
+            "### 🔒 익명 건의 작성 *(본인 이메일 작성 필수)*",
+            "• 디스코드 ID·닉네임을 일체 저장하지 않아 봇 DM 답장이 불가하므로 **본인 이메일**을 반드시 작성해 주세요.",
+            "",
+            SUGGESTION_TERMS_SUMMARY,
         ])
 
         embed = discord.Embed(
             title="📝 norosi 봇 건의 및 피드백 센터",
             description="\n".join(desc_lines),
             color=discord.Color.from_rgb(0, 204, 221),
-            timestamp=datetime.datetime.now(core.KST)
+            timestamp=datetime.datetime.now(core.KST),
         )
         if self.attachment_url and any(ext in self.attachment_url.lower() for ext in (".png", ".jpg", ".jpeg", ".webp", ".gif")):
             embed.set_thumbnail(url=self.attachment_url)
         return embed
 
-    @discord.ui.button(label="익명 건의 작성", style=discord.ButtonStyle.secondary, emoji="🔒", row=0)
-    async def anon_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(
-            SuggestionSubmitModal(
-                self.bot,
-                is_anonymous=True,
-                attachment_url=self.attachment_url,
-                attachment_name=self.attachment_name
-            )
-        )
+    @discord.ui.select(
+        placeholder="🗂️ 건의 분류를 선택하세요...",
+        row=0,
+        options=[discord.SelectOption(label="기능 제안", value="feature", emoji="💡")],
+    )
+    async def category_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        await core.safe_defer(interaction)
+        picked = select.values[0] if select.values else "feature"
+        if picked in SUGGESTION_CATEGORIES:
+            self.category = picked
+        self._sync_category_options()
+        await core.safe_edit_response(interaction, embed=self.build_overview_embed(), view=self)
 
-    @discord.ui.button(label="공개 건의 작성", style=discord.ButtonStyle.primary, emoji="📢", row=0)
+    @discord.ui.button(label="공개 건의 작성", style=discord.ButtonStyle.primary, emoji="📢", row=1)
     async def public_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(
             SuggestionSubmitModal(
-                self.bot,
+                self.bot or interaction.client,
                 is_anonymous=False,
+                category=self.category,
                 attachment_url=self.attachment_url,
-                attachment_name=self.attachment_name
+                attachment_name=self.attachment_name,
+            )
+        )
+
+    @discord.ui.button(label="익명 건의 작성", style=discord.ButtonStyle.secondary, emoji="🔒", row=1)
+    async def anon_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(
+            SuggestionSubmitModal(
+                self.bot or interaction.client,
+                is_anonymous=True,
+                category=self.category,
+                attachment_url=self.attachment_url,
+                attachment_name=self.attachment_name,
             )
         )
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ==============================================================================
-# norosi 디스코드 봇 - 슬래시 명령어 전체(18대 Cogs · 핵심 슬래시 7종: /설정, /도움말, /후원, /초대, /약관, /데이터삭제, /서버데이터삭제) 강제 재등록 유틸리티 (force_resync.py)
+# norosi 디스코드 봇 - 슬래시 명령어 전체(18대 Cogs · 핵심 슬래시 8종: /설정, /도움말, /건의, /후원, /초대, /약관, /데이터삭제, /서버데이터삭제) 강제 재등록 유틸리티 (force_resync.py)
 # ==============================================================================
 import os
 import sys
@@ -116,7 +116,7 @@ class ForceSyncBot(commands.Bot):
             return None
 
     def prune_slash_tree_to_core(self) -> int:
-        allowed = {"설정", "도움말", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
+        allowed = {"설정", "도움말", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
         removed = 0
         for cmd in list(self.tree.get_commands()):
             if cmd.name not in allowed:
@@ -155,7 +155,7 @@ class ForceSyncBot(commands.Bot):
                 except Exception as ge:
                     print(f"   ⚠️ 길드({guild.name}) 캐시 정리 오류: {ge}")
 
-            # 2. 글로벌 슬래시 명령어 트리 완전 재등록 (핵심 7종: /설정, /도움말, /후원, /초대, /약관, /데이터삭제, /서버데이터삭제)
+            # 2. 글로벌 슬래시 명령어 트리 완전 재등록 (핵심 8종: /설정, /도움말, /건의, /후원, /초대, /약관, /데이터삭제, /서버데이터삭제)
             synced_cmds = await self.tree.sync()
             total_sub = sum(len(getattr(c, "options", []) or []) for c in synced_cmds)
             print("====================================================================")
