@@ -229,7 +229,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "cat_label": "🎮 출석 & 프로세카 가챠",
         "name": "/출석체크",
         "perm": "user",
-        "settings_path": "🌐 일반 1p > 📅 오늘 출석체크",
+        "settings_path": "🌐 일반 1p > 📅 오늘 출석체크 (또는 /출석체크)",
         "desc": "자정(00:00) 기준 서버별 하루 1회 출석 도장 및 크리스탈(100~2,000💎 + 마이세카이/생활 버프) 획득",
         "params": "없음",
         "example": "/출석체크",
@@ -1779,7 +1779,7 @@ def build_help_embed(
         desc_lines = [
             header_links,
             "",
-            "### ⚙️ 핵심 명령어 8종: `/설정` · `/도움말` · `/건의` · `/초대` · `/후원` · `/약관` · `/데이터삭제` · `/서버데이터삭제`",
+            "### ⚙️ 핵심 명령어 9종: `/설정` · `/출석체크` · `/도움말` · `/건의` · `/초대` · `/후원` · `/약관` · `/데이터삭제` · `/서버데이터삭제`",
             "> 그 외 기능은 `/설정`에서 바로 실행할 수 있습니다.",
             f"• **`👤 일반` ({user_cnt}종)** — 출석 · 가챠 · 낚시 · 농장 · 음악 · 내 보관함",
             f"• **`🛡️ 관리자` ({admin_cnt}종)** — 역할 · 공지 · 티켓 · **D-Day 채널** · 보안 · 로그",
@@ -1862,7 +1862,7 @@ def build_help_embed(
         perm_key = item.get("perm", "user")
         perm_tag = "" if perm_key == "user" else f" `{PERM_SHORT_BADGE.get(perm_key, '').strip('[]')}`"
         settings_loc = str(item.get("settings_path") or "⚙️ /설정 허브").replace("`", "")
-        cmd_label = item["name"] if item["name"] in ("/설정", "/도움말", "/건의", "/후원", "/초대", "/약관", "/데이터삭제", "/서버데이터삭제") else item["name"].lstrip("/")
+        cmd_label = item["name"] if item["name"] in ("/설정", "/도움말", "/출석체크", "/건의", "/후원", "/초대", "/약관", "/데이터삭제", "/서버데이터삭제") else item["name"].lstrip("/")
         desc_clean = re.sub(r"^\[(?:서버\s*관리자|봇\s*주인(?:\s*전용)?)\]\s*", "", str(item.get("desc") or "")).strip()
         params_str = str(item.get("params") or "").strip().replace("`", "")
         param_line = f"\n　• 옵션: `{params_str}`" if params_str and params_str != "없음" else ""

@@ -11,6 +11,24 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-13",
+        "title": "`/출석체크` 단독 슬래시 명령어 승격 (핵심 9종) 및 서버 기능 토글(`feat_attendance`) 연동",
+        "user_notes": {
+            "added": [
+                "이제 `/설정`에 들어가지 않아도 채팅창에서 바로 **`/출석체크`** 슬래시 명령어를 사용할 수 있어요 (핵심 슬래시 9종 편입).",
+            ],
+            "improved": [
+                "서버 관리자가 `/설정` → `고급` → `기능별 ON/OFF 제어`에서 출석체크를 끈 경우 단독 `/출석체크` 명령어도 서버 설정에 맞춰 안내·차단되도록 일원화했어요.",
+            ],
+        },
+        "fixed": [
+            "bot.py, deploy/force_resync.py, cogs/help.py, README.md: prune_slash_tree_to_core 허용 목록에 '출석체크' 추가 및 핵심 슬래시 9종 동기화·안내 일원화",
+            "cogs/dday.py: DDayCog.attendance_check_cmd에 core.is_guild_feature_enabled(..., 'feat_attendance') 가드 추가",
+            "cogs/dashboard.py: 오늘 출석체크 설명에 (/출석체크 지원) 표기 반영",
+        ],
+    },
+    {
+        "commit": "4de4912",
         "date": "2026-12-10",
         "title": "`/건의` 단독 슬래시 명령어 승격 · 분류 선택 · 본인 이메일 필수 및 봇 DM 답장 안내 강화",
         "user_notes": {

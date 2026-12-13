@@ -3207,13 +3207,14 @@ class TestFishingBanners(unittest.TestCase):
         )
 
         # 1) Rotation next_banner_id + dead selected_banner removal
-        rot = fishing_core.get_fishing_banner_rotation_context(_dt.datetime(2026, 12, 10, 12, 0, tzinfo=core.KST))
+        fixed_dt = _dt.datetime(2026, 12, 10, 12, 0, tzinfo=core.KST)
+        rot = fishing_core.get_fishing_banner_rotation_context(fixed_dt)
         self.assertIn("next_banner_id", rot)
         cur_idx = fishing_core.FISHING_BANNER_ROTATION_ORDER.index(rot["banner_id"])
         expected_next = fishing_core.FISHING_BANNER_ROTATION_ORDER[(cur_idx + 1) % len(fishing_core.FISHING_BANNER_ROTATION_ORDER)]
         self.assertEqual(rot["next_banner_id"], expected_next)
 
-        eff_rot = fishing_core.resolve_effective_fishing_banner({"mode": "time_rotation"})
+        eff_rot = fishing_core.resolve_effective_fishing_banner({"mode": "time_rotation"}, now_dt=fixed_dt)
         self.assertEqual(eff_rot["next_banner_id"], expected_next)
         self.assertTrue(eff_rot["next_banner_name"])
         self.assertTrue(eff_rot["next_banner_emoji"])
@@ -3505,12 +3506,24 @@ class TestFishingBanners(unittest.TestCase):
         import core
         from cogs import stats
 
-        # 1) Both bot.py and deploy/force_resync.py keep '/건의' among the 8 core slash commands
-        expected_core = {"설정", "도움말", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
+        # 1) Both bot.py and deploy/force_resync.py keep '/건의' and '/출석체크' among the 9 core slash commands
+        expected_core = {"설정", "도움말", "출석체크", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
         b = bot_mod.NorosiBot()
 
         @app_commands.command(name="건의", description="test")
         async def _dummy_sugg(inter):
+            pass
+
+        @app_commands.command(name="출석체크", description="test")
+        async def _dummy_att(inter):
+            pass
+
+        @app_commands.command(name="출석달력", description="test")
+        async def _dummy_cal(inter):
+            pass
+
+        @app_commands.command(name="출석랭킹", description="test")
+        async def _dummy_rank(inter):
             pass
 
         @app_commands.command(name="설정", description="test")
@@ -3522,11 +3535,17 @@ class TestFishingBanners(unittest.TestCase):
             pass
 
         b.tree.add_command(_dummy_sugg)
+        b.tree.add_command(_dummy_att)
+        b.tree.add_command(_dummy_cal)
+        b.tree.add_command(_dummy_rank)
         b.tree.add_command(_dummy_cfg)
         b.tree.add_command(_dummy_drop)
         kept = set(b.prune_slash_tree_to_core())
         self.assertIn("건의", kept)
+        self.assertIn("출석체크", kept)
         self.assertIn("설정", kept)
+        self.assertNotIn("출석달력", kept)
+        self.assertNotIn("출석랭킹", kept)
         self.assertNotIn("기타제거대상", kept)
 
         fr_src = (ROOT / "deploy" / "force_resync.py").read_text(encoding="utf-8")
@@ -3633,6 +3652,73 @@ class TestFishingBanners(unittest.TestCase):
                     self.assertEqual(entry_anon["reply_email"], "anon@example.com")
                     self.assertEqual(entry_anon["reply_method"], "email")
                     self.assertIsNone(owner_user.send.call_args.kwargs["view"])
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
+    def test_attendance_core_slash_and_feature_guard(self):
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import bot as bot_mod
+        import core
+        from cogs import dday, help as help_mod
+
+        cleanup = self._setup_temp_env()
+        try:
+            b = bot_mod.NorosiBot()
+            cog = dday.DDayCog(b)
+
+            async def _run():
+                core.save_data(core.normalize_data({}))
+                # 1) Disabled feat_attendance blocks standalone /출석체크 ephemerally without recording attendance
+                core.set_guild_feature_enabled(100, "feat_attendance", False)
+                inter_off = types.SimpleNamespace(
+                    guild_id=100,
+                    guild=types.SimpleNamespace(id=100, name="출석차단서버"),
+                    user=types.SimpleNamespace(id=555666777888999000, display_name="출석테스터", display_avatar=types.SimpleNamespace(url="https://example.com/avatar.png")),
+                    response=types.SimpleNamespace(
+                        is_done=MagicMock(return_value=False),
+                        send_message=AsyncMock(),
+                        defer=AsyncMock(),
+                    ),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await cog.attendance_check_cmd.callback(cog, inter_off)
+                self.assertTrue(inter_off.response.send_message.called)
+                self.assertTrue(inter_off.response.send_message.call_args.kwargs.get("ephemeral"))
+                self.assertIn("비활성화되어", inter_off.response.send_message.call_args.kwargs.get("content", ""))
+                self.assertFalse(inter_off.followup.send.called)
+                d_after_off = core.load_data()
+                self.assertEqual(
+                    core.safe_get_dict(d_after_off, "guild_attendance", "100", "555666777888999000"),
+                    {},
+                )
+
+                # 2) Enabled feat_attendance processes attendance and attaches AttendanceQuickActionView
+                core.set_guild_feature_enabled(100, "feat_attendance", True)
+                inter_on = types.SimpleNamespace(
+                    guild_id=100,
+                    guild=types.SimpleNamespace(id=100, name="출석허용서버"),
+                    user=types.SimpleNamespace(id=555666777888999000, display_name="출석테스터", display_avatar=types.SimpleNamespace(url="https://example.com/avatar.png")),
+                    response=types.SimpleNamespace(
+                        is_done=MagicMock(return_value=False),
+                        send_message=AsyncMock(),
+                        defer=AsyncMock(),
+                    ),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                with patch.object(core, "fetch_proseka_card_image_bytes", return_value=(None, None)):
+                    await cog.attendance_check_cmd.callback(cog, inter_on)
+                self.assertTrue(inter_on.followup.send.called)
+                fw_kw = inter_on.followup.send.call_args.kwargs
+                self.assertIn("출석체크 완료", fw_kw["embed"].title or "")
+                self.assertIsInstance(fw_kw["view"], dday.AttendanceQuickActionView)
+
+                # 3) Help embed displays 9 core commands including /출석체크
+                home_emb = help_mod.build_help_embed(category="all", page=0)
+                self.assertIn("핵심 명령어 9종", home_emb.description or "")
+                self.assertIn("`/출석체크`", home_emb.description or "")
 
             asyncio.run(_run())
         finally:

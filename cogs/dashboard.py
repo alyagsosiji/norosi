@@ -3675,7 +3675,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📅",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "하루 1회 서버별 출석 도장 및 크리스탈(100~2000💎) 수령",
+                            "desc": "하루 1회 서버별 출석 도장 및 크리스탈(100~2000💎) 수령 (/출석체크 지원)",
                             "cb": self._act_attendance,
                         },
                         {

@@ -3278,6 +3278,14 @@ class DDayCog(commands.Cog):
 
     @app_commands.command(name="출석체크", description="자정(00:00) 기준 각 서버별로 하루 1회 출석체크를 진행하고 출석 달력 및 개근 보상(100~2000💎)을 받습니다.")
     async def attendance_check_cmd(self, interaction: discord.Interaction):
+        if interaction.guild_id and not core.is_guild_feature_enabled(interaction.guild_id, "feat_attendance"):
+            await core.safe_send_response(
+                interaction,
+                "⛔ **이 서버에서는 현재 오늘 출석체크 기능이 비활성화되어 있습니다.**\n"
+                "-# 서버 관리자가 `/설정` → `고급` → `기능별 ON/OFF 제어`에서 다시 켤 수 있습니다.",
+                ephemeral=True,
+            )
+            return
         await core.safe_defer(interaction)
         embed, file, view = await execute_and_build_attendance_response(interaction, self.bot)
         if file:
