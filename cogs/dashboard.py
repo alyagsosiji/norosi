@@ -1967,6 +1967,9 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "자동 고정메시지 (Sticky)": "자동 고정글",
     "채널 메시지청소 & 잠수감사": "청소·잠수감사",
     "D-Day/음악 스케줄러 & 초기화": "일정·음악",
+    "레이드 비상방어": "레이드 방어",
+    "이모지 업스케일": "이모지 확장",
+    "실시간 감사로그": "감사로그",
 }
 
 _PAREN_TAIL_RE = re.compile(r"\s*\([^)]*\)\s*$")
@@ -2274,7 +2277,7 @@ class DashboardSearchResultView(core.SafeView):
             cb_name = getattr(cb, "_feat_cb_name", None) or getattr(cb, "__name__", "")
             is_on = core.is_guild_feature_enabled(gid, cb_name, d) if cb_name else True
             raw_lbl = str(item.get("label") or "실행")
-            short_lbl = _compact_btn_label(raw_lbl, max_units=16)
+            short_lbl = _compact_btn_label(raw_lbl, max_units=16 if is_on else 12)
             eff_lbl = short_lbl if is_on else f"OFF·{short_lbl}"
             eff_style = (item.get("style") or discord.ButtonStyle.secondary) if is_on else discord.ButtonStyle.secondary
             btn = discord.ui.Button(
@@ -5141,10 +5144,18 @@ class MasterDashboardView(core.SafeView):
         for idx, item in enumerate(capped_items):
             row_num = idx // per_row
             req_perm = item.get("perm", PERM_USER)
-            btn_label = _compact_btn_label(item["label"], max_units=btn_max_units)
+            is_feat_on, _ = self._is_callback_enabled_in_guild(item.get("cb"))
+            show_off = (
+                not is_feat_on
+                and not (req_perm == PERM_OWNER and caller_tier != PERM_OWNER)
+                and not (req_perm == PERM_ADMIN and caller_tier == PERM_USER)
+            )
+            btn_label = _compact_btn_label(
+                item["label"],
+                max_units=max(8, btn_max_units - 4) if show_off else btn_max_units,
+            )
             btn_emoji = item["emoji"]
             btn_style = item["style"]
-            is_feat_on, _ = self._is_callback_enabled_in_guild(item.get("cb"))
 
             # 권한 시각적 구분 및 비활성화(OFF) 상태 표시
             if req_perm == PERM_OWNER and caller_tier != PERM_OWNER:
@@ -5153,7 +5164,7 @@ class MasterDashboardView(core.SafeView):
             elif req_perm == PERM_ADMIN and caller_tier == PERM_USER:
                 btn_emoji = "🔒"
                 btn_style = discord.ButtonStyle.secondary
-            elif not is_feat_on:
+            elif show_off:
                 btn_label = f"OFF·{btn_label}"
                 btn_style = discord.ButtonStyle.secondary
 
