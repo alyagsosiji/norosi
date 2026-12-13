@@ -4634,7 +4634,7 @@ class BirthdayBoardView(core.SafeView):
             return (next_bday - today).days
         return (this_year_bday - today).days
 
-    def build_embed(self) -> discord.Embed:
+    def build_embed(self, public: bool = False) -> discord.Embed:
         today = datetime.datetime.now(core.KST).date()
         b_map = core.as_dict(self.data.get("birthdays"))
         g_name = self.guild.name if self.guild else "세카이 통합"
@@ -4643,7 +4643,7 @@ class BirthdayBoardView(core.SafeView):
         for u_key, info in b_map.items():
             if not isinstance(info, dict) or "month" not in info or "day" not in info:
                 continue
-            if self.guild and int(u_key) != self.user.id and not self.guild.get_member(int(u_key)):
+            if self.guild and (public or int(u_key) != self.user.id) and not self.guild.get_member(int(u_key)):
                 continue
             rem_days = self._days_until_birthday(info["month"], info["day"], today)
             entries.append((rem_days, info))
@@ -4679,18 +4679,62 @@ class BirthdayBoardView(core.SafeView):
         else:
             spotlight = ""
 
+        my_line = "" if public else f"👤 **내 생일 ({who_display}):** {my_status}\n"
+        footer_line = "\n\n🔄 *매일 자정(KST) 자동 갱신 · 내 생일 등록은 `/설정` ➔ 생일 전광판*" if public else ""
         embed = discord.Embed(
             title=f"🎂 [{g_name}] 멤버 생일 전광판",
             description=(
                 f"{spotlight}"
-                f"👤 **내 생일 ({who_display}):** {my_status}\n"
+                f"{my_line}"
                 f"🎁 **당일 혜택:** 자정 자동 축하 & **`+500 💎`** 지급\n\n"
-                f"### 🎈 다가오는 생일 목록\n{list_str}"
+                f"### 🎈 다가오는 생일 목록\n{list_str}{footer_line}"
             ),
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST)
         )
         return embed
+
+    @discord.ui.button(label="📌 이 채널에 게시 (자정 자동 갱신)", style=discord.ButtonStyle.secondary, row=1)
+    async def post_board_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        perms = getattr(interaction.user, "guild_permissions", None)
+        if guild is None or not (perms and (perms.manage_guild or perms.administrator)):
+            await core.safe_send_response(interaction, "❌ 서버 관리 권한이 있는 관리자만 전광판을 게시할 수 있습니다.", ephemeral=True)
+            return
+        channel = interaction.channel
+        if channel is None or not hasattr(channel, "send"):
+            await core.safe_send_response(interaction, "❌ 이 채널에는 게시할 수 없습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        embed = BirthdayBoardView(interaction.user, guild, data).build_embed(public=True)
+        try:
+            msg = await channel.send(embed=embed)
+        except Exception as e:
+            await interaction.followup.send(f"❌ 게시 실패 (봇의 메시지 전송/임베드 권한 확인): {e}", ephemeral=True)
+            return
+
+        def _save_post() -> dict | None:
+            with core._DATA_LOCK:
+                d = core.load_data()
+                posts = core.ensure_dict_path(d, "birthday_board_posts")
+                old = posts.get(str(guild.id))
+                posts[str(guild.id)] = {"channel_id": channel.id, "message_id": msg.id}
+                core.save_data(d)
+                return old if isinstance(old, dict) else None
+
+        old = await asyncio.to_thread(_save_post)
+        if old and int(old.get("message_id", 0) or 0) != msg.id:
+            try:
+                old_ch = guild.get_channel(int(old.get("channel_id", 0))) or await guild.fetch_channel(int(old.get("channel_id", 0)))
+                old_msg = await old_ch.fetch_message(int(old.get("message_id", 0)))
+                await old_msg.delete()
+            except Exception:
+                pass
+        await interaction.followup.send(
+            "✅ 생일 전광판을 이 채널에 게시했습니다. 매일 자정(KST)마다 자동으로 갱신됩니다. (서버당 1개, 새로 게시하면 이전 게시물은 삭제)",
+            ephemeral=True,
+        )
 
     @discord.ui.button(label="🎂 내 생일 등록/수정", style=discord.ButtonStyle.primary, row=0)
     async def register_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4743,6 +4787,40 @@ class BirthdayBoardView(core.SafeView):
                 f"ℹ️ **{interaction.user.display_name}**님의 등록된 생일 정보가 없습니다.",
                 ephemeral=True,
             )
+
+
+async def refresh_posted_birthday_boards(bot) -> int:
+    """채널에 게시된 생일 전광판 메시지를 최신 상태로 갱신 (자정 스케줄러에서 호출)."""
+    data = await asyncio.to_thread(core.load_data)
+    posts = core.as_dict(data.get("birthday_board_posts"))
+    stale: list[str] = []
+    updated = 0
+    for g_key, rec in list(posts.items()):
+        try:
+            guild = bot.get_guild(int(g_key))
+            if guild is None or not isinstance(rec, dict):
+                stale.append(g_key)
+                continue
+            ch_id = int(rec.get("channel_id", 0) or 0)
+            channel = guild.get_channel(ch_id) or await guild.fetch_channel(ch_id)
+            msg = await channel.fetch_message(int(rec.get("message_id", 0) or 0))
+            embed = BirthdayBoardView(guild.me, guild, data).build_embed(public=True)
+            await msg.edit(embed=embed)
+            updated += 1
+        except (discord.NotFound, discord.Forbidden):
+            stale.append(g_key)
+        except Exception as e:
+            print(f"⚠️ [생일 전광판 갱신 실패] guild={g_key}: {e}", flush=True)
+    if stale:
+        def _drop():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                p = core.ensure_dict_path(d, "birthday_board_posts")
+                for k in stale:
+                    p.pop(k, None)
+                core.save_data(d)
+        await asyncio.to_thread(_drop)
+    return updated
 
 
 # ==========================================

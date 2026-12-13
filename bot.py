@@ -2098,6 +2098,13 @@ class NorosiBot(commands.Bot):
 
         await self.update_all_dday_channels()
 
+        # 채널에 게시된 생일 전광판 자정 자동 갱신
+        try:
+            from cogs import dday as _dday_cog
+            await _dday_cog.refresh_posted_birthday_boards(self)
+        except Exception as bb_err:
+            print(f"⚠️ [생일 전광판 자정 갱신 예외] {bb_err}", flush=True)
+
     @midnight_tasks.before_loop
     async def before_midnight_tasks(self):
         await self.wait_until_ready()
