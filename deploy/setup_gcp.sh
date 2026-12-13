@@ -64,7 +64,12 @@ pip install -U yt-dlp --quiet || true
 # ------------------------------------------------------------------------------
 echo "🔑 [5/6] 환경 변수(.env) 파일을 점검합니다..."
 if [ ! -f "$APP_DIR/.env" ]; then
-    if [ -f "$APP_DIR/deploy/.env.example" ]; then
+    if [ -f "$APP_DIR/.env.example" ]; then
+        cp "$APP_DIR/.env.example" "$APP_DIR/.env"
+        chmod 600 "$APP_DIR/.env" || true
+        echo "⚠️  새로운 .env 파일이 생성되었습니다! (경로: $APP_DIR/.env)"
+        echo "👉 나중에 'nano $APP_DIR/.env' 명령어로 디스코드 봇 토큰을 꼭 입력해주세요."
+    elif [ -f "$APP_DIR/deploy/.env.example" ]; then
         cp "$APP_DIR/deploy/.env.example" "$APP_DIR/.env"
         chmod 600 "$APP_DIR/.env" || true
         echo "⚠️  새로운 .env 파일이 생성되었습니다! (경로: $APP_DIR/.env)"

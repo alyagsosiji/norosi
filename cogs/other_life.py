@@ -1,8 +1,8 @@
 """
-cogs/other_life.py - 「타인의인생」 0세~노년 풀 스토리 인생 시뮬레이션 Cog
-- /타인의인생 플레이 [출신] [시간배율] : 실시간 시간 배율(60초=1년 표준 / 30초 쾌속 / 3분 슬로우 / 턴제) + 능동 분기 선택
-- /타인의인생 도감 : 1,000종 멀티 엔딩 도감(필터·검색·요약) & 내 과거 인생 전기 아카이브 열람
-- /타인의인생 랭킹 : 서버 엔딩 수집 · 최고 점수 · 최장 수명 랭킹 보드
+cogs/other_life.py - 「타인의 삶」 0세~노년 풀 스토리 인생 시뮬레이션 Cog
+- /설정 > 🎮 미니게임 4p > 타인의 삶 플레이 : 실시간 시간 배율(60초=1년 표준 / 30초 쾌속 / 3분 슬로우 / 턴제) + 능동 분기 선택
+- /설정 > 🎮 미니게임 4p > 타인의 삶 엔딩도감 : 1,000종 멀티 엔딩 도감(필터·검색·요약) & 내 과거 인생 전기 아카이브 열람
+- /설정 > 🎮 미니게임 4p > 통합 랭킹 보드 : 서버 엔딩 수집 · 최고 점수 · 최장 수명 랭킹 보드
 """
 
 from __future__ import annotations
@@ -810,7 +810,7 @@ class OtherLifeCollectionView(core.SafeView):
                         group_unlocked[grp] += 1
 
             embed = discord.Embed(
-                title=f"📊 {uname}님의 타인의 인생 수집 요약 ({unlocked_cnt}/{total_endings:,}종)",
+                title=f"📊 {uname}님의 타인의 삶 수집 요약 ({unlocked_cnt}/{total_endings:,}종)",
                 description=(
                     f"누적 완결 생애 **`{u.get('lives_completed', 0)}회`** · "
                     f"최고 점수 **`{u.get('best_score', 0):,}점`** · "
@@ -909,7 +909,7 @@ class OtherLifeCollectionView(core.SafeView):
             body_txt = "\n\n".join(lines) if lines else "*(선택한 조건·검색어에 해당하는 엔딩이 없습니다)*"
 
             embed = discord.Embed(
-                title=f"📚 {uname}님의 타인의 인생 엔딩 도감 ({unlocked_cnt}/{total_endings:,}종)",
+                title=f"📚 {uname}님의 타인의 삶 엔딩 도감 ({unlocked_cnt}/{total_endings:,}종)",
                 description=(
                     f"누적 완결 **`{u.get('lives_completed', 0)}회`** · "
                     f"최고 **`{u.get('best_score', 0):,}점`** · "
@@ -938,7 +938,7 @@ class OtherLifeCollectionView(core.SafeView):
 
         if not hist:
             if not blocks:
-                blocks.append("*(아직 완결된 타인의 인생 전기가 없습니다)*")
+                blocks.append("*(아직 완결된 타인의 삶 전기가 없습니다)*")
         else:
             per = 5
             start = self.page * per
@@ -953,7 +953,7 @@ class OtherLifeCollectionView(core.SafeView):
                 )
 
         embed = discord.Embed(
-            title=f"📖 {uname}님의 타인의 인생 전기 아카이브",
+            title=f"📖 {uname}님의 타인의 삶 전기 아카이브",
             description="\n\n".join(blocks)[:4000],
             color=0x0EA5E9,
             timestamp=datetime.datetime.now(core.KST),
@@ -1122,7 +1122,7 @@ class OtherLifeChronicleView(core.SafeView):
         active = u.get("active_life")
         if not isinstance(active, dict):
             embed = discord.Embed(
-                title=f"📖 {uname}님의 타인의 인생 — 전체 일대기",
+                title=f"📖 {uname}님의 타인의 삶 — 전체 일대기",
                 description="*(현재 열람할 인생 기록이 없습니다. 새 인생을 시작해 주세요!)*",
                 color=0x38BDF8,
                 timestamp=datetime.datetime.now(core.KST),
@@ -1244,7 +1244,7 @@ class OtherLifeRankingView(core.SafeView):
             )
         body = "\n".join(lines) if lines else "*(완결된 인생 기록이 없습니다.)*"
         embed = discord.Embed(
-            title="🏆 타인의 인생 — 서버 랭킹 TOP 10",
+            title="🏆 타인의 삶 — 서버 랭킹 TOP 10",
             description=(
                 "기준: 수집 고유 엔딩 수 · 최고 인생 점수\n\n"
                 + body
@@ -1428,7 +1428,7 @@ class OtherLifeGameView(core.SafeView):
         # ── Finished Mode (엔딩 도달 화면) ──
         if active.get("finished"):
             btn_quick = discord.ui.Button(
-                label="🌱 새 타인의 인생 시작",
+                label="🌱 새 타인의 삶 시작",
                 style=discord.ButtonStyle.success,
                 row=0,
                 custom_id="norosi:OtherLifeGameView:quick_new_life",
@@ -1633,7 +1633,7 @@ class OtherLifeGameView(core.SafeView):
 
             status_banner = f"\n🔔 {self.status_msg}\n" if self.status_msg else ""
             embed = discord.Embed(
-                title="📖 타인의 인생 — 새로운 일생",
+                title="📖 타인의 삶 — 새로운 일생",
                 description=(
                     f"**{uname}**님의 새로운 일생을 시작합니다."
                     f"{status_banner}\n\n"
@@ -1695,7 +1695,7 @@ class OtherLifeGameView(core.SafeView):
                 inline=False,
             )
             seed_str = f" · 시드: {active.get('seed_code')}" if active.get("seed_code") else ""
-            embed.set_footer(text=f"{uname}님의 타인의 인생{seed_str}")
+            embed.set_footer(text=f"{uname}님의 타인의 삶{seed_str}")
             return embed
 
         # ── Active Play Embed ──
@@ -1794,7 +1794,7 @@ class OtherLifeGameView(core.SafeView):
         quiet_rem = max(0, max_q - int(active.get("quiet_in_stage", 0) or 0))
         seed_txt = f" · 🌱 시드: {active.get('seed_code')}" if active.get("seed_code") else ""
         embed.set_footer(
-            text=f"{uname}님의 타인의 인생{seed_txt} · 조용한 1년 {quiet_rem}회 남음"
+            text=f"{uname}님의 타인의 삶{seed_txt} · 조용한 1년 {quiet_rem}회 남음"
         )
         return embed
 
@@ -1998,7 +1998,7 @@ class OtherLifeSeedModal(core.SafeModal, title="🌱 시드 공유 모드로 새
 
 
 class OtherLifeSeasonChallengeView(core.SafeView):
-    """타인의 인생 시즌 도전과제 현황 및 크리스탈 보상 일괄 수령 뷰"""
+    """타인의 삶 시즌 도전과제 현황 및 크리스탈 보상 일괄 수령 뷰"""
 
     def __init__(self, user: discord.abc.User, guild_id: int = 0, status: Optional[Dict[str, Any]] = None):
         super().__init__(timeout=300)
@@ -2018,7 +2018,7 @@ class OtherLifeSeasonChallengeView(core.SafeView):
                 badge = "⏳ 진행 중"
             lines.append(f"• **{ch['title']}** — {badge}\n  └ {ch['desc']} (`+{ch['crystals']:,}💎`)")
         return discord.Embed(
-            title=f"🏅 {self.user.display_name}님의 타인의 인생 시즌 도전과제 ({st['claimed_count']}/{st['total_count']})",
+            title=f"🏅 {self.user.display_name}님의 타인의 삶 시즌 도전과제 ({st['claimed_count']}/{st['total_count']})",
             description=f"• **수령 가능 보상:** **`{st['claimable_count']}건`**\n\n" + "\n".join(lines),
             color=0xF59E0B if st["claimable_count"] > 0 else 0x8B5CF6,
             timestamp=datetime.datetime.now(core.KST),
@@ -2043,17 +2043,17 @@ class OtherLifeSeasonChallengeView(core.SafeView):
 
 
 # ==========================================
-# 6. Cog 등록 (/타인의인생 그룹 + !타인의인생 단축어)
+# 6. Cog 등록 (타인의 삶 그룹)
 # ==========================================
 class OtherLifeCog(
     commands.GroupCog,
-    name="타인의인생",
+    name="타인의삶",
     description="📖 타인의 일생을 살아가는 스토리 시뮬레이션",
 ):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="플레이", description="📖 타인의 인생을 시작하거나 이어갑니다.")
+    @app_commands.command(name="플레이", description="📖 타인의 삶을 시작하거나 이어갑니다.")
     @app_commands.describe(
         출신="새 인생 출신 환경",
         시간배율="세월 진행 배율",
@@ -2137,7 +2137,7 @@ class OtherLifeCog(
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
-    @app_commands.command(name="랭킹", description="🏆 서버 유저들의 타인의 인생 엔딩 수집 · 최고 점수 랭킹을 봅니다.")
+    @app_commands.command(name="랭킹", description="🏆 서버 유저들의 타인의 삶 엔딩 수집 · 최고 점수 랭킹을 봅니다.")
     async def ranking_cmd(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         gid = interaction.guild_id or 0
@@ -2147,7 +2147,7 @@ class OtherLifeCog(
 
 
 class OtherLifeStandaloneCog(commands.Cog):
-    """타인의 인생 보조 Cog"""
+    """타인의 삶 보조 Cog"""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot

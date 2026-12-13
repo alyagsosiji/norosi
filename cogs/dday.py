@@ -4207,9 +4207,10 @@ class DDayCog(commands.Cog):
                     break_prefs = {"platform": "all", "genre": "lofi chill piano study", "artist": None, "playlist_url": None}
                     track_info, _ = await core.get_recommended_music(break_prefs)
 
+                    unmute_note = f"음성 채널 음소거 해제 완료 ({unmuted_count}명) ☕" if unmuted_count > 0 else "음성 채널 음소거 해제 완료 ☕"
                     break_content = (
                         f"🔔 **딩동댕! {interaction.user.mention}님, {cycle}/{num_sets}세트 50분 집중이 끝났습니다!**\n"
-                        f"✨✨✨✨✨✨✨✨✨✨ **100% 완료!** 이제 `10분` 동안 편안히 휴식하세요. (음성 채널 음소거 해제 완료 ☕)"
+                        f"✨✨✨✨✨✨✨✨✨✨ **100% 완료!** 이제 `10분` 동안 편안히 휴식하세요. ({unmute_note})"
                     )
 
                     if interaction.channel:

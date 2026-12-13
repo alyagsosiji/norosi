@@ -19,12 +19,19 @@ VERSION_HISTORY: list[dict[str, Any]] = [
             ],
             "improved": [
                 "서버 관리자가 `/설정` → `고급` → `기능별 ON/OFF 제어`에서 출석체크를 끈 경우 단독 `/출석체크` 명령어도 서버 설정에 맞춰 안내·차단되도록 일원화했어요.",
+                "`타인의 삶` 명칭을 게임 화면·도감·랭킹·도전과제·봇 초대 안내 전반에 걸쳐 통일하고, 하드코어 스터디 휴식 안내에 음소거 해제 인원 표시를 추가했어요.",
+            ],
+            "fixed": [
+                "서버 기능 ON/OFF 제어판의 **보안·관리 강화형** 원클릭 프리셋 적용 시 레이드 비상방어가 함께 켜지지 않던 키 불일치 오류를 수정했어요.",
             ],
         },
         "fixed": [
             "bot.py, deploy/force_resync.py, cogs/help.py, README.md: prune_slash_tree_to_core 허용 목록에 '출석체크' 추가 및 핵심 슬래시 9종 동기화·안내 일원화",
-            "cogs/dday.py: DDayCog.attendance_check_cmd에 core.is_guild_feature_enabled(..., 'feat_attendance') 가드 추가",
+            "cogs/dday.py: DDayCog.attendance_check_cmd에 core.is_guild_feature_enabled(..., 'feat_attendance') 가드 추가 및 하드코어 스터디 휴식 안내에 unmuted_count 반영",
             "cogs/dashboard.py: 오늘 출석체크 설명에 (/출석체크 지원) 표기 반영",
+            "core.py: GUILD_FEATURE_PRESETS['security']의 오타 키 feat_raid_defense를 feat_raid_def로 수정 및 회귀 테스트 추가",
+            "cogs/other_life.py, other_life_core.py, cogs/stats.py, README.md: 잔존하던 구 명칭(타인의 인생)을 공식 명칭(타인의 삶)으로 통일",
+            "deploy/setup_gcp.sh, .env.example, README.md, bot.py, package.json: .env.example 경로/항목, 고급 4p 낚시 배너, 개인정보 고지, 봇주 !도움말 카운트 및 프리뷰 페이지 최신화",
         ],
     },
     {

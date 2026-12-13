@@ -12924,7 +12924,7 @@ GUILD_FEATURE_PRESETS: dict[str, dict] = {
             "mod_admin_tools",
         ],
         "off_modules": [],
-        "auto_features_on": ["feat_raid_defense", "feat_audit_log", "feat_link_fix"],
+        "auto_features_on": ["feat_raid_def", "feat_audit_log", "feat_link_fix"],
     },
 }
 

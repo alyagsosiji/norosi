@@ -3724,6 +3724,31 @@ class TestFishingBanners(unittest.TestCase):
         finally:
             cleanup()
 
+    def test_guild_feature_presets_integrity_and_security_raid_def(self):
+        import core
+
+        cleanup = self._with_isolated_data()
+        try:
+            valid_mods = {m["key"] for m in core.GUILD_FEATURE_MODULES}
+            for preset_key, meta in core.GUILD_FEATURE_PRESETS.items():
+                for mk in meta.get("on_modules", []):
+                    self.assertIn(mk, valid_mods, f"preset {preset_key} invalid on_module {mk}")
+                for mk in meta.get("off_modules", []):
+                    self.assertIn(mk, valid_mods, f"preset {preset_key} invalid off_module {mk}")
+                for fk in meta.get("auto_features_on", []):
+                    self.assertIn(
+                        fk,
+                        core.DEFAULT_OFF_FEATURE_KEYS,
+                        f"preset {preset_key} invalid auto_features_on key {fk}",
+                    )
+
+            data, _ = core.apply_guild_feature_preset(9001, "security")
+            self.assertTrue(core.is_guild_feature_enabled(9001, "feat_raid_def", data))
+            self.assertTrue(core.is_guild_feature_enabled(9001, "feat_audit_log", data))
+            self.assertTrue(core.is_guild_feature_enabled(9001, "feat_link_fix", data))
+        finally:
+            cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()

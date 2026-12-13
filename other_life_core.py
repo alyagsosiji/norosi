@@ -1,5 +1,5 @@
 """
-norosi Bot - 「타인의인생」 코어 스토리 시뮬레이션 엔진 (other_life_core.py)
+norosi Bot - 「타인의 삶」 코어 스토리 시뮬레이션 엔진 (other_life_core.py)
 - 0세 탄생부터 노년/결말까지 한 타인의 일생을 인과관계·개연성 기반으로 살아가는 텍스트 RPG
 - 균형 잡힌 실시간 시간 배율(60초=1년 표준 / 30초=1년 쾌속 / 3분=1년 슬로우 / 턴제 즉시) + 능동 분기 진행 지원
 - 6대 출신 · 7대 진로 × 20개 세부 전공 · 동반자/스승 떡밥 회수 · 1,000종 멀티 엔딩 · 전기 도감
@@ -489,7 +489,7 @@ def start_new_life(
         u["active_life"] = life
         core.save_data(data)
         seed_note = f" (시드: `{effective_seed}`)" if clean_seed else ""
-        return True, f"📖 새로운 타인의 인생 '**{full_name}**'의 이야기가 시작되었습니다!{seed_note}", copy.deepcopy(u)
+        return True, f"📖 새로운 타인의 삶 '**{full_name}**'의 이야기가 시작되었습니다!{seed_note}", copy.deepcopy(u)
 
 
 def get_other_life_state(
@@ -845,7 +845,7 @@ SEASON_CHALLENGES: List[Dict[str, Any]] = [
     {
         "id": "sc_lives_3",
         "title": "📚 세 번의 인생",
-        "desc": "타인의 인생 완주 누적 3회 달성",
+        "desc": "타인의 삶 완주 누적 3회 달성",
         "min_lives": 3,
         "crystals": 200,
     },
@@ -898,7 +898,7 @@ def get_season_challenge_status(
     user_id: int | str,
     user_name: str = "",
 ) -> Dict[str, Any]:
-    """타인의 인생 시즌 도전과제 달성 및 수령 현황을 반환합니다."""
+    """타인의 삶 시즌 도전과제 달성 및 수령 현황을 반환합니다."""
     data = core.load_data()
     u = ensure_other_life_user(data, guild_id, user_id, user_name)
     claimed_set = set(str(x) for x in (u.get("season_challenges_claimed") or []))
