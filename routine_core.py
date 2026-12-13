@@ -631,6 +631,8 @@ def build_showcase_data(
         fu = fishing_core.ensure_fishing_user(d, guild_id, user_id, user_name)
         tank = [dict(it) for it in (fu.get("tank") or []) if isinstance(it, dict)]
         tank_sorted = sorted(tank, key=lambda it: (-int(it.get("rarity", 1) or 1), -float(it.get("length_cm", 0) or 0)))
+        _, tank_hourly = fishing_core.get_tank_pending_gold(fu)
+        fish_dex = len(core.as_dict(fu.get("pokedex")))
 
         # 5) 타인의 삶 요약
         ol_u = core.safe_get_dict(d, "other_life_users", g_key, u_key)
@@ -659,8 +661,8 @@ def build_showcase_data(
         "hsr_r5": hsr_r5,
         "hsr_party": hsr_party,
         "tank_top3": tank_sorted[:3],
-        "tank_hourly": int(f_sum.get("tank_hourly", 0) or 0),
-        "fish_dex": len(core.as_dict(fu.get("pokedex"))),
+        "tank_hourly": int(tank_hourly or 0),
+        "fish_dex": fish_dex,
         "ol_endings": ol_endings,
         "ol_best": ol_best,
     }
