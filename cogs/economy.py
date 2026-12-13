@@ -141,7 +141,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_edit_response(interaction, embed=embed, attachments=[], view=self)
 
     @discord.ui.button(
-        label="🔄 카드 새로고침",
+        label="🔄 새로고침",
         style=discord.ButtonStyle.primary,
         row=0,
         custom_id="norosi:ProfileCardView:refresh",
@@ -155,7 +155,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 프로필 카드 새로고침 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🏷️ 칭호·테마 스튜디오",
+        label="🏷️ 칭호·테마",
         style=discord.ButtonStyle.success,
         row=0,
         custom_id="norosi:ProfileCardView:titles",
@@ -177,7 +177,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 칭호·테마 스튜디오를 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="💖 최애(오시) 설정",
+        label="💖 오시 설정",
         style=discord.ButtonStyle.secondary,
         row=0,
         custom_id="norosi:ProfileCardView:oshi",
@@ -205,7 +205,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 최애(오시) 설정 화면을 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🎸 프세카 상세 프로필",
+        label="🎸 프세카",
         style=discord.ButtonStyle.secondary,
         row=0,
         custom_id="norosi:ProfileCardView:sekai_prof",
@@ -222,7 +222,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 프로세카 프로필 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🏆 수집품 쇼케이스",
+        label="🏆 쇼케이스",
         style=discord.ButtonStyle.secondary,
         row=0,
         custom_id="norosi:ProfileCardView:showcase",
@@ -240,7 +240,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 수집품 쇼케이스 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🎁 일일미션 패스 보상",
+        label="🎁 패스 보상",
         style=discord.ButtonStyle.success,
         row=1,
         custom_id="norosi:ProfileCardView:daily_pass",
@@ -262,7 +262,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 일일미션 패스 보상 수령 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🪪 프세카 커스텀명함",
+        label="🪪 커스텀명함",
         style=discord.ButtonStyle.primary,
         row=1,
         custom_id="norosi:ProfileCardView:pjsk_cuff",
@@ -296,7 +296,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 프로세카 커스텀 명함 생성 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🖼️ 대표 쇼케이스 전환",
+        label="🖼️ 대표 전환",
         style=discord.ButtonStyle.secondary,
         row=1,
         custom_id="norosi:ProfileCardView:cycle_showcase",
@@ -321,7 +321,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 대표 쇼케이스 전환 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="📊 가챠 성적표",
+        label="📊 가챠성적",
         style=discord.ButtonStyle.secondary,
         row=1,
         custom_id="norosi:ProfileCardView:gacha_report",
@@ -1265,7 +1265,7 @@ class EconomyLeaderboardView(core.SafeView):
             embed.set_footer(text=rank_hint.strip(" •·"))
         return embed
 
-    @discord.ui.button(label="🏦 통합 순자산순", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🏦 순자산순", style=discord.ButtonStyle.primary, row=0)
     async def btn_net(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.guild_id = self.guild_id or (interaction.guild_id or 0)
@@ -1274,7 +1274,7 @@ class EconomyLeaderboardView(core.SafeView):
             self.lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, self.guild_id)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="💎 크리스탈순", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="💎 크리스탈", style=discord.ButtonStyle.secondary, row=0)
     async def btn_cry(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.guild_id = self.guild_id or (interaction.guild_id or 0)
@@ -1283,7 +1283,7 @@ class EconomyLeaderboardView(core.SafeView):
             self.lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, self.guild_id)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🪙 낚시골드순", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🪙 골드순", style=discord.ButtonStyle.secondary, row=0)
     async def btn_gold(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.guild_id = self.guild_id or (interaction.guild_id or 0)

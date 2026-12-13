@@ -2533,7 +2533,7 @@ class GenshinProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 프로필 전환 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="✏️ 프로필 설정", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:GenshinProfileView:edit")
+    @discord.ui.button(label="✏️ 설정", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:GenshinProfileView:edit")
     async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             gid = self.guild_id or (interaction.guild_id or 0)
@@ -2557,7 +2557,7 @@ class GenshinProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 보관함 조회 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="⚔️ 파티 편성", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:party")
+    @discord.ui.button(label="⚔️ 파티", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:party")
     async def party_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             gi_cog = interaction.client.get_cog("GenshinCog")
@@ -2568,7 +2568,7 @@ class GenshinProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 파티 편성 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:refresh")
+    @discord.ui.button(label="🔄 갱신", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:refresh")
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():
@@ -2580,7 +2580,7 @@ class GenshinProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 프로필 새로고침 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="🪪 통합 PNG 카드", style=discord.ButtonStyle.success, row=1, custom_id="norosi:GenshinProfileView:png_card")
+    @discord.ui.button(label="🪪 PNG 카드", style=discord.ButtonStyle.success, row=1, custom_id="norosi:GenshinProfileView:png_card")
     async def png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():

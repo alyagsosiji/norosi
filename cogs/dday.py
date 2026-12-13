@@ -2298,7 +2298,7 @@ class DDayListBoardView(core.SafeView):
         self.sort_pct_btn.style = discord.ButtonStyle.primary if (self.sort_mode == "percent" and self.filter_mode != "past") else discord.ButtonStyle.secondary
         self.toggle_urgent_btn.label = "🌈 전체보기" if self.filter_mode == "urgent" else "🔥 7일이내"
         self.past_dday_btn.style = discord.ButtonStyle.primary if self.filter_mode == "past" else discord.ButtonStyle.secondary
-        self.past_dday_btn.label = "🌠 진행중 보기" if self.filter_mode == "past" else "📦 지나간 D-Day"
+        self.past_dday_btn.label = "🌠 진행중" if self.filter_mode == "past" else "📦 지난일정"
 
     @discord.ui.button(label="📅 임박순", style=discord.ButtonStyle.primary, row=0)
     async def sort_diff_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2310,7 +2310,7 @@ class DDayListBoardView(core.SafeView):
         self._sync_sort_styles()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="📊 진행률순", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="📊 진행률", style=discord.ButtonStyle.secondary, row=0)
     async def sort_pct_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.data = await asyncio.to_thread(core.load_data)
@@ -2328,7 +2328,7 @@ class DDayListBoardView(core.SafeView):
         self._sync_sort_styles()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="📦 지나간 D-Day", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="📦 지난일정", style=discord.ButtonStyle.secondary, row=0)
     async def past_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.data = await asyncio.to_thread(core.load_data)
@@ -2343,11 +2343,11 @@ class DDayListBoardView(core.SafeView):
         self._sync_sort_styles()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="➕ 디데이+채널 등록", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="➕ 일정 등록", style=discord.ButtonStyle.success, row=1)
     async def quick_add_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(DDayQuickAddModal(self))
 
-    @discord.ui.button(label="📺 채널·알림 설정", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="📺 채널·알림", style=discord.ButtonStyle.primary, row=1)
     async def channel_setup_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
         has_perm = bool(
@@ -2371,7 +2371,7 @@ class DDayListBoardView(core.SafeView):
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
-    @discord.ui.button(label="🗑️ 삭제(관리자)", style=discord.ButtonStyle.danger, row=1)
+    @discord.ui.button(label="🗑️ 삭제", style=discord.ButtonStyle.danger, row=1)
     async def delete_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
         if interaction.guild and isinstance(interaction.user, discord.Member) and not interaction.user.guild_permissions.administrator and not is_owner:
@@ -4915,11 +4915,11 @@ class ReminderHubView(core.SafeView):
         self.update_select()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="➕ 새 알림 예약하기", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="➕ 알림 예약", style=discord.ButtonStyle.primary, row=1)
     async def add_reminder_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(ReminderAddModal(self))
 
-    @discord.ui.button(label="🔔 개인 알림 설정", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔔 알림 설정", style=discord.ButtonStyle.secondary, row=1)
     async def notify_prefs_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
@@ -4934,13 +4934,13 @@ class ReminderHubView(core.SafeView):
         self.update_select()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🗑️ 내 예약 전체 비우기", style=discord.ButtonStyle.danger, row=1)
+    @discord.ui.button(label="🗑️ 전체 비우기", style=discord.ButtonStyle.danger, row=1)
     async def clear_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self.confirm_destructive_action(
             interaction,
             "clear_all_reminders",
             "⚠️ **대기 중인 내 모든 개인 예약 알림이 한 번에 삭제됩니다!**\n"
-            "정말 비우시려면 **15초 이내에 `[🗑️ 내 예약 전체 비우기]` 버튼을 한 번 더** 눌러주세요.",
+            "정말 비우시려면 **15초 이내에 `[🗑️ 전체 비우기]` 버튼을 한 번 더** 눌러주세요.",
         ):
             return
         await core.safe_defer(interaction)

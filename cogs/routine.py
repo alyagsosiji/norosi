@@ -407,7 +407,7 @@ class WeeklyMissionView(core.SafeView):
         embed.set_footer(text="매주 월요일 00:00 (KST) 자동 초기화")
         return embed
 
-    @discord.ui.button(label="🎁 완료 미션 일괄 수령", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🎁 일괄 수령", style=discord.ButtonStyle.success, row=0)
     async def btn_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():
@@ -423,7 +423,7 @@ class WeeklyMissionView(core.SafeView):
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
             await interaction.followup.send(msg, ephemeral=not ok)
 
-    @discord.ui.button(label="☀️ 일일 루틴으로", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="☀️ 일일 루틴", style=discord.ButtonStyle.primary, row=0)
     async def btn_daily(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = DailyRoutineHubView(interaction.client, interaction.user, self.guild_id)
@@ -1072,7 +1072,7 @@ class LiarGameView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST),
         )
 
-    @discord.ui.button(label="🙋 참가 / 취소", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🙋 참가·취소", style=discord.ButtonStyle.success, row=0)
     async def btn_join(self, interaction: discord.Interaction, button: discord.ui.Button):
         async with self._lock:
             if self.started:
@@ -1091,7 +1091,7 @@ class LiarGameView(core.SafeView):
                 self.players[uid] = interaction.user.display_name
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🎬 게임 시작", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🎬 시작", style=discord.ButtonStyle.primary, row=0)
     async def btn_start(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host.id:
             return await core.safe_send_response(interaction, "❌ 개설자만 게임을 시작할 수 있습니다.", ephemeral=True)
@@ -1107,7 +1107,7 @@ class LiarGameView(core.SafeView):
             self.revealed = False
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔐 내 역할 확인", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🔐 역할확인", style=discord.ButtonStyle.secondary, row=0)
     async def btn_peek(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.started:
             return await core.safe_send_response(interaction, "⏳ 아직 게임이 시작되지 않았습니다.", ephemeral=True)
@@ -1119,7 +1119,7 @@ class LiarGameView(core.SafeView):
             msg = f"🕵️ **당신은 시민입니다!**\n• 주제: **`{self.category}`**\n• 제시어: **`{self.word}`**\n• 라이어가 눈치채지 못하게 설명하며 라이어를 찾아내세요!"
         await core.safe_send_response(interaction, msg, ephemeral=True)
 
-    @discord.ui.button(label="🎭 라이어 공개", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="🎭 공개", style=discord.ButtonStyle.danger, row=0)
     async def btn_reveal(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.host.id:
             return await core.safe_send_response(interaction, "❌ 개설자만 라이어를 공개할 수 있습니다.", ephemeral=True)

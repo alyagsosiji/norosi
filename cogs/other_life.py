@@ -259,7 +259,7 @@ class OtherLifeConfirmResetView(core.SafeView):
             return False
         return True
 
-    @discord.ui.button(label="🧬 출신·배율 골라서 새로 시작", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="🧬 출신 골라 시작", style=discord.ButtonStyle.danger, row=0)
     async def btn_confirm_setup(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         u_state, _, _ = await asyncio.to_thread(
@@ -275,7 +275,7 @@ class OtherLifeConfirmResetView(core.SafeView):
         gv._rebuild()
         await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
 
-    @discord.ui.button(label="🌱 랜덤으로 즉시 시작", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🌱 랜덤 시작", style=discord.ButtonStyle.success, row=0)
     async def btn_confirm_quick(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ok, msg, u_state = await asyncio.to_thread(
@@ -291,7 +291,7 @@ class OtherLifeConfirmResetView(core.SafeView):
         gv._rebuild()
         await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
 
-    @discord.ui.button(label="◀ 지금 인생 계속하기", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="◀ 계속하기", style=discord.ButtonStyle.secondary, row=0)
     async def btn_cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         u_state, yrs, logs = await asyncio.to_thread(

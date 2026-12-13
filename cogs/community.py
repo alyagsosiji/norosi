@@ -3536,7 +3536,7 @@ class WelcomeConfigView(core.SafeView):
         )
         return embed
 
-    @discord.ui.button(label="환영 알림 ON/OFF", style=discord.ButtonStyle.success, emoji="👋", row=0)
+    @discord.ui.button(label="환영 토글", style=discord.ButtonStyle.success, emoji="👋", row=0)
     async def toggle_welcome_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3559,7 +3559,7 @@ class WelcomeConfigView(core.SafeView):
         self.cfg = await asyncio.to_thread(_toggle)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="작별 알림 ON/OFF", style=discord.ButtonStyle.primary, emoji="🚪", row=0)
+    @discord.ui.button(label="작별 토글", style=discord.ButtonStyle.primary, emoji="🚪", row=0)
     async def toggle_goodbye_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3582,7 +3582,7 @@ class WelcomeConfigView(core.SafeView):
         self.cfg = await asyncio.to_thread(_toggle)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="이미지 배너 ON/OFF", style=discord.ButtonStyle.secondary, emoji="🖼️", row=0)
+    @discord.ui.button(label="배너 토글", style=discord.ButtonStyle.secondary, emoji="🖼️", row=0)
     async def toggle_banner_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3602,15 +3602,15 @@ class WelcomeConfigView(core.SafeView):
         self.cfg = await asyncio.to_thread(_toggle)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="제목·본문 편집", style=discord.ButtonStyle.secondary, emoji="✏️", row=0)
+    @discord.ui.button(label="제목·본문", style=discord.ButtonStyle.secondary, emoji="✏️", row=0)
     async def edit_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(WelcomeTemplateModal(self))
 
-    @discord.ui.button(label="카드 안 멘트·색상", style=discord.ButtonStyle.secondary, emoji="🎨", row=0)
+    @discord.ui.button(label="카드·색상", style=discord.ButtonStyle.secondary, emoji="🎨", row=0)
     async def edit_banner_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(WelcomeBannerCardModal(self))
 
-    @discord.ui.button(label="환영 미리보기", style=discord.ButtonStyle.secondary, emoji="🧪", row=4)
+    @discord.ui.button(label="환영 테스트", style=discord.ButtonStyle.secondary, emoji="🧪", row=4)
     async def preview_test_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3648,7 +3648,7 @@ class WelcomeConfigView(core.SafeView):
         else:
             await interaction.followup.send(content="🧪 **실제 입장 시 발송될 환영 카드 미리보기입니다:**", embed=preview_embed, ephemeral=True)
 
-    @discord.ui.button(label="작별 미리보기", style=discord.ButtonStyle.secondary, emoji="🚪", row=4)
+    @discord.ui.button(label="작별 테스트", style=discord.ButtonStyle.secondary, emoji="🚪", row=4)
     async def preview_goodbye_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3687,7 +3687,7 @@ class WelcomeConfigView(core.SafeView):
         else:
             await interaction.followup.send(content="🚪 **실제 퇴장 시 발송될 작별 카드 미리보기입니다:**", embed=preview_embed, ephemeral=True)
 
-    @discord.ui.button(label="작별=환영채널 통일", style=discord.ButtonStyle.secondary, emoji="🔗", row=4)
+    @discord.ui.button(label="채널 통일", style=discord.ButtonStyle.secondary, emoji="🔗", row=4)
     async def sync_channel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3712,7 +3712,7 @@ class WelcomeConfigView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(f"🔗 작별 알림 채널도 <#{w_ch}> 채널로 통일했습니다.", ephemeral=True)
 
-    @discord.ui.button(label="자동 역할 해제", style=discord.ButtonStyle.danger, emoji="🗑️", row=4)
+    @discord.ui.button(label="역할 해제", style=discord.ButtonStyle.danger, emoji="🗑️", row=4)
     async def clear_role_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3833,7 +3833,7 @@ class CountdownCardView(core.SafeView):
         return ""
 
     @discord.ui.button(
-        label="시작 알림 받기",
+        label="알림 받기",
         emoji="🔔",
         style=discord.ButtonStyle.primary,
         custom_id="norosi:CountdownCardView:subscribe",
@@ -3873,7 +3873,7 @@ class CountdownCardView(core.SafeView):
             await interaction.followup.send(f"🔕 시작 알림 예약을 취소했습니다. (현재 `{cnt}명` 대기 중)", ephemeral=True)
 
     @discord.ui.button(
-        label="알림 대기 명단",
+        label="대기 명단",
         emoji="👥",
         style=discord.ButtonStyle.secondary,
         custom_id="norosi:CountdownCardView:subscribers",
@@ -3899,7 +3899,7 @@ class CountdownCardView(core.SafeView):
             return
         subs = community_core._normalize_uid_list(timer_obj.get("subscribers"))
         if not subs:
-            await interaction.followup.send("📭 아직 시작 알림을 신청한 멤버가 없습니다. **[🔔 시작 알림 받기]** 버튼을 눌러 첫 번째로 예약해 보세요!", ephemeral=True)
+            await interaction.followup.send("📭 아직 시작 알림을 신청한 멤버가 없습니다. **[🔔 알림 받기]** 버튼을 눌러 첫 번째로 예약해 보세요!", ephemeral=True)
             return
         mentions = " · ".join(f"<@{u}>" for u in subs[:40])
         extra = f" 외 `{len(subs) - 40}명`" if len(subs) > 40 else ""
@@ -3909,7 +3909,7 @@ class CountdownCardView(core.SafeView):
         )
 
     @discord.ui.button(
-        label="+10분 연장 (관리자)",
+        label="+10분 연장",
         emoji="⏰",
         style=discord.ButtonStyle.secondary,
         custom_id="norosi:CountdownCardView:extend10",
@@ -3946,7 +3946,7 @@ class CountdownCardView(core.SafeView):
         await interaction.followup.send(f"⏰ 목표 시각을 **10분 연장**했습니다! (<t:{timer_obj['target_ts']}:R>)", ephemeral=True)
 
     @discord.ui.button(
-        label="타이머 취소 (관리자)",
+        label="타이머 취소",
         emoji="🛑",
         style=discord.ButtonStyle.danger,
         custom_id="norosi:CountdownCardView:cancel",

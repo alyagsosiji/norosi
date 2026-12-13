@@ -449,25 +449,25 @@ class CommunityFarmView(core.SafeView):
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
                 await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="💧 물주기 (+25🪙·+5💎)", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="💧 물주기", style=discord.ButtonStyle.success, row=0)
     async def btn_water(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._run_community_action(
             interaction, life_core.contribute_community_farm, interaction.user.id, "water", interaction.user.display_name
         )
 
-    @discord.ui.button(label="🪙 500골드 기부 (+🦴1)", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🪙 500G 기부", style=discord.ButtonStyle.primary, row=0)
     async def btn_gold(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._run_community_action(
             interaction, life_core.contribute_community_farm, interaction.user.id, "gold_donate", interaction.user.display_name
         )
 
-    @discord.ui.button(label="💎 50크리스탈 기부 (+🦴2)", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="💎 50개 기부", style=discord.ButtonStyle.primary, row=0)
     async def btn_crystal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._run_community_action(
             interaction, life_core.contribute_community_farm, interaction.user.id, "crystal_donate", interaction.user.display_name
         )
 
-    @discord.ui.button(label="🎁 일일 수확 배당금 수령", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🎁 일일 배당 수령", style=discord.ButtonStyle.secondary, row=1)
     async def btn_daily(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._run_community_action(
             interaction, life_core.claim_community_farm_daily, interaction.user.id, interaction.user.display_name

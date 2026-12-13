@@ -262,7 +262,7 @@ class UserProfileInspectView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(sel_inter, f"❌ 멤버 프로필 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
-    @discord.ui.button(label="🪪 통합 PNG 카드", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:UserProfileInspectView:png_card")
+    @discord.ui.button(label="🪪 통합 카드", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:UserProfileInspectView:png_card")
     async def btn_png_card(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             await core.safe_defer(interaction)
@@ -272,7 +272,7 @@ class UserProfileInspectView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="🎸 프세카 프로필", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:sekai")
+    @discord.ui.button(label="🎸 프세카", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:sekai")
     async def btn_sekai_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             gacha_cog = interaction.client.get_cog("GachaCog")
@@ -284,7 +284,7 @@ class UserProfileInspectView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 프로세카 프로필 조회 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="🌠 원신 프로필", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:genshin")
+    @discord.ui.button(label="🌠 원신", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:genshin")
     async def btn_gi_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             gi_cog = interaction.client.get_cog("GenshinCog")
@@ -296,7 +296,7 @@ class UserProfileInspectView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 프로필 조회 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="🚄 스타레일 프로필", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:hsr")
+    @discord.ui.button(label="🚄 스타레일", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:hsr")
     async def btn_hsr_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             hsr_cog = interaction.client.get_cog("HSRCog")
@@ -308,7 +308,7 @@ class UserProfileInspectView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 스타레일 프로필 조회 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="🎣 낚시 프로필", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:fishing")
+    @discord.ui.button(label="🎣 낚시", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:fishing")
     async def btn_fish_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             fish_cog = interaction.client.get_cog("낚시") or interaction.client.get_cog("FishingCog")
@@ -2017,7 +2017,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🏷️ 부여할 등급·칭호 프리셋을 **`{t_meta['tier_label']}`** (`{t_meta['full_title']}`) 항목으로 선택했습니다.",
         )
 
-    @discord.ui.button(label="💖 등급·칭호+배지 부여", style=discord.ButtonStyle.success, row=3)
+    @discord.ui.button(label="💖 칭호+배지", style=discord.ButtonStyle.success, row=3)
     async def btn_grant_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2038,7 +2038,7 @@ class SupporterManageView(core.SafeView):
             notice=f"✅ <@{self.target_user_id}> 님에게 **`{st['tier_label']}`** 등급과 **`{st['display_title']}`** 칭호 및 프로필 배지를 일괄 부여했습니다!{dm_tag}",
         )
 
-    @discord.ui.button(label="🏷️ 등급·칭호만 변경", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="🏷️ 칭호 변경", style=discord.ButtonStyle.primary, row=3)
     async def btn_grant_title(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2059,7 +2059,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🏷️ <@{self.target_user_id}> 님의 등급·칭호를 **`{st['tier_label']}`** (`{st['display_title']}`) 항목으로 변경했습니다!{dm_tag}",
         )
 
-    @discord.ui.button(label="🎖️ 전용 배지 ON/OFF", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="🎖️ 배지 토글", style=discord.ButtonStyle.secondary, row=3)
     async def btn_toggle_badge(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2076,11 +2076,11 @@ class SupporterManageView(core.SafeView):
             notice=f"🎖️ <@{self.target_user_id}> 님의 후원자 전용 배지 상태를 **{state_str}** 상태로 변경했습니다.",
         )
 
-    @discord.ui.button(label="✍️ ID·만료일·커스텀", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="✍️ 직접 입력", style=discord.ButtonStyle.primary, row=3)
     async def btn_open_custom_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(SupporterCustomModal(self))
 
-    @discord.ui.button(label="🔎 검색·만료일 변경", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="🔎 검색·만료", style=discord.ButtonStyle.secondary, row=3)
     async def btn_open_search_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(SupporterSearchFilterModal(self))
 
@@ -2094,7 +2094,7 @@ class SupporterManageView(core.SafeView):
         self.page += 1
         await self.refresh_message(interaction)
 
-    @discord.ui.button(label="🔍 🌐 전체 등급", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="🔍 전체 등급", style=discord.ButtonStyle.secondary, row=4)
     async def btn_filter_tier(self, interaction: discord.Interaction, button: discord.ui.Button):
         cur_idx = self.TIER_FILTER_CYCLE.index(self.tier_filter) if self.tier_filter in self.TIER_FILTER_CYCLE else 0
         self.tier_filter = self.TIER_FILTER_CYCLE[(cur_idx + 1) % len(self.TIER_FILTER_CYCLE)]
@@ -2102,7 +2102,7 @@ class SupporterManageView(core.SafeView):
         f_lbl = self.TIER_FILTER_LABELS.get(self.tier_filter, "🌐 전체 등급")
         await self.refresh_message(interaction, notice=f"🔍 대시보드 리스트 필터가 **{f_lbl}** 기준으로 변경되었습니다.")
 
-    @discord.ui.button(label="🗑️ 칭호 회수", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="🗑️ 칭호회수", style=discord.ButtonStyle.secondary, row=4)
     async def btn_revoke_title(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2118,7 +2118,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🗑️ <@{self.target_user_id}> 님의 후원자 전용 칭호를 회수하고 기본 칭호로 초기화했습니다.",
         )
 
-    @discord.ui.button(label="🚫 자격 전체회수", style=discord.ButtonStyle.danger, row=4)
+    @discord.ui.button(label="🚫 전체회수", style=discord.ButtonStyle.danger, row=4)
     async def btn_revoke_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2321,19 +2321,19 @@ class TermsPrivacyView(core.SafeView):
         self.tab = "tos"
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔒 개인정보처리방침", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🔒 개인정보", style=discord.ButtonStyle.secondary, row=0)
     async def btn_privacy(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.tab = "privacy"
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="⚖️ 저작권·면책", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="⚖️ 저작권", style=discord.ButtonStyle.secondary, row=0)
     async def btn_ip(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.tab = "ip"
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🛡️ 건전운영·RMT금지", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🛡️ 건전운영", style=discord.ButtonStyle.secondary, row=0)
     async def btn_fair(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.tab = "fair"
@@ -2536,7 +2536,7 @@ class BotStatusRefreshView(core.SafeView):
             return False
         return True
 
-    @discord.ui.button(label="📋 상세 버전", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="📋 상세", style=discord.ButtonStyle.success, row=0)
     async def btn_mode_detailed(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         cog = self._resolve_cog(interaction)
@@ -2548,7 +2548,7 @@ class BotStatusRefreshView(core.SafeView):
         embed = await cog._build_bot_status_embed(interaction.user.display_name, mode=self.mode)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="⚡ 요약 버전", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="⚡ 요약", style=discord.ButtonStyle.secondary, row=0)
     async def btn_mode_summary(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         cog = self._resolve_cog(interaction)
@@ -2560,7 +2560,7 @@ class BotStatusRefreshView(core.SafeView):
         embed = await cog._build_bot_status_embed(interaction.user.display_name, mode=self.mode)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="🔄 상태·핑 새로고침", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.primary, row=0)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         cog = self._resolve_cog(interaction)
@@ -2571,7 +2571,7 @@ class BotStatusRefreshView(core.SafeView):
         embed = await cog._build_bot_status_embed(interaction.user.display_name, mode=self.mode)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="🧹 메모리(GC) 정리", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🧹 GC 정리", style=discord.ButtonStyle.secondary, row=0)
     async def btn_gc_collect(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         collected = await asyncio.to_thread(gc.collect)
@@ -2584,7 +2584,7 @@ class BotStatusRefreshView(core.SafeView):
         embed.set_footer(text=f"🧹 GC 정리 완료 ({collected:,}개 객체 회수) • 요청자: {interaction.user.display_name}")
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="🔖 버전 비교", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🔖 버전비교", style=discord.ButtonStyle.secondary, row=0)
     async def btn_check_version(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         import bot as _bot_mod
