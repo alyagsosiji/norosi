@@ -2494,7 +2494,7 @@ class BotStatusRefreshView(core.SafeView):
         else:
             for row_comp in (getattr(msg, "components", None) or []):
                 for child in (getattr(row_comp, "children", None) or []):
-                    if "요약 버전" in str(getattr(child, "label", "") or "") and getattr(child, "disabled", False):
+                    if "요약" in str(getattr(child, "label", "") or "") and getattr(child, "disabled", False):
                         self.mode = "summary"
                         break
         self._sync_mode_buttons()

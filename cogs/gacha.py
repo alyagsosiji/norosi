@@ -5652,9 +5652,9 @@ class CharacterCostumeWardrobeView(core.SafeView):
                         if getattr(opt, "default", False) and str(getattr(opt, "value", "")).isdigit():
                             restored_cid = int(opt.value)
                 elif cid.endswith(":btn_stage_toggle") or "특훈" in lbl:
-                    if "특훈 전 보기" in lbl:
+                    if "특훈 전" in lbl:
                         self.illust_stage = "after_training"
-                    elif "특훈 후 보기" in lbl:
+                    elif "특훈 후" in lbl:
                         self.illust_stage = "normal"
                 elif cid.endswith(":btn_toggle_view") or "모델 보기" in lbl or "의상 원본 보기" in lbl:
                     if "착용 모델 보기" in lbl:
