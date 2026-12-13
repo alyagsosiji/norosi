@@ -3727,7 +3727,7 @@ class TestFishingBanners(unittest.TestCase):
     def test_guild_feature_presets_integrity_and_security_raid_def(self):
         import core
 
-        cleanup = self._with_isolated_data()
+        cleanup = self._setup_temp_env()
         try:
             valid_mods = {m["key"] for m in core.GUILD_FEATURE_MODULES}
             for preset_key, meta in core.GUILD_FEATURE_PRESETS.items():
