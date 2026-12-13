@@ -3008,7 +3008,7 @@ def purchase_and_equip_costume(guild_id: int, user_id: int, char_id: int, costum
         prof = ensure_user_profile(data, u_key)
         crystals = prof.get("crystals", 0)
         if crystals < COSTUME_PURCHASE_PRICE:
-            return False, f"크리스탈이 부족합니다! (필요: `{COSTUME_PURCHASE_PRICE} 💎` / 보유: `{crystals:,} 💎`)\n`/설정`의 `📅 일일 출석체크` 또는 `💎 중복 카드 변환`으로 크리스탈을 획득해 보세요!", None, crystals
+            return False, f"크리스탈이 부족합니다! (필요: `{COSTUME_PURCHASE_PRICE} 💎` / 보유: `{crystals:,} 💎`)\n`/출석체크` 또는 `/설정`의 `💎 중복 카드 변환`으로 크리스탈을 획득해 보세요!", None, crystals
 
         if char_id not in CHARACTER_MAP:
             return False, "유효하지 않은 캐릭터 번호입니다.", None, crystals
@@ -9327,7 +9327,7 @@ def execute_partner_gift(guild_id: int, sender_id: int, partner_id: int, card_id
 
         sender_crystals = sender_prof.get("crystals", 0)
         if sender_crystals < 50:
-            return False, f"선물에 필요한 크리스탈이 부족합니다! (필요: `50개` / 현재 보유: `{sender_crystals}개` — `/설정`의 `📅 일일 출석체크` 또는 `💎 중복 카드 변환`으로 획득 가능)", None, sender_crystals
+            return False, f"선물에 필요한 크리스탈이 부족합니다! (필요: `50개` / 현재 보유: `{sender_crystals}개` — `/출석체크` 또는 `/설정`의 `💎 중복 카드 변환`으로 획득 가능)", None, sender_crystals
 
         g_users = ensure_dict_path(data, "gacha_users", GLOBAL_GACHA_BUCKET)
         sender_cards = safe_get_dict(g_users, s_key, "cards")

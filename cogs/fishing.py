@@ -1470,7 +1470,7 @@ class FishingBannerView(core.SafeView):
         if self.user and interaction.user.id != self.user.id and not is_owner:
             await core.safe_send_response(
                 interaction,
-                "❌ 본인이 연 낚시 배너 창만 조작할 수 있습니다. (`/낚시 배너`로 직접 열어주세요)",
+                "❌ 본인이 연 낚시 배너 창만 조작할 수 있습니다. (`/설정`에서 낚시 배너를 직접 열어주세요)",
                 ephemeral=True,
             )
             return False

@@ -1239,7 +1239,7 @@ class OshiQuickSelectView(core.SafeView):
             description=(
                 f"**{interaction.user.display_name}**님의 대표 오시 캐릭터가 **`{picked}`** ({unit_name})로 변경되었습니다!\n"
                 "• `/설정` (`👤 개인` ➔ `🪪 내 통합 프로필` 및 `🎨 비주얼 프로필 카드`)에 우선 반영됩니다.\n"
-                "• `/설정` (`📅 일일 출석체크`) 시 오시 캐릭터의 세카이 보이스 대사가 매칭됩니다."
+                "• `/출석체크` 시 오시 캐릭터의 세카이 보이스 대사가 매칭됩니다."
             ),
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST),

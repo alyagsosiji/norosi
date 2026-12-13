@@ -9123,7 +9123,7 @@ class GachaCog(commands.Cog):
         if my_crystals < 100:
             await interaction.followup.send(
                 f"❌ **카드 교환에는 크리스탈 `100개`가 필요합니다!**\n"
-                f"• 현재 보유 크리스탈: `{my_crystals:,}개` (`/설정`의 `📅 출석체크` 또는 `💎 중복 카드 변환`으로 획득 가능)",
+                f"• 현재 보유 크리스탈: `{my_crystals:,}개` (`/출석체크` 또는 `/설정`의 `💎 중복 카드 변환`으로 획득 가능)",
                 ephemeral=True
             )
             return
@@ -9871,7 +9871,7 @@ class GachaCog(commands.Cog):
         if status == "NO_CRYSTALS":
             await interaction.followup.send(
                 f"❌ 크리스탈이 부족합니다! (필요: `{res['total_cost']:,}💎` / 보유: `{res['user_crystals']:,}💎`)\n"
-                f"`/설정`의 출석체크(`📅 일일 출석체크`)나 중복카드 변환(`💎 중복 카드 변환`)으로 크리스탈을 추가 획득해 보세요.",
+                f"`/출석체크`나 `/설정`의 중복카드 변환(`💎 중복 카드 변환`)으로 크리스탈을 추가 획득해 보세요.",
                 ephemeral=True
             )
             return

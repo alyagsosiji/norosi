@@ -1243,7 +1243,7 @@ class AttendanceRankingView(core.SafeView):
         if not page_items:
             embed.add_field(
                 name="📭 아직 출석 기록이 없습니다",
-                value="`/설정` (`📅 일일 출석체크`)으로 첫 출석의 주인공이 되어보세요!",
+                value="`/출석체크`로 첫 출석의 주인공이 되어보세요!",
                 inline=False
             )
         else:

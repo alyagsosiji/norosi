@@ -2156,7 +2156,7 @@ def build_invite_embed(
             "• **🛡️ 안전한 기본 설정:** 감사 로그·고정 메시지·환영 배너·레이드 방어 등 서버 자동화 기능은 초대 시 **기본 OFF** 상태이므로 기존 서버 채널을 어지럽히지 않습니다.\n"
             "• **🎛️ 모듈별 ON/OFF:** 서버 관리자는 `/설정` ➔ `⚙️ 고급 1p` ➔ `🎛️ 서버 기능 ON/OFF`에서 원하는 기능만 켜거나 끌 수 있습니다.\n"
             f"• **🔗 봇 초대 링크:** [여기를 클릭해 내 서버에 초대하기]({inv_url})\n"
-            f"• **🏠 공식 서포트 & 문의:** [공식 이슈·서포트 센터]({core.SUPPORT_SERVER_URL}) 또는 `/설정` (`🌐 일반 3p` ➔ `📬 봇 건의 & 피드백`)"
+            f"• **🏠 공식 서포트 & 문의:** [공식 이슈·서포트 센터]({core.SUPPORT_SERVER_URL}) 또는 `/건의`"
         ),
         color=discord.Color.from_rgb(56, 189, 248),
         timestamp=datetime.datetime.now(core.KST),
