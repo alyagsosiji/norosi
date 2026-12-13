@@ -16,22 +16,28 @@ VERSION_HISTORY: list[dict[str, Any]] = [
         "user_notes": {
             "added": [
                 "이제 `/설정`에 들어가지 않아도 채팅창에서 바로 **`/출석체크`** 슬래시 명령어를 사용할 수 있어요 (핵심 슬래시 9종 편입).",
+                "낚시 가방·상점·수족관·랭킹·도감 보상·어시장 시세·배너·보스 레이드 화면에 **`↩️ 낚시터로 돌아가기`** 버튼을, 타인의 삶 도전과제 화면에 **`🎮 이야기로 돌아가기`** 버튼을, 농장·펫·요리 하단 탭에 **`🏠 허브`** 버튼을 추가했어요.",
+                "`/출석체크` 완료 화면에 **`☀️ 일일 루틴`**, 일일 루틴 허브에 **`🌱 오늘목표`**, 통합 자산 랭킹에 **`💱 환전소`** 바로가기 버튼을 추가했어요.",
             ],
             "improved": [
+                "`/설정` 기능 검색이 **`출첵`, `가챠`, `bgm`, `어항`, `타인의인생`, `버그`** 같은 줄임말·영문·띄어쓰기 생략 검색어까지 정확도 순으로 찾아주도록 강화하고, `/설정` 홈 요약에 보유 낚시 골드와 미출석 안내를 함께 표시했어요.",
+                "일일 루틴·주간 미션·환전소·쇼케이스 화면 간 이동이 새 메시지를 쌓지 않고 현재 화면에서 바로 전환되도록 다듬고, 통합 자산 랭킹 탭 전환과 낚시·원신·스타레일·타인의 삶·루틴 조회를 비차단 캐시 기반으로 최적화했어요.",
+                "`/출석체크` 완료 후 **`⚙️ /설정`** 버튼이 구 메뉴 대신 최신 통합 `/설정` 허브를 바로 열도록 개선하고, 서버에서 끈 모듈은 빠른 버튼에서도 깔끔하게 안내해요.",
                 "서버 관리자가 `/설정` → `고급` → `기능별 ON/OFF 제어`에서 출석체크를 끈 경우 단독 `/출석체크` 명령어도 서버 설정에 맞춰 안내·차단되도록 일원화했어요.",
-                "`타인의 삶` 명칭을 게임 화면·도감·랭킹·도전과제·봇 초대 안내 전반에 걸쳐 통일하고, 하드코어 스터디 휴식 안내에 음소거 해제 인원 표시를 추가했어요.",
+                "`타인의 삶` 명칭을 게임 화면·도감·랭킹·도전과제·쇼케이스·봇 초대 안내 전반에 걸쳐 통일하고, 하드코어 스터디 휴식 안내에 음소거 해제 인원 표시를 추가했어요.",
             ],
             "fixed": [
-                "서버 기능 ON/OFF 제어판의 **보안·관리 강화형** 원클릭 프리셋 적용 시 레이드 비상방어가 함께 켜지지 않던 키 불일치 오류를 수정했어요.",
+                "`/출석체크` 완료 화면에서 **`☀️ 일일 루틴`** 버튼 호출 시 인자 순서 불일치로 오류가 나던 문제와, 서버 기능 프리셋 **보안·관리 강화형**의 레이드 비상방어 키 불일치 오류를 수정했어요.",
             ],
         },
         "fixed": [
             "bot.py, deploy/force_resync.py, cogs/help.py, README.md: prune_slash_tree_to_core 허용 목록에 '출석체크' 추가 및 핵심 슬래시 9종 동기화·안내 일원화",
-            "cogs/dday.py: DDayCog.attendance_check_cmd에 core.is_guild_feature_enabled(..., 'feat_attendance') 가드 추가 및 하드코어 스터디 휴식 안내에 unmuted_count 반영",
-            "cogs/dashboard.py: 오늘 출석체크 설명에 (/출석체크 지원) 표기 반영",
-            "core.py: GUILD_FEATURE_PRESETS['security']의 오타 키 feat_raid_defense를 feat_raid_def로 수정 및 회귀 테스트 추가",
-            "cogs/other_life.py, other_life_core.py, cogs/stats.py, README.md: 잔존하던 구 명칭(타인의 인생)을 공식 명칭(타인의 삶)으로 통일",
-            "deploy/setup_gcp.sh, .env.example, README.md, bot.py, package.json: .env.example 경로/항목, 고급 4p 낚시 배너, 개인정보 고지, 봇주 !도움말 카운트 및 프리뷰 페이지 최신화",
+            "cogs/dday.py: AttendanceQuickActionView의 DailyRoutineHubView 인자 순서 버그 수정, /설정 최신화·☀️ 일일 루틴·모듈 토글 가드 추가, 하드코어 스터디 unmuted_count 반영",
+            "cogs/dashboard.py, cogs/help.py: search_dashboard_features 동의어·공백무시·라벨 우선 관련도 정렬 강화, 홈 요약 골드·미출석 힌트 추가 및 반복 정규식 사전 컴파일",
+            "cogs/fishing.py, fishing_core.py: 8종 낚시 서브뷰에 ↩️ 낚시터로 돌아가기 추가 및 get_fishing_pokedex_milestone_status 비차단 캐시 최적화",
+            "cogs/life.py, cogs/routine.py, cogs/economy.py: 생활 하단 탭 🏠 허브 추가, 루틴·환전소·주간미션·쇼케이스 인플레이스 전환 및 수족관·삶 명칭 통일, 자산 랭킹 즉시 탭 전환 및 💱 환전소 추가",
+            "core.py, genshin_core.py, hsr_core.py, other_life_core.py, routine_core.py: 8종 읽기 전용 조회 함수 비차단 캐시 전환·단일 패스 집계·중복 로드 제거 및 반복 정규식 사전 컴파일",
+            ".gitignore, deploy/setup_gcp.sh, .env.example, README.md, bot.py, package.json: .ci_venv/node_modules/dist 무시 규칙 추가 및 최신화",
         ],
     },
     {

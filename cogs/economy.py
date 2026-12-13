@@ -1270,7 +1270,8 @@ class EconomyLeaderboardView(core.SafeView):
         await core.safe_defer(interaction)
         self.guild_id = self.guild_id or (interaction.guild_id or 0)
         self.mode = "net_worth"
-        self.lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, self.guild_id)
+        if not self.lb:
+            self.lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, self.guild_id)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="💎 크리스탈순", style=discord.ButtonStyle.secondary, row=0)
@@ -1278,7 +1279,8 @@ class EconomyLeaderboardView(core.SafeView):
         await core.safe_defer(interaction)
         self.guild_id = self.guild_id or (interaction.guild_id or 0)
         self.mode = "crystal"
-        self.lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, self.guild_id)
+        if not self.lb:
+            self.lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, self.guild_id)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🪙 낚시골드순", style=discord.ButtonStyle.secondary, row=0)
@@ -1286,7 +1288,8 @@ class EconomyLeaderboardView(core.SafeView):
         await core.safe_defer(interaction)
         self.guild_id = self.guild_id or (interaction.guild_id or 0)
         self.mode = "gold"
-        self.lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, self.guild_id)
+        if not self.lb:
+            self.lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, self.guild_id)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
@@ -1295,6 +1298,14 @@ class EconomyLeaderboardView(core.SafeView):
         self.guild_id = self.guild_id or (interaction.guild_id or 0)
         self.lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, self.guild_id)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="💱 환전소", style=discord.ButtonStyle.success, row=0)
+    async def btn_open_exchange(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        from cogs import routine
+        gid = self.guild_id or (interaction.guild_id or 0)
+        v = routine.CurrencyExchangeView(interaction.user, gid)
+        await interaction.followup.send(embed=v.build_embed(), view=v, ephemeral=True, wait=True)
 
 
 # ==========================================

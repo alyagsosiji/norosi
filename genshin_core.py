@@ -1584,7 +1584,7 @@ def compute_genshin_artifact_score(art: dict) -> tuple[float, float, str]:
     base_rv = 0.0
     for s in subs:
         s_str = str(s)
-        m = re.search(r"([0-9]+(?:\.[0-9]+)?)", s_str)
+        m = _RE_SUBSTAT_NUM.search(s_str)
         val = float(m.group(1)) if m else 0.0
         if "치명타 확률" in s_str:
             base_cv += val * 2.0
@@ -2389,48 +2389,88 @@ def analyze_genshin_party(party_chars: list[dict]) -> dict:
     }
 
 
+_RE_SUBSTAT_NUM = re.compile(r"([0-9]+(?:\.[0-9]+)?)")
+
+
 def get_genshin_pokedex_stats(guild_id: int, user_id: int) -> dict:
     chars, weapons = load_genshin_kr_db()
     artifacts = GENSHIN_ARTIFACTS
+    u_key = str(user_id)
     with core._DATA_LOCK:
-        data = core.load_data()
-        u_data = ensure_genshin_user(data, guild_id, user_id)
+        data = core.get_cached_data()
+        u_data = core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key)
+        if not u_data:
+            u_data = core.safe_get_dict(data, "genshin_users", str(guild_id or 0), u_key)
         owned_map = copy.deepcopy(core.as_dict(u_data.get("items")))
 
     all_master = chars + weapons + artifacts
-    wishable_master = [it for it in all_master if it.get("wishable", True)]
-
     owned_all = []
     unowned_all = []
+    w_owned = 0
+    w_total = 0
     for it in all_master:
         ik = it["item_key"]
-        if ik in owned_map and isinstance(owned_map[ik], dict):
-            merged = {**it, **owned_map[ik]}
-            owned_all.append(merged)
+        is_owned = ik in owned_map and isinstance(owned_map[ik], dict)
+        if it.get("wishable", True):
+            w_total += 1
+            if is_owned:
+                w_owned += 1
+        if is_owned:
+            owned_all.append({**it, **owned_map[ik]})
         else:
             unowned_all.append(dict(it))
+    w_total = max(1, w_total)
 
-    w_owned = sum(1 for it in wishable_master if it["item_key"] in owned_map)
-    w_total = max(1, len(wishable_master))
+    c5_tot = c5_own = c4_tot = c4_own = 0
+    for c in chars:
+        rk = c["rank"]
+        own = c["item_key"] in owned_map
+        if rk == 5:
+            c5_tot += 1
+            if own:
+                c5_own += 1
+        elif rk == 4:
+            c4_tot += 1
+            if own:
+                c4_own += 1
 
-    c5_tot = sum(1 for c in chars if c["rank"] == 5)
-    c5_own = sum(1 for c in chars if c["rank"] == 5 and c["item_key"] in owned_map)
-    c4_tot = sum(1 for c in chars if c["rank"] == 4)
-    c4_own = sum(1 for c in chars if c["rank"] == 4 and c["item_key"] in owned_map)
-    w5_tot = sum(1 for w in weapons if w["rank"] == 5)
-    w5_own = sum(1 for w in weapons if w["rank"] == 5 and w["item_key"] in owned_map)
-    w4_tot = sum(1 for w in weapons if w["rank"] == 4)
-    w4_own = sum(1 for w in weapons if w["rank"] == 4 and w["item_key"] in owned_map)
-    w3_tot = sum(1 for w in weapons if w["rank"] == 3)
-    w3_own = sum(1 for w in weapons if w["rank"] == 3 and w["item_key"] in owned_map)
-    w21_tot = sum(1 for w in weapons if w["rank"] in (1, 2))
-    w21_own = sum(1 for w in weapons if w["rank"] in (1, 2) and w["item_key"] in owned_map)
-    a5_tot = sum(1 for a in artifacts if a["rank"] == 5)
-    a5_own = sum(1 for a in artifacts if a["rank"] == 5 and a["item_key"] in owned_map)
-    a4_tot = sum(1 for a in artifacts if a["rank"] == 4)
-    a4_own = sum(1 for a in artifacts if a["rank"] == 4 and a["item_key"] in owned_map)
-    a3_tot = sum(1 for a in artifacts if a["rank"] == 3)
-    a3_own = sum(1 for a in artifacts if a["rank"] == 3 and a["item_key"] in owned_map)
+    w5_tot = w5_own = w4_tot = w4_own = w3_tot = w3_own = w21_tot = w21_own = 0
+    for w in weapons:
+        rk = w["rank"]
+        own = w["item_key"] in owned_map
+        if rk == 5:
+            w5_tot += 1
+            if own:
+                w5_own += 1
+        elif rk == 4:
+            w4_tot += 1
+            if own:
+                w4_own += 1
+        elif rk == 3:
+            w3_tot += 1
+            if own:
+                w3_own += 1
+        elif rk in (1, 2):
+            w21_tot += 1
+            if own:
+                w21_own += 1
+
+    a5_tot = a5_own = a4_tot = a4_own = a3_tot = a3_own = 0
+    for a in artifacts:
+        rk = a["rank"]
+        own = a["item_key"] in owned_map
+        if rk == 5:
+            a5_tot += 1
+            if own:
+                a5_own += 1
+        elif rk == 4:
+            a4_tot += 1
+            if own:
+                a4_own += 1
+        elif rk == 3:
+            a3_tot += 1
+            if own:
+                a3_own += 1
 
     rate = (len(owned_all) / max(1, len(all_master))) * 100.0
     bar = core.format_progress_bar(len(owned_all), max(1, len(all_master)), slots=10)

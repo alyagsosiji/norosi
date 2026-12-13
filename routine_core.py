@@ -133,15 +133,22 @@ def record_weekly_activity(data: dict, user_id: int, user_name: str, key: str, d
 # ==========================================
 # 1. 오늘의 일일 루틴 통합 상태 & 일괄 수령
 # ==========================================
-def get_daily_routine_status(guild_id: int, user_id: int, user_name: str = "유저") -> Dict[str, Any]:
-    data = core.load_data()
-    today = core.get_today_str()
-    g_key = str(guild_id or 0)
-    u_key = str(user_id)
-    now_ts = time.time()
+def get_daily_routine_status(
+    guild_id: int,
+    user_id: int,
+    user_name: str = "유저",
+    data: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    with core._DATA_LOCK:
+        d = data if isinstance(data, dict) else core.get_cached_data()
+        today = core.get_today_str()
+        g_key = str(guild_id or 0)
+        u_key = str(user_id)
+        now_ts = time.time()
 
-    prof = core.ensure_user_profile(data, user_id, user_name)
-    rb = _ensure_routine_bucket(prof)
+        prof = core.ensure_user_profile(d, user_id, user_name)
+        rb = _ensure_routine_bucket(prof)
+        data = d
 
     # 1) 출석체크
     g_att = core.safe_get_dict(data, "guild_attendance", g_key, u_key) if guild_id else core.as_dict(prof.get("attendance"))
@@ -310,23 +317,29 @@ def bulk_claim_daily_rewards(guild_id: int, user_id: int, user_name: str = "유�
 # ==========================================
 # 2. 크리스탈 ⇄ 낚시 골드 환전소 (일일 한도)
 # ==========================================
-def get_exchange_state(guild_id: int, user_id: int, user_name: str = "유저") -> Dict[str, Any]:
-    data = core.load_data()
-    today = core.get_today_str()
-    prof = core.ensure_user_profile(data, user_id, user_name)
-    fu = fishing_core.ensure_fishing_user(data, guild_id, user_id, user_name)
-    rb = _ensure_routine_bucket(prof)
-    ex = rb.get("exchange")
-    if not isinstance(ex, dict) or ex.get("date") != today:
-        ex = {"date": today, "g2c": 0, "c2g": 0}
-    return {
-        "today": today,
-        "crystals": int(prof.get("crystals", 0) or 0),
-        "gold": int(fu.get("gold", 0) or 0),
-        "g2c_used": int(ex.get("g2c", 0) or 0),
-        "c2g_used": int(ex.get("c2g", 0) or 0),
-        "limit": EXCHANGE_DAILY_LIMIT,
-    }
+def get_exchange_state(
+    guild_id: int,
+    user_id: int,
+    user_name: str = "유저",
+    data: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    with core._DATA_LOCK:
+        d = data if isinstance(data, dict) else core.get_cached_data()
+        today = core.get_today_str()
+        prof = core.ensure_user_profile(d, user_id, user_name)
+        fu = fishing_core.ensure_fishing_user(d, guild_id, user_id, user_name)
+        rb = _ensure_routine_bucket(prof)
+        ex = rb.get("exchange")
+        if not isinstance(ex, dict) or ex.get("date") != today:
+            ex = {"date": today, "g2c": 0, "c2g": 0}
+        return {
+            "today": today,
+            "crystals": int(prof.get("crystals", 0) or 0),
+            "gold": int(fu.get("gold", 0) or 0),
+            "g2c_used": int(ex.get("g2c", 0) or 0),
+            "c2g_used": int(ex.get("c2g", 0) or 0),
+            "limit": EXCHANGE_DAILY_LIMIT,
+        }
 
 
 def exchange_currency(guild_id: int, user_id: int, direction: str, user_name: str = "유저") -> Tuple[bool, str]:
@@ -579,59 +592,70 @@ def water_partner_farm(guild_id: int, user_id: int, user_name: str = "유저") -
 # ==========================================
 # 5. 통합 수집품 쇼케이스 요약 빌더
 # ==========================================
-def build_showcase_data(guild_id: int, user_id: int, user_name: str = "유저") -> Dict[str, Any]:
-    data = core.load_data()
-    g_key = str(guild_id or 0)
-    u_key = str(user_id)
-    prof = core.ensure_user_profile(data, user_id, user_name)
+def build_showcase_data(
+    guild_id: int,
+    user_id: int,
+    user_name: str = "유저",
+    data: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    with core._DATA_LOCK:
+        d = data if isinstance(data, dict) else core.get_cached_data()
+        g_key = str(guild_id or 0)
+        u_key = str(user_id)
+        prof = core.ensure_user_profile(d, user_id, user_name)
 
-    # 1) 프로세카 5인 덱 & 최강 카드
-    ug = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
-    cards_dict = core.as_dict(ug.get("cards"))
-    deck_ids = [str(x) for x in (prof.get("deck") or [])]
-    deck_cards = [cards_dict[cid] for cid in deck_ids if cid in cards_dict and isinstance(cards_dict[cid], dict)]
-    all_cards = [c for c in cards_dict.values() if isinstance(c, dict)]
-    all_cards.sort(key=lambda c: -core.get_card_power(c))
-    deck_power = sum(core.get_card_power(c) for c in deck_cards)
+        # 1) 프로세카 5인 덱 & 최강 카드
+        ug = core.safe_get_dict(d, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
+        cards_dict = core.as_dict(ug.get("cards"))
+        deck_ids = [str(x) for x in (prof.get("deck") or [])]
+        deck_cards = [dict(cards_dict[cid]) for cid in deck_ids if cid in cards_dict and isinstance(cards_dict[cid], dict)]
+        all_cards = [dict(c) for c in cards_dict.values() if isinstance(c, dict)]
+        all_cards.sort(key=lambda c: -core.get_card_power(c))
+        deck_power = sum(core.get_card_power(c) for c in deck_cards)
 
-    # 2) 원신 4인 파티 & 보유 요약
-    gi_u = core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key)
-    gi_items = core.as_dict(gi_u.get("items"))
-    gi_party_keys = [str(x) for x in (gi_u.get("party") or [])]
-    gi_party = [gi_items[k] for k in gi_party_keys if k in gi_items and isinstance(gi_items[k], dict)]
-    gi_r5 = sum(1 for v in gi_items.values() if isinstance(v, dict) and int(v.get("rank", 0) or 0) == 5)
+        # 2) 원신 4인 파티 & 보유 요약
+        gi_u = core.safe_get_dict(d, "genshin_users", core.GLOBAL_GACHA_BUCKET, u_key)
+        gi_items = core.as_dict(gi_u.get("items"))
+        gi_party_keys = [str(x) for x in (gi_u.get("party") or [])]
+        gi_party = [dict(gi_items[k]) for k in gi_party_keys if k in gi_items and isinstance(gi_items[k], dict)]
+        gi_r5 = sum(1 for v in gi_items.values() if isinstance(v, dict) and int(v.get("rank", 0) or 0) == 5)
 
-    # 3) 스타레일 4인 편대 & 보유 요약
-    hsr_u = core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key)
-    hsr_items = core.as_dict(hsr_u.get("items"))
-    hsr_party_keys = [str(x) for x in (hsr_u.get("party") or [])]
-    hsr_party = [hsr_items[k] for k in hsr_party_keys if k in hsr_items and isinstance(hsr_items[k], dict)]
-    hsr_r5 = sum(1 for v in hsr_items.values() if isinstance(v, dict) and int(v.get("rank", 0) or 0) == 5)
+        # 3) 스타레일 4인 편대 & 보유 요약
+        hsr_u = core.safe_get_dict(d, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key)
+        hsr_items = core.as_dict(hsr_u.get("items"))
+        hsr_party_keys = [str(x) for x in (hsr_u.get("party") or [])]
+        hsr_party = [dict(hsr_items[k]) for k in hsr_party_keys if k in hsr_items and isinstance(hsr_items[k], dict)]
+        hsr_r5 = sum(1 for v in hsr_items.values() if isinstance(v, dict) and int(v.get("rank", 0) or 0) == 5)
 
-    # 4) 낚시 수족관 대표 대물
-    f_sum = fishing_core.get_user_fishing_summary(guild_id, user_id, user_name)
-    fu = f_sum["user"]
-    tank = [it for it in (fu.get("tank") or []) if isinstance(it, dict)]
-    tank_sorted = sorted(tank, key=lambda it: (-int(it.get("rarity", 1) or 1), -float(it.get("length_cm", 0) or 0)))
+        # 4) 낚시 수족관 대표 대물 (동일 캐시 스냅샷에서 직접 읽어 중복 로드 제거)
+        fu = fishing_core.ensure_fishing_user(d, guild_id, user_id, user_name)
+        tank = [dict(it) for it in (fu.get("tank") or []) if isinstance(it, dict)]
+        tank_sorted = sorted(tank, key=lambda it: (-int(it.get("rarity", 1) or 1), -float(it.get("length_cm", 0) or 0)))
 
-    # 5) 타인의 삶 요약
-    ol_u = core.safe_get_dict(data, "other_life_users", g_key, u_key)
-    ol_endings = len([k for k, v in core.as_dict(ol_u.get("unlocked_endings")).items() if v])
-    ol_best = int(ol_u.get("best_score", 0) or 0)
+        # 5) 타인의 삶 요약
+        ol_u = core.safe_get_dict(d, "other_life_users", g_key, u_key)
+        ol_endings = sum(1 for v in core.as_dict(ol_u.get("unlocked_endings")).values() if v)
+        ol_best = int(ol_u.get("best_score", 0) or 0)
+
+        oshi = prof.get("oshi") or "미설정"
+        crystals = int(prof.get("crystals", 0) or 0)
+        gold = int(fu.get("gold", 0) or 0)
+        gi_total = len(gi_items)
+        hsr_total = len(hsr_items)
 
     return {
         "user_name": user_name,
-        "oshi": prof.get("oshi") or "미설정",
-        "crystals": int(prof.get("crystals", 0) or 0),
-        "gold": int(fu.get("gold", 0) or 0),
+        "oshi": oshi,
+        "crystals": crystals,
+        "gold": gold,
         "sekai_total": len(all_cards),
         "sekai_deck": deck_cards,
         "sekai_deck_power": deck_power,
         "sekai_top3": all_cards[:3],
-        "gi_total": len(gi_items),
+        "gi_total": gi_total,
         "gi_r5": gi_r5,
         "gi_party": gi_party,
-        "hsr_total": len(hsr_items),
+        "hsr_total": hsr_total,
         "hsr_r5": hsr_r5,
         "hsr_party": hsr_party,
         "tank_top3": tank_sorted[:3],

@@ -1510,6 +1510,11 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: d
         return None
 
 
+_RE_PAGE_NUM_P = re.compile(r"(\d+)p")
+_RE_PAGE_SLASH = re.compile(r"(\d+)\s*/\s*(\d+)")
+_RE_WHITESPACE = re.compile(r"\s+")
+
+
 def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -> None:
     """커스텀 _restore_from_message가 없는 View에 대해 메시지 임베드/컴포넌트로부터 페이지·필터 상태를 자동 복원합니다."""
     msg = getattr(interaction, "message", None)
@@ -1524,12 +1529,12 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
             lbl = getattr(comp, "label", "") or ""
             is_dis = bool(getattr(comp, "disabled", False))
             if is_dis and (":pnum:" in cid or lbl.startswith("● ")):
-                m_num = re.search(r"(\d+)p", lbl)
+                m_num = _RE_PAGE_NUM_P.search(lbl)
                 if m_num:
                     restored_page_0 = max(0, int(m_num.group(1)) - 1)
                     break
             elif is_dis and ("/" in lbl):
-                m_sl = re.search(r"(\d+)\s*/\s*(\d+)", lbl)
+                m_sl = _RE_PAGE_SLASH.search(lbl)
                 if m_sl:
                     restored_page_0 = max(0, int(m_sl.group(1)) - 1)
                     break
@@ -2145,7 +2150,7 @@ def load_proseka_kr_db():
             prefix = c.get("prefix", "기본")
             asset_name = c.get("assetbundleName", "")
             raw_phrase = (c.get("gachaPhrase") or "").strip()
-            clean_phrase = re.sub(r"\s+", " ", raw_phrase) if raw_phrase and raw_phrase != "-" else ""
+            clean_phrase = _RE_WHITESPACE.sub(" ", raw_phrase) if raw_phrase and raw_phrase != "-" else ""
 
             card_obj = {
                 "id": cid,
@@ -2209,7 +2214,7 @@ def load_proseka_kr_db():
             char_id = l2d.get("characterId")
             serif = (l2d.get("serif") or "").strip()
             if char_id in CHARACTER_MAP and serif and serif != "-":
-                clean_serif = re.sub(r"\s+", " ", serif)
+                clean_serif = _RE_WHITESPACE.sub(" ", serif)
                 c_info = CHARACTER_MAP[char_id]
                 parsed_quotes.append({
                     "char_id": char_id,

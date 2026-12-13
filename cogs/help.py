@@ -1734,6 +1734,12 @@ CATEGORY_DROPDOWN_OPTIONS = [
 ]
 
 
+_CORE_SLASH_DISPLAY_SET = frozenset({
+    "/설정", "/도움말", "/출석체크", "/건의", "/후원", "/초대", "/약관", "/데이터삭제", "/서버데이터삭제"
+})
+_RE_HELP_PERM_PREFIX = re.compile(r"^\[(?:서버\s*관리자|봇\s*주인(?:\s*전용)?)\]\s*")
+
+
 def _filter_catalog(category: str = "all", search_kw: str = "", perm_filter: str = "all") -> List[Dict[str, Any]]:
     filtered = COMMAND_CATALOG
     if category != "all":
@@ -1742,14 +1748,13 @@ def _filter_catalog(category: str = "all", search_kw: str = "", perm_filter: str
         filtered = [c for c in filtered if c.get("perm", "user") == perm_filter]
     if search_kw.strip():
         kw = search_kw.strip().lower()
-        filtered = [
-            c for c in filtered
-            if kw in c["name"].lower()
-            or kw in c["desc"].lower()
-            or kw in c["example"].lower()
-            or kw in c["cat_label"].lower()
-            or kw in c.get("settings_path", "").lower()
-        ]
+        kw_compact = kw.replace(" ", "")
+        out = []
+        for c in filtered:
+            blob = f"{c['name']} {c['desc']} {c['example']} {c['cat_label']} {c.get('settings_path', '')}".lower()
+            if kw in blob or (kw_compact and kw_compact in blob.replace(" ", "")):
+                out.append(c)
+        filtered = out
     return filtered
 
 
@@ -1862,8 +1867,8 @@ def build_help_embed(
         perm_key = item.get("perm", "user")
         perm_tag = "" if perm_key == "user" else f" `{PERM_SHORT_BADGE.get(perm_key, '').strip('[]')}`"
         settings_loc = str(item.get("settings_path") or "⚙️ /설정 허브").replace("`", "")
-        cmd_label = item["name"] if item["name"] in ("/설정", "/도움말", "/출석체크", "/건의", "/후원", "/초대", "/약관", "/데이터삭제", "/서버데이터삭제") else item["name"].lstrip("/")
-        desc_clean = re.sub(r"^\[(?:서버\s*관리자|봇\s*주인(?:\s*전용)?)\]\s*", "", str(item.get("desc") or "")).strip()
+        cmd_label = item["name"] if item["name"] in _CORE_SLASH_DISPLAY_SET else item["name"].lstrip("/")
+        desc_clean = _RE_HELP_PERM_PREFIX.sub("", str(item.get("desc") or "")).strip()
         params_str = str(item.get("params") or "").strip().replace("`", "")
         param_line = f"\n　• 옵션: `{params_str}`" if params_str and params_str != "없음" else ""
         embed.add_field(

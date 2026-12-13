@@ -778,9 +778,13 @@ def apply_life_choice(
         return True, f"📖 {next_age}세의 이야기로 이어집니다.", copy.deepcopy(u), copy.deepcopy(chosen)
 
 
-def get_other_life_ranking(guild_id: int | str, limit: int = 10) -> List[Dict[str, Any]]:
-    data = core.load_data()
-    g_map = core.safe_get_dict(data, "other_life_users", str(guild_id or 0))
+def get_other_life_ranking(
+    guild_id: int | str,
+    limit: int = 10,
+    data: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    d = data if isinstance(data, dict) else core.get_cached_data_ro()
+    g_map = core.safe_get_dict(d, "other_life_users", str(guild_id or 0))
     rows: List[Dict[str, Any]] = []
     for u_key, raw in g_map.items():
         if not isinstance(raw, dict):
@@ -897,10 +901,11 @@ def get_season_challenge_status(
     guild_id: int | str,
     user_id: int | str,
     user_name: str = "",
+    data: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """타인의 삶 시즌 도전과제 달성 및 수령 현황을 반환합니다."""
-    data = core.load_data()
-    u = ensure_other_life_user(data, guild_id, user_id, user_name)
+    """타인의 삶 시즌 도전과제 달성 및 수령 현황을 반환합니다 (비차단 캐시 조회)."""
+    d = data if isinstance(data, dict) else core.get_cached_data()
+    u = ensure_other_life_user(d, guild_id, user_id, user_name)
     claimed_set = set(str(x) for x in (u.get("season_challenges_claimed") or []))
     rows: List[Dict[str, Any]] = []
     claimable_cnt = 0

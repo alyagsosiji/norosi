@@ -1408,6 +1408,41 @@ class FishingCastView(core.SafeView):
         view.message = msg
 
 
+async def _return_to_fishing_cast(
+    interaction: discord.Interaction,
+    guild_id: int = 0,
+    *,
+    in_place: bool = True,
+) -> None:
+    """낚시 서브 화면에서 개인 낚시터 메인 대시보드(FishingCastView)로 돌아갑니다."""
+    msg_flags = getattr(getattr(interaction, "message", None), "flags", None)
+    is_ephemeral_msg = bool(msg_flags and getattr(msg_flags, "ephemeral", False))
+    replace_existing = in_place or is_ephemeral_msg
+
+    await core.safe_defer(interaction, ephemeral=not replace_existing)
+    gid = guild_id or (interaction.guild_id or 0)
+    summary = await asyncio.to_thread(
+        fishing_core.get_user_fishing_summary, gid, interaction.user.id, interaction.user.display_name
+    )
+    cast_view = FishingCastView(interaction.user, gid, summary=summary)
+    emb = cast_view.build_dashboard_embed()
+    if replace_existing:
+        edited = await core.safe_edit_response(interaction, embed=emb, view=cast_view, attachments=[])
+        if edited is not None:
+            cast_view.message = edited
+            return
+        if interaction.message is not None:
+            cast_view.message = interaction.message
+            return
+    msg = await interaction.followup.send(
+        embed=emb,
+        view=cast_view,
+        ephemeral=not replace_existing,
+        wait=True,
+    )
+    cast_view.message = msg
+
+
 class FishingBannerView(core.SafeView):
     """글로벌 낚시터 배너 열람 & [봇 주인 전용] 자동 로테이션/고정 배너 제어 뷰"""
 
@@ -1619,6 +1654,10 @@ class FishingBannerView(core.SafeView):
         mv = FishingMarketView(self.user, self.guild_id)
         msg = await interaction.followup.send(embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
         mv.message = msg
+
+    @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_back_fishing(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _return_to_fishing_cast(interaction, self.guild_id, in_place=True)
 
 
 
@@ -2109,6 +2148,10 @@ class FishingBagView(core.SafeView):
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=True)
+
+    @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=3)
+    async def btn_back_fishing(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _return_to_fishing_cast(interaction, self.guild_id, in_place=True)
 
     @discord.ui.button(label="🧹 ★1~2 판매", style=discord.ButtonStyle.secondary, row=4)
     async def btn_sell_low(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2987,6 +3030,11 @@ class FishingAquariumView(core.SafeView):
         self.sync_controls()
         await self.update_with_png(interaction, interaction.message)
 
+    @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=3)
+    async def btn_back_fishing(self, interaction: discord.Interaction, button: discord.ui.Button):
+        is_owner_tank = bool(self.target_user and interaction.user.id == getattr(self.target_user, "id", 0))
+        await _return_to_fishing_cast(interaction, self.guild_id, in_place=is_owner_tank)
+
 
 # ==========================================
 # 5. 낚시 장비 · 미끼 상점 & 강화/미끼제작 공방 View
@@ -3391,6 +3439,10 @@ class FishingShopView(core.SafeView):
         msg = await interaction.followup.send(embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
         mv.message = msg
 
+    @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=3)
+    async def btn_back_fishing(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _return_to_fishing_cast(interaction, self.guild_id, in_place=True)
+
 
 
 # ==========================================
@@ -3679,6 +3731,10 @@ class FishingRankingView(core.SafeView):
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
+    @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=2)
+    async def btn_back_fishing(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _return_to_fishing_cast(interaction, self.guild_id, in_place=False)
+
 
 # ==========================================
 # 7. 일일 낚시 의뢰 View
@@ -3835,6 +3891,10 @@ class FishingPokedexMilestoneView(core.SafeView):
             )
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
             await interaction.followup.send(msg, ephemeral=True)
+
+    @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_back_fishing(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _return_to_fishing_cast(interaction, self.guild_id, in_place=True)
 
 
 # ==========================================
@@ -4269,6 +4329,10 @@ class FishingMarketView(core.SafeView):
         await core.safe_defer(interaction)
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
+    @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_back_fishing(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _return_to_fishing_cast(interaction, self.guild_id, in_place=True)
+
 
 # ==========================================
 # 10. 서버 협동 거대 대어 보스 레이드 View
@@ -4420,6 +4484,10 @@ class FishingBossRaidView(core.SafeView):
         await core.safe_defer(interaction)
         await self.reload()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_back_fishing(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _return_to_fishing_cast(interaction, self.guild_id, in_place=False)
 
 
 # ==========================================

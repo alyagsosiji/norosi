@@ -301,14 +301,27 @@ class AttendanceCalendarView(core.SafeView):
 
 
 class AttendanceQuickActionView(core.SafeView):
-    """출석체크 결과 하단에서 바로 월간 캘린더, 출석 랭킹, 오늘목표, 카드도감, 빠른 메뉴로 이동하는 버튼 뷰"""
+    """출석체크 결과 하단에서 바로 월간 캘린더, 일일 루틴, 출석 랭킹, 오늘목표, 카드도감, /설정으로 이동하는 버튼 뷰"""
     def __init__(self, bot_instance, user: discord.User):
         super().__init__(timeout=600)
         self.bot_instance = bot_instance
         self.user = user
 
+    async def _check_feat(self, interaction: discord.Interaction, feat_key: str, label: str) -> bool:
+        gid = interaction.guild_id or 0
+        if gid and not core.is_guild_feature_enabled(gid, feat_key):
+            await core.safe_send_response(
+                interaction,
+                f"⛔ 이 서버에서는 **{label}** 기능이 관리자에 의해 비활성화되어 있습니다.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
     @discord.ui.button(label="🗓️ 출석 캘린더", style=discord.ButtonStyle.primary, row=0)
     async def open_calendar(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_feat(interaction, "feat_attendance_cal", "월간 출석달력"):
+            return
         await core.safe_defer(interaction)
         guild_id = interaction.guild_id or 0
         guild_name = interaction.guild.name if interaction.guild else "개인 메시지(DM)"
@@ -322,16 +335,32 @@ class AttendanceQuickActionView(core.SafeView):
         view = AttendanceCalendarView(self.bot_instance, interaction.user, cal_info)
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
+    @discord.ui.button(label="☀️ 일일 루틴", style=discord.ButtonStyle.success, row=0)
+    async def open_daily_routine(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_feat(interaction, "feat_daily_routine", "오늘의 일일 루틴"):
+            return
+        await core.safe_defer(interaction)
+        from cogs import routine as routine_cog
+        gid = interaction.guild_id or 0
+        view = routine_cog.DailyRoutineHubView(self.bot_instance or interaction.client, interaction.user, gid)
+        await view.reload()
+        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        view.message = msg
+
     @discord.ui.button(label="🏆 출석랭킹", style=discord.ButtonStyle.secondary, row=0)
     async def open_guild_rank(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_feat(interaction, "feat_attendance_rank", "출석체크 랭킹"):
+            return
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
         init_scope = "guild" if interaction.guild else "global"
         view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
-    @discord.ui.button(label="🌱 오늘목표", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🌱 오늘목표", style=discord.ButtonStyle.secondary, row=0)
     async def open_todo_grass(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_feat(interaction, "feat_todo_grass", "오늘목표 & 은하수잔디"):
+            return
         await core.safe_defer(interaction)
 
         def _ensure_todo(fresh: dict) -> dict:
@@ -345,6 +374,8 @@ class AttendanceQuickActionView(core.SafeView):
 
     @discord.ui.button(label="📖 카드도감", style=discord.ButtonStyle.secondary, row=1)
     async def open_pokedex(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_feat(interaction, "feat_pokedex_hub", "카드 도감"):
+            return
         await core.safe_defer(interaction)
         guild_id = interaction.guild_id or 0
         stats = await asyncio.to_thread(core.get_card_pokedex_stats, guild_id, interaction.user.id)
@@ -361,6 +392,8 @@ class AttendanceQuickActionView(core.SafeView):
 
     @discord.ui.button(label="🌾 내 농장", style=discord.ButtonStyle.success, row=1)
     async def open_my_farm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._check_feat(interaction, "feat_life_farm", "개인 농장"):
+            return
         await core.safe_defer(interaction)
         import cogs.life as life_cog
         gid = interaction.guild_id or 0
@@ -369,10 +402,23 @@ class AttendanceQuickActionView(core.SafeView):
 
     @discord.ui.button(label="⚙️ /설정", style=discord.ButtonStyle.secondary, row=1)
     async def open_quick_menu(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
+        await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
+        try:
+            from cogs import dashboard as dash_cog
+            dash_view = dash_cog.MasterDashboardView(
+                bot=self.bot_instance or interaction.client,
+                user=interaction.user,
+                guild=interaction.guild,
+                data=data,
+            )
+            msg = await interaction.followup.send(embed=dash_view.build_embed(), view=dash_view, ephemeral=True, wait=True)
+            dash_view.message = msg
+            return
+        except Exception:
+            pass
         menu_view = QuickMenuHubView(self.bot_instance, interaction.user, interaction.guild, data)
-        msg = await interaction.followup.send(embed=menu_view.build_embed(), view=menu_view, wait=True)
+        msg = await interaction.followup.send(embed=menu_view.build_embed(), view=menu_view, ephemeral=True, wait=True)
         menu_view.message = msg
 
 

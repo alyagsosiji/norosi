@@ -33,12 +33,13 @@ def _fmt_countdown(ready_at: float, now_ts: float) -> str:
 
 
 def _add_life_tab_switcher(view: discord.ui.View, active_tab: str, guild_id: int, row: int = 4) -> None:
-    """개인농장 · 공동농장 · 펫 · 요리 간 1클릭 즉시 전환 탭 바를 하단에 부착합니다."""
+    """개인농장 · 공동농장 · 펫 · 요리 · 생활 허브 간 1클릭 즉시 전환 탭 바를 하단에 부착합니다."""
     tabs = [
         ("farm", "🌾 개인농장"),
         ("gfarm", "🤝 공동농장"),
         ("pet", "🐾 펫"),
         ("cook", "🍳 요리"),
+        ("hub", "🏠 허브"),
     ]
     for key, label in tabs:
         is_cur = key == active_tab
@@ -70,6 +71,8 @@ def _add_life_tab_switcher(view: discord.ui.View, active_tab: str, guild_id: int
                 nv = CommunityFarmView(interaction.user, interaction.guild, overview=ov)
             elif _key == "pet":
                 nv = PetCareView(interaction.user, gid, overview=ov)
+            elif _key == "hub":
+                nv = LifeDashboardView(interaction.user, interaction.guild, overview=ov)
             else:
                 nv = CookingView(interaction.user, gid, overview=ov)
             await core.safe_edit_response(interaction, embed=nv.build_embed(), view=nv)  # type: ignore[attr-defined]

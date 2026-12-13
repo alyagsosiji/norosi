@@ -5383,10 +5383,14 @@ def get_fishing_pokedex_milestone_status(
     guild_id: int | str,
     user_id: int | str,
     user_name: str = "낚시꾼",
+    data: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """유저의 낚시 도감 수역별/전체 완성 마일스톤 현황을 반환합니다."""
-    data = core.load_data()
-    u = ensure_fishing_user(data, guild_id, user_id, user_name)
+    """유저의 낚시 도감 수역별/전체 완성 마일스톤 현황을 반환합니다 (비차단 캐시 조회)."""
+    d = data if isinstance(data, dict) else core.get_cached_data_ro()
+    u_key = str(user_id)
+    u = core.safe_get_dict(d, "fishing_users", core.GLOBAL_GACHA_BUCKET, u_key)
+    if not u:
+        u = core.safe_get_dict(d, "fishing_users", str(guild_id or 0), u_key)
     dex = u.get("pokedex") if isinstance(u.get("pokedex"), dict) else {}
     counts = _compute_pokedex_scope_counts(dex)
     claimed_set = set(str(x) for x in (u.get("pokedex_milestones_claimed") or []))

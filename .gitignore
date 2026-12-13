@@ -6,6 +6,9 @@ __pycache__/
 env/
 venv/
 .venv/
+.ci_venv/
+node_modules/
+dist/
 ENV/
 .env
 .env.local

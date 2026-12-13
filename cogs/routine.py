@@ -182,6 +182,28 @@ class DailyRoutineHubView(core.SafeView):
         v = CurrencyExchangeView(interaction.user, self.guild_id)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
+    @discord.ui.button(label="🌱 오늘목표", style=discord.ButtonStyle.secondary, row=1)
+    async def btn_todo(self, interaction: discord.Interaction, button: discord.ui.Button):
+        gid = self.guild_id or (interaction.guild_id or 0)
+        if gid and not core.is_guild_feature_enabled(gid, "feat_todo_grass"):
+            await core.safe_send_response(
+                interaction,
+                "⛔ 이 서버에서 **오늘목표 & 은하수잔디** 기능이 비활성화되어 있습니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction)
+        from cogs import dday
+
+        def _ensure_todo(fresh: dict) -> dict:
+            profile = core.ensure_user_profile(fresh, interaction.user.id, interaction.user.display_name)
+            core.ensure_user_todo_today(profile)
+            return profile
+
+        profile = await core.async_mutate_data(_ensure_todo)
+        v = dday.TodoTrackerView(interaction.user, profile)
+        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+
     @discord.ui.button(label="💑 파트너 물주기", style=discord.ButtonStyle.secondary, row=2)
     async def btn_partner_water(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
@@ -310,13 +332,17 @@ class CurrencyExchangeView(core.SafeView):
     async def btn_goto_daily(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = DailyRoutineHubView(interaction.client, interaction.user, self.guild_id)
-        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        edited = await core.safe_edit_response(interaction, embed=v.build_embed(), view=v)
+        if edited is None and interaction.message is None:
+            await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="🎯 주간 미션", style=discord.ButtonStyle.secondary, row=1)
     async def btn_goto_weekly(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = WeeklyMissionView(interaction.user, self.guild_id)
-        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        edited = await core.safe_edit_response(interaction, embed=v.build_embed(), view=v)
+        if edited is None and interaction.message is None:
+            await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
 
 # ==========================================
@@ -401,13 +427,17 @@ class WeeklyMissionView(core.SafeView):
     async def btn_daily(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = DailyRoutineHubView(interaction.client, interaction.user, self.guild_id)
-        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        edited = await core.safe_edit_response(interaction, embed=v.build_embed(), view=v)
+        if edited is None and interaction.message is None:
+            await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="💱 환전소", style=discord.ButtonStyle.secondary, row=0)
     async def btn_goto_ex(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = CurrencyExchangeView(interaction.user, self.guild_id)
-        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        edited = await core.safe_edit_response(interaction, embed=v.build_embed(), view=v)
+        if edited is None and interaction.message is None:
+            await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -570,7 +600,7 @@ class ShowcaseView(core.SafeView):
         self.tab = "hoyoverse"
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🐠 수족관·인생", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🐠 수족관·삶", style=discord.ButtonStyle.secondary, row=1)
     async def btn_life(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.tab = "life"
@@ -586,7 +616,9 @@ class ShowcaseView(core.SafeView):
     async def btn_sc_daily(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = DailyRoutineHubView(interaction.client, interaction.user, self.guild_id)
-        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        edited = await core.safe_edit_response(interaction, embed=v.build_embed(), view=v)
+        if edited is None and interaction.message is None:
+            await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):

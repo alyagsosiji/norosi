@@ -1756,8 +1756,94 @@ class DashboardFeatureSearchModal(core.SafeModal, title="🔍 /설정 통합 기
         await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
 
 
+_SEARCH_SYNONYM_MAP: Dict[str, tuple[str, ...]] = {
+    "타인의인생": ("타인의 삶", "인생", "엔딩"),
+    "인생": ("타인의 삶", "엔딩"),
+    "삶": ("타인의 삶", "엔딩"),
+    "프세카": ("프로세카", "세카이", "가챠"),
+    "세카이": ("프로세카", "프세카", "라이브"),
+    "proseka": ("프로세카", "세카이"),
+    "pjsk": ("프로세카", "세카이"),
+    "원신": ("기원", "페이몬", "성유물"),
+    "genshin": ("원신", "기원"),
+    "스타레일": ("워프", "광추", "유물", "헤르타"),
+    "붕스": ("스타레일", "워프"),
+    "hsr": ("스타레일", "워프"),
+    "가챠": ("뽑기", "기원", "워프", "프로세카", "원신", "스타레일"),
+    "뽑기": ("가챠", "기원", "워프", "10회"),
+    "gacha": ("뽑기", "기원", "워프"),
+    "출첵": ("출석", "출석체크", "달력"),
+    "출석": ("출석체크", "달력", "루틴"),
+    "노래": ("음악", "플리", "라디오"),
+    "브금": ("음악", "라디오", "플리"),
+    "bgm": ("음악", "라디오", "플리"),
+    "music": ("음악", "플리", "라디오"),
+    "어항": ("수족관", "낚시"),
+    "물고기": ("낚시", "가방", "수족관"),
+    "fish": ("낚시", "수족관"),
+    "청소": ("메시지청소", "삭제"),
+    "문의": ("티켓", "건의"),
+    "ticket": ("티켓",),
+    "버그": ("건의", "피드백"),
+    "제보": ("건의", "피드백"),
+    "최애": ("오시", "프로필"),
+    "공부": ("뽀모도로", "스터디", "목표"),
+    "study": ("뽀모도로", "스터디"),
+    "디데이": ("d-day", "전광판"),
+    "dday": ("d-day", "전광판"),
+    "순위": ("랭킹",),
+    "rank": ("랭킹",),
+    "지갑": ("송금", "환전", "프로필"),
+    "골드": ("환전", "낚시"),
+    "크리스탈": ("송금", "환전", "출석"),
+    "보안": ("레이드", "감사로그", "방어"),
+    "로그": ("감사로그", "터미널"),
+    "환영": ("환영/작별", "배너"),
+    "음성": ("임시음성방", "라디오", "배속"),
+    "일정": ("예약 이벤트", "rsvp", "d-day", "미래시"),
+    "이벤트": ("예약 이벤트", "rsvp", "미래시"),
+    "todo": ("오늘목표", "잔디"),
+    "할일": ("오늘목표", "루틴"),
+}
+
+
+_RE_DASH_LABEL_PREFIX = re.compile(r"^\[(?:봇주인|서버관리자)\]\s*")
+_RE_DASH_DESC_PREFIX = re.compile(r"^\[[^\]]+\]\s*")
+
+
+def _token_matches_haystack(tok: str, haystack: str, compact_haystack: str) -> bool:
+    if tok in haystack or tok in compact_haystack:
+        return True
+    for syn in _SEARCH_SYNONYM_MAP.get(tok, ()):
+        s_low = syn.lower()
+        if s_low in haystack or s_low.replace(" ", "") in compact_haystack:
+            return True
+    return False
+
+
+def _score_search_match(tokens: List[str], label: str, haystack: str) -> int:
+    lbl_low = label.lower()
+    lbl_compact = lbl_low.replace(" ", "")
+    score = 0
+    for tok in tokens:
+        if tok == lbl_low or tok == lbl_compact:
+            score += 100
+        elif tok in lbl_low or tok in lbl_compact:
+            score += 40
+        elif any(
+            s.lower() in lbl_low or s.lower().replace(" ", "") in lbl_compact
+            for s in _SEARCH_SYNONYM_MAP.get(tok, ())
+        ):
+            score += 30
+        elif tok in haystack:
+            score += 20
+        else:
+            score += 8
+    return score
+
+
 def search_dashboard_features(dashboard_view: "MasterDashboardView", kw: str) -> List[Dict[str, Any]]:
-    """/설정 전체 4대 카테고리 페이지 및 홈 단축바에서 키워드와 일치하는 실행 항목을 검색합니다."""
+    """/설정 전체 4대 카테고리 페이지 및 홈 단축바에서 키워드·동의어와 일치하는 실행 항목을 관련도 순으로 검색합니다."""
     tokens = [t.lower() for t in str(kw or "").split() if t.strip()]
     if not tokens:
         return []
@@ -1767,45 +1853,60 @@ def search_dashboard_features(dashboard_view: "MasterDashboardView", kw: str) ->
         "minigame": "🎮 미니게임",
         "personal": "👤 개인",
     }
-    matches: List[Dict[str, Any]] = []
+    scored_matches: List[tuple[int, int, Dict[str, Any]]] = []
     seen_labels: set[str] = set()
+    seq = 0
     for cat_key, pages in (dashboard_view._pages_cache or {}).items():
         for p_idx, page in enumerate(pages, start=1):
             for item in page.get("items", []):
                 lbl = str(item.get("label") or "")
                 desc = str(item.get("desc") or "")
                 haystack = f"{lbl} {desc} {page.get('page_title', '')}".lower()
-                if all(tok in haystack for tok in tokens):
+                compact = haystack.replace(" ", "")
+                if all(_token_matches_haystack(tok, haystack, compact) for tok in tokens):
                     if lbl in seen_labels:
                         continue
                     seen_labels.add(lbl)
-                    matches.append({
-                        "cat_label": cat_labels.get(cat_key, cat_key),
-                        "page_num": p_idx,
-                        "item": item,
-                    })
+                    score = _score_search_match(tokens, lbl, haystack) + 15
+                    scored_matches.append((
+                        -score,
+                        seq,
+                        {
+                            "cat_label": cat_labels.get(cat_key, cat_key),
+                            "page_num": p_idx,
+                            "item": item,
+                        },
+                    ))
+                    seq += 1
     # 홈 단축키(업적/후원 등)도 함께 검색 보강
     for sc_item in HOME_SHORTCUT_CATALOG:
         if sc_item["key"] == "search":
             continue
         lbl = sc_item["label"]
         haystack = f"{lbl} {sc_item['desc']}".lower()
-        if all(tok in haystack for tok in tokens) and lbl not in seen_labels:
+        compact = haystack.replace(" ", "")
+        if all(_token_matches_haystack(tok, haystack, compact) for tok in tokens) and lbl not in seen_labels:
             cb = getattr(dashboard_view, sc_item["cb_name"], None)
             if callable(cb):
                 seen_labels.add(lbl)
-                matches.append({
-                    "cat_label": "🏠 홈 바로가기",
-                    "page_num": 1,
-                    "item": {
-                        "label": lbl,
-                        "emoji": sc_item["emoji"],
-                        "style": sc_item["style"],
-                        "perm": PERM_USER,
-                        "desc": sc_item["desc"],
-                        "cb": cb,
+                score = _score_search_match(tokens, lbl, haystack) + 10
+                scored_matches.append((
+                    -score,
+                    seq,
+                    {
+                        "cat_label": "🏠 홈 바로가기",
+                        "page_num": 1,
+                        "item": {
+                            "label": lbl,
+                            "emoji": sc_item["emoji"],
+                            "style": sc_item["style"],
+                            "perm": PERM_USER,
+                            "desc": sc_item["desc"],
+                            "cb": cb,
+                        },
                     },
-                })
+                ))
+                seq += 1
     # 3단계 세부 제어판(sub_mode 24종, 약 150개 하위 버튼)까지 검색 범위 확장
     for sub_key, (p_cat, p_page) in SUB_MODE_PARENT_MAP.items():
         sub_def = dashboard_view._get_sub_mode_definition(sub_key)
@@ -1819,21 +1920,29 @@ def search_dashboard_features(dashboard_view: "MasterDashboardView", kw: str) ->
             if not lbl_s or lbl_s in seen_labels:
                 continue
             haystack = f"{lbl_s} {sub_title} {sub_desc}".lower()
-            if all(tok in haystack for tok in tokens):
+            compact = haystack.replace(" ", "")
+            if all(_token_matches_haystack(tok, haystack, compact) for tok in tokens):
                 seen_labels.add(lbl_s)
-                matches.append({
-                    "cat_label": f"{cat_labels.get(p_cat, p_cat)} ▸ 세부패널",
-                    "page_num": int(p_page) + 1,
-                    "item": {
-                        "label": lbl_s,
-                        "emoji": b_em,
-                        "style": b_style,
-                        "perm": sub_perm,
-                        "desc": sub_title[:90],
-                        "cb": b_cb,
+                score = _score_search_match(tokens, lbl_s, haystack)
+                scored_matches.append((
+                    -score,
+                    seq,
+                    {
+                        "cat_label": f"{cat_labels.get(p_cat, p_cat)} ▸ 세부패널",
+                        "page_num": int(p_page) + 1,
+                        "item": {
+                            "label": lbl_s,
+                            "emoji": b_em,
+                            "style": b_style,
+                            "perm": sub_perm,
+                            "desc": sub_title[:90],
+                            "cb": b_cb,
+                        },
                     },
-                })
-    return matches
+                ))
+                seq += 1
+    scored_matches.sort(key=lambda t: (t[0], t[1]))
+    return [m for _, _, m in scored_matches]
 
 
 class DashboardSearchResultView(core.SafeView):
@@ -2011,8 +2120,8 @@ class DashboardSearchResultView(core.SafeView):
             cb_name = getattr(cb, "_feat_cb_name", None) or getattr(cb, "__name__", "")
             is_on = core.is_guild_feature_enabled(gid, cb_name, d) if cb_name else True
             off_tag = "" if is_on else " `🔴OFF`"
-            lbl_clean = re.sub(r"^\[(?:봇주인|서버관리자)\]\s*", "", str(it.get("label") or "-")).strip()
-            desc_clean = re.sub(r"^\[[^\]]+\]\s*", "", str(it.get("desc") or "")).strip()
+            lbl_clean = _RE_DASH_LABEL_PREFIX.sub("", str(it.get("label") or "-")).strip()
+            desc_clean = _RE_DASH_DESC_PREFIX.sub("", str(it.get("desc") or "")).strip()
             if len(desc_clean) > 65:
                 desc_clean = desc_clean[:64].rstrip() + "…"
             lines.append(
@@ -5452,14 +5561,15 @@ class MasterDashboardView(core.SafeView):
             else ("기본 프리셋" if shortcut_keys == core.DEFAULT_HOME_SHORTCUTS else f"커스텀 {len(shortcut_keys)}종")
         )
 
+        fish_gold = int(core.safe_get_dict(self.data, "fishing_users", core.GLOBAL_GACHA_BUCKET, u_key).get("gold", 0) or 0)
         tier = detect_user_perm_tier_sync(self.user, self.guild)
         tier_short = PERM_BADGES.get(tier, "👤 일반 이용자")
-        att_short = f"✅ 출석 (`{guild_att.get('streak', 0)}일`)" if is_attended else "⏳ 미출석"
+        att_short = f"✅ 출석 (`{guild_att.get('streak', 0)}일`)" if is_attended else "⏳ 미출석 (`/출석체크`)"
 
         desc_lines = [
             f"👋 **{u_name}**님  ·  {tier_short}",
-            f"> 💎 **`{crystals:,}`**  ·  💖 오시 **`{oshi}`**  ·  {att_short}  ·  📅 D-Day **`{dday_cnt}개`**",
-            f"> 🎮 프세카 **`{sekai_cards}`** · 원신 **`{gi_items}`** · 스타레일 **`{hsr_items}`**  ·  ⭐ 단축바 **`{sc_badge}`**",
+            f"> 💎 **`{crystals:,}`** · 🪙 **`{fish_gold:,}`**  ·  💖 오시 **`{oshi}`**  ·  {att_short}",
+            f"> 🎮 프세카 **`{sekai_cards}`** · 원신 **`{gi_items}`** · 스타레일 **`{hsr_items}`**  ·  📅 D-Day **`{dday_cnt}개`** · ⭐ **`{sc_badge}`**",
         ]
 
         embed = discord.Embed(
@@ -5608,8 +5718,8 @@ class MasterDashboardView(core.SafeView):
                 state_suffix = " `🟢ON`"
             else:
                 state_suffix = ""
-            lbl_clean = re.sub(r"^\[(?:봇주인|서버관리자)\]\s*", "", str(it.get("label") or "")).strip()
-            desc_clean = re.sub(r"^\[[^\]]+\]\s*", "", str(it.get("desc") or "")).strip()
+            lbl_clean = _RE_DASH_LABEL_PREFIX.sub("", str(it.get("label") or "")).strip()
+            desc_clean = _RE_DASH_DESC_PREFIX.sub("", str(it.get("desc") or "")).strip()
             item_lines.append(
                 f"{nb} {it['emoji']} **{lbl_clean}**{perm_suffix}{state_suffix} — {desc_clean}"
             )

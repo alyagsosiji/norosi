@@ -3749,6 +3749,106 @@ class TestFishingBanners(unittest.TestCase):
         finally:
             cleanup()
 
+    def test_ux_improvements_search_synonyms_and_back_navigation(self):
+        import types
+        from unittest.mock import patch
+        import core
+        import other_life_core
+        import cogs.dashboard as dash_mod
+        import cogs.fishing as fish_mod
+        import cogs.other_life as ol_mod
+        import cogs.routine as routine_mod
+
+        # 1) Dashboard search supports Korean/English/legacy synonyms, space-insensitive queries & relevance ranking
+        fake_dash = types.SimpleNamespace(
+            _pages_cache={
+                "general": [
+                    {
+                        "page_title": "일상 · 출석",
+                        "items": [
+                            {"label": "오늘 출석체크", "desc": "매일 출석 보상 수령 (/출석체크 지원)"},
+                            {"label": "오늘목표 · 은하수잔디", "desc": "오늘의 할 일 체크와 7일 잔디"},
+                            {"label": "음악 라디오 & BGM", "desc": "음성 채널 음악 재생"},
+                        ],
+                    }
+                ],
+                "minigame": [
+                    {
+                        "page_title": "스토리 · 낚시 · 가챠",
+                        "items": [
+                            {"label": "타인의 삶", "desc": "타인의 일생을 살아가는 스토리 시뮬레이션"},
+                            {"label": "수족관 전시", "desc": "낚시로 잡은 물고기 전시"},
+                            {"label": "프로세카 뽑기", "desc": "10연 뽑기 시뮬레이터"},
+                        ],
+                    }
+                ],
+            },
+            _get_sub_mode_definition=lambda _k: None,
+        )
+
+        res_ol = dash_mod.search_dashboard_features(fake_dash, "타인의인생")
+        self.assertTrue(any("타인의 삶" in r["item"]["label"] for r in res_ol), "타인의인생 should match 타인의 삶")
+
+        res_att = dash_mod.search_dashboard_features(fake_dash, "출첵")
+        self.assertTrue(any("출석체크" in r["item"]["label"] for r in res_att), "출첵 should match 출석체크")
+
+        res_bgm = dash_mod.search_dashboard_features(fake_dash, "bgm")
+        self.assertTrue(any("음악" in r["item"]["label"] for r in res_bgm), "bgm should match 음악")
+
+        res_gacha = dash_mod.search_dashboard_features(fake_dash, "가챠")
+        self.assertTrue(any("뽑기" in r["item"]["label"] for r in res_gacha), "가챠 should match 뽑기")
+
+        res_tank = dash_mod.search_dashboard_features(fake_dash, "어항")
+        self.assertTrue(any("수족관" in r["item"]["label"] for r in res_tank), "어항 should match 수족관")
+
+        # Exact label match outranks partial/synonym match
+        self.assertGreater(
+            dash_mod._score_search_match(["타인의삶"], "타인의 삶", "타인의 삶 설명"),
+            dash_mod._score_search_match(["타인의인생"], "타인의 삶", "타인의 삶 설명"),
+        )
+
+        # 2) Read-only getters use non-blocking cached data instead of disk load_data
+        import fishing_core
+        import routine_core
+
+        with patch.object(core, "load_data", side_effect=AssertionError("must not call load_data")):
+            with patch.object(core, "get_cached_data", return_value={}), patch.object(
+                core, "get_cached_data_ro", return_value={}
+            ):
+                st = other_life_core.get_season_challenge_status(123, 456, "유저")
+                self.assertIn("challenges", st)
+                self.assertEqual(st["claimed_count"], 0)
+                self.assertEqual(other_life_core.get_other_life_ranking(123), [])
+                ms = fishing_core.get_fishing_pokedex_milestone_status(123, 456, "유저")
+                self.assertIn("milestones", ms)
+                ex = routine_core.get_exchange_state(123, 456, "유저")
+                self.assertIn("crystals", ex)
+                dr = routine_core.get_daily_routine_status(123, 456, "유저")
+                self.assertIn("items", dr)
+                sc = routine_core.build_showcase_data(123, 456, "유저")
+                self.assertIn("sekai_total", sc)
+
+        # 3) All 8 fishing subviews include ↩️ 낚시터로 돌아가기, OtherLifeSeasonChallengeView has back button,
+        #    DailyRoutineHubView includes 🌱 오늘목표, EconomyLeaderboardView includes 💱 환전소
+        import cogs.economy as econ_mod
+
+        for cls_name in (
+            "FishingBannerView",
+            "FishingBagView",
+            "FishingAquariumView",
+            "FishingShopView",
+            "FishingRankingView",
+            "FishingPokedexMilestoneView",
+            "FishingMarketView",
+            "FishingBossRaidView",
+        ):
+            cls = getattr(fish_mod, cls_name)
+            self.assertTrue(hasattr(cls, "btn_back_fishing"), f"{cls_name} missing btn_back_fishing")
+
+        self.assertTrue(hasattr(ol_mod.OtherLifeSeasonChallengeView, "btn_back_story"))
+        self.assertTrue(hasattr(routine_mod.DailyRoutineHubView, "btn_todo"))
+        self.assertTrue(hasattr(econ_mod.EconomyLeaderboardView, "btn_open_exchange"))
+
 
 if __name__ == "__main__":
     unittest.main()

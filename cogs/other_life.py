@@ -2041,6 +2041,21 @@ class OtherLifeSeasonChallengeView(core.SafeView):
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
             await interaction.followup.send(msg, ephemeral=True)
 
+    @discord.ui.button(label="🎮 이야기로 돌아가기", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_back_story(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        gid = self.guild_id or (interaction.guild_id or 0)
+        u_state, _, idle_logs = await asyncio.to_thread(
+            other_life_core.get_other_life_state, gid, interaction.user.id, interaction.user.display_name
+        )
+        gv = OtherLifeGameView(interaction.user, gid, user_state=u_state, idle_logs=idle_logs)
+        edited = await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
+        if edited is None and interaction.message is None:
+            msg = await interaction.followup.send(embed=gv.build_embed(), view=gv, wait=True)
+            gv.message = msg
+        else:
+            gv.message = edited or interaction.message
+
 
 # ==========================================
 # 6. Cog 등록 (타인의 삶 그룹)

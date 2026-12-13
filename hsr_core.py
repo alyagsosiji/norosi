@@ -1655,7 +1655,7 @@ def compute_hsr_relic_score(rel: dict) -> tuple[float, float, str]:
     base_rv = 0.0
     for s in subs:
         s_str = str(s)
-        m = re.search(r"([0-9]+(?:\.[0-9]+)?)", s_str)
+        m = _RE_SUBSTAT_NUM.search(s_str)
         val = float(m.group(1)) if m else 0.0
         if "치명타 확률" in s_str:
             base_cv += val * 2.0
@@ -2448,39 +2448,68 @@ def analyze_hsr_party(party_chars: list[dict]) -> dict:
     }
 
 
+_RE_SUBSTAT_NUM = re.compile(r"([0-9]+(?:\.[0-9]+)?)")
+
+
 def get_hsr_pokedex_stats(guild_id: int, user_id: int) -> dict:
     chars, lcs = load_hsr_kr_db()
     relics = HSR_RELICS or []
+    u_key = str(user_id)
     with core._DATA_LOCK:
-        data = core.load_data()
-        u_data = ensure_hsr_user(data, guild_id, user_id)
+        data = core.get_cached_data()
+        u_data = core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET, u_key)
+        if not u_data:
+            u_data = core.safe_get_dict(data, "hsr_users", str(guild_id or 0), u_key)
         owned_map = copy.deepcopy(core.as_dict(u_data.get("items")))
 
     all_master = chars + lcs + relics
-    warp_master = [it for it in all_master if it.get("warpable", True)]
-
     owned_all = []
     unowned_all = []
+    w_owned = 0
+    w_total = 0
     for it in all_master:
         ik = it["item_key"]
-        if ik in owned_map and isinstance(owned_map[ik], dict):
+        is_owned = ik in owned_map and isinstance(owned_map[ik], dict)
+        if it.get("warpable", True):
+            w_total += 1
+            if is_owned:
+                w_owned += 1
+        if is_owned:
             owned_all.append({**it, **owned_map[ik]})
         else:
             unowned_all.append(dict(it))
+    w_total = max(1, w_total)
 
-    w_owned = sum(1 for it in warp_master if it["item_key"] in owned_map)
-    w_total = max(1, len(warp_master))
+    c5_tot = c5_own = c4_tot = c4_own = 0
+    for c in chars:
+        rk = c["rank"]
+        own = c["item_key"] in owned_map
+        if rk == 5:
+            c5_tot += 1
+            if own:
+                c5_own += 1
+        elif rk == 4:
+            c4_tot += 1
+            if own:
+                c4_own += 1
 
-    c5_tot = sum(1 for c in chars if c["rank"] == 5)
-    c5_own = sum(1 for c in chars if c["rank"] == 5 and c["item_key"] in owned_map)
-    c4_tot = sum(1 for c in chars if c["rank"] == 4)
-    c4_own = sum(1 for c in chars if c["rank"] == 4 and c["item_key"] in owned_map)
-    l5_tot = sum(1 for l in lcs if l["rank"] == 5)
-    l5_own = sum(1 for l in lcs if l["rank"] == 5 and l["item_key"] in owned_map)
-    l4_tot = sum(1 for l in lcs if l["rank"] == 4)
-    l4_own = sum(1 for l in lcs if l["rank"] == 4 and l["item_key"] in owned_map)
-    l3_tot = sum(1 for l in lcs if l["rank"] == 3)
-    l3_own = sum(1 for l in lcs if l["rank"] == 3 and l["item_key"] in owned_map)
+    l5_tot = l5_own = l4_tot = l4_own = l3_tot = l3_own = 0
+    for l in lcs:
+        rk = l["rank"]
+        own = l["item_key"] in owned_map
+        if rk == 5:
+            l5_tot += 1
+            if own:
+                l5_own += 1
+        elif rk == 4:
+            l4_tot += 1
+            if own:
+                l4_own += 1
+        elif rk == 3:
+            l3_tot += 1
+            if own:
+                l3_own += 1
+
     r5_tot = len(relics)
     r5_own = sum(1 for r in relics if r["item_key"] in owned_map)
 
