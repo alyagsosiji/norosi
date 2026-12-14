@@ -3850,26 +3850,44 @@ class TestFishingBanners(unittest.TestCase):
         self.assertTrue(hasattr(econ_mod.EconomyLeaderboardView, "btn_open_exchange"))
 
     def test_dashboard_button_menu_no_truncation_invariants(self):
-        """Ensure /설정 dashboard home/category/sub-mode/search/feature-toggle buttons stay compact and never truncate."""
+        """Ensure /설정 dashboard home/category/sub-mode/search/feature-toggle/shortcut-edit buttons fit mobile (<=385px) with no separate Unicode emoji."""
         import types
         import discord
         import cogs.dashboard as dash_mod
 
-        def _est_btn_px(btn) -> int:
+        def _est_btn_px(btn) -> float:
             lbl = str(getattr(btn, "label", "") or "")
-            has_emoji = bool(getattr(btn, "emoji", None))
-            px = 28 + (22 if has_emoji else 0)
+            em = getattr(btn, "emoji", None)
+            has_sep_emoji = em is not None and str(em) != ""
+            px = 63.0 if has_sep_emoji else 33.0
             for ch in lbl:
                 code = ord(ch)
-                if 0x1F300 <= code <= 0x1FAFF or 0x2600 <= code <= 0x27BF:
-                    px += 18
+                if code in (0xFE0F, 0xFE0E, 0x200D):
+                    continue
+                if (
+                    (0x1F000 <= code <= 0x1FAFF)
+                    or (0x2600 <= code <= 0x27BF)
+                    or (0x2300 <= code <= 0x23FF)
+                    or (0x2B00 <= code <= 0x2BFF)
+                ):
+                    px += 14.0
+                elif code in (0x25C0, 0x25B6):
+                    px += 10.0
+                elif code == 0x00B7:
+                    px += 4.5
                 elif code > 127:
-                    px += 13
+                    px += 10.25
+                elif ("A" <= ch <= "Z") or ch == "/":
+                    px += 8.2
+                elif ch == " ":
+                    px += 4.0
                 else:
-                    px += 7
+                    px += 6.0
             return px
 
-        def _assert_rows_compact(view, ctx_label: str, max_row_px: int = 560):
+        def _assert_rows_compact(view, ctx_label: str, max_row_px: float = 385.0):
+            if hasattr(view, "to_components"):
+                view.to_components()
             by_row = {}
             for item in view.children:
                 if isinstance(item, discord.ui.Button):
@@ -3877,22 +3895,18 @@ class TestFishingBanners(unittest.TestCase):
                     by_row.setdefault(r, []).append(item)
             for r, btns in by_row.items():
                 self.assertLessEqual(len(btns), 5, f"{ctx_label} row {r} exceeds 5 buttons")
-                row_px = sum(_est_btn_px(b) for b in btns) + max(0, len(btns) - 1) * 8
+                row_px = sum(_est_btn_px(b) for b in btns) + max(0, len(btns) - 1) * 9.0
                 self.assertLessEqual(
                     row_px,
                     max_row_px,
-                    f"{ctx_label} row {r} too wide ({row_px}px > {max_row_px}px): {[b.label for b in btns]}",
+                    f"{ctx_label} row {r} too wide ({row_px:.1f}px > {max_row_px:.0f}px): {[b.label for b in btns]}",
                 )
                 for b in btns:
                     lbl = str(b.label or "")
                     self.assertTrue(lbl.strip(), f"{ctx_label} row {r} empty button label")
                     self.assertNotIn("…", lbl, f"{ctx_label} row {r} truncated label: {lbl!r}")
-                    if b.emoji:
-                        em_s = str(b.emoji).replace("\ufe0f", "")
-                        self.assertFalse(
-                            lbl.replace("\ufe0f", "").startswith(em_s),
-                            f"{ctx_label} row {r} duplicate emoji in {lbl!r}",
-                        )
+                    if b.emoji and getattr(b.emoji, "id", None) is None:
+                        self.fail(f"{ctx_label} row {r} has separate Unicode emoji {b.emoji!r} on labeled button {lbl!r}")
 
         async def _run():
             import core
@@ -3902,12 +3916,21 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertTrue(sh, f"HOME_SHORTCUT_CATALOG missing short label: {meta.get('key')}")
                 self.assertLessEqual(
                     dash_mod._display_units(sh),
-                    10,
+                    6,
                     f"HOME_SHORTCUT_CATALOG short label too wide: {sh!r}",
                 )
+            sc_widths = sorted(
+                (
+                    _est_btn_px(types.SimpleNamespace(label=f"{meta['emoji']}{meta['short']}", emoji=None))
+                    for meta in dash_mod.HOME_SHORTCUT_CATALOG
+                ),
+                reverse=True,
+            )
+            self.assertLessEqual(sum(sc_widths[:5]) + 4 * 9.0, 385.0, "Worst-case 5 shortcuts exceed 385px")
 
             cleanup = self._setup_temp_env()
             owner_id = 777001
+            member_id = 777002
             prev_owner = core.BOT_OWNER_ID
             core.BOT_OWNER_ID = owner_id
             try:
@@ -3923,30 +3946,19 @@ class TestFishingBanners(unittest.TestCase):
                     mention=f"<@{owner_id}>",
                     guild_permissions=types.SimpleNamespace(administrator=True),
                 )
+                u_member = types.SimpleNamespace(
+                    id=member_id,
+                    display_name="Member",
+                    mention=f"<@{member_id}>",
+                    guild_permissions=types.SimpleNamespace(administrator=False, manage_guild=False, manage_roles=False, manage_channels=False, manage_messages=False),
+                )
                 guild = types.SimpleNamespace(
                     id=100,
                     name="TestGuild",
                     owner_id=owner_id,
-                    get_member=lambda uid: u_owner if uid == owner_id else None,
+                    get_member=lambda uid: u_owner if uid == owner_id else (u_member if uid == member_id else None),
                 )
-                data = core.load_data()
-                dash = dash_mod.MasterDashboardView(bot=client, user=u_owner, guild=guild, data=data)
 
-                # 1) Home view
-                dash.current_category = "home"
-                dash.refresh_components()
-                _assert_rows_compact(dash, "dashboard:home")
-
-                # 2) Every category & every page
-                for cat_key, pages in dash._pages_cache.items():
-                    for pg_idx in range(len(pages)):
-                        dash.current_category = cat_key
-                        dash.current_page = pg_idx
-                        dash.sub_mode = None
-                        dash.refresh_components()
-                        _assert_rows_compact(dash, f"dashboard:{cat_key}:p{pg_idx + 1}")
-
-                # 3) Every sub-mode panel (must be <= 3 buttons per feature row)
                 sub_keys = (
                     "sekai_schedule",
                     "music_voice",
@@ -3974,31 +3986,103 @@ class TestFishingBanners(unittest.TestCase):
                     "fishing_personal",
                     "bday_partner",
                 )
-                for sk in sub_keys:
-                    dash.current_category = "general"
-                    dash.sub_mode = sk
+
+                for state_tag, all_off in (("ON", False), ("OFF", True)):
+                    data = core.load_data()
+                    if all_off:
+                        st = core._get_guild_toggle_store(data, guild.id, create=True)
+                        st["modules"] = {m["key"]: False for m in core.GUILD_FEATURE_MODULES}
+                        st["features"] = {k: False for k in core.GUILD_FEATURE_MAP}
+                    dash = dash_mod.MasterDashboardView(bot=client, user=u_owner, guild=guild, data=data)
+
+                    # 1) Home view
+                    dash.current_category = "home"
                     dash.refresh_components()
-                    _assert_rows_compact(dash, f"dashboard:sub:{sk}")
+                    _assert_rows_compact(dash, f"dashboard:{state_tag}:home")
+
+                    # 2) Every category & every page (owner + regular member)
+                    for cat_key, pages in dash._pages_cache.items():
+                        for pg_idx in range(len(pages)):
+                            dash.current_category = cat_key
+                            dash.current_page = pg_idx
+                            dash.sub_mode = None
+                            dash.refresh_components()
+                            _assert_rows_compact(dash, f"dashboard:{state_tag}:{cat_key}:p{pg_idx + 1}")
+
+                    # 3) Every sub-mode panel (must be <= 3 buttons per feature row)
+                    for sk in sub_keys:
+                        dash.current_category = "general"
+                        dash.sub_mode = sk
+                        dash.refresh_components()
+                        _assert_rows_compact(dash, f"dashboard:{state_tag}:sub:{sk}")
+                        for r in range(4):
+                            row_btns = [
+                                item
+                                for item in dash.children
+                                if isinstance(item, discord.ui.Button) and item.row == r
+                            ]
+                            self.assertLessEqual(
+                                len(row_btns),
+                                3,
+                                f"sub_mode {sk} row {r} should have <=3 buttons",
+                            )
+
+                    # 4) DashboardSearchResultView (empty quick keywords & matched results)
+                    sv_empty = dash_mod.DashboardSearchResultView(
+                        parent_view=dash,
+                        keyword="없는기능검색어",
+                        matches=[],
+                        owner_id=owner_id,
+                    )
+                    _assert_rows_compact(sv_empty, f"dashboard:{state_tag}:search_empty")
+
+                    sample_items = (
+                        dash._pages_cache["general"][0]["items"]
+                        + dash._pages_cache["advanced"][0]["items"][:4]
+                    )
+                    sv = dash_mod.DashboardSearchResultView(
+                        parent_view=dash,
+                        keyword="테스트",
+                        matches=[{"item": it} for it in sample_items],
+                        owner_id=owner_id,
+                    )
+                    _assert_rows_compact(sv, f"dashboard:{state_tag}:search")
                     for r in range(4):
                         row_btns = [
                             item
-                            for item in dash.children
+                            for item in sv.children
                             if isinstance(item, discord.ui.Button) and item.row == r
                         ]
-                        self.assertLessEqual(
-                            len(row_btns),
-                            3,
-                            f"sub_mode {sk} row {r} should have <=3 buttons",
-                        )
+                        self.assertLessEqual(len(row_btns), 3, f"search view row {r} should have <=3 buttons")
 
-                # 4) GuildFeatureToggleView across all 13 feature modules
+                # Regular member tier across all category pages
+                dash_mem = dash_mod.MasterDashboardView(bot=client, user=u_member, guild=guild, data=core.load_data())
+                for cat_key, pages in dash_mem._pages_cache.items():
+                    for pg_idx in range(len(pages)):
+                        dash_mem.current_category = cat_key
+                        dash_mem.current_page = pg_idx
+                        dash_mem.sub_mode = None
+                        dash_mem.refresh_components()
+                        _assert_rows_compact(dash_mem, f"dashboard:member:{cat_key}:p{pg_idx + 1}")
+
+                # 5) GuildFeatureToggleView (overview + all 13 feature modules)
+                fv_ov = dash_mod.GuildFeatureToggleView(
+                    bot=client,
+                    user=u_owner,
+                    guild=guild,
+                    data=core.load_data(),
+                    parent_view=dash_mem,
+                )
+                fv_ov.overview_mode = True
+                fv_ov._rebuild_items()
+                _assert_rows_compact(fv_ov, "feature_toggle:overview")
                 for mod_meta in core.GUILD_FEATURE_MODULES:
                     fv = dash_mod.GuildFeatureToggleView(
                         bot=client,
                         user=u_owner,
                         guild=guild,
-                        data=data,
-                        parent_view=dash,
+                        data=core.load_data(),
+                        parent_view=dash_mem,
                         initial_module_key=mod_meta["key"],
                     )
                     _assert_rows_compact(fv, f"feature_toggle:{mod_meta['key']}")
@@ -4007,25 +4091,15 @@ class TestFishingBanners(unittest.TestCase):
                             self.assertNotIn("[ON]", str(item.label or ""))
                             self.assertNotIn("[OFF]", str(item.label or ""))
 
-                # 5) DashboardSearchResultView uses <=3 result buttons per row (up to 10 results + row 4 nav)
-                sample_items = (
-                    dash._pages_cache["general"][0]["items"]
-                    + dash._pages_cache["general"][1]["items"][:4]
+                # 6) HomeShortcutEditView
+                hsev = dash_mod.HomeShortcutEditView(
+                    bot=client,
+                    user=u_owner,
+                    guild=guild,
+                    data=core.load_data(),
+                    parent_view=dash_mem,
                 )
-                sv = dash_mod.DashboardSearchResultView(
-                    parent_view=dash,
-                    keyword="테스트",
-                    matches=[{"item": it} for it in sample_items],
-                    owner_id=owner_id,
-                )
-                _assert_rows_compact(sv, "dashboard:search")
-                for r in range(4):
-                    row_btns = [
-                        item
-                        for item in sv.children
-                        if isinstance(item, discord.ui.Button) and item.row == r
-                    ]
-                    self.assertLessEqual(len(row_btns), 3, f"search view row {r} should have <=3 buttons")
+                _assert_rows_compact(hsev, "dashboard:home_shortcut_edit")
             finally:
                 core.BOT_OWNER_ID = prev_owner
                 cleanup()
@@ -4061,6 +4135,8 @@ class TestFishingBanners(unittest.TestCase):
             return px
 
         def _assert_compact(view: discord.ui.View, label_ctx: str) -> None:
+            if hasattr(view, "to_components"):
+                view.to_components()
             by_row: dict[int, list[discord.ui.Button]] = {}
             cids: set[str] = set()
             for item in view.children:
@@ -4073,12 +4149,18 @@ class TestFishingBanners(unittest.TestCase):
                     lbl = str(item.label or "")
                     self.assertTrue(lbl.strip() or item.emoji, f"{label_ctx}: empty button")
                     self.assertNotIn("…", lbl, f"{label_ctx}: truncated button label {lbl!r}")
+                    if item.emoji and getattr(item.emoji, "id", None) is None and lbl.strip():
+                        self.fail(f"{label_ctx}: separate Unicode emoji {item.emoji!r} on labeled button {lbl!r}")
                     if item.emoji:
                         em_s = str(item.emoji).replace("\ufe0f", "")
                         self.assertFalse(
                             lbl.replace("\ufe0f", "").startswith(em_s),
                             f"{label_ctx}: duplicate emoji in {lbl!r}",
                         )
+                    parts = [p.replace("\ufe0f", "") for p in lbl.split(" ") if p.strip()]
+                    if len(parts) >= 2 and parts[0] == parts[1] and any(ord(c) > 0x2600 for c in parts[0]):
+                        self.fail(f"{label_ctx}: consecutive identical emoji in {lbl!r}")
+                    self.assertNotIn("📺 🌐", lbl.replace("\ufe0f", ""), f"{label_ctx}: double platform emoji in {lbl!r}")
             for r, btns in by_row.items():
                 self.assertLessEqual(len(btns), 5, f"{label_ctx} row {r}: >5 buttons")
                 rpx = sum(_est_btn_px(b) for b in btns) + max(0, len(btns) - 1) * 8.0
@@ -4087,6 +4169,36 @@ class TestFishingBanners(unittest.TestCase):
                     560.0,
                     f"{label_ctx} row {r}: {rpx:.0f}px > 560px ({[b.label for b in btns]})",
                 )
+
+        def _est_mobile_px(btn: discord.ui.Button) -> float:
+            lbl = str(getattr(btn, "label", "") or "")
+            em = getattr(btn, "emoji", None)
+            has_sep = em is not None and str(em) != ""
+            px = 63.0 if has_sep else 33.0
+            for ch in lbl:
+                code = ord(ch)
+                if code in (0xFE0F, 0xFE0E, 0x200D):
+                    continue
+                if (
+                    (0x1F000 <= code <= 0x1FAFF)
+                    or (0x2600 <= code <= 0x27BF)
+                    or (0x2300 <= code <= 0x23FF)
+                    or (0x2B00 <= code <= 0x2BFF)
+                ):
+                    px += 14.0
+                elif code in (0x25C0, 0x25B6):
+                    px += 10.0
+                elif code == 0x00B7:
+                    px += 4.5
+                elif code > 127:
+                    px += 10.25
+                elif ("A" <= ch <= "Z") or ch == "/":
+                    px += 8.2
+                elif ch == " ":
+                    px += 4.0
+                else:
+                    px += 6.0
+            return px
 
         def _fake_rows(view: discord.ui.View):
             by_row: dict[int, list[discord.ui.Item]] = {}
@@ -4100,6 +4212,46 @@ class TestFishingBanners(unittest.TestCase):
             prev_owner = core.BOT_OWNER_ID
             core.BOT_OWNER_ID = owner_id
             try:
+                # 0) SafeView._fold_unicode_button_emoji unit invariants
+                class _FoldTestView(core.SafeView):
+                    pass
+
+                try:
+                    fv = _FoldTestView()
+                    b_uni = discord.ui.Button(label="테스트", emoji="🚀", row=0)
+                    pre_lbl = "🚀 이미포함"
+                    b_pre = discord.ui.Button(label=pre_lbl, emoji="🚀", row=0)
+                    b_cust = discord.ui.Button(
+                        label="커스텀",
+                        emoji=discord.PartialEmoji(name="custom_em", id=123456789),
+                        row=0,
+                    )
+                    b_only = discord.ui.Button(label=None, emoji="◀️", row=0)
+                    b_dyn = discord.ui.Button(label="동적", row=0)
+                    fv.add_item(b_uni)
+                    fv.add_item(b_pre)
+                    fv.add_item(b_cust)
+                    fv.add_item(b_only)
+                    fv.add_item(b_dyn)
+
+                    self.assertEqual(b_uni.label, "🚀 테스트")
+                    self.assertIsNone(b_uni.emoji)
+                    self.assertEqual(b_uni.custom_id, "norosi:_FoldTestView:테스트")
+                    self.assertEqual(b_pre.label, "🚀 이미포함")
+                    self.assertIsNone(b_pre.emoji)
+                    self.assertEqual(b_cust.label, "커스텀")
+                    self.assertIsNotNone(b_cust.emoji)
+                    self.assertEqual(b_cust.emoji.id, 123456789)
+                    self.assertIsNone(b_only.label)
+                    self.assertEqual(str(b_only.emoji), "◀️")
+
+                    b_dyn.emoji = "🎵"
+                    fv.to_components()
+                    self.assertEqual(b_dyn.label, "🎵 동적")
+                    self.assertIsNone(b_dyn.emoji)
+                finally:
+                    core.SAFE_VIEW_REGISTRY.pop("_FoldTestView", None)
+
                 b = bot_mod.NorosiBot()
                 user = MagicMock()
                 user.id = owner_id
@@ -4137,6 +4289,11 @@ class TestFishingBanners(unittest.TestCase):
                     v = core.reconstruct_safe_view(cls, inter0)
                     self.assertIsNotNone(v, f"{cls.__name__}: reconstruct returned None")
                     _assert_compact(v, cls.__name__)
+
+                    if cls in (music_cog.SharedPlaylistView, music_cog.PlaylistStudioView):
+                        r0_btns = [c for c in v.children if isinstance(c, discord.ui.Button) and (c.row or 0) == 0]
+                        r0_px = sum(_est_mobile_px(bt) for bt in r0_btns) + max(0, len(r0_btns) - 1) * 9.0
+                        self.assertLessEqual(r0_px, 385.0, f"{cls.__name__} Row 0 mobile overflow: {r0_px:.1f}px")
 
                     rows1 = _fake_rows(v)
                     for child in v.children:

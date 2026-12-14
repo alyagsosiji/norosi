@@ -1037,6 +1037,32 @@ class SafeView(discord.ui.View):
         self._last_interaction: Optional[discord.Interaction] = None
         for child in list(getattr(self, "children", [])):
             self._sanitize_ui_item(child)
+            self._fold_unicode_button_emoji(child)
+
+    @staticmethod
+    def _fold_unicode_button_emoji(item: discord.ui.Item) -> None:
+        """디스코드 모바일(Android)에서 별도 emoji= 슬롯이 버튼 라벨을 조기 생략(...)시키는 레이아웃 버그를 막기 위해
+        커스텀 서버 이모지가 아닌 유니코드 이모지를 label 앞에 자연스럽게 인라인 통합합니다."""
+        try:
+            if not isinstance(item, discord.ui.Button):
+                return
+            em = getattr(item, "emoji", None)
+            lbl = getattr(item, "label", None)
+            if em is None or not isinstance(lbl, str) or not lbl.strip():
+                return
+            if getattr(em, "id", None) is not None:
+                return
+            em_str = str(em).strip()
+            if not em_str or (em_str.startswith("<") and em_str.endswith(">")):
+                return
+            lbl_clean = lbl.strip()
+            if lbl_clean.replace("\ufe0f", "").startswith(em_str.replace("\ufe0f", "")):
+                item.label = lbl_clean[:80]
+            else:
+                item.label = f"{em_str} {lbl_clean}"[:80]
+            item.emoji = None
+        except Exception:
+            pass
 
     def _sanitize_ui_item(self, item: discord.ui.Item) -> None:
         """디스코드 API 50035 Invalid Form Body 방지를 위해 Select 옵션 개수(1~25) 및 라벨 길이를 자동 보정합니다."""
@@ -1100,7 +1126,14 @@ class SafeView(discord.ui.View):
             if raw_cid in existing_cids:
                 raw_cid = f"{raw_cid[:90]}_{len(self.children)}"
             item.custom_id = raw_cid[:100]
+        self._fold_unicode_button_emoji(item)
         return super().add_item(item)
+
+    def to_components(self):
+        for child in list(getattr(self, "children", [])):
+            self._sanitize_ui_item(child)
+            self._fold_unicode_button_emoji(child)
+        return super().to_components()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         """버튼/드롭다운 조작 시 뷰가 붙어 있는 메시지와 최근 인터랙션을 기억하고 블랙리스트·점검 모드를 검사합니다 (봇 주인은 항상 통과)."""

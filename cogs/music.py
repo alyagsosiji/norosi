@@ -4171,13 +4171,13 @@ class SharedPlaylistView(core.SafeView):
         tracks = self.playlist.get("tracks", [])
         self.prev_btn.disabled = (self.current_page <= 0)
         self.next_btn.disabled = (self.current_page >= self.max_page)
-        self.page_btn.label = f"📄 {self.current_page + 1} / {self.max_page + 1}"
+        self.page_btn.label = f"📄 {self.current_page + 1}/{self.max_page + 1}"
         self.shuffle_btn.disabled = (len(tracks) == 0)
         self.voice_play_shared_btn.disabled = (len(tracks) == 0)
 
         p_meta = core.PLAYLIST_PLATFORMS.get(self.display_platform, core.PLAYLIST_PLATFORMS["YouTube"])
-        self.platform_view_btn.label = f"🌐 듣기 플랫폼: {p_meta['short']}"
-        self.platform_view_btn.emoji = p_meta["emoji"]
+        self.platform_view_btn.label = f"{p_meta['emoji']} {p_meta['short']}"
+        self.platform_view_btn.emoji = None
 
         likes_cnt = len(self.playlist.get("likes", []))
         self.like_pl_btn.label = f"좋아요 ({likes_cnt})"
@@ -4258,25 +4258,25 @@ class SharedPlaylistView(core.SafeView):
             return False
         return True
 
-    @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="◀", style=discord.ButtonStyle.secondary, row=0)
     async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._guard_placeholder(interaction):
             return
         self.current_page = max(0, self.current_page - 1)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="📄 1 / 1", style=discord.ButtonStyle.secondary, disabled=True, row=0)
+    @discord.ui.button(label="📄 1/1", style=discord.ButtonStyle.secondary, disabled=True, row=0)
     async def page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
 
-    @discord.ui.button(label="다음 ▶", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="▶", style=discord.ButtonStyle.secondary, row=0)
     async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._guard_placeholder(interaction):
             return
         self.current_page = min(self.max_page, self.current_page + 1)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🌐 YouTube", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="📺 YouTube", style=discord.ButtonStyle.primary, row=0)
     async def platform_view_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._guard_placeholder(interaction):
             return
@@ -4285,7 +4285,7 @@ class SharedPlaylistView(core.SafeView):
         self.display_platform = order[(cur_idx + 1) % len(order)]
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔀 랜덤선곡", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🔀 랜덤", style=discord.ButtonStyle.secondary, row=0)
     async def shuffle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._guard_placeholder(interaction):
             return
@@ -4541,12 +4541,12 @@ class PlaylistStudioView(core.SafeView):
 
         self.prev_btn.disabled = (self.current_page <= 0)
         self.next_btn.disabled = (self.current_page >= self.max_page)
-        self.page_btn.label = f"📄 {self.current_page + 1} / {self.max_page + 1}"
+        self.page_btn.label = f"📄 {self.current_page + 1}/{self.max_page + 1}"
         self.shuffle_btn.disabled = (len(tracks) == 0)
         self.voice_autoplay_btn.disabled = (len(tracks) == 0)
 
-        self.platform_cycle_btn.label = f"플랫폼: {p_meta['short']}"
-        self.platform_cycle_btn.emoji = p_meta["emoji"]
+        self.platform_cycle_btn.label = f"{p_meta['emoji']} {p_meta['short']}"
+        self.platform_cycle_btn.emoji = None
 
         # Row 1: 플레이리스트 선택 드롭다운
         pl_opts = []
@@ -4657,21 +4657,21 @@ class PlaylistStudioView(core.SafeView):
 
         return embed
 
-    @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="◀", style=discord.ButtonStyle.secondary, row=0)
     async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.current_page = max(0, self.current_page - 1)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="📄 1 / 1", style=discord.ButtonStyle.secondary, disabled=True, row=0)
+    @discord.ui.button(label="📄 1/1", style=discord.ButtonStyle.secondary, disabled=True, row=0)
     async def page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
 
-    @discord.ui.button(label="다음 ▶", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="▶", style=discord.ButtonStyle.secondary, row=0)
     async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.current_page = min(self.max_page, self.current_page + 1)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="플랫폼: YouTube", emoji="📺", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="📺 YouTube", style=discord.ButtonStyle.primary, row=0)
     async def platform_cycle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         order = ["YouTube", "Spotify", "SoundCloud"]
         cur_pl = self.get_current_playlist()
@@ -4698,7 +4698,7 @@ class PlaylistStudioView(core.SafeView):
                     print(f"⚠️ 플랫폼 변경 비동기 저장 중 예외 발생: {e}", flush=True)
             asyncio.create_task(_bg_save())
 
-    @discord.ui.button(label="🔀 랜덤 선곡", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🔀 랜덤", style=discord.ButtonStyle.secondary, row=0)
     async def shuffle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         cur_pl = self.get_current_playlist()
         tracks = cur_pl.get("tracks", [])

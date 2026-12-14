@@ -11,6 +11,26 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-14",
+        "title": "모바일(Android) 버튼 글자 잘림(`...`)·줄바꿈 전역 해결 및 `/설정` 가로폭 최적화",
+        "user_notes": {
+            "improved": [
+                "`/설정` 홈 즐겨찾기, 1~4p 카테고리 기능 버튼, 하단 전환 바(`ON/OFF`), 세부 제어판, 기능 검색, ON/OFF 제어판, 즐겨찾기 편집 화면이 스마트폰 화면에서도 한 줄에 잘리거나 다음 줄로 밀리지 않도록 깔끔하게 정리했어요.",
+                "공유 플레이리스트(`SharedPlaylistView`)·플리 스튜디오(`PlaylistStudioView`) 상단 버튼의 중복 이모지를 제거하고 길이를 다듬었어요.",
+            ],
+            "fixed": [
+                "안드로이드 디스코드에서 버튼의 별도 이모지 속성 때문에 짧은 글자도 `서...`·`역...`·`미...`처럼 말줄임 처리되던 현상을 공통 UI 컴포넌트(`SafeView`)에서 인라인 통합 방식으로 근본 수정했어요.",
+            ],
+        },
+        "fixed": [
+            "core.py: SafeView._fold_unicode_button_emoji 및 to_components() 오버라이드 추가 — 커스텀 서버 이모지를 제외한 모든 버튼의 별도 emoji= 슬롯을 label로 인라인 통합(custom_id 보존)해 Android 조기 생략(...) 버그 제거",
+            "cogs/dashboard.py: HOME_SHORTCUT_CATALOG, _COMPACT_BTN_LABEL_OVERRIDES(12/8유닛 엄격 적용), 홈 Row 1·카테고리 Row 2(5버튼 한 줄)·Row 4·OFF 상태(🚫 전환)·GuildFeatureToggleView·HomeShortcutEditView·DashboardSearchResultView 전 화면 모바일 <=385px 맞춤 보정",
+            "cogs/music.py: SharedPlaylistView·PlaylistStudioView Row 0 플랫폼 버튼 중복 이모지 제거 및 버튼 폭 축약",
+            "tests/test_core_invariants.py: 모바일 실측 기준(<=385px) 대시보드·토글·검색·편집 뷰 및 SafeView._fold_unicode_button_emoji·186개 전 SafeView 회귀 테스트 보강",
+        ],
+    },
+    {
+        "commit": "61aadb2",
         "date": "2026-12-13",
         "title": "전 기능 버튼 영구복원·가로폭(≤560px) 정합성 개선 및 채널 게시 생일 전광판 자정 갱신",
         "user_notes": {
