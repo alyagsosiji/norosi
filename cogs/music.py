@@ -2707,7 +2707,7 @@ class MoodRadioView(core.SafeView):
                     mk = cid.split("mood_", 1)[1]
                     if mk in MOOD_RADIO_MAP:
                         self.selected_mood = mk
-                elif cid == "norosi:MoodRadioView:shuffle" or "셔플:" in lbl:
+                elif cid == "norosi:MoodRadioView:shuffle" or "셔플" in lbl:
                     self.shuffle_on = "ON" in lbl
         self._rebuild_items()
 
@@ -2727,9 +2727,9 @@ class MoodRadioView(core.SafeView):
             btn.callback = self._make_select_cb(st["key"])
             self.add_item(btn)
 
-        # Row 2: 재생 / 셔플 / 정지 3버튼 균일 배치
+        # Row 2: 재생 / 셔플 / 다음 곡 / 24/7 / 정지
         btn_play = discord.ui.Button(
-            label="라디오 재생",
+            label="재생",
             emoji="▶️",
             style=discord.ButtonStyle.success,
             row=2,
@@ -2770,7 +2770,7 @@ class MoodRadioView(core.SafeView):
         self.add_item(btn_247)
 
         btn_stop = discord.ui.Button(
-            label="재생 정지",
+            label="정지",
             emoji="⏹️",
             style=discord.ButtonStyle.danger,
             row=2,

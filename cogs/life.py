@@ -206,10 +206,10 @@ class FarmView(core.SafeView):
         self.add_item(FarmPlantSelect(self, lu.get("seeds") or {}))
 
         actions = [
-            ("⚡ 일괄(수확+물)", discord.ButtonStyle.success, 2, "quick_manage", self._on_quick_manage),
-            ("🌱 빈밭 자동구매+파종", discord.ButtonStyle.success, 2, "auto_replant", self._on_auto_replant),
-            ("💧 전체 물주기", discord.ButtonStyle.primary, 2, "water_all", self._on_water),
-            ("✨ 전체 비료 (200🪙/칸)", discord.ButtonStyle.secondary, 2, "fert_all", self._on_fertilize),
+            ("⚡ 일괄관리", discord.ButtonStyle.success, 2, "quick_manage", self._on_quick_manage),
+            ("🌱 자동파종", discord.ButtonStyle.success, 2, "auto_replant", self._on_auto_replant),
+            ("💧 물주기", discord.ButtonStyle.primary, 2, "water_all", self._on_water),
+            ("✨ 비료(200🪙)", discord.ButtonStyle.secondary, 2, "fert_all", self._on_fertilize),
             ("🧺 전체 수확", discord.ButtonStyle.secondary, 3, "harvest_all", self._on_harvest),
             ("💰 작물 일괄 판매", discord.ButtonStyle.primary, 3, "sell_all", self._on_sell),
             ("🚜 밭 확장", discord.ButtonStyle.secondary, 3, "expand", self._on_expand),
@@ -556,9 +556,9 @@ class PetCareView(core.SafeView):
         self.add_item(PetSelect(self, lu))
 
         btns = [
-            ("💖 일괄 돌보기 (간식+놀기)", discord.ButtonStyle.success, 1, "quick_care", self._on_quick_care),
-            ("🦴 간식 먹이기 (+35 EXP)", discord.ButtonStyle.primary, 1, "feed_food", self._on_feed_food),
-            ("🐟 생선 먹이기 (★1~2)", discord.ButtonStyle.primary, 1, "feed_fish", self._on_feed_fish),
+            ("💖 일괄 돌보기", discord.ButtonStyle.success, 1, "quick_care", self._on_quick_care),
+            ("🦴 간식(+35)", discord.ButtonStyle.primary, 1, "feed_food", self._on_feed_food),
+            ("🐟 생선(★1~2)", discord.ButtonStyle.primary, 1, "feed_fish", self._on_feed_fish),
             ("🎾 놀아주기", discord.ButtonStyle.secondary, 1, "play", self._on_play),
             ("🛒 간식 5개 구매 (225🪙)", discord.ButtonStyle.secondary, 2, "buy_food", self._on_buy_food),
             ("🔄 새로고침", discord.ButtonStyle.secondary, 2, "refresh", self._on_refresh),

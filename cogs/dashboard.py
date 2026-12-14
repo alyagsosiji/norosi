@@ -2285,6 +2285,7 @@ class DashboardSearchResultView(core.SafeView):
                 emoji=item.get("emoji") or "▶️",
                 style=eff_style,
                 row=row,
+                custom_id=f"norosi:DashboardSearchResultView:res_{idx}",
             )
 
             async def _on_click(inter: discord.Interaction, _cb=cb, _lbl=raw_lbl):
@@ -2311,6 +2312,7 @@ class DashboardSearchResultView(core.SafeView):
                     emoji=kw_em,
                     style=discord.ButtonStyle.secondary,
                     row=0,
+                    custom_id=f"norosi:DashboardSearchResultView:kw_{kw_val}",
                 )
 
                 async def _on_quick_kw(inter: discord.Interaction, _kw=kw_val):
@@ -2329,6 +2331,7 @@ class DashboardSearchResultView(core.SafeView):
             label="🔍 다시 검색",
             style=discord.ButtonStyle.primary,
             row=nav_row,
+            custom_id="norosi:DashboardSearchResultView:again",
         )
         again_btn.callback = self._on_search_again
         self.add_item(again_btn)
@@ -2337,6 +2340,7 @@ class DashboardSearchResultView(core.SafeView):
             label="🏠 설정 홈",
             style=discord.ButtonStyle.secondary,
             row=nav_row,
+            custom_id="norosi:DashboardSearchResultView:home",
         )
         home_btn.callback = self._on_open_dashboard_home
         self.add_item(home_btn)
@@ -5028,11 +5032,12 @@ class MasterDashboardView(core.SafeView):
                     continue
                 is_sc_on, _ = self._is_callback_enabled_in_guild(q_cb)
                 short_sc = s_meta.get("short") or _compact_btn_label(s_meta["label"], max_units=8)
-                sc_label = short_sc if is_sc_on else f"OFF·{short_sc}"
+                sc_label = short_sc
+                sc_emoji = s_meta["emoji"] if is_sc_on else "🚫"
                 sc_style = s_meta["style"] if is_sc_on else discord.ButtonStyle.secondary
                 qb = discord.ui.Button(
                     label=sc_label[:80],
-                    emoji=s_meta["emoji"],
+                    emoji=sc_emoji,
                     style=sc_style,
                     row=1,
                     custom_id=f"norosi:Settings:q_{s_key}",
@@ -5769,17 +5774,22 @@ class MasterDashboardView(core.SafeView):
         per_row = 3
         for idx, (b_label, b_emoji, b_style, b_cb) in enumerate(capped_buttons):
             row_num = idx // per_row
-            eff_label = _compact_btn_label(b_label, max_units=16)
             eff_emoji = b_emoji
             eff_style = b_style
             is_sub_on, _ = self._is_callback_enabled_in_guild(b_cb)
+            show_off = (
+                not is_sub_on
+                and not (req_perm == PERM_OWNER and caller_tier != PERM_OWNER)
+                and not (req_perm == PERM_ADMIN and caller_tier == PERM_USER)
+            )
+            eff_label = _compact_btn_label(b_label, max_units=12 if show_off else 16)
             if req_perm == PERM_OWNER and caller_tier != PERM_OWNER:
                 eff_emoji = "🔒"
                 eff_style = discord.ButtonStyle.secondary
             elif req_perm == PERM_ADMIN and caller_tier == PERM_USER:
                 eff_emoji = "🔒"
                 eff_style = discord.ButtonStyle.secondary
-            elif not is_sub_on:
+            elif show_off:
                 eff_label = f"OFF·{eff_label}"
                 eff_style = discord.ButtonStyle.secondary
 
@@ -6188,7 +6198,8 @@ class MasterDashboardView(core.SafeView):
             await core.safe_defer(interaction)
             data = await asyncio.to_thread(core.load_data)
             view = dday.BirthdayBoardView(interaction.user, interaction.guild, data)
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            view.message = msg
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 생일 전광판 조회 중 오류: {e}", ephemeral=True)
 

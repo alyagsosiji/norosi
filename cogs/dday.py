@@ -1107,6 +1107,7 @@ class PersonalNotifySettingsView(core.SafeView):
                 label=f"{'🟢' if on else '⚪'} {meta['label'].split(' ', 1)[-1]}"[:40],
                 style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
                 row=0 if idx < 3 else 1,
+                custom_id=f"norosi:PersonalNotifySettingsView:toggle_{k}",
             )
 
             async def _cb(interaction: discord.Interaction, key=k):
@@ -1690,7 +1691,7 @@ class DDayCategoryPickView(core.SafeView):
         if not self.pending_dday or not self.pending_dday.get("name"):
             await core.safe_edit_response(
                 interaction,
-                content="⏳ 만료된 카테고리 선택 창입니다. 다시 `[➕ 디데이+채널 등록]` 버튼을 눌러 진행해 주세요.",
+                content="⏳ 만료된 카테고리 선택 창입니다. 다시 `[➕ 일정 등록]` 버튼을 눌러 진행해 주세요.",
                 embed=None,
                 view=None,
             )
@@ -4643,21 +4644,25 @@ class BirthdayBoardView(core.SafeView):
         for u_key, info in b_map.items():
             if not isinstance(info, dict) or "month" not in info or "day" not in info:
                 continue
-            if self.guild and (public or int(u_key) != self.user.id) and not self.guild.get_member(int(u_key)):
+            if self.guild and (public or self.user is None or int(u_key) != self.user.id) and not self.guild.get_member(int(u_key)):
                 continue
             rem_days = self._days_until_birthday(info["month"], info["day"], today)
             entries.append((rem_days, info))
 
         entries.sort(key=lambda x: x[0])
 
-        who_display = f"{self.user.mention} (`{self.user.display_name}`)"
-        my_bday = b_map.get(str(self.user.id))
-        if my_bday:
-            my_rem = self._days_until_birthday(my_bday["month"], my_bday["day"], today)
-            my_dday_str = "🎉 **오늘이 바로 생일입니다!**" if my_rem == 0 else f"`D-{my_rem}일`"
-            my_status = f"✅ **`{my_bday['month']:02d}월 {my_bday['day']:02d}일`** ({my_dday_str})"
+        if not public and self.user is not None:
+            who_display = f"{self.user.mention} (`{self.user.display_name}`)"
+            my_bday = b_map.get(str(self.user.id))
+            if my_bday:
+                my_rem = self._days_until_birthday(my_bday["month"], my_bday["day"], today)
+                my_dday_str = "🎉 **오늘이 바로 생일입니다!**" if my_rem == 0 else f"`D-{my_rem}일`"
+                my_status = f"✅ **`{my_bday['month']:02d}월 {my_bday['day']:02d}일`** ({my_dday_str})"
+            else:
+                my_status = "*(미등록)*"
+            my_line = f"👤 **내 생일 ({who_display}):** {my_status}\n"
         else:
-            my_status = "*(미등록)*"
+            my_line = ""
 
         lines = []
         for idx, (rem_days, info) in enumerate(entries[:12], start=1):
@@ -4679,7 +4684,6 @@ class BirthdayBoardView(core.SafeView):
         else:
             spotlight = ""
 
-        my_line = "" if public else f"👤 **내 생일 ({who_display}):** {my_status}\n"
         footer_line = "\n\n🔄 *매일 자정(KST) 자동 갱신 · 내 생일 등록은 `/설정` ➔ 생일 전광판*" if public else ""
         embed = discord.Embed(
             title=f"🎂 [{g_name}] 멤버 생일 전광판",
@@ -4694,7 +4698,7 @@ class BirthdayBoardView(core.SafeView):
         )
         return embed
 
-    @discord.ui.button(label="📌 이 채널에 게시 (자정 자동 갱신)", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="📌 채널 게시", style=discord.ButtonStyle.secondary, row=0)
     async def post_board_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild
         perms = getattr(interaction.user, "guild_permissions", None)

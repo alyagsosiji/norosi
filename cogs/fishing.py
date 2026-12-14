@@ -1917,7 +1917,7 @@ class FishingBagView(core.SafeView):
         self.btn_sell_one.disabled = not has_sel
         self.btn_sell_one.label = f"💰 선택판매 ({n_sel})" if n_sel else "💰 선택판매"
         self.btn_to_tank.disabled = not has_sel
-        self.btn_to_tank.label = f"🐠 전시 ({n_sel})" if n_sel else "🐠 수족관전시"
+        self.btn_to_tank.label = f"🐠 전시 ({n_sel})" if n_sel else "🐠 수족관"
         self.btn_gift_sel.disabled = (n_sel != 1)
 
         hab_lbl = {"all": "전체장소", "lake": "🏞️ 호수", "river": "🌊 강", "sea": "⚓ 바다"}.get(self.habitat_filter, "전체장소")
@@ -2131,7 +2131,7 @@ class FishingBagView(core.SafeView):
             await core.safe_send_response(
                 interaction,
                 "⚠️ **잠금(`🔒`)하지 않은 모든 물고기(★1~★5)가 즉시 판매됩니다!**\n"
-                "정말 전체 판매하시려면 **15초 이내에 `[💸 미잠금 전체판매]` 버튼을 한 번 더** 눌러주세요.",
+                "정말 전체 판매하시려면 **15초 이내에 `[💸 전체판매]` 버튼을 한 번 더** 눌러주세요.",
                 ephemeral=True,
             )
             return

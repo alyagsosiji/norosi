@@ -12,6 +12,30 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-13",
+        "title": "전 기능 버튼 영구복원·가로폭(≤560px) 정합성 개선 및 채널 게시 생일 전광판 자정 갱신",
+        "user_notes": {
+            "added": [
+                "서버 관리자가 생일 전광판을 채널에 게시하면 매일 자정(KST)마다 자동으로 최신 생일 목록과 D-Day가 갱신되는 **`📌 채널 게시`** 버튼을 추가했어요.",
+            ],
+            "improved": [
+                "프로필 카드, 중복 카드 변환소, 3D 의상실, 캐릭터 랭크, 원신·스타레일 기원·상점·랭킹, 농장·펫 돌보기, 임시 음성방·환영/작별·카운트다운, 후원·약관·건의 및 봇 주인 콘솔까지 전 기능 UI의 버튼 길이를 한 줄에 잘리지 않게 다듬고 안내 문구의 버튼명도 모두 일치시켰어요.",
+                "`/설정` 홈 즐겨찾기와 세부 메뉴에서 서버 관리자가 꺼둔 기능(OFF)을 표시할 때도 버튼 줄이 넘치지 않도록 정리했어요.",
+            ],
+            "fixed": [
+                "봇 재시작·업데이트 이후 **감사 로그(`ServerLogHubView`)** 개요 화면에서 버튼을 눌렀을 때 첫 카테고리로 잘못 복원되던 오류와 **`MoodRadioView`** 셔플 상태 복원 누락, **`AnnouncementPreviewView`** 멘션 모드 복원 누락을 수정했어요.",
+                "검색 결과 창(`DashboardSearchResultView`), 개인 알림 설정(`PersonalNotifySettingsView`), 원신·스타레일 랭킹·확률표 뷰에 고유 식별자(`custom_id`)를 보강해 봇 재시작 후에도 버튼이 안정적으로 동작하도록 고쳤어요.",
+            ],
+        },
+        "fixed": [
+            "cogs/logger.py: ServerLogHubView._restore_from_message가 focus_cat만 판별해 개요 화면 복원 실패 해결 및 전 버튼 custom_id·라벨 축약, AnnouncementPreviewView 멘션 모드 복원·custom_id·라벨 축약, _scan_inactive_members joined_at 타입 가드 추가",
+            "cogs/music.py, cogs/dday.py, cogs/dashboard.py: MoodRadioView 셔플 복원 조건 및 Row 2 라벨 보정, BirthdayBoardView(public=True) 채널 게시 및 self.user=None 가드, PersonalNotifySettingsView custom_id 부여, 대시보드 홈 Row 1 및 서브모드 OFF-state 폭 초과·검색뷰 custom_id 보정",
+            "bot.py, cogs/gacha.py, cogs/life.py, cogs/genshin.py, cogs/hsr.py, cogs/stats.py, cogs/community.py, cogs/economy.py, cogs/fishing.py: >560px 버튼 행 축약 및 _restore_from_message 호환·구 버튼명 안내 문구 일괄 일치",
+            "tests/test_core_invariants.py: 186개 전 SafeView 가로폭(<=560px)·영구 복원 라운드트립 및 대시보드 ALL-OFF 회귀 테스트 추가",
+        ],
+    },
+    {
+        "commit": "6aa1698",
+        "date": "2026-12-13",
         "title": "`/출석체크` 단독 슬래시 명령어 승격 (핵심 9종) 및 서버 기능 토글(`feat_attendance`) 연동",
         "user_notes": {
             "added": [

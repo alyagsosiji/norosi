@@ -997,7 +997,7 @@ class GenshinInventoryView(core.SafeView):
                 self.add_item(sel_it)
 
         b_prev = discord.ui.Button(
-            label="◀ 이전",
+            label="◀",
             style=discord.ButtonStyle.secondary,
             disabled=(self.page <= 0),
             row=2,
@@ -1007,7 +1007,7 @@ class GenshinInventoryView(core.SafeView):
         self.add_item(b_prev)
 
         b_next = discord.ui.Button(
-            label="다음 ▶",
+            label="▶",
             style=discord.ButtonStyle.secondary,
             disabled=(self.page >= max_page),
             row=2,
@@ -1027,7 +1027,7 @@ class GenshinInventoryView(core.SafeView):
 
         if self.search_keyword:
             b_clear = discord.ui.Button(
-                label="✖️ 검색 해제",
+                label="✖️ 해제",
                 style=discord.ButtonStyle.danger,
                 row=2,
                 custom_id="norosi:GenshinInventoryView:clear_search",
@@ -1036,7 +1036,7 @@ class GenshinInventoryView(core.SafeView):
             self.add_item(b_clear)
 
         b_back = discord.ui.Button(
-            label="↩️ 기원으로 돌아가기",
+            label="↩️ 돌아가기",
             style=discord.ButtonStyle.secondary,
             row=2,
             custom_id="norosi:GenshinInventoryView:back_to_gacha",
@@ -2087,15 +2087,26 @@ class GenshinRankingView(core.SafeView):
         }
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
                 lbl = str(getattr(comp, "label", "") or "")
-                if lbl in mode_map and getattr(comp, "style", None) == discord.ButtonStyle.primary:
-                    self.mode = mode_map[lbl]
+                if getattr(comp, "style", None) == discord.ButtonStyle.primary:
+                    if cid.startswith("norosi:GenshinRankingView:tab_"):
+                        mk = cid.split("tab_", 1)[1]
+                        if mk in ("ranking", "hof", "recent"):
+                            self.mode = mk
+                    elif lbl in mode_map:
+                        self.mode = mode_map[lbl]
         self._build()
 
     def _build(self):
         self.clear_items()
         for lbl, m in [("🏆 통합 컬렉션 랭킹", "ranking"), ("🌟 10연 명예의 전당", "hof"), ("⚡ 최근 ★5 속보", "recent")]:
-            b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.primary if self.mode == m else discord.ButtonStyle.secondary, row=0)
+            b = discord.ui.Button(
+                label=lbl,
+                style=discord.ButtonStyle.primary if self.mode == m else discord.ButtonStyle.secondary,
+                row=0,
+                custom_id=f"norosi:GenshinRankingView:tab_{m}",
+            )
 
             async def _cb(interaction: discord.Interaction, target_m=m):
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
@@ -2106,7 +2117,12 @@ class GenshinRankingView(core.SafeView):
             b.callback = _cb
             self.add_item(b)
 
-        ref = discord.ui.Button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
+        ref = discord.ui.Button(
+            label="🔄 새로고침",
+            style=discord.ButtonStyle.secondary,
+            row=0,
+            custom_id="norosi:GenshinRankingView:refresh",
+        )
 
         async def _ref_cb(interaction: discord.Interaction):
             self.guild_id = self.guild_id or (interaction.guild_id or 0)
@@ -2174,6 +2190,15 @@ class GenshinRankingView(core.SafeView):
         return emb
 
 
+_GENSHIN_RATE_BTN_LABELS = {
+    "char1": "캐릭터 ①",
+    "char2": "캐릭터 ②",
+    "weapon": "무기 기원",
+    "artifact": "성유물",
+    "standard": "상시 기원",
+}
+
+
 class GenshinRateView(core.SafeView):
     def __init__(self, banner_key: str = "char1"):
         super().__init__(timeout=600)
@@ -2185,20 +2210,29 @@ class GenshinRateView(core.SafeView):
         if not msg:
             return
         short_to_key = {cfg["short_name"]: k for k, cfg in genshin_core.GENSHIN_BANNER_CONFIGS.items()}
+        for k, v in _GENSHIN_RATE_BTN_LABELS.items():
+            short_to_key[v] = k
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
                 lbl = str(getattr(comp, "label", "") or "")
-                if lbl in short_to_key and getattr(comp, "style", None) == discord.ButtonStyle.primary:
-                    self.banner_key = short_to_key[lbl]
+                if getattr(comp, "style", None) == discord.ButtonStyle.primary:
+                    if cid.startswith("norosi:GenshinRateView:tab_"):
+                        bk = cid.split("tab_", 1)[1]
+                        if bk in genshin_core.GENSHIN_BANNER_CONFIGS:
+                            self.banner_key = bk
+                    elif lbl in short_to_key:
+                        self.banner_key = short_to_key[lbl]
         self._build()
 
     def _build(self):
         self.clear_items()
         for k, cfg in genshin_core.GENSHIN_BANNER_CONFIGS.items():
             b = discord.ui.Button(
-                label=cfg["short_name"],
+                label=_GENSHIN_RATE_BTN_LABELS.get(k, cfg["short_name"]),
                 style=discord.ButtonStyle.primary if self.banner_key == k else discord.ButtonStyle.secondary,
                 row=0,
+                custom_id=f"norosi:GenshinRateView:tab_{k}",
             )
 
             async def _cb(interaction: discord.Interaction, bk=k):

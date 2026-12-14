@@ -4148,11 +4148,11 @@ class UpdateNoticeEditView(core.SafeView):
             f"{preview}"
         )
 
-    @discord.ui.button(label="✏️ 공지 내용 수정", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="✏️ 내용 수정", style=discord.ButtonStyle.primary, row=1)
     async def btn_edit(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(UpdateNoticeEditModal(self))
 
-    @discord.ui.button(label="📢 이 내용으로 바로 발송", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="📢 바로 발송", style=discord.ButtonStyle.success, row=1)
     async def btn_publish(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         ch = interaction.channel
@@ -4177,7 +4177,7 @@ class UpdateNoticeEditView(core.SafeView):
                 pass
         await interaction.followup.send(f"✅ `{self.get_selected_label()}` 업데이트 공지를 발송했습니다!", ephemeral=True)
 
-    @discord.ui.button(label="🔄 기본 문구로 초기화", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔄 초기화", style=discord.ButtonStyle.secondary, row=1)
     async def btn_reset(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         await asyncio.to_thread(_clear_version_custom_notice_sync, self.selected_key)
@@ -4191,7 +4191,7 @@ class UpdateNoticeEditView(core.SafeView):
         await core.safe_edit_response(interaction, content=self.build_preview_content(), view=self)
         await interaction.followup.send(f"🔄 `{self.get_selected_label()}` 공지를 기본 문구로 초기화했습니다.", ephemeral=True)
 
-    @discord.ui.button(label="🌐 지정 서버 일괄 발송", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="🌐 일괄 발송", style=discord.ButtonStyle.primary, row=1)
     async def btn_bulk_send(self, interaction: discord.Interaction, button: discord.ui.Button):
         channels_map = await asyncio.to_thread(_get_all_update_notice_channels_sync)
         if not channels_map:
@@ -4205,7 +4205,7 @@ class UpdateNoticeEditView(core.SafeView):
             interaction,
             "bulk_send_update_notice",
             f"⚠️ **지정된 `{len(channels_map)}개` 서버의 공지 채널로 `{self.get_selected_label()}` 공지를 한 번에 발송합니다!**\n"
-            "정말 일괄 발송하시려면 **15초 이내에 `[🌐 지정 서버 일괄 발송]` 버튼을 한 번 더** 눌러주세요.",
+            "정말 일괄 발송하시려면 **15초 이내에 `[🌐 일괄 발송]` 버튼을 한 번 더** 눌러주세요.",
         ):
             return
         await core.safe_defer(interaction, ephemeral=True)
@@ -4703,7 +4703,7 @@ class OwnerOpsConsoleView(core.SafeView):
         is_on = bool(maint.get("enabled"))
         for child in self.children:
             if isinstance(child, discord.ui.Button) and getattr(child, "custom_id", "").endswith(":btn_toggle_maintenance"):
-                child.label = "🟢 점검 모드 해제" if is_on else "🚧 점검 모드 켜기"
+                child.label = "🟢 점검 해제" if is_on else "🚧 점검 켜기"
                 child.style = discord.ButtonStyle.success if is_on else discord.ButtonStyle.danger
 
     async def _check_owner(self, interaction: discord.Interaction) -> bool:
@@ -4716,7 +4716,7 @@ class OwnerOpsConsoleView(core.SafeView):
             return False
         return True
 
-    @discord.ui.button(label="🔄 리포트 새로고침", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
     async def btn_refresh_ops(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -4726,7 +4726,7 @@ class OwnerOpsConsoleView(core.SafeView):
         self._sync_button_styles(report)
         await core.safe_edit_response(interaction, embed=build_owner_ops_report_embed(report), view=self)
 
-    @discord.ui.button(label="🚧 점검 모드 켜기", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="🚧 점검 켜기", style=discord.ButtonStyle.danger, row=0)
     async def btn_toggle_maintenance(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -4741,7 +4741,7 @@ class OwnerOpsConsoleView(core.SafeView):
         else:
             await interaction.response.send_modal(OwnerMaintenanceModal(parent_view=self))
 
-    @discord.ui.button(label="📦 DB 스냅샷 생성·다운로드", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="📦 스냅샷 백업", style=discord.ButtonStyle.success, row=0)
     async def btn_snapshot_create(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -4760,7 +4760,7 @@ class OwnerOpsConsoleView(core.SafeView):
             **send_kw,
         )
 
-    @discord.ui.button(label="♻️ 스냅샷 목록 · 복원", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="♻️ 스냅샷 복원", style=discord.ButtonStyle.primary, row=0)
     async def btn_snapshot_restore_hub(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -4782,13 +4782,13 @@ class OwnerOpsConsoleView(core.SafeView):
         emb.set_footer(text="드롭다운에서 스냅샷을 선택한 뒤 다운로드하거나 원클릭으로 DB를 복원할 수 있습니다.")
         await core.safe_send_response(interaction, embed=emb, view=OwnerSnapshotManageView(snaps), ephemeral=True)
 
-    @discord.ui.button(label="💎 유저 재화 지급·차감", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="💎 재화 지급·차감", style=discord.ButtonStyle.primary, row=1)
     async def btn_adjust_currency(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
         await interaction.response.send_modal(OwnerCurrencyAdjustModal())
 
-    @discord.ui.button(label="🏰 참여 서버 & 차단 관리", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🏰 서버·차단 관리", style=discord.ButtonStyle.secondary, row=1)
     async def btn_guild_manage(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -4815,7 +4815,7 @@ class OwnerOpsConsoleView(core.SafeView):
         emb.set_footer(text="서버/유저 차단 또는 강제 서버 퇴장은 하단 [🛡️ 서버/유저 차단·퇴장 입력] 버튼을 눌러 실행하세요.")
         await core.safe_send_response(interaction, embed=emb, view=OwnerGuildManageLaunchView(), ephemeral=True)
 
-    @discord.ui.button(label="🧹 오류 기록 초기화", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🧹 오류 초기화", style=discord.ButtonStyle.secondary, row=1)
     async def btn_clear_errors(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -4826,7 +4826,7 @@ class OwnerOpsConsoleView(core.SafeView):
         self._sync_button_styles(report)
         await core.safe_edit_response(interaction, embed=build_owner_ops_report_embed(report), view=self)
 
-    @discord.ui.button(label="📖 !명령어 도움말", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="📖 !명령어", style=discord.ButtonStyle.secondary, row=1)
     async def btn_open_prefix_help(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -5099,10 +5099,10 @@ class OwnerPrefixHelpView(core.SafeView):
 
             maint = core.get_maintenance_mode()
             if maint.get("enabled"):
-                self.btn_quick_maint.label = "🟢 점검 모드 해제"
+                self.btn_quick_maint.label = "🟢 점검 해제"
                 self.btn_quick_maint.style = discord.ButtonStyle.danger
             else:
-                self.btn_quick_maint.label = "🚧 점검 모드 켜기"
+                self.btn_quick_maint.label = "🚧 점검 켜기"
                 self.btn_quick_maint.style = discord.ButtonStyle.secondary
         except Exception:
             pass
@@ -5126,27 +5126,27 @@ class OwnerPrefixHelpView(core.SafeView):
         emb = await asyncio.to_thread(build_owner_prefix_help_embed, self.category)
         await core.safe_edit_response(interaction, embed=emb, view=self)
 
-    @discord.ui.button(label="📋 전체 요약", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="📋 요약", style=discord.ButtonStyle.primary, row=0)
     async def btn_tab_overview(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_tab(interaction, "overview")
 
-    @discord.ui.button(label="🛠️ 운영·점검·백업", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🛠️ 운영·백업", style=discord.ButtonStyle.secondary, row=0)
     async def btn_tab_ops(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_tab(interaction, "ops")
 
-    @discord.ui.button(label="🚀 버전·업데이트·Sync", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🚀 버전·Sync", style=discord.ButtonStyle.secondary, row=0)
     async def btn_tab_deploy(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_tab(interaction, "deploy")
 
-    @discord.ui.button(label="📢 업뎃공지 가이드", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="📢 업뎃공지", style=discord.ButtonStyle.secondary, row=0)
     async def btn_tab_notice(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_tab(interaction, "notice")
 
-    @discord.ui.button(label="💖 후원자·차단 관리", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="💖 후원·차단", style=discord.ButtonStyle.secondary, row=0)
     async def btn_tab_member(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_tab(interaction, "member")
 
-    @discord.ui.button(label="📊 통합 운영 콘솔 열기", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="📊 운영 콘솔", style=discord.ButtonStyle.success, row=1)
     async def btn_quick_ops_console(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -5155,7 +5155,7 @@ class OwnerPrefixHelpView(core.SafeView):
         view = OwnerOpsConsoleView(report=report)
         await core.safe_send_response(interaction, embed=build_owner_ops_report_embed(report), view=view, ephemeral=True)
 
-    @discord.ui.button(label="🚧 점검 모드 켜기", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🚧 점검 켜기", style=discord.ButtonStyle.secondary, row=1)
     async def btn_quick_maint(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -5169,7 +5169,7 @@ class OwnerPrefixHelpView(core.SafeView):
         else:
             await interaction.response.send_modal(OwnerMaintenanceModal(parent_view=self))
 
-    @discord.ui.button(label="📦 DB 즉시 백업", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="📦 즉시 백업", style=discord.ButtonStyle.primary, row=1)
     async def btn_quick_backup(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -5187,7 +5187,7 @@ class OwnerPrefixHelpView(core.SafeView):
             **send_kw,
         )
 
-    @discord.ui.button(label="🔍 현재 버전·커밋 확인", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔍 버전 확인", style=discord.ButtonStyle.secondary, row=1)
     async def btn_quick_version(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return

@@ -600,33 +600,44 @@ class ServerLogHubView(core.SafeView):
             self.guild = interaction.guild
         msg = getattr(interaction, "message", None)
         restored_cat: str | None = None
+        explicit_overview = False
         if msg:
             for row in getattr(msg, "components", []) or []:
                 for comp in getattr(row, "children", []) or []:
+                    cid = str(getattr(comp, "custom_id", "") or "")
                     opts = getattr(comp, "options", None) or []
-                    for opt in opts:
-                        val = str(getattr(opt, "value", "") or "")
-                        if getattr(opt, "default", False) and val in LOG_CATEGORY_MAP:
-                            restored_cat = val
+                    if cid.endswith(":focus_cat"):
+                        for opt in opts:
+                            val = str(getattr(opt, "value", "") or "")
+                            if getattr(opt, "default", False):
+                                if val == "__overview__":
+                                    explicit_overview = True
+                                    restored_cat = None
+                                    break
+                                if val in LOG_CATEGORY_MAP:
+                                    restored_cat = val
+                                    break
+                        if explicit_overview or restored_cat:
                             break
-                    if restored_cat:
-                        break
-                    if opts and not restored_cat:
-                        opt_vals = {str(getattr(o, "value", "") or "") for o in opts}
-                        for cat_k, sub_list in LOG_SUB_EVENTS_META.items():
-                            sub_keys = {sk for sk, _, _, _ in sub_list}
-                            if sub_keys and opt_vals.issubset(sub_keys):
-                                restored_cat = cat_k
-                                break
-                if restored_cat:
+                    elif not explicit_overview and not restored_cat and opts:
+                        if cid.endswith(":sub_select") or not cid.endswith(":cat_select"):
+                            opt_vals = {str(getattr(o, "value", "") or "") for o in opts}
+                            for cat_k, sub_list in LOG_SUB_EVENTS_META.items():
+                                sub_keys = {sk for sk, _, _, _ in sub_list}
+                                if sub_keys and opt_vals.issubset(sub_keys):
+                                    restored_cat = cat_k
+                                    break
+                if explicit_overview or restored_cat:
                     break
-            if not restored_cat and getattr(msg, "embeds", None):
+            if not explicit_overview and not restored_cat and getattr(msg, "embeds", None):
                 title = getattr(msg.embeds[0], "title", "") or ""
                 for cat_k, (cat_lbl, _) in LOG_CATEGORY_MAP.items():
                     if cat_lbl in title:
                         restored_cat = cat_k
                         break
-        if restored_cat in LOG_CATEGORY_MAP:
+        if explicit_overview:
+            self.selected_category = None
+        elif restored_cat in LOG_CATEGORY_MAP:
             self.selected_category = restored_cat
         self.rebuild_components()
 
@@ -655,43 +666,48 @@ class ServerLogHubView(core.SafeView):
 
             # Row 3: 기본 채널 현재 채널로 지정 / 전체 로그 마스터 ON·OFF
             btn_set_here = discord.ui.Button(
-                label="📢 현재 채널을 기본 채널로",
+                label="📢 현재 채널 기본지정",
                 style=discord.ButtonStyle.primary,
                 row=3,
+                custom_id="norosi:ServerLogHubView:set_global_here",
             )
             btn_set_here.callback = self._on_set_global_here
             self.add_item(btn_set_here)
 
             is_enabled = bool(self.guild_cfg.get("enabled", False))
             btn_toggle_master = discord.ui.Button(
-                label="🔴 전체 로그 끄기" if is_enabled else "🟢 전체 로그 켜기",
+                label="🔴 로그 끄기" if is_enabled else "🟢 로그 켜기",
                 style=discord.ButtonStyle.danger if is_enabled else discord.ButtonStyle.success,
                 row=3,
+                custom_id="norosi:ServerLogHubView:toggle_master",
             )
             btn_toggle_master.callback = self._on_toggle_master
             self.add_item(btn_toggle_master)
 
             # Row 4: O/X 모달 / 테스트 로그 발송 / 전체 초기화
             btn_modal = discord.ui.Button(
-                label="⚙️ O/X 모달 설정",
+                label="⚙️ O/X 설정",
                 style=discord.ButtonStyle.secondary,
                 row=4,
+                custom_id="norosi:ServerLogHubView:open_modal",
             )
             btn_modal.callback = self._on_open_modal
             self.add_item(btn_modal)
 
             btn_test = discord.ui.Button(
-                label="🧪 테스트 로그 발송",
+                label="🧪 테스트 로그",
                 style=discord.ButtonStyle.success,
                 row=4,
+                custom_id="norosi:ServerLogHubView:test_log",
             )
             btn_test.callback = self._on_send_test_log
             self.add_item(btn_test)
 
             btn_reset_all = discord.ui.Button(
-                label="🔄 전체 세부설정 초기화",
+                label="🔄 설정 초기화",
                 style=discord.ButtonStyle.secondary,
                 row=4,
+                custom_id="norosi:ServerLogHubView:reset_all",
             )
             btn_reset_all.callback = self._on_reset_all_defaults
             self.add_item(btn_reset_all)
@@ -708,62 +724,69 @@ class ServerLogHubView(core.SafeView):
 
             # Row 3: 카테고리 ON/OFF 토글 / 현재 채널 지정 / 기본 채널 공유 복귀
             btn_cat_toggle = discord.ui.Button(
-                label="🟢 이 카테고리 ON (클릭 시 OFF)" if cat_on else "🔴 이 카테고리 OFF (클릭 시 ON & 상세설정 활성화)",
+                label="🟢 카테고리 ON" if cat_on else "🔴 카테고리 OFF",
                 style=discord.ButtonStyle.success if cat_on else discord.ButtonStyle.danger,
                 row=3,
+                custom_id="norosi:ServerLogHubView:cat_toggle",
             )
             btn_cat_toggle.callback = self._on_toggle_selected_category
             self.add_item(btn_cat_toggle)
 
             btn_cat_here = discord.ui.Button(
-                label="📢 현재 채널로 지정",
+                label="📢 현재 채널 지정",
                 style=discord.ButtonStyle.primary,
                 row=3,
+                custom_id="norosi:ServerLogHubView:cat_here",
             )
             btn_cat_here.callback = self._on_set_category_here
             self.add_item(btn_cat_here)
 
             btn_cat_clear_ch = discord.ui.Button(
-                label="🔗 기본 채널 공유로 전환",
+                label="🔗 기본 채널 공유",
                 style=discord.ButtonStyle.secondary,
                 disabled=(not cat_ch_id),
                 row=3,
+                custom_id="norosi:ServerLogHubView:cat_clear_ch",
             )
             btn_cat_clear_ch.callback = self._on_clear_category_channel
             self.add_item(btn_cat_clear_ch)
 
             # Row 4: 통합 현황판 복귀 / 세부 항목 전체 켜기 / 세부 항목 기본값 / 이 카테고리 테스트 발송
             btn_back = discord.ui.Button(
-                label="⬅️ 전체 카테고리 목록",
+                label="⬅️ 전체 목록",
                 style=discord.ButtonStyle.secondary,
                 row=4,
+                custom_id="norosi:ServerLogHubView:back_overview",
             )
             btn_back.callback = self._on_back_overview
             self.add_item(btn_back)
 
             btn_sub_all_on = discord.ui.Button(
-                label="✅ 세부항목 전체 ON",
+                label="✅ 세부 전체 ON",
                 style=discord.ButtonStyle.success,
                 disabled=(not cat_on),
                 row=4,
+                custom_id="norosi:ServerLogHubView:sub_all_on",
             )
             btn_sub_all_on.callback = self._on_enable_all_sub_events
             self.add_item(btn_sub_all_on)
 
             btn_sub_default = discord.ui.Button(
-                label="🔄 세부항목 기본값",
+                label="🔄 기본값",
                 style=discord.ButtonStyle.secondary,
                 disabled=(not cat_on),
                 row=4,
+                custom_id="norosi:ServerLogHubView:sub_default",
             )
             btn_sub_default.callback = self._on_reset_category_sub_events
             self.add_item(btn_sub_default)
 
             btn_cat_test = discord.ui.Button(
-                label="🧪 이 카테고리 테스트 발송",
+                label="🧪 테스트 발송",
                 style=discord.ButtonStyle.primary,
                 disabled=(not cat_on),
                 row=4,
+                custom_id="norosi:ServerLogHubView:cat_test",
             )
             btn_cat_test.callback = self._on_send_test_log
             self.add_item(btn_cat_test)
@@ -4533,6 +4556,18 @@ class AnnouncementPreviewView(core.SafeView):
                     self.content = parts[1].strip() or self.content
             if emb.image and emb.image.url:
                 self.banner_url = emb.image.url
+        for row in getattr(msg, "components", []) or []:
+            for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
+                lbl = str(getattr(comp, "label", "") or "")
+                if cid.endswith(":mention") or "멘션" in lbl or "@here" in lbl or "@everyone" in lbl:
+                    if "@everyone" in lbl:
+                        self.mention_mode = "everyone"
+                    elif "@here" in lbl:
+                        self.mention_mode = "here"
+                    else:
+                        self.mention_mode = "none"
+        self._refresh_components()
 
     def build_preview_content(self) -> str:
         mention_labels = {
@@ -4568,41 +4603,45 @@ class AnnouncementPreviewView(core.SafeView):
 
         # Row 0: Quick Action Buttons
         send_btn = discord.ui.Button(
-            label="이대로 즉시 공지 발송",
+            label="즉시 발송",
             style=discord.ButtonStyle.success,
             emoji="🚀",
-            row=0
+            row=0,
+            custom_id="norosi:AnnouncementPreviewView:send",
         )
         send_btn.callback = self.on_send_click
         self.add_item(send_btn)
 
         edit_btn = discord.ui.Button(
-            label="내용/제목 수정",
+            label="내용 수정",
             style=discord.ButtonStyle.primary,
             emoji="✏️",
-            row=0
+            row=0,
+            custom_id="norosi:AnnouncementPreviewView:edit",
         )
         edit_btn.callback = self.on_edit_click
         self.add_item(edit_btn)
 
         mention_short = {
-            "none": "멘션: 없음 🔕",
-            "here": "멘션: @here 💬",
-            "everyone": "멘션: @everyone 🔔"
+            "none": "🔕 멘션 없음",
+            "here": "💬 @here",
+            "everyone": "🔔 @everyone",
         }
         mention_btn = discord.ui.Button(
             label=mention_short.get(self.mention_mode, "멘션 전환"),
             style=discord.ButtonStyle.secondary if self.mention_mode == "none" else discord.ButtonStyle.danger,
-            row=0
+            row=0,
+            custom_id="norosi:AnnouncementPreviewView:mention",
         )
         mention_btn.callback = self.on_mention_toggle
         self.add_item(mention_btn)
 
         cancel_btn = discord.ui.Button(
-            label="발송 취소",
+            label="취소",
             style=discord.ButtonStyle.secondary,
             emoji="✖️",
-            row=0
+            row=0,
+            custom_id="norosi:AnnouncementPreviewView:cancel",
         )
         cancel_btn.callback = self.on_cancel_click
         self.add_item(cancel_btn)
@@ -4847,7 +4886,7 @@ def _scan_inactive_members(
         if candidates:
             latest_dt, last_act_str = max(candidates, key=lambda x: x[0])
             days_inactive = max(0, (now_dt.date() - latest_dt).days)
-        elif getattr(m, "joined_at", None):
+        elif isinstance(getattr(m, "joined_at", None), datetime.datetime):
             j_kst = m.joined_at.astimezone(core.KST)
             days_inactive = max(0, (now_dt.date() - j_kst.date()).days)
             last_act_str = f"{j_kst.strftime('%Y-%m-%d')} (가입 후 무활동)"
@@ -4855,7 +4894,11 @@ def _scan_inactive_members(
             days_inactive = 999
             last_act_str = "활동 기록 없음"
 
-        if days_inactive >= days_threshold:
+        try:
+            thresh_val = int(days_threshold)
+        except Exception:
+            thresh_val = 30
+        if days_inactive >= thresh_val:
             inactive_list.append({
                 "member": m,
                 "days_inactive": days_inactive,

@@ -1815,7 +1815,7 @@ class SupporterManageView(core.SafeView):
                 discord.SelectOption(
                     label="현재 등록된 후원자가 없습니다",
                     value="NONE",
-                    description="상단 유저 검색 또는 [✍️ ID·만료일·커스텀]으로 첫 후원자를 등록하세요",
+                    description="상단 유저 검색 또는 [✍️ 직접입력]으로 첫 후원자를 등록하세요",
                     emoji="ℹ️",
                 )
             )
@@ -2038,7 +2038,7 @@ class SupporterManageView(core.SafeView):
             notice=f"✅ <@{self.target_user_id}> 님에게 **`{st['tier_label']}`** 등급과 **`{st['display_title']}`** 칭호 및 프로필 배지를 일괄 부여했습니다!{dm_tag}",
         )
 
-    @discord.ui.button(label="🏷️ 칭호 변경", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="🏷️ 칭호", style=discord.ButtonStyle.primary, row=3)
     async def btn_grant_title(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2059,7 +2059,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🏷️ <@{self.target_user_id}> 님의 등급·칭호를 **`{st['tier_label']}`** (`{st['display_title']}`) 항목으로 변경했습니다!{dm_tag}",
         )
 
-    @discord.ui.button(label="🎖️ 배지 토글", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="🎖️ 배지", style=discord.ButtonStyle.secondary, row=3)
     async def btn_toggle_badge(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2076,7 +2076,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🎖️ <@{self.target_user_id}> 님의 후원자 전용 배지 상태를 **{state_str}** 상태로 변경했습니다.",
         )
 
-    @discord.ui.button(label="✍️ 직접 입력", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="✍️ 직접입력", style=discord.ButtonStyle.primary, row=3)
     async def btn_open_custom_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(SupporterCustomModal(self))
 
@@ -2127,7 +2127,7 @@ class SupporterManageView(core.SafeView):
             interaction,
             f"revoke_supporter:{self.target_user_id}",
             f"⚠️ **<@{self.target_user_id}> 님의 모든 후원자 칭호·배지 및 자격을 회수합니다!**\n"
-            "정말 회수하시려면 **15초 이내에 `[🚫 자격 전체회수]` 버튼을 한 번 더** 눌러주세요.",
+            "정말 회수하시려면 **15초 이내에 `[🚫 전체회수]` 버튼을 한 번 더** 눌러주세요.",
         ):
             return
         await core.safe_defer(interaction)
@@ -2173,7 +2173,7 @@ class InviteHubView(core.SafeView):
         bot_id = bot_user if isinstance(bot_user, int) else getattr(bot_user, "id", None)
         self.add_item(
             discord.ui.Button(
-                label="내 서버에 norosi 봇 초대하기",
+                label="norosi 봇 초대",
                 emoji="🤖",
                 style=discord.ButtonStyle.link,
                 url=core.get_bot_invite_url(bot_id),
@@ -2182,7 +2182,7 @@ class InviteHubView(core.SafeView):
         )
         self.add_item(
             discord.ui.Button(
-                label="공식 서포트 & 문의",
+                label="서포트·문의",
                 emoji="🏠",
                 style=discord.ButtonStyle.link,
                 url=core.SUPPORT_SERVER_URL,
@@ -2191,7 +2191,7 @@ class InviteHubView(core.SafeView):
         )
         self.add_item(
             discord.ui.Button(
-                label="GitHub Sponsors 후원",
+                label="후원하기",
                 emoji="💖",
                 style=discord.ButtonStyle.link,
                 url=SPONSOR_URL,
@@ -2302,7 +2302,7 @@ class TermsPrivacyView(core.SafeView):
                 "• Discord ToS 및 커뮤니티 가이드라인 위반, 매크로·자동화 스팸, 레이트 리밋 유발, 버그·권한 우회 악용, 현금거래(RMT), 비방·허위 건의 시 계정 또는 서버 단위 이용이 제한될 수 있습니다.\n\n"
                 "**제4조 (서비스 변경·무보증 면책)**\n"
                 "• 본 서비스는 무료 오픈소스(GNU AGPL-3.0) 기반 현 상태 그대로(AS-IS) 제공되며, 외부 API 장애·점검 또는 운영상 필요에 따라 기능이 변경·중단될 수 있습니다.\n"
-                "• 전문 및 상세 방침은 아래 **`[🔒 개인정보처리방침]`** · **`[⚖️ 저작권·면책]`** · **`[🛡️ 건전운영·RMT금지]`** 버튼과 노션 전문 링크에서 확인하세요."
+                "• 전문 및 상세 방침은 아래 **`[🔒 개인정보]`** · **`[⚖️ 저작권]`** · **`[🛡️ 건전운영]`** 버튼과 노션 전문 링크에서 확인하세요."
             )
             color = 0x38BDF8
 
@@ -5043,13 +5043,13 @@ class SuggestionTypeSelectView(core.SafeView):
         self._sync_category_options()
 
         self.add_item(discord.ui.Button(
-            label="📜 이용약관 전문",
+            label="📜 이용약관",
             style=discord.ButtonStyle.link,
             url=core.TERMS_PRIVACY_DOC_URL,
             row=1,
         ))
         self.add_item(discord.ui.Button(
-            label="🔒 개인정보처리방침",
+            label="🔒 개인정보",
             style=discord.ButtonStyle.link,
             url=core.PRIVACY_POLICY_DOC_URL,
             row=1,
@@ -5128,7 +5128,7 @@ class SuggestionTypeSelectView(core.SafeView):
         self._sync_category_options()
         await core.safe_edit_response(interaction, embed=self.build_overview_embed(), view=self)
 
-    @discord.ui.button(label="공개 건의 작성", style=discord.ButtonStyle.primary, emoji="📢", row=1)
+    @discord.ui.button(label="공개 건의", style=discord.ButtonStyle.primary, emoji="📢", row=1)
     async def public_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(
             SuggestionSubmitModal(
@@ -5140,7 +5140,7 @@ class SuggestionTypeSelectView(core.SafeView):
             )
         )
 
-    @discord.ui.button(label="익명 건의 작성", style=discord.ButtonStyle.secondary, emoji="🔒", row=1)
+    @discord.ui.button(label="익명 건의", style=discord.ButtonStyle.secondary, emoji="🔒", row=1)
     async def anon_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(
             SuggestionSubmitModal(

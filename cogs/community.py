@@ -2346,7 +2346,7 @@ class TempVoiceSetupView(core.SafeView):
         )
         return embed
 
-    @discord.ui.button(label="지정 카테고리에 자동채널 생성", style=discord.ButtonStyle.success, emoji="➕", row=0)
+    @discord.ui.button(label="자동채널 생성", style=discord.ButtonStyle.success, emoji="➕", row=0)
     async def auto_create_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild or not _is_strict_server_admin(interaction.user):
             await core.safe_send_response(interaction, "❌ 자동생성 채널 추가는 **서버 관리자**만 가능합니다.", ephemeral=True)
@@ -2362,7 +2362,7 @@ class TempVoiceSetupView(core.SafeView):
             await core.safe_send_response(
                 interaction,
                 "⚠️ **카테고리가 아직 지정되지 않았습니다!**\n"
-                "먼저 아래 **1️⃣ 카테고리 지정** 드롭다운에서 카테고리를 선택하거나, 옆의 **[📁 새 카테고리+자동채널 생성]** 버튼을 눌러주세요.",
+                "먼저 아래 **1️⃣ 카테고리 지정** 드롭다운에서 카테고리를 선택하거나, 옆의 **[📁 새 카테고리 생성]** 버튼을 눌러주세요.",
                 ephemeral=True,
             )
             return
@@ -2399,7 +2399,7 @@ class TempVoiceSetupView(core.SafeView):
             ephemeral=True,
         )
 
-    @discord.ui.button(label="새 카테고리+자동채널 생성", style=discord.ButtonStyle.primary, emoji="📁", row=0)
+    @discord.ui.button(label="새 카테고리 생성", style=discord.ButtonStyle.primary, emoji="📁", row=0)
     async def create_cat_and_channel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not _is_strict_server_admin(interaction.user):
             await core.safe_send_response(interaction, "❌ 자동생성 채널 추가는 **서버 관리자**만 가능합니다.", ephemeral=True)
@@ -3536,7 +3536,7 @@ class WelcomeConfigView(core.SafeView):
         )
         return embed
 
-    @discord.ui.button(label="환영 토글", style=discord.ButtonStyle.success, emoji="👋", row=0)
+    @discord.ui.button(label="환영", style=discord.ButtonStyle.success, emoji="👋", row=0)
     async def toggle_welcome_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3559,7 +3559,7 @@ class WelcomeConfigView(core.SafeView):
         self.cfg = await asyncio.to_thread(_toggle)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="작별 토글", style=discord.ButtonStyle.primary, emoji="🚪", row=0)
+    @discord.ui.button(label="작별", style=discord.ButtonStyle.primary, emoji="🚪", row=0)
     async def toggle_goodbye_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3582,7 +3582,7 @@ class WelcomeConfigView(core.SafeView):
         self.cfg = await asyncio.to_thread(_toggle)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="배너 토글", style=discord.ButtonStyle.secondary, emoji="🖼️", row=0)
+    @discord.ui.button(label="배너", style=discord.ButtonStyle.secondary, emoji="🖼️", row=0)
     async def toggle_banner_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3721,7 +3721,7 @@ class WelcomeConfigView(core.SafeView):
             interaction,
             "clear_welcome_roles",
             "⚠️ **신규 멤버 입장 시 자동 부여되는 역할 설정이 모두 해제됩니다!**\n"
-            "정말 해제하시려면 **15초 이내에 `[🗑️ 자동 역할 해제]` 버튼을 한 번 더** 눌러주세요.",
+            "정말 해제하시려면 **15초 이내에 `[🗑️ 역할 해제]` 버튼을 한 번 더** 눌러주세요.",
         ):
             return
         await core.safe_defer(interaction)
@@ -3960,7 +3960,7 @@ class CountdownCardView(core.SafeView):
             interaction,
             "cancel_countdown",
             "⚠️ **진행 중인 이 카운트다운 타이머를 취소합니다!**\n"
-            "정말 취소하시려면 **15초 이내에 `[🛑 타이머 취소 (관리자)]` 버튼을 한 번 더** 눌러주세요.",
+            "정말 취소하시려면 **15초 이내에 `[🛑 타이머 취소]` 버튼을 한 번 더** 눌러주세요.",
         ):
             return
         await core.safe_defer(interaction, ephemeral=True)
@@ -4325,23 +4325,23 @@ class CountdownStudioView(core.SafeView):
         )
         return embed
 
-    @discord.ui.button(label="새 카운트다운 발행", style=discord.ButtonStyle.success, emoji="⏳", row=0)
+    @discord.ui.button(label="새 타이머", style=discord.ButtonStyle.success, emoji="⏳", row=0)
     async def open_create_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(CountdownCreateModal(self))
 
-    @discord.ui.button(label="10분 뒤", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
+    @discord.ui.button(label="10분", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
     async def preset_10m_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(CountdownCreateModal(self, default_time="10분"))
 
-    @discord.ui.button(label="30분 뒤", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
+    @discord.ui.button(label="30분", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
     async def preset_30m_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(CountdownCreateModal(self, default_time="30분"))
 
-    @discord.ui.button(label="1시간 뒤", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
+    @discord.ui.button(label="1시간", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
     async def preset_1h_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(CountdownCreateModal(self, default_time="1시간"))
 
-    @discord.ui.button(label="2시간 뒤", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
+    @discord.ui.button(label="2시간", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
     async def preset_2h_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(CountdownCreateModal(self, default_time="2시간"))
 

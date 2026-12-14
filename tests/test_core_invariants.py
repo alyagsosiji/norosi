@@ -4032,6 +4032,215 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_all_safe_views_buttons_compact_and_persistent_roundtrip(self):
+        """All SafeViews stay <=560px per row, preserve custom_id on persistent roundtrip, and restore states cleanly."""
+        import asyncio
+        import importlib
+        import pathlib
+        import types
+        from unittest.mock import MagicMock
+        import discord
+        import bot as bot_mod
+        import core
+        from cogs import dashboard as dash_mod, dday as dday_cog, genshin as genshin_cog, hsr as hsr_cog, logger as log_cog, music as music_cog
+
+        for p in sorted((pathlib.Path(__file__).resolve().parent.parent / "cogs").glob("*.py")):
+            if p.stem != "__init__":
+                importlib.import_module(f"cogs.{p.stem}")
+
+        def _est_btn_px(btn: discord.ui.Button) -> float:
+            lbl = str(getattr(btn, "label", "") or "")
+            px = 28.0 + (22.0 if getattr(btn, "emoji", None) else 0.0)
+            for ch in lbl:
+                if ord(ch) > 127:
+                    px += 13.0
+                elif ch.isspace():
+                    px += 4.0
+                else:
+                    px += 7.5
+            return px
+
+        def _assert_compact(view: discord.ui.View, label_ctx: str) -> None:
+            by_row: dict[int, list[discord.ui.Button]] = {}
+            cids: set[str] = set()
+            for item in view.children:
+                cid = getattr(item, "custom_id", None)
+                if cid:
+                    self.assertNotIn(cid, cids, f"{label_ctx}: duplicate custom_id {cid!r}")
+                    cids.add(cid)
+                if isinstance(item, discord.ui.Button):
+                    by_row.setdefault(item.row if item.row is not None else -1, []).append(item)
+                    lbl = str(item.label or "")
+                    self.assertTrue(lbl.strip() or item.emoji, f"{label_ctx}: empty button")
+                    self.assertNotIn("…", lbl, f"{label_ctx}: truncated button label {lbl!r}")
+                    if item.emoji:
+                        em_s = str(item.emoji).replace("\ufe0f", "")
+                        self.assertFalse(
+                            lbl.replace("\ufe0f", "").startswith(em_s),
+                            f"{label_ctx}: duplicate emoji in {lbl!r}",
+                        )
+            for r, btns in by_row.items():
+                self.assertLessEqual(len(btns), 5, f"{label_ctx} row {r}: >5 buttons")
+                rpx = sum(_est_btn_px(b) for b in btns) + max(0, len(btns) - 1) * 8.0
+                self.assertLessEqual(
+                    rpx,
+                    560.0,
+                    f"{label_ctx} row {r}: {rpx:.0f}px > 560px ({[b.label for b in btns]})",
+                )
+
+        def _fake_rows(view: discord.ui.View):
+            by_row: dict[int, list[discord.ui.Item]] = {}
+            for ch in view.children:
+                by_row.setdefault(ch.row if ch.row is not None else 0, []).append(ch)
+            return [types.SimpleNamespace(children=by_row[r]) for r in sorted(by_row)]
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            owner_id = 777001
+            prev_owner = core.BOT_OWNER_ID
+            core.BOT_OWNER_ID = owner_id
+            try:
+                b = bot_mod.NorosiBot()
+                user = MagicMock()
+                user.id = owner_id
+                user.name = "ci_user"
+                user.display_name = "CI유저"
+                user.mention = f"<@{owner_id}>"
+                user.bot = False
+                user.display_avatar = MagicMock(url="https://cdn.discordapp.com/embed/avatars/0.png")
+                user.guild_permissions = discord.Permissions.all()
+
+                guild = MagicMock()
+                guild.id = 100
+                guild.name = "TestGuild"
+                guild.members = [user]
+                guild.roles = []
+                guild.categories = []
+                guild.channels = []
+                guild.text_channels = []
+                guild.voice_channels = []
+                guild.me = user
+                guild.owner_id = owner_id
+                guild.get_member.return_value = user
+                guild.get_channel.return_value = None
+                guild.get_role.return_value = None
+
+                channel = MagicMock(id=111222333, name="general")
+
+                seen = set()
+                for cls in list(core.SAFE_VIEW_REGISTRY.values()):
+                    if cls in seen or getattr(cls, "__module__", "").startswith("tests."):
+                        continue
+                    seen.add(cls)
+                    msg0 = MagicMock(id=1, embeds=[], components=[], attachments=[], content="")
+                    inter0 = MagicMock(user=user, guild=guild, guild_id=guild.id, channel=channel, channel_id=channel.id, client=b, message=msg0, data={})
+                    v = core.reconstruct_safe_view(cls, inter0)
+                    self.assertIsNotNone(v, f"{cls.__name__}: reconstruct returned None")
+                    _assert_compact(v, cls.__name__)
+
+                    rows1 = _fake_rows(v)
+                    for child in v.children:
+                        if getattr(child, "url", None) is not None or getattr(child, "style", None) == discord.ButtonStyle.link:
+                            continue
+                        if getattr(child, "disabled", False):
+                            continue
+                        cid = getattr(child, "custom_id", "") or ""
+                        self.assertTrue(cid, f"{cls.__name__}: missing custom_id")
+                        norm_cid = cid
+                        for pfx, v_nm in {
+                            "countdown:": "CountdownCardView",
+                            "link_preview:": "LinkCleanupView",
+                            "raid_defense:": "RaidAlertControlView",
+                            "relay_novel:": "RelayNovelView",
+                            "temp_voice:": "TempVoiceControlView",
+                        }.items():
+                            if norm_cid.startswith(pfx):
+                                norm_cid = f"norosi:{v_nm}:{norm_cid.split(':', 1)[1]}"
+                                break
+                        if not norm_cid.startswith("norosi:"):
+                            continue
+                        parts = norm_cid.split(":", 2)
+                        v_cls2 = core.SAFE_VIEW_REGISTRY.get(parts[1])
+                        self.assertIsNotNone(v_cls2, f"{cls.__name__}: unregistered target {parts[1]!r}")
+                        msg2 = MagicMock(id=2, embeds=[], components=rows1, attachments=[], content="")
+                        inter2 = MagicMock(
+                            user=user, guild=guild, guild_id=guild.id, channel=channel, channel_id=channel.id,
+                            client=b, message=msg2,
+                            data={"custom_id": cid, "component_type": 2 if isinstance(child, discord.ui.Button) else 3},
+                        )
+                        v2 = core.reconstruct_safe_view(v_cls2, inter2)
+                        self.assertIsNotNone(v2, f"{cls.__name__}: roundtrip reconstruct None for {cid!r}")
+                        self.assertTrue(
+                            any(getattr(c, "custom_id", None) in (norm_cid, cid) for c in v2.children),
+                            f"{cls.__name__}: cid {cid!r} missing after persistent reconstruct",
+                        )
+
+                # MasterDashboardView ALL-OFF (Home Row 1 + all 25 sub_modes)
+                with core._DATA_LOCK:
+                    d_off = core.load_data()
+                    store = core._get_guild_toggle_store(d_off, guild.id, create=True)
+                    store["modules"] = {m["key"]: False for m in core.GUILD_FEATURE_MODULES}
+                    store["features"] = {k: False for k in core.GUILD_FEATURE_MAP}
+                    core.save_data(d_off)
+                dash_off = dash_mod.MasterDashboardView(bot=b, user=user, guild=guild, data=d_off)
+                dash_off.current_category = "home"
+                dash_off.refresh_components()
+                _assert_compact(dash_off, "dashboard_all_off:home")
+                for sk in (
+                    "sekai_schedule", "music_voice", "relay_novel", "admin_ticket", "admin_sticky",
+                    "admin_dday", "admin_music_sched", "admin_reset", "owner_sekai_pickup",
+                    "owner_gi_pickup", "owner_hsr_pickup", "owner_fishing_banner", "owner_terminal",
+                    "owner_backup_sync", "pokedex_hub", "ranking_hub", "sekai_pull_hub",
+                    "gi_banner_hub", "hsr_banner_hub", "life_personal_hub", "sekai_deck",
+                    "gi_personal", "hsr_personal", "fishing_personal", "bday_partner",
+                ):
+                    dash_off.current_category = "general"
+                    dash_off.sub_mode = sk
+                    dash_off.refresh_components()
+                    _assert_compact(dash_off, f"dashboard_all_off:sub:{sk}")
+
+                # ServerLogHubView detail mode (ON/OFF), AnnouncementPreviewView mention restore, MoodRadioView shuffle restore
+                first_k = next(iter(log_cog.LOG_CATEGORY_MAP.keys()))
+                for on_val in (True, False):
+                    slh = log_cog.ServerLogHubView(guild, {"enabled": True, "events": {first_k: on_val}, "channels": {first_k: 123}}, selected_category=first_k)
+                    _assert_compact(slh, f"ServerLogHubView:detail(on={on_val})")
+
+                ap = log_cog.AnnouncementPreviewView(user, guild, channel, "공지제목", "공지본문", mention_mode="here")
+                ap_msg = MagicMock(id=10, embeds=[], components=_fake_rows(ap), attachments=[], content="")
+                ap_rest = core.reconstruct_safe_view(
+                    log_cog.AnnouncementPreviewView,
+                    MagicMock(user=user, guild=guild, guild_id=guild.id, channel=channel, channel_id=channel.id, client=b, message=ap_msg, data={}),
+                )
+                self.assertEqual(ap_rest.mention_mode, "here")
+
+                mr = music_cog.MoodRadioView(user=user, guild=guild, selected_mood="lofi", shuffle_on=False)
+                mr_msg = MagicMock(id=11, embeds=[], components=_fake_rows(mr), attachments=[], content="")
+                mr_rest = core.reconstruct_safe_view(
+                    music_cog.MoodRadioView,
+                    MagicMock(user=user, guild=guild, guild_id=guild.id, channel=channel, channel_id=channel.id, client=b, message=mr_msg, data={}),
+                )
+                self.assertFalse(mr_rest.shuffle_on)
+
+                # BirthdayBoardView public embed with user=None & Genshin/HSR Inventory search compactness
+                bb = dday_cog.BirthdayBoardView(None, guild, {"birthdays": {"1": {"month": 5, "day": 1, "user_id": 1}}})
+                emb = bb.build_embed(public=True)
+                self.assertNotIn("👤 **내 생일", emb.description or "")
+
+                gi = genshin_cog.GenshinInventoryView(guild.id, user)
+                gi.search_keyword = "라이덴쇼군"
+                gi._build()
+                _assert_compact(gi, "GenshinInventoryView:search")
+
+                hi = hsr_cog.HSRInventoryView(guild.id, user)
+                hi.search_keyword = "카프카"
+                hi._build()
+                _assert_compact(hi, "HSRInventoryView:search")
+            finally:
+                core.BOT_OWNER_ID = prev_owner
+                cleanup()
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

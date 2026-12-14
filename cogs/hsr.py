@@ -966,7 +966,7 @@ class HSRInventoryView(core.SafeView):
                 self.add_item(sel_it)
 
         b_prev = discord.ui.Button(
-            label="◀ 이전",
+            label="◀",
             style=discord.ButtonStyle.secondary,
             disabled=(self.page <= 0),
             row=2,
@@ -976,7 +976,7 @@ class HSRInventoryView(core.SafeView):
         self.add_item(b_prev)
 
         b_next = discord.ui.Button(
-            label="다음 ▶",
+            label="▶",
             style=discord.ButtonStyle.secondary,
             disabled=(self.page >= max_page),
             row=2,
@@ -996,7 +996,7 @@ class HSRInventoryView(core.SafeView):
 
         if self.search_keyword:
             b_clear = discord.ui.Button(
-                label="✖️ 검색 해제",
+                label="✖️ 해제",
                 style=discord.ButtonStyle.danger,
                 row=2,
                 custom_id="norosi:HSRInventoryView:clear_search",
@@ -1005,7 +1005,7 @@ class HSRInventoryView(core.SafeView):
             self.add_item(b_clear)
 
         b_back = discord.ui.Button(
-            label="↩️ 워프로 돌아가기",
+            label="↩️ 돌아가기",
             style=discord.ButtonStyle.secondary,
             row=2,
             custom_id="norosi:HSRInventoryView:back_to_gacha",
@@ -1746,7 +1746,7 @@ class HSRShopView(core.SafeView):
         self.clear_items()
         cat = hsr_core.get_hsr_shop_catalog()
 
-        for lbl, t in [("🌟 스타라이트·티켓 교환", "starlight"), ("🧪 헤르타 상점", "herta"), ("🫧 꺼지지 않은 잔화·광추", "embers")]:
+        for lbl, t in [("🌟 스타라이트", "starlight"), ("🧪 헤르타 상점", "herta"), ("🫧 잔화·광추", "embers")]:
             b = discord.ui.Button(
                 label=lbl,
                 style=discord.ButtonStyle.primary if self.shop_tab == t else discord.ButtonStyle.secondary,
@@ -1772,7 +1772,7 @@ class HSRShopView(core.SafeView):
             self.add_item(b)
 
         b_back = discord.ui.Button(
-            label="↩️ 워프로 돌아가기",
+            label="↩️ 돌아가기",
             style=discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:HSRShopView:back_to_gacha",
@@ -2115,22 +2115,36 @@ class HSRRankingView(core.SafeView):
         if not msg:
             return
         mode_map = {
+            "🏆 컬렉션 랭킹": "ranking",
             "🏆 통합 컬렉션 랭킹": "ranking",
             "🏆 서버 컬렉션 랭킹": "ranking",
+            "🌟 명예의 전당": "hof",
             "🌟 10연 워프 명예의 전당": "hof",
+            "⚡ ★5 속보": "recent",
             "⚡ 최근 ★5 속보": "recent",
         }
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
                 lbl = str(getattr(comp, "label", "") or "")
-                if lbl in mode_map and getattr(comp, "style", None) == discord.ButtonStyle.primary:
-                    self.mode = mode_map[lbl]
+                if getattr(comp, "style", None) == discord.ButtonStyle.primary:
+                    if cid.startswith("norosi:HSRRankingView:tab_"):
+                        mk = cid.split("tab_", 1)[1]
+                        if mk in ("ranking", "hof", "recent"):
+                            self.mode = mk
+                    elif lbl in mode_map:
+                        self.mode = mode_map[lbl]
         self._build()
 
     def _build(self):
         self.clear_items()
-        for lbl, m in [("🏆 통합 컬렉션 랭킹", "ranking"), ("🌟 10연 워프 명예의 전당", "hof"), ("⚡ 최근 ★5 속보", "recent")]:
-            b = discord.ui.Button(label=lbl, style=discord.ButtonStyle.primary if self.mode == m else discord.ButtonStyle.secondary, row=0)
+        for lbl, m in [("🏆 컬렉션 랭킹", "ranking"), ("🌟 명예의 전당", "hof"), ("⚡ ★5 속보", "recent")]:
+            b = discord.ui.Button(
+                label=lbl,
+                style=discord.ButtonStyle.primary if self.mode == m else discord.ButtonStyle.secondary,
+                row=0,
+                custom_id=f"norosi:HSRRankingView:tab_{m}",
+            )
 
             async def _cb(interaction: discord.Interaction, target_m=m):
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
@@ -2141,7 +2155,12 @@ class HSRRankingView(core.SafeView):
             b.callback = _cb
             self.add_item(b)
 
-        ref = discord.ui.Button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
+        ref = discord.ui.Button(
+            label="🔄 새로고침",
+            style=discord.ButtonStyle.secondary,
+            row=0,
+            custom_id="norosi:HSRRankingView:refresh",
+        )
 
         async def _ref_cb(interaction: discord.Interaction):
             self.guild_id = self.guild_id or (interaction.guild_id or 0)
@@ -2222,9 +2241,15 @@ class HSRRateView(core.SafeView):
         short_to_key = {cfg["short_name"]: k for k, cfg in hsr_core.HSR_BANNER_CONFIGS.items()}
         for row in getattr(msg, "components", []) or []:
             for comp in getattr(row, "children", []) or []:
+                cid = str(getattr(comp, "custom_id", "") or "")
                 lbl = str(getattr(comp, "label", "") or "")
-                if lbl in short_to_key and getattr(comp, "style", None) == discord.ButtonStyle.primary:
-                    self.banner_key = short_to_key[lbl]
+                if getattr(comp, "style", None) == discord.ButtonStyle.primary:
+                    if cid.startswith("norosi:HSRRateView:tab_"):
+                        bk = cid.split("tab_", 1)[1]
+                        if bk in hsr_core.HSR_BANNER_CONFIGS:
+                            self.banner_key = bk
+                    elif lbl in short_to_key:
+                        self.banner_key = short_to_key[lbl]
         self._build()
 
     def _build(self):
@@ -2234,6 +2259,7 @@ class HSRRateView(core.SafeView):
                 label=cfg["short_name"],
                 style=discord.ButtonStyle.primary if self.banner_key == k else discord.ButtonStyle.secondary,
                 row=0,
+                custom_id=f"norosi:HSRRateView:tab_{k}",
             )
 
             async def _cb(interaction: discord.Interaction, bk=k):

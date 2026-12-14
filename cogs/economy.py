@@ -240,7 +240,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 수집품 쇼케이스 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🎁 패스 보상",
+        label="🎁 패스",
         style=discord.ButtonStyle.success,
         row=1,
         custom_id="norosi:ProfileCardView:daily_pass",
@@ -262,7 +262,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 일일미션 패스 보상 수령 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🪪 커스텀명함",
+        label="🪪 명함",
         style=discord.ButtonStyle.primary,
         row=1,
         custom_id="norosi:ProfileCardView:pjsk_cuff",
@@ -296,7 +296,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 프로세카 커스텀 명함 생성 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🖼️ 대표 전환",
+        label="🖼️ 대표전환",
         style=discord.ButtonStyle.secondary,
         row=1,
         custom_id="norosi:ProfileCardView:cycle_showcase",
@@ -339,7 +339,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 가챠 성적표 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🎨 카드 커스텀",
+        label="🎨 커스텀",
         style=discord.ButtonStyle.secondary,
         row=1,
         custom_id="norosi:ProfileCardView:card_custom",
@@ -544,7 +544,7 @@ class ProfileCustomHexModal(core.SafeModal, title="🎨 프로필 카드 배경 
         self.custom_view._rebuild()
         await core.safe_edit_response(interaction, embed=self.custom_view.build_embed(), view=self.custom_view)
         refreshed = await self.custom_view._refresh_parent_card(interaction.user)
-        suffix = "" if refreshed else "\n💡 프로필 카드에서 `[🔄 카드 새로고침]`을 누르면 반영됩니다."
+        suffix = "" if refreshed else "\n💡 프로필 카드에서 `[🔄 새로고침]`을 누르면 반영됩니다."
         await interaction.followup.send(msg + suffix, ephemeral=True)
 
 
