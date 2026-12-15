@@ -12,6 +12,34 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-15",
+        "title": "서버별 생일 분리·전광판 테마/GIF 배너·영구 버튼 및 모바일 버튼 UX 다듬기",
+        "user_notes": {
+            "added": [
+                "이제 `/생일등록`, 생일 전광판, 멤버 프로필 카드가 **서버별로 독립 동작**하여 참여 중인 서버마다 서로 다른 생일과 소원 메모를 등록·관리할 수 있어요.",
+                "생일 전광판에 **움직이는 GIF 축하 배너**와 서버별 선택 가능한 **전광판 테마 4종**(`자동 축제` · `네온 파티` · `오로라 야경` · `벚꽃 파스텔`) 및 실시간 **서버 생일 카운트다운** 화면을 추가했어요.",
+            ],
+            "improved": [
+                "기존에 등록된 생일 정보는 **하은이 놀이터** 서버로 자동 이관되며, 여러 서버에 생일을 등록해 두어도 자정 생일 축하 보너스(`+500 💎`)와 개인 축하·D-1 DM 알림은 중복 없이 1회만 전달돼요.",
+                "채널에 게시해 둔 생일 전광판에서도 내 생일 등록·수정·삭제와 새로고침 버튼을 바로 누를 수 있도록 영구 인터랙션 지원을 추가했어요.",
+                "이모지와 글자가 좁게 붙어 있던 전 기능 버튼 라벨을 깔끔한 여백·단어형으로 정리하고 모바일 한 줄 자동 분할(`<=310px`)과 친절한 안내 문구로 다듬었어요.",
+            ],
+            "fixed": [
+                "프로세카 3D 의상실 화면에서 라벨 정리 이후 특훈 전·후 및 착용 모델 상태 복원이 어긋나던 문제를 수정했어요.",
+            ],
+        },
+        "added": [
+            "core.py / bot.py / cogs/dday.py / cogs/dashboard.py / cogs/stats.py: guild_birthdays 서버별 생일 저장소 및 하은이 놀이터 자동 이관, 연간 1회 보너스·DM 중복 방지 적용",
+            "cogs/dday.py / core.py: PostedBirthdayBoardView 영구 버튼·상호작용 지원, BIRTHDAY_BOARD_THEMES(4종) & GIF 배너 생성·순수 한국어 잔여시간 표기 및 ServerBirthdayCountdownView 추가",
+        ],
+        "fixed": [
+            "core.py / cogs/*: SafeView._reflow_mobile_component_rows(max_row_px=310.0) 균형 분할, 전 코그 버튼 이모지 밀착/중복 라벨 일괄 정리 및 안내 문구 개선",
+            "cogs/gacha.py: CharacterCostumeWardrobeView._restore_from_message 공백 정규화 및 '특훈전'/'특훈후'/'착용'/'원본' 라벨 복원 보강",
+            "tests/test_core_invariants.py: 생일 테마·모바일 UX 회귀 테스트의 뷰 생성자 및 기대 라벨 불일치 수정",
+        ],
+    },
+    {
+        "commit": "94f3a6b",
+        "date": "2026-12-15",
         "title": "개인 알림 방해금지·배너 구독·생일 D-1, `/설정` 최근 사용 기능, 봇주 원격 콘솔 채널 및 모바일 UI 전면 최적화",
         "user_notes": {
             "added": [

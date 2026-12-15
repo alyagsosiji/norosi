@@ -5642,6 +5642,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
             for comp in getattr(row, "children", []):
                 cid = getattr(comp, "custom_id", "") or ""
                 lbl = str(getattr(comp, "label", "") or "")
+                lbl_ns = lbl.replace(" ", "")
                 if cid.endswith(":unit_select"):
                     for opt in getattr(comp, "options", []):
                         if getattr(opt, "default", False) and getattr(opt, "value", None) in core.UNIT_ORDER:
@@ -5650,15 +5651,15 @@ class CharacterCostumeWardrobeView(core.SafeView):
                     for opt in getattr(comp, "options", []):
                         if getattr(opt, "default", False) and str(getattr(opt, "value", "")).isdigit():
                             restored_cid = int(opt.value)
-                elif cid.endswith(":btn_stage_toggle") or "특훈" in lbl or lbl in ("🌸전", "✨후"):
-                    if "특훈 전" in lbl or lbl == "🌸전":
+                elif cid.endswith(":btn_stage_toggle") or "특훈" in lbl_ns or lbl_ns in ("🌸전", "✨후"):
+                    if "특훈전" in lbl_ns or lbl_ns == "🌸전":
                         self.illust_stage = "after_training"
-                    elif "특훈 후" in lbl or lbl == "✨후":
+                    elif "특훈후" in lbl_ns or lbl_ns == "✨후":
                         self.illust_stage = "normal"
-                elif cid.endswith(":btn_toggle_view") or "모델" in lbl or "의상 원본" in lbl or lbl in ("👤착용", "👗원본"):
-                    if "착용 모델" in lbl or lbl == "👤착용":
+                elif cid.endswith(":btn_toggle_view") or "모델" in lbl or "의상원본" in lbl_ns or lbl_ns in ("👤착용", "👗원본", "착용", "원본"):
+                    if "착용모델" in lbl_ns or lbl_ns in ("👤착용", "착용"):
                         self.view_mode = "costume"
-                    elif "의상 원본" in lbl or lbl == "👗원본":
+                    elif "의상원본" in lbl_ns or lbl_ns in ("👗원본", "원본"):
                         self.view_mode = "char"
         embeds = getattr(msg, "embeds", None) or []
         if embeds:

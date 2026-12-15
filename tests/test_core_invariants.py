@@ -5125,7 +5125,8 @@ class TestFishingBanners(unittest.TestCase):
                 auto_today_theme = core.resolve_birthday_theme_display(snap_a)
                 self.assertIn("자동", auto_today_theme["effective_label"])
                 self.assertIn("파티", auto_today_theme["effective_label"])
-                self.assertIn("컨페티", auto_today_theme["next_label"])
+                self.assertEqual(auto_today_theme["next_key"], "confetti")
+                self.assertIn("네온 파티", auto_today_theme["next_label"])
                 auto_imminent = core.resolve_birthday_theme_display(
                     {"theme_key": "auto", "effective_mode": "imminent", "today_list": []}
                 )
@@ -5376,14 +5377,14 @@ class TestFishingBanners(unittest.TestCase):
                     ("FishingShopView", fish_cog.FishingShopView(fake_user, guild_id=200)),
                     ("GachaPullAgainView", gacha_cog.GachaPullAgainView(fake_user, guild_id=200)),
                     ("PlaylistStudioView", music_cog.PlaylistStudioView(fake_user, fake_user, data)),
-                    ("VoicePlayerControlView", music_cog.VoicePlayerControlView(guild_id=200)),
-                    ("DailyRoutineHubView", routine_cog.DailyRoutineHubView(fake_user, guild_id=200)),
+                    ("VoicePlayerControlView", music_cog.VoicePlayerControlView()),
+                    ("DailyRoutineHubView", routine_cog.DailyRoutineHubView(bot=fake_bot, user=fake_user, guild_id=200)),
                     ("HelpCategoryView", help_cog.HelpCategoryView()),
                     ("FarmView", life_cog.FarmView(fake_user, guild_id=200)),
                     ("OtherLifeCollectionView", ol_cog.OtherLifeCollectionView(fake_user, guild_id=200)),
                     ("OtherLifeGameView", ol_cog.OtherLifeGameView(fake_user, guild_id=200)),
-                    ("GenshinPokedexView", gi_cog.GenshinPokedexView(fake_user, guild_id=200)),
-                    ("HSRPokedexView", hsr_cog.HSRPokedexView(fake_user, guild_id=200)),
+                    ("GenshinPokedexView", gi_cog.GenshinPokedexView(guild_id=200, user=fake_user)),
+                    ("HSRPokedexView", hsr_cog.HSRPokedexView(guild_id=200, user=fake_user)),
                     ("MasterDashboardView:home", dash_mod.MasterDashboardView(bot=fake_bot, user=fake_user, guild=fake_guild, data=data)),
                 ]
                 for mod in core.GUILD_FEATURE_MODULES:
