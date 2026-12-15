@@ -530,7 +530,7 @@ class StickyDetailConfigView(core.SafeView):
             )
         self.color_select.options = color_options
 
-        self.btn_embed_mode.label = "🪪임베드:ON" if use_embed else "📝임베드:OFF"
+        self.btn_embed_mode.label = "🪪 임베드 ON" if use_embed else "📝 임베드 OFF"
         self.btn_embed_mode.style = discord.ButtonStyle.success if use_embed else discord.ButtonStyle.secondary
         for _sel in (self.mode_select, self.interval_select, self.delay_select, self.color_select):
             _sel.disabled = False
@@ -538,12 +538,12 @@ class StickyDetailConfigView(core.SafeView):
         if self.cfg:
             self.btn_toggle.disabled = False
             self.btn_remove.disabled = False
-            self.btn_toggle.label = "⏸️중지" if enabled else "🟢켜기"
+            self.btn_toggle.label = "⏸️ 중지" if enabled else "🟢 켜기"
             self.btn_toggle.style = discord.ButtonStyle.secondary if enabled else discord.ButtonStyle.success
         else:
             self.btn_toggle.disabled = True
             self.btn_remove.disabled = True
-            self.btn_toggle.label = "🔄토글"
+            self.btn_toggle.label = "🔄 토글"
             self.btn_toggle.style = discord.ButtonStyle.secondary
 
     def build_embed(self) -> discord.Embed:
@@ -668,7 +668,7 @@ class StickyDetailConfigView(core.SafeView):
         else:
             await self._update_cfg_fields(interaction, use_embed=True, color=val)
 
-    @discord.ui.button(label="✏️작성", style=discord.ButtonStyle.primary, row=4)
+    @discord.ui.button(label="✏️ 작성", style=discord.ButtonStyle.primary, row=4)
     async def btn_edit_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._ensure_context(interaction):
             return
@@ -685,21 +685,21 @@ class StickyDetailConfigView(core.SafeView):
         )
         await interaction.response.send_modal(modal)
 
-    @discord.ui.button(label="🪪임베드:ON", style=discord.ButtonStyle.success, row=4)
+    @discord.ui.button(label="🪪 임베드 ON", style=discord.ButtonStyle.success, row=4)
     async def btn_embed_mode(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._ensure_context(interaction):
             return
         new_embed_state = not bool(self.cfg.get("use_embed", True))
         await self._update_cfg_fields(interaction, use_embed=new_embed_state)
 
-    @discord.ui.button(label="🔄토글", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="🔄 토글", style=discord.ButtonStyle.secondary, row=4)
     async def btn_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._ensure_context(interaction):
             return
         new_state = not bool(self.cfg.get("enabled", True))
         await self._update_cfg_fields(interaction, enabled=new_state)
 
-    @discord.ui.button(label="🗑️해제", style=discord.ButtonStyle.danger, row=4)
+    @discord.ui.button(label="🗑️ 고정해제", style=discord.ButtonStyle.danger, row=4)
     async def btn_remove(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._ensure_context(interaction):
             return
@@ -707,7 +707,7 @@ class StickyDetailConfigView(core.SafeView):
             interaction,
             "remove_sticky",
             "⚠️ **이 채널의 자동 고정 메시지가 해제되고 기존 고정 메시지가 삭제됩니다!**\n"
-            "정말 해제하시려면 **15초 이내에 `[🗑️ 고정 해제]` 버튼을 한 번 더** 눌러주세요.",
+            "정말 해제하시려면 **15초 이내에 `[🗑️ 고정해제]` 버튼을 한 번 더** 눌러주세요.",
         ):
             return
         await core.safe_defer(interaction, ephemeral=True)

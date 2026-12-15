@@ -2121,19 +2121,19 @@ class VoicePlayerControlView(core.SafeView):
         # Row 3: 헤드셋 끄기(청각 차단) 토글, 오디오 재연결, 배속, 24/7 상주 모드(봇주 전용)
         self.toggle_deaf_btn.disabled = not connected
         if self.player.deaf_mode:
-            self.toggle_deaf_btn.label = "🎧끔"
+            self.toggle_deaf_btn.label = "🎧 헤드셋 끔"
             self.toggle_deaf_btn.style = discord.ButtonStyle.secondary
         else:
-            self.toggle_deaf_btn.label = "🎧켬"
+            self.toggle_deaf_btn.label = "🎧 헤드셋 켬"
             self.toggle_deaf_btn.style = discord.ButtonStyle.success
         self.refresh_audio_btn.disabled = not connected
 
         speed = getattr(self.player, "playback_speed", 1.0)
-        self.speed_toggle_btn.label = f"⚡{speed}x"
+        self.speed_toggle_btn.label = f"⚡ {speed}x"
         self.speed_toggle_btn.style = discord.ButtonStyle.primary if abs(speed - 1.0) > 0.01 else discord.ButtonStyle.secondary
         self.speed_toggle_btn.disabled = not connected
 
-        self.toggle_247_btn.label = "📻24/7ON" if stay_247 else "📻24/7"
+        self.toggle_247_btn.label = "📻 24/7 ON" if stay_247 else "📻 24/7"
         self.toggle_247_btn.style = discord.ButtonStyle.success if stay_247 else discord.ButtonStyle.secondary
         self.toggle_247_btn.disabled = not (connected or stay_247)
 
@@ -2382,7 +2382,7 @@ class VoicePlayerControlView(core.SafeView):
             pass
 
     # Row 3: 헤드셋(청각 차단) 토글, 오디오 재연결, 배속, 24/7 상주 모드(봇주 전용)
-    @discord.ui.button(label="🎧끔", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="🎧 헤드셋 끔", style=discord.ButtonStyle.secondary, row=3)
     async def toggle_deaf_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         await self.player.toggle_deafen()
@@ -2391,7 +2391,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="🔄재연결", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="🔄 재연결", style=discord.ButtonStyle.primary, row=3)
     async def refresh_audio_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         await self.player.skip_to(self.player.current_index)
@@ -2400,7 +2400,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="⚡1.0x", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="⚡ 1.0x", style=discord.ButtonStyle.secondary, row=3)
     async def speed_toggle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         speeds = [1.0, 1.25, 1.5, 1.75, 2.0, 0.5, 0.75]
@@ -2416,7 +2416,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="📻24/7", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="📻 24/7", style=discord.ButtonStyle.secondary, row=3)
     async def toggle_247_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await _is_bot_owner(interaction.client, interaction.user):
             await core.safe_send_response(
@@ -3570,20 +3570,21 @@ class PlaylistConvenienceView(core.SafeView):
         self.studio_view = studio_view
         self.parent_message = parent_message
 
-    # Row 0: 추가 · 이동 · 삭제
-    @discord.ui.button(label="🔢순번", style=discord.ButtonStyle.primary, row=0)
-    async def reorder_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(PlaylistReorderModal(self.studio_view, parent_message=self.parent_message))
-
-    @discord.ui.button(label="📋다곡", style=discord.ButtonStyle.success, row=0)
+    # Row 0: 추가 · 이동 (3개)
+    @discord.ui.button(label="📋 여러곡 추가", style=discord.ButtonStyle.success, row=0)
     async def bulk_add_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(PlaylistBulkAddModal(self.studio_view, parent_message=self.parent_message))
 
-    @discord.ui.button(label="🔗링크", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🔗 링크 추가", style=discord.ButtonStyle.success, row=0)
     async def bulk_import_url_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(PlaylistImportUrlModal(self.studio_view, parent_message=self.parent_message, default_mode="2"))
 
-    @discord.ui.button(label="🗑️선택", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="🔢 순번 변경", style=discord.ButtonStyle.primary, row=0)
+    async def reorder_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(PlaylistReorderModal(self.studio_view, parent_message=self.parent_message))
+
+    # Row 1: 삭제 도구 (3개)
+    @discord.ui.button(label="🗑️ 선택 삭제", style=discord.ButtonStyle.danger, row=1)
     async def pick_delete_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.studio_view.get_current_playlist().get("tracks"):
             await core.safe_send_response(interaction, "📭 삭제할 곡이 없습니다.", ephemeral=True)
@@ -3591,12 +3592,12 @@ class PlaylistConvenienceView(core.SafeView):
         del_view = PlaylistTrackDeleteView(self.studio_view, parent_message=self.parent_message)
         await core.safe_send_response(interaction, del_view.build_content(), view=del_view, ephemeral=True)
 
-    @discord.ui.button(label="🔢번호", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="🔢 번호 삭제", style=discord.ButtonStyle.danger, row=1)
     async def number_delete_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(PlaylistDeleteByNumberModal(self.studio_view, parent_message=self.parent_message))
 
-    # Row 1: 정렬 · 리모컨
-    @discord.ui.button(label="🔤제목", style=discord.ButtonStyle.secondary, row=1)
+    # Row 2: 정렬 · 셔플 (4개)
+    @discord.ui.button(label="🔤 제목순", style=discord.ButtonStyle.secondary, row=2)
     async def sort_title_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
 
@@ -3608,7 +3609,7 @@ class PlaylistConvenienceView(core.SafeView):
             view=self
         )
 
-    @discord.ui.button(label="🎤가수", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🎤 가수순", style=discord.ButtonStyle.secondary, row=2)
     async def sort_artist_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
 
@@ -3620,7 +3621,7 @@ class PlaylistConvenienceView(core.SafeView):
             view=self
         )
 
-    @discord.ui.button(label="🔄역순", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔄 역순", style=discord.ButtonStyle.secondary, row=2)
     async def reverse_order_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
 
@@ -3632,7 +3633,7 @@ class PlaylistConvenienceView(core.SafeView):
             view=self
         )
 
-    @discord.ui.button(label="🔀섞기", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔀 셔플", style=discord.ButtonStyle.secondary, row=2)
     async def shuffle_order_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
 
@@ -3644,7 +3645,8 @@ class PlaylistConvenienceView(core.SafeView):
             view=self
         )
 
-    @discord.ui.button(label="🎛️음성", style=discord.ButtonStyle.secondary, row=1)
+    # Row 4: 리모컨 · 목록 내보내기 (2개)
+    @discord.ui.button(label="🎛️ 음성 리모컨", style=discord.ButtonStyle.secondary, row=4)
     async def voice_remote_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -3653,12 +3655,12 @@ class PlaylistConvenienceView(core.SafeView):
         ctrl_view = VoicePlayerControlView(player)
         await core.safe_send_response(interaction, embed=ctrl_view.build_embed(), view=ctrl_view, ephemeral=True)
 
-    # Row 2: 관리 도구
-    @discord.ui.button(label="🔍검색", style=discord.ButtonStyle.primary, row=2)
+    # Row 3: 검색 · 정리 · 복제 (3개)
+    @discord.ui.button(label="🔍 곡 검색", style=discord.ButtonStyle.primary, row=3)
     async def search_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(PlaylistSearchModal(self.studio_view, parent_message=self.parent_message))
 
-    @discord.ui.button(label="🧹중복", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="🧹 중복 정리", style=discord.ButtonStyle.secondary, row=3)
     async def dedupe_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
 
@@ -3685,7 +3687,7 @@ class PlaylistConvenienceView(core.SafeView):
             view=self
         )
 
-    @discord.ui.button(label="📄복제", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="📄 플리 복제", style=discord.ButtonStyle.secondary, row=3)
     async def duplicate_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         owner_id = self.studio_view.owner.id
@@ -3731,7 +3733,7 @@ class PlaylistConvenienceView(core.SafeView):
             view=self
         )
 
-    @discord.ui.button(label="📃출력", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="📃 목록 내보내기", style=discord.ButtonStyle.secondary, row=4)
     async def export_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         import io
         cur_pl = self.studio_view.get_current_playlist()
@@ -3746,12 +3748,12 @@ class PlaylistConvenienceView(core.SafeView):
         safe_name = re.sub(r"[^\w가-힣\- ]", "", str(cur_pl.get("name", "playlist")))[:40].strip() or "playlist"
         await core.safe_send_response(
             interaction,
-            "📃 플레이리스트 수록곡 목록을 텍스트 파일로 내보냈습니다! (`[📋 여러 곡 추가]`에 재사용 가능)",
+            "📃 플레이리스트 수록곡 목록을 텍스트 파일로 내보냈습니다! (`[📋 여러곡 추가]`에 재사용 가능)",
             file=discord.File(buf, filename=f"{safe_name}.txt"),
             ephemeral=True
         )
 
-    @discord.ui.button(label="💣비움", style=discord.ButtonStyle.danger, row=2)
+    @discord.ui.button(label="💣 전체 비우기", style=discord.ButtonStyle.danger, row=1)
     async def clear_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         cur_pl = self.studio_view.get_current_playlist()
         cnt = len(cur_pl.get("tracks", []))

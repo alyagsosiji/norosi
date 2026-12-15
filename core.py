@@ -4431,6 +4431,8 @@ DEFAULT_CONFIG = {
     "server_logs": {},
     "server_stats": {},
     "birthdays": {},
+    "guild_birthdays": {},
+    "birthday_board_posts": {},
     "reminders": [],
     "suggestions": [],
     "reaction_roles": {},
@@ -5972,6 +5974,9 @@ def normalize_data(data):
     data["server_stats"] = raw_stats
 
     data["birthdays"] = coerce_dict_like(data.get("birthdays"))
+    data["guild_birthdays"] = _normalize_guild_user_map(data.get("guild_birthdays"))
+    raw_bday_posts = coerce_dict_like(data.get("birthday_board_posts"))
+    data["birthday_board_posts"] = {str(k): v for k, v in raw_bday_posts.items() if isinstance(v, dict)}
 
     if "reminders" not in data or not isinstance(data["reminders"], list):
         data["reminders"] = []
@@ -6275,9 +6280,36 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
                                 r_sub_dict[sk] = bool(sv)
                 merged["server_logs"][g_key] = normalize_server_log_config(rem_g_log)
 
-    for u_key, b_info in as_dict(local_norm.get("birthdays")).items():
-        if u_key not in merged["birthdays"]:
-            merged["birthdays"][u_key] = copy.deepcopy(b_info)
+    merged_gb = ensure_dict_path(merged, "guild_birthdays")
+    for g_key, g_map in as_dict(local_norm.get("guild_birthdays")).items():
+        if not isinstance(g_map, dict):
+            continue
+        rem_g_map = ensure_dict_path(merged_gb, str(g_key))
+        for u_key, b_info in g_map.items():
+            if str(u_key) not in rem_g_map and isinstance(b_info, dict):
+                rem_g_map[str(u_key)] = copy.deepcopy(b_info)
+
+    migrated_bday_gid = (
+        as_dict(merged.get("settings")).get("legacy_birthdays_migrated_guild_id")
+        or as_dict(local_norm.get("settings")).get("legacy_birthdays_migrated_guild_id")
+    )
+    if migrated_bday_gid:
+        mig_g_key = str(migrated_bday_gid)
+        mig_g_map = ensure_dict_path(merged_gb, mig_g_key)
+        for src_bmap in (as_dict(merged.get("birthdays")), as_dict(local_norm.get("birthdays"))):
+            for u_key, b_info in src_bmap.items():
+                if str(u_key) not in mig_g_map and isinstance(b_info, dict):
+                    mig_g_map[str(u_key)] = copy.deepcopy(b_info)
+        merged["birthdays"] = {}
+    else:
+        for u_key, b_info in as_dict(local_norm.get("birthdays")).items():
+            if u_key not in merged["birthdays"]:
+                merged["birthdays"][u_key] = copy.deepcopy(b_info)
+
+    merged_bday_posts = ensure_dict_path(merged, "birthday_board_posts")
+    for g_key, p_info in as_dict(local_norm.get("birthday_board_posts")).items():
+        if str(g_key) not in merged_bday_posts and isinstance(p_info, dict):
+            merged_bday_posts[str(g_key)] = copy.deepcopy(p_info)
 
     existing_rem_ids = {r.get("id") for r in merged.get("reminders", []) if isinstance(r, dict)}
     for r_item in local_norm.get("reminders", []):
@@ -13627,6 +13659,16 @@ def delete_all_user_data(user_id: int | str) -> dict:
                 if isinstance(g_val, dict):
                     g_val.pop(uid_str, None)
 
+        gb_all = data.get("guild_birthdays")
+        if isinstance(gb_all, dict):
+            gb_removed = False
+            for g_val in gb_all.values():
+                if isinstance(g_val, dict) and uid_str in g_val:
+                    g_val.pop(uid_str, None)
+                    gb_removed = True
+            if gb_removed and "생일 등록 정보" not in removed_sections:
+                removed_sections.append("생일 등록 정보")
+
         # 3. 파트너 연결 정리 (단일 키 및 pair_key="uid1_uid2" 구조 모두 제거)
         partners = data.get("partners")
         if isinstance(partners, dict):
@@ -13777,6 +13819,8 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
             ("welcome_configs", "환영·작별 배너 설정"),
             ("countdown_timers", "실시간 카운트다운 설정"),
             ("guild_feature_toggles", "서버 기능 ON/OFF 설정"),
+            ("guild_birthdays", "서버 생일 등록 정보"),
+            ("birthday_board_posts", "서버 생일 전광판 게시 정보"),
             ("github_webhook_configs", "GitHub 웹훅 연동 설정"),
             ("github_webhooks", "GitHub 웹훅 연동 설정(레거시)"),
         ):
@@ -14688,6 +14732,241 @@ def adjust_user_currency_by_owner(
             "before_gold": before_g,
             "after_gold": after_g,
         }
+
+
+# ==========================================
+# 서버별 생일 등록 & 레거시('하은이 놀이터') 자동 마이그레이션 헬퍼
+# ==========================================
+LEGACY_BIRTHDAY_DEFAULT_GUILD_NAME = "하은이 놀이터"
+
+
+def is_legacy_birthday_default_guild_name(guild_name: Optional[str]) -> bool:
+    """레거시 전역 생일 데이터의 원 소속 서버('하은이 놀이터') 이름인지 판별합니다."""
+    if not guild_name:
+        return False
+    norm_space = " ".join(str(guild_name).strip().split())
+    norm_compact = re.sub(r"\s+", "", norm_space)
+    target_compact = re.sub(r"\s+", "", LEGACY_BIRTHDAY_DEFAULT_GUILD_NAME)
+    return norm_space == LEGACY_BIRTHDAY_DEFAULT_GUILD_NAME or norm_compact == target_compact
+
+
+def migrate_legacy_birthdays_to_guild_in_data(
+    data: dict,
+    target_guild_id: int | str,
+    target_guild_name: Optional[str] = None,
+) -> int:
+    """레거시 최상위 data['birthdays'] 항목을 지정 서버(기본: 하은이 놀이터)의 guild_birthdays로 무손실 이관합니다."""
+    gid_str = str(target_guild_id or "").strip()
+    if not gid_str or not gid_str.isdigit() or int(gid_str) <= 0:
+        return 0
+    gid_int = int(gid_str)
+    legacy = data.get("birthdays")
+    moved = 0
+    if isinstance(legacy, dict) and legacy:
+        gb = ensure_dict_path(data, "guild_birthdays")
+        g_map = ensure_dict_path(gb, gid_str)
+        for u_key, b_info in list(legacy.items()):
+            if not isinstance(b_info, dict) or "month" not in b_info or "day" not in b_info:
+                legacy.pop(u_key, None)
+                continue
+            u_str = str(u_key).strip()
+            if u_str not in g_map:
+                entry = copy.deepcopy(b_info)
+                entry["guild_id"] = gid_int
+                if "user_id" not in entry and u_str.isdigit():
+                    entry["user_id"] = int(u_str)
+                g_map[u_str] = entry
+                moved += 1
+            legacy.pop(u_key, None)
+    settings = ensure_dict_path(data, "settings")
+    if moved > 0 or not settings.get("legacy_birthdays_migrated_guild_id"):
+        settings["legacy_birthdays_migrated_guild_id"] = gid_int
+        settings["legacy_birthdays_migrated_guild_name"] = str(target_guild_name or LEGACY_BIRTHDAY_DEFAULT_GUILD_NAME)
+    return moved
+
+
+def maybe_migrate_legacy_birthdays_for_guild_in_data(data: dict, guild: Any) -> int:
+    """주어진 길드가 '하은이 놀이터'(또는 기존 이관 대상 길드)이고 미이관 레거시 생일이 남아 있으면 즉시 이관합니다."""
+    if guild is None:
+        return 0
+    legacy = data.get("birthdays")
+    if not isinstance(legacy, dict) or not legacy:
+        return 0
+    gid = getattr(guild, "id", None)
+    gname = getattr(guild, "name", None)
+    if not gid:
+        return 0
+    migrated_gid = as_dict(data.get("settings")).get("legacy_birthdays_migrated_guild_id")
+    if is_legacy_birthday_default_guild_name(gname) or (migrated_gid and str(migrated_gid) == str(gid)):
+        return migrate_legacy_birthdays_to_guild_in_data(data, gid, gname)
+    return 0
+
+
+def migrate_legacy_birthdays_for_guilds_in_data(data: dict, guilds: Any) -> tuple[int, Optional[int], Optional[str]]:
+    """봇이 참여 중인 길드 목록에서 '하은이 놀이터' 서버를 찾아 레거시 생일 데이터를 일괄 이관합니다."""
+    legacy = data.get("birthdays")
+    if not isinstance(legacy, dict) or not legacy:
+        return 0, None, None
+    migrated_gid = as_dict(data.get("settings")).get("legacy_birthdays_migrated_guild_id")
+    target_guild = None
+    for g in (guilds or ()):
+        if is_legacy_birthday_default_guild_name(getattr(g, "name", None)):
+            target_guild = g
+            break
+    if target_guild is None and migrated_gid:
+        for g in (guilds or ()):
+            if str(getattr(g, "id", "")) == str(migrated_gid):
+                target_guild = g
+                break
+    if target_guild is None:
+        return 0, None, None
+    moved = migrate_legacy_birthdays_to_guild_in_data(data, target_guild.id, getattr(target_guild, "name", None))
+    return moved, int(target_guild.id), str(getattr(target_guild, "name", "") or LEGACY_BIRTHDAY_DEFAULT_GUILD_NAME)
+
+
+def get_guild_birthdays_map(
+    data: dict,
+    guild_id: int | str | None,
+    guild_name: Optional[str] = None,
+) -> dict[str, dict]:
+    """특정 서버에 등록된 생일 맵({user_id_str: entry})을 반환합니다. 타 서버 생일과는 완전히 분리됩니다."""
+    out: dict[str, dict] = {}
+    gid_str = str(guild_id).strip() if guild_id else ""
+    if gid_str and gid_str != "0":
+        gb_map = safe_get_dict(data, "guild_birthdays", gid_str)
+        for u_key, b_info in gb_map.items():
+            if isinstance(b_info, dict) and "month" in b_info and "day" in b_info:
+                out[str(u_key)] = b_info
+
+    legacy = as_dict(data.get("birthdays"))
+    if legacy:
+        migrated_gid = as_dict(data.get("settings")).get("legacy_birthdays_migrated_guild_id")
+        is_default_legacy_guild = (
+            is_legacy_birthday_default_guild_name(guild_name)
+            or (bool(migrated_gid) and gid_str == str(migrated_gid))
+        )
+        # 원 소속 서버('하은이 놀이터'), DM 컨텍스트(gid 없음), 또는 구 스키마 단독 픽스처(guild_name=None & guild_birthdays 미존재)만 레거시 폴백 허용
+        allow_raw_fixture_fallback = (
+            guild_name is None
+            and "guild_birthdays" not in data
+            and not migrated_gid
+        )
+        if is_default_legacy_guild or not gid_str or gid_str == "0" or allow_raw_fixture_fallback:
+            for u_key, b_info in legacy.items():
+                if str(u_key) not in out and isinstance(b_info, dict) and "month" in b_info and "day" in b_info:
+                    out[str(u_key)] = b_info
+    return out
+
+
+def get_user_birthday_in_guild(
+    data: dict,
+    guild_id: int | str | None,
+    user_id: int | str,
+    guild_name: Optional[str] = None,
+) -> Optional[dict]:
+    """특정 서버에서 해당 유저의 생일 등록 정보를 조회합니다."""
+    b_map = get_guild_birthdays_map(data, guild_id, guild_name=guild_name)
+    info = b_map.get(str(user_id).strip())
+    return info if isinstance(info, dict) else None
+
+
+def set_guild_birthday_in_data(
+    data: dict,
+    guild_id: int | str,
+    user_id: int | str,
+    user_name: str,
+    month: int,
+    day: int,
+    memo: str = "",
+    guild_name: Optional[str] = None,
+) -> dict:
+    """특정 서버의 유저 생일 정보를 저장(등록/수정)합니다."""
+    gid_str = str(guild_id).strip()
+    gid_int = int(gid_str) if gid_str.isdigit() else 0
+    u_key = str(user_id).strip()
+    uid_int = int(u_key) if u_key.isdigit() else 0
+
+    if gid_int > 0 and is_legacy_birthday_default_guild_name(guild_name) and as_dict(data.get("birthdays")):
+        migrate_legacy_birthdays_to_guild_in_data(data, gid_int, guild_name)
+
+    gb = ensure_dict_path(data, "guild_birthdays")
+    g_map = ensure_dict_path(gb, gid_str)
+    prev = as_dict(g_map.get(u_key))
+    prev_year = int(prev.get("last_celebrated_year", 0) or 0)
+    prev_d1_year = int(prev.get("last_d1_notified_year", 0) or 0)
+    # 생일 날짜가 바뀐 경우 새 날짜에 정상 축하되도록 연도 플래그 초기화
+    if prev and (prev.get("month") != int(month) or prev.get("day") != int(day)):
+        prev_year = 0
+        prev_d1_year = 0
+
+    entry = {
+        "user_id": uid_int,
+        "user_name": str(user_name or "멤버"),
+        "guild_id": gid_int,
+        "month": int(month),
+        "day": int(day),
+        "memo": (memo or "").strip()[:60],
+        "last_celebrated_year": prev_year,
+        "last_d1_notified_year": prev_d1_year,
+    }
+    g_map[u_key] = entry
+    return entry
+
+
+def delete_guild_birthday_in_data(
+    data: dict,
+    guild_id: int | str,
+    user_id: int | str,
+    guild_name: Optional[str] = None,
+) -> bool:
+    """특정 서버에 등록된 유저 생일 정보를 삭제합니다 (다른 서버의 생일 정보는 유지)."""
+    gid_str = str(guild_id).strip()
+    gid_int = int(gid_str) if gid_str.isdigit() else 0
+    u_key = str(user_id).strip()
+
+    if gid_int > 0 and is_legacy_birthday_default_guild_name(guild_name) and as_dict(data.get("birthdays")):
+        migrate_legacy_birthdays_to_guild_in_data(data, gid_int, guild_name)
+
+    deleted = False
+    gb = data.get("guild_birthdays")
+    if isinstance(gb, dict):
+        g_map = gb.get(gid_str)
+        if isinstance(g_map, dict) and u_key in g_map:
+            del g_map[u_key]
+            deleted = True
+    return deleted
+
+
+def iter_all_guild_birthdays(data: dict) -> list[tuple[str, str, dict]]:
+    """자정 스케줄러용으로 모든 서버의 생일 레코드 (guild_id_str, user_id_str, entry)를 순회 목록으로 반환합니다."""
+    out: list[tuple[str, str, dict]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    gb = as_dict(data.get("guild_birthdays"))
+    for g_key, g_map in gb.items():
+        if not isinstance(g_map, dict):
+            continue
+        g_str = str(g_key).strip()
+        for u_key, b_info in g_map.items():
+            if not isinstance(b_info, dict) or "month" not in b_info or "day" not in b_info:
+                continue
+            u_str = str(u_key).strip()
+            seen_pairs.add((g_str, u_str))
+            out.append((g_str, u_str, b_info))
+
+    # 아직 이관되지 않은 레거시 생일 항목이 남아 있으면 안전하게 함께 처리
+    legacy = as_dict(data.get("birthdays"))
+    if legacy:
+        migrated_gid = as_dict(data.get("settings")).get("legacy_birthdays_migrated_guild_id")
+        for u_key, b_info in legacy.items():
+            if not isinstance(b_info, dict) or "month" not in b_info or "day" not in b_info:
+                continue
+            u_str = str(u_key).strip()
+            g_str = str(migrated_gid or b_info.get("guild_id") or "0").strip()
+            if (g_str, u_str) not in seen_pairs:
+                seen_pairs.add((g_str, u_str))
+                out.append((g_str, u_str, b_info))
+    return out
+
 
 
 

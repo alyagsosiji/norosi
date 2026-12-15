@@ -1736,6 +1736,21 @@ class NorosiBot(commands.Bot):
             self._commands_synced = True
             asyncio.create_task(self._safe_startup_sync())
 
+        def _migrate_legacy_bdays():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                moved, mgid, mgname = core.migrate_legacy_birthdays_for_guilds_in_data(d, self.guilds)
+                if moved > 0:
+                    core.save_data(d)
+                return moved, mgid, mgname
+
+        try:
+            moved_cnt, mgid, mgname = await asyncio.to_thread(_migrate_legacy_bdays)
+            if moved_cnt > 0:
+                print(f"🎂 [생일 레거시 이관] 기존 생일 {moved_cnt}건을 '{mgname}' ({mgid}) 서버로 이관 완료", flush=True)
+        except Exception as e:
+            print(f"⚠️ [생일 레거시 이관 오류] {e}", flush=True)
+
         asyncio.create_task(self.update_all_dday_channels())
 
     async def on_guild_join(self, guild: discord.Guild):
@@ -1934,14 +1949,17 @@ class NorosiBot(commands.Bot):
                             info["start_date"] = old_target_str
                             updated = True
 
-                # 자정(00:00 KST) 멤버 생일 자동 축하 (+500 크리스탈) 및 생일 전날(D-1) 알림
+                # 자정(00:00 KST) 서버별 멤버 생일 자동 축하 (+500 크리스탈, 연 1회) 및 생일 전날(D-1) 알림
                 import calendar
-                bday_map = core.as_dict(data.get("birthdays"))
+                moved_b, _, _ = core.migrate_legacy_birthdays_for_guilds_in_data(data, getattr(self, "guilds", ()))
+                if moved_b > 0:
+                    updated = True
+                all_bday_rows = core.iter_all_guild_birthdays(data)
                 alert_ch_id = core.as_dict(data.get("settings")).get("dday_alert_channel_id")
                 bday_notifications = []
                 bday_d1_notifications = []
 
-                for u_key, b_info in list(bday_map.items()):
+                for g_key, u_key, b_info in all_bday_rows:
                     if not isinstance(b_info, dict):
                         continue
                     b_m = b_info.get("month")
@@ -1959,36 +1977,47 @@ class NorosiBot(commands.Bot):
                             b_info["last_celebrated_year"] = today.year
                             uname = b_info.get("user_name", "멤버")
                             prof = core.ensure_user_profile(data, u_key, uname)
-                            prof["crystals"] = int(prof.get("crystals", 0)) + 500
+                            # 여러 서버에 등록되어 있더라도 크리스탈 보너스는 1년에 1회만 지급
+                            crystal_awarded = int(prof.get("last_bday_crystal_year", 0) or 0) != today.year
+                            if crystal_awarded:
+                                prof["crystals"] = int(prof.get("crystals", 0)) + 500
+                                prof["last_bday_crystal_year"] = today.year
                             updated = True
 
-                            g_id = b_info.get("guild_id")
+                            g_id_int = int(g_key) if str(g_key).isdigit() else int(b_info.get("guild_id") or 0)
                             g_ch_id = None
-                            if g_id:
-                                g_settings = core.safe_get_dict(data, "guild_settings", str(g_id))
+                            if g_id_int > 0:
+                                g_settings = core.safe_get_dict(data, "guild_settings", str(g_id_int))
                                 g_ch_id = g_settings.get("dday_alert_channel_id")
-                            dm_on = core.is_user_personal_notify_enabled(data, uid, "birthday")
-                            dm_immediate = dm_on
-                            if dm_on and core.is_in_user_dnd_window(data, uid, now_kst=now_kst):
-                                d_txt = (
-                                    f"🎊 <@{uid}>님, 일 년에 단 한 번뿐인 소중한 생일을 진심으로 축하드립니다!\n"
-                                    f"🎁 **세카이 생일 축하 보너스:** `+500 💎 크리스탈`이 지급되었습니다! (보유: `{prof['crystals']:,}💎`)"
-                                    + (f"\n💬 **생일 소원:** *\"{b_info.get('memo')}\"*" if b_info.get("memo") else "")
-                                )
-                                core.enqueue_user_pending_notify_dm_in_data(
-                                    data,
-                                    uid,
-                                    f"🎂 Happy Birthday! 오늘은 {uname}님의 생일입니다! 🎉",
-                                    d_txt,
-                                    color_int=0xFF69B4,
-                                    dedup_key=f"bday:{today.year}",
-                                    footer="방해금지(DND) 시간 종료 후 전달된 알림입니다.",
-                                )
-                                dm_immediate = False
+
+                            dm_immediate = False
+                            if int(prof.get("last_bday_dm_year", 0) or 0) != today.year:
+                                prof["last_bday_dm_year"] = today.year
+                                dm_on = core.is_user_personal_notify_enabled(data, uid, "birthday")
+                                dm_immediate = dm_on
+                                if dm_on and core.is_in_user_dnd_window(data, uid, now_kst=now_kst):
+                                    d_txt = (
+                                        f"🎊 <@{uid}>님, 일 년에 단 한 번뿐인 소중한 생일을 진심으로 축하드립니다!\n"
+                                        f"🎁 **세카이 생일 축하 보너스:** `+500 💎 크리스탈`이 지급되었습니다! (보유: `{prof['crystals']:,}💎`)"
+                                        + (f"\n💬 **생일 소원:** *\"{b_info.get('memo')}\"*" if b_info.get("memo") else "")
+                                    )
+                                    core.enqueue_user_pending_notify_dm_in_data(
+                                        data,
+                                        uid,
+                                        f"🎂 Happy Birthday! 오늘은 {uname}님의 생일입니다! 🎉",
+                                        d_txt,
+                                        color_int=0xFF69B4,
+                                        dedup_key=f"bday:{today.year}",
+                                        footer="방해금지(DND) 시간 종료 후 전달된 알림입니다.",
+                                    )
+                                    dm_immediate = False
+
                             bday_notifications.append({
                                 "uid": uid,
                                 "uname": uname,
+                                "guild_id": g_id_int,
                                 "crystals": prof["crystals"],
+                                "crystal_awarded": crystal_awarded,
                                 "memo": b_info.get("memo"),
                                 "guild_ch_id": g_ch_id,
                                 "dm_enabled": dm_immediate,
@@ -2005,25 +2034,28 @@ class NorosiBot(commands.Bot):
                             continue
                         b_info["last_d1_notified_year"] = tomorrow.year
                         updated = True
-                        if core.is_user_personal_notify_enabled(data, uid, "birthday_d1"):
-                            uname = b_info.get("user_name", "멤버")
-                            d1_title = f"🎈 내일은 {uname}님의 생일입니다! (D-1)"
-                            d1_desc = (
-                                "내일 자정(00:00 KST)에 생일 축하와 `+500 💎 크리스탈` 선물이 준비되어 있어요!\n"
-                                "소원 메모는 `/설정` ➔ 👤 개인 ➔ `생일짝꿍`에서 미리 적어둘 수 있습니다."
-                            )
-                            if core.is_in_user_dnd_window(data, uid, now_kst=now_kst):
-                                core.enqueue_user_pending_notify_dm_in_data(
-                                    data,
-                                    uid,
-                                    d1_title,
-                                    d1_desc,
-                                    color_int=0xFF69B4,
-                                    dedup_key=f"bday_d1:{tomorrow.isoformat()}",
-                                    footer="방해금지(DND) 시간 종료 후 전달된 알림입니다.",
+                        uname = b_info.get("user_name", "멤버")
+                        prof = core.ensure_user_profile(data, u_key, uname)
+                        if prof.get("last_bday_d1_dm_date") != tomorrow.isoformat():
+                            prof["last_bday_d1_dm_date"] = tomorrow.isoformat()
+                            if core.is_user_personal_notify_enabled(data, uid, "birthday_d1"):
+                                d1_title = f"🎈 내일은 {uname}님의 생일입니다! (D-1)"
+                                d1_desc = (
+                                    "내일 자정(00:00 KST)에 생일 축하와 `+500 💎 크리스탈` 선물이 준비되어 있어요!\n"
+                                    "소원 메모는 `/설정` ➔ 👤 개인 ➔ `생일짝꿍`에서 서버별로 미리 적어둘 수 있습니다."
                                 )
-                            else:
-                                bday_d1_notifications.append({"uid": uid, "title": d1_title, "desc": d1_desc})
+                                if core.is_in_user_dnd_window(data, uid, now_kst=now_kst):
+                                    core.enqueue_user_pending_notify_dm_in_data(
+                                        data,
+                                        uid,
+                                        d1_title,
+                                        d1_desc,
+                                        color_int=0xFF69B4,
+                                        dedup_key=f"bday_d1:{tomorrow.isoformat()}",
+                                        footer="방해금지(DND) 시간 종료 후 전달된 알림입니다.",
+                                    )
+                                else:
+                                    bday_d1_notifications.append({"uid": uid, "title": d1_title, "desc": d1_desc})
 
                 if updated:
                     core.save_data(data)
@@ -2035,11 +2067,17 @@ class NorosiBot(commands.Bot):
         for item in bday_notifications:
             uid = item["uid"]
             uname = item["uname"]
+            g_id_int = int(item.get("guild_id") or 0)
+            bonus_line = (
+                f"🎁 **세카이 생일 축하 보너스:** `+500 💎 크리스탈`이 지급되었습니다! (보유: `{item['crystals']:,}💎`)"
+                if item.get("crystal_awarded", True)
+                else f"🎁 **세카이 생일 축하 보너스:** 올해 `+500 💎` 지급 완료 (보유: `{item['crystals']:,}💎`)"
+            )
             bday_embed = discord.Embed(
                 title=f"🎂 Happy Birthday! 오늘은 {uname}님의 생일입니다! 🎉",
                 description=(
                     f"🎊 <@{uid}>님, 일 년에 단 한 번뿐인 소중한 생일을 진심으로 축하드립니다!\n"
-                    f"🎁 **세카이 생일 축하 보너스:** `+500 💎 크리스탈`이 지급되었습니다! (보유: `{item['crystals']:,}💎`)"
+                    f"{bonus_line}"
                     + (f"\n💬 **생일 소원:** *\"{item['memo']}\"*" if item.get("memo") else "")
                 ),
                 color=discord.Color.from_rgb(255, 105, 180),
@@ -2050,7 +2088,8 @@ class NorosiBot(commands.Bot):
                 target_ch = await self.resolve_channel(item["guild_ch_id"])
             if not target_ch and alert_ch:
                 ch_guild = getattr(alert_ch, "guild", None)
-                if ch_guild and ch_guild.get_member(int(uid)):
+                ch_gid = getattr(ch_guild, "id", None)
+                if ch_guild and (g_id_int == 0 or ch_gid == g_id_int) and ch_guild.get_member(int(uid)):
                     target_ch = alert_ch
 
             if target_ch:
@@ -2058,7 +2097,7 @@ class NorosiBot(commands.Bot):
                     await target_ch.send(content=f"🎉 <@{uid}>님 생일 축하합니다!!", embed=bday_embed)
                 except Exception:
                     pass
-            if item.get("dm_enabled", True):
+            if item.get("dm_enabled", False):
                 try:
                     user_obj = self.get_user(uid) or await self.fetch_user(uid)
                     if user_obj:

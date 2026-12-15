@@ -4754,6 +4754,186 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_per_server_birthdays_legacy_migration_and_button_ux(self):
+        """Verify per-server birthday isolation, legacy migration to 하은이 놀이터, modal prefill, board refresh, and dynamic button UX."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+        import discord
+        import core
+        from cogs import dday as dday_cog, stats as stats_cog
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            try:
+                guild_haeun = types.SimpleNamespace(id=100, name="하은이 놀이터", get_member=lambda uid: None)
+                guild_other = types.SimpleNamespace(id=200, name="다른 서버", get_member=lambda uid: None)
+                user_a = types.SimpleNamespace(
+                    id=9001,
+                    name="haeun_user",
+                    display_name="하은유저",
+                    mention="<@9001>",
+                    display_avatar=types.SimpleNamespace(url="https://example.com/a.png"),
+                    created_at=None,
+                    joined_at=None,
+                    roles=[],
+                )
+
+                # 1) Seed legacy flat birthdays and confirm strict isolation before migration
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    d["birthdays"] = {
+                        "9001": {"month": 3, "day": 9, "name": "하은유저", "memo": "기존 메모"},
+                        "9002": {"month": 8, "day": 31, "name": "미쿠팬", "memo": ""},
+                    }
+                    core.save_data(d)
+
+                d_pre = core.load_data()
+                # Other named server must NOT see legacy 하은이 놀이터 entries
+                self.assertEqual(
+                    core.get_guild_birthdays_map(d_pre, guild_other.id, guild_name=guild_other.name),
+                    {},
+                )
+                self.assertIsNone(
+                    core.get_user_birthday_in_guild(d_pre, guild_other.id, user_a.id, guild_name=guild_other.name)
+                )
+
+                # 2) Auto-migrate legacy flat birthdays into 하은이 놀이터
+                migrated_count, migrated_gid, migrated_gname = core.migrate_legacy_birthdays_for_guilds_in_data(
+                    d_pre, [guild_other, guild_haeun]
+                )
+                self.assertEqual(migrated_count, 2)
+                self.assertEqual(migrated_gid, 100)
+                self.assertEqual(migrated_gname, "하은이 놀이터")
+                self.assertEqual(d_pre.get("birthdays"), {})
+                self.assertEqual(d_pre.get("settings", {}).get("legacy_birthdays_migrated_guild_id"), 100)
+                haeun_map = core.get_guild_birthdays_map(d_pre, guild_haeun.id, guild_name=guild_haeun.name)
+                self.assertIn("9001", haeun_map)
+                self.assertIn("9002", haeun_map)
+                self.assertEqual(haeun_map["9001"]["memo"], "기존 메모")
+                self.assertEqual(
+                    core.get_guild_birthdays_map(d_pre, guild_other.id, guild_name=guild_other.name),
+                    {},
+                )
+
+                # Idempotent re-run & merge_remote_and_local_data anti-resurrection
+                self.assertEqual(
+                    core.migrate_legacy_birthdays_for_guilds_in_data(d_pre, [guild_other, guild_haeun])[0],
+                    0,
+                )
+                remote_stale = core.normalize_data({
+                    "birthdays": {"9999": {"month": 1, "day": 1, "name": "유령"}},
+                })
+                merged = core._merge_local_and_remote(d_pre, remote_stale)
+                self.assertEqual(merged.get("birthdays"), {})
+                self.assertIn("9001", merged.get("guild_birthdays", {}).get("100", {}))
+                merged_rev = core._merge_local_and_remote(remote_stale, d_pre)
+                self.assertEqual(merged_rev.get("birthdays"), {})
+                self.assertIn("9001", merged_rev.get("guild_birthdays", {}).get("100", {}))
+
+                # 3) Same user registers different birthday in another server -> completely isolated
+                core.set_guild_birthday_in_data(
+                    d_pre, guild_other.id, user_a.id,
+                    "다른별명", 11, 22, "서버2 메모",
+                    guild_name=guild_other.name,
+                )
+                core.save_data(d_pre)
+
+                b_haeun = core.get_user_birthday_in_guild(d_pre, guild_haeun.id, user_a.id, guild_name=guild_haeun.name)
+                b_other = core.get_user_birthday_in_guild(d_pre, guild_other.id, user_a.id, guild_name=guild_other.name)
+                self.assertEqual((b_haeun["month"], b_haeun["day"]), (3, 9))
+                self.assertEqual((b_other["month"], b_other["day"]), (11, 22))
+
+                # Profile embed reflects each guild's own birthday
+                inter_100 = types.SimpleNamespace(guild=guild_haeun, guild_id=guild_haeun.id, user=user_a)
+                inter_200 = types.SimpleNamespace(guild=guild_other, guild_id=guild_other.id, user=user_a)
+                emb_100 = stats_cog.build_user_profile_embed(inter_100, user_a, d_pre)
+                emb_200 = stats_cog.build_user_profile_embed(inter_200, user_a, d_pre)
+                blob_100 = "\n".join(f"{f.name} {f.value}" for f in emb_100.fields)
+                blob_200 = "\n".join(f"{f.name} {f.value}" for f in emb_200.fields)
+                self.assertIn("03월 09일", blob_100)
+                self.assertNotIn("11월 22일", blob_100)
+                self.assertIn("11월 22일", blob_200)
+                self.assertNotIn("03월 09일", blob_200)
+
+                # 4) BirthdayBoardView dynamic UX & BirthdayRegisterModal prefill
+                user_new = types.SimpleNamespace(id=9999, display_name="신규유저", mention="<@9999>")
+                view_new = dday_cog.BirthdayBoardView(user_new, guild_haeun, d_pre)
+                view_reg = dday_cog.BirthdayBoardView(user_a, guild_haeun, d_pre)
+                self.assertEqual(view_new.register_bday_btn.label, "🎂 내 생일 등록")
+                self.assertEqual(view_new.register_bday_btn.style, discord.ButtonStyle.success)
+                self.assertEqual(view_reg.register_bday_btn.label, "✏️ 내 생일 수정")
+                self.assertEqual(view_reg.register_bday_btn.style, discord.ButtonStyle.primary)
+                self.assertEqual(view_reg.refresh_bday_btn.label, "🔄 새로고침")
+
+                for v_chk in (view_new, view_reg):
+                    comp_rows = v_chk.to_components()
+                    self.assertLessEqual(len(comp_rows), 5)
+                    for rdict in comp_rows:
+                        self.assertLessEqual(core.estimate_mobile_row_px(rdict), 385.0)
+
+                modal_prefill = dday_cog.BirthdayRegisterModal(
+                    view_reg,
+                    existing_bday={"month": 3, "day": 9, "memo": "기존 메모"},
+                )
+                self.assertEqual(modal_prefill.mm_dd_input.default, "03-09")
+                self.assertEqual(modal_prefill.memo_input.default, "기존 메모")
+
+                # 5) Posted board refresh targets only the requested guild when guild_id is specified
+                msg_100 = MagicMock()
+                msg_100.edit = AsyncMock()
+                msg_200 = MagicMock()
+                msg_200.edit = AsyncMock()
+                ch_100 = MagicMock()
+                ch_100.fetch_message = AsyncMock(return_value=msg_100)
+                ch_200 = MagicMock()
+                ch_200.fetch_message = AsyncMock(return_value=msg_200)
+                bot_user = types.SimpleNamespace(id=1, display_name="Norosi", mention="<@1>")
+                guild_haeun.get_channel = lambda cid: ch_100 if cid == 501 else None
+                guild_other.get_channel = lambda cid: ch_200 if cid == 502 else None
+                guild_haeun.me = bot_user
+                guild_other.me = bot_user
+
+                with core._DATA_LOCK:
+                    d_posts = core.load_data()
+                    d_posts["birthday_board_posts"] = {
+                        "100": {"channel_id": 501, "message_id": 601},
+                        "200": {"channel_id": 502, "message_id": 602},
+                    }
+                    core.save_data(d_posts)
+
+                fake_bot = types.SimpleNamespace(
+                    user=bot_user,
+                    get_guild=lambda gid: guild_haeun if gid == 100 else (guild_other if gid == 200 else None),
+                    get_channel=lambda cid: ch_100 if cid == 501 else (ch_200 if cid == 502 else None),
+                    fetch_channel=AsyncMock(),
+                )
+                refreshed_count = await dday_cog.refresh_posted_birthday_boards(fake_bot, guild_id=100)
+                self.assertEqual(refreshed_count, 1)
+                msg_100.edit.assert_awaited_once()
+                msg_200.edit.assert_not_called()
+
+                # 6) Deletion isolation (guild & user cleanup)
+                d_del = core.load_data()
+                self.assertTrue(core.delete_guild_birthday_in_data(d_del, guild_haeun.id, user_a.id))
+                core.save_data(d_del)
+                self.assertIsNone(core.get_user_birthday_in_guild(d_del, guild_haeun.id, user_a.id, guild_name=guild_haeun.name))
+                self.assertIsNotNone(core.get_user_birthday_in_guild(d_del, guild_other.id, user_a.id, guild_name=guild_other.name))
+
+                core.delete_all_guild_data(guild_other.id)
+                d_after_guild_del = core.load_data()
+                self.assertNotIn("200", d_after_guild_del.get("guild_birthdays", {}))
+                self.assertNotIn("200", d_after_guild_del.get("birthday_board_posts", {}))
+                self.assertIn("100", d_after_guild_del.get("guild_birthdays", {}))
+
+                core.delete_all_user_data(9002)
+                d_after_user_del = core.load_data()
+                self.assertNotIn("9002", d_after_user_del.get("guild_birthdays", {}).get("100", {}))
+            finally:
+                cleanup()
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

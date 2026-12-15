@@ -122,8 +122,11 @@ def build_user_profile_embed(
     except (TypeError, ValueError):
         msg_count = max(0, int(live_msg_bonus or 0))
 
-    bday_info = core.as_dict(data.get("birthdays")).get(u_key)
-    bday_str = "미등록 (`/설정` ➔ `👤 개인 3p` ➔ `💑 내 생일 & 파트너`)"
+    guild_obj = getattr(interaction, "guild", None)
+    bday_gid = getattr(guild_obj, "id", None) if guild_obj else getattr(interaction, "guild_id", None)
+    bday_gname = getattr(guild_obj, "name", None) if guild_obj else None
+    bday_info = core.get_user_birthday_in_guild(data, bday_gid, u_key, guild_name=bday_gname)
+    bday_str = "미등록 (`/설정` ➔ `👤 개인 3p` ➔ `💑 생일·파트너`)"
     if isinstance(bday_info, dict) and "month" in bday_info and "day" in bday_info:
         try:
             bm = int(bday_info["month"])

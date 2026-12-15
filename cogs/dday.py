@@ -647,8 +647,17 @@ class CommandRemoteSelect(discord.ui.Select):
                 await dday_cog.past_dday_cmd.callback(dday_cog, interaction)
         elif val == "birthday":
             await core.safe_defer(interaction)
-            data = await asyncio.to_thread(core.load_data)
-            view = BirthdayBoardView(interaction.user, interaction.guild, data)
+            guild = interaction.guild
+
+            def _load_bday_qs() -> dict:
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    if guild is not None and core.maybe_migrate_legacy_birthdays_for_guild_in_data(d, guild) > 0:
+                        core.save_data(d)
+                    return d
+
+            data = await asyncio.to_thread(_load_bday_qs)
+            view = BirthdayBoardView(interaction.user, guild, data)
             await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
         elif val == "reminder":
             await core.safe_defer(interaction, ephemeral=True)
@@ -1174,7 +1183,7 @@ class PersonalNotifySettingsView(core.SafeView):
             on = bool(self.prefs.get(k, default_val))
             short_lbl = str(meta.get("short") or meta["label"].split(" ", 1)[-1])
             btn = discord.ui.Button(
-                label=f"{'🟢' if on else '⚪'}{short_lbl}"[:40],
+                label=f"{'🟢' if on else '⚪'} {short_lbl}"[:40],
                 style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
                 row=0 if idx < 4 else 1,
                 custom_id=f"norosi:PersonalNotifySettingsView:toggle_{k}",
@@ -1234,7 +1243,7 @@ class PersonalNotifySettingsView(core.SafeView):
         # Row 3: 방해금지 프리셋 순환 + 시간 직접입력 + 새로고침
         dnd_on = bool(isinstance(self.dnd, dict) and self.dnd.get("enabled"))
         dnd_compact = core.format_user_notify_dnd(self.dnd, compact=True)
-        dnd_lbl = f"🌙{dnd_compact}시" if dnd_on else "🌙방해:OFF"
+        dnd_lbl = f"🌙 {dnd_compact}시" if dnd_on else "🌙 방해금지 OFF"
         btn_dnd_cycle = discord.ui.Button(
             label=dnd_lbl[:40],
             style=discord.ButtonStyle.primary if dnd_on else discord.ButtonStyle.secondary,
@@ -1268,7 +1277,7 @@ class PersonalNotifySettingsView(core.SafeView):
         self.add_item(btn_dnd_cycle)
 
         btn_dnd_modal = discord.ui.Button(
-            label="⏰시간설정",
+            label="⏰ 시간 설정",
             style=discord.ButtonStyle.secondary,
             row=3,
             custom_id="norosi:PersonalNotifySettingsView:dnd_modal",
@@ -1284,7 +1293,7 @@ class PersonalNotifySettingsView(core.SafeView):
         self.add_item(btn_dnd_modal)
 
         btn_refresh = discord.ui.Button(
-            label="🔄새로고침",
+            label="🔄 새로고침",
             style=discord.ButtonStyle.secondary,
             row=3,
             custom_id="norosi:PersonalNotifySettingsView:refresh",
@@ -4614,25 +4623,36 @@ class DDayCog(commands.Cog):
         메모: str = None
     ):
         await core.safe_defer(interaction, ephemeral=False)
-        u_key = str(interaction.user.id)
+        guild = interaction.guild
+        if guild is None:
+            await interaction.followup.send("ℹ️ 생일 등록과 전광판은 **서버별**로 따로 관리됩니다. 등록하실 디스코드 서버 채널에서 사용해 주세요!", ephemeral=True)
+            return
+
         action_val = 동작.value if 동작 else ("register" if (월 and 일) else "list")
 
         if action_val == "delete":
             def _del_bday() -> bool:
                 with core._DATA_LOCK:
                     data = core.load_data()
-                    b_map = core.ensure_dict_path(data, "birthdays")
-                    if u_key in b_map:
-                        del b_map[u_key]
+                    ok = core.delete_guild_birthday_in_data(
+                        data, guild.id, interaction.user.id, guild_name=guild.name
+                    )
+                    if ok:
                         core.save_data(data)
-                        return True
-                    return False
+                    return ok
 
             deleted = await asyncio.to_thread(_del_bday)
             if deleted:
-                await interaction.followup.send("🗑️ 등록된 생일 정보가 삭제되었습니다.", ephemeral=True)
+                try:
+                    asyncio.create_task(refresh_posted_birthday_boards(self.bot, guild_id=guild.id))
+                except Exception:
+                    pass
+                await interaction.followup.send(
+                    f"🗑️ **[{guild.name}]** 서버에 등록된 내 생일 정보가 삭제되었습니다. *(다른 서버 등록 정보는 그대로 유지됩니다)*",
+                    ephemeral=True,
+                )
             else:
-                await interaction.followup.send("ℹ️ 아직 등록된 생일 정보가 없습니다.", ephemeral=True)
+                await interaction.followup.send(f"ℹ️ **[{guild.name}]** 서버에 등록된 생일 정보가 없습니다.", ephemeral=True)
             return
 
         if action_val == "register" and 월 is not None and 일 is not None:
@@ -4646,25 +4666,35 @@ class DDayCog(commands.Cog):
             def _reg_bday() -> dict:
                 with core._DATA_LOCK:
                     data = core.load_data()
-                    b_map = core.ensure_dict_path(data, "birthdays")
-                    prev_year = int(core.as_dict(b_map.get(u_key)).get("last_celebrated_year", 0) or 0)
-                    b_map[u_key] = {
-                        "user_id": interaction.user.id,
-                        "user_name": interaction.user.display_name,
-                        "guild_id": interaction.guild_id or 0,
-                        "month": 월,
-                        "day": 일,
-                        "memo": (메모 or "").strip()[:60],
-                        "last_celebrated_year": prev_year,
-                    }
+                    core.set_guild_birthday_in_data(
+                        data,
+                        guild.id,
+                        interaction.user.id,
+                        interaction.user.display_name,
+                        월,
+                        일,
+                        메모 or "",
+                        guild_name=guild.name,
+                    )
                     core.save_data(data)
                     return data
 
             data = await asyncio.to_thread(_reg_bday)
+            try:
+                asyncio.create_task(refresh_posted_birthday_boards(self.bot, guild_id=guild.id))
+            except Exception:
+                pass
         else:
-            data = await asyncio.to_thread(core.load_data)
+            def _load_bday() -> dict:
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    if core.maybe_migrate_legacy_birthdays_for_guild_in_data(data, guild) > 0:
+                        core.save_data(data)
+                    return data
 
-        view = BirthdayBoardView(interaction.user, interaction.guild, data)
+            data = await asyncio.to_thread(_load_bday)
+
+        view = BirthdayBoardView(interaction.user, guild, data)
         await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
 
     # ==========================================
@@ -4732,7 +4762,7 @@ class DDayCog(commands.Cog):
 # ==========================================
 # 생일 등록 모달 & 전광판 뷰 (/생일등록)
 # ==========================================
-class BirthdayRegisterModal(core.SafeModal, title="🎂 내 생일 등록 및 수정"):
+class BirthdayRegisterModal(core.SafeModal, title="🎂 이 서버 내 생일 등록/수정"):
     mm_dd_input = discord.ui.TextInput(
         label="생일 월-일 입력 (MM-DD 형식)",
         placeholder="예: 02-10, 08-31, 12-25",
@@ -4740,17 +4770,37 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 내 생일 등록 및 �
         max_length=5
     )
     memo_input = discord.ui.TextInput(
-        label="생일 한줄 소원 / 메모 (선택)",
+        label="이 서버 생일 한줄 소원 / 메모 (선택)",
         placeholder="예: 당일 자정에 축하해 주세요! 🎉",
         required=False,
         max_length=60
     )
 
-    def __init__(self, board_view: "BirthdayBoardView"):
+    def __init__(self, board_view: "BirthdayBoardView", existing_bday: dict | None = None):
         super().__init__()
         self.board_view = board_view
+        if isinstance(existing_bday, dict):
+            try:
+                em = int(existing_bday.get("month", 0) or 0)
+                ed = int(existing_bday.get("day", 0) or 0)
+                if 1 <= em <= 12 and 1 <= ed <= 31:
+                    self.mm_dd_input.default = f"{em:02d}-{ed:02d}"
+            except (TypeError, ValueError):
+                pass
+            prev_memo = str(existing_bday.get("memo") or "").strip()
+            if prev_memo:
+                self.memo_input.default = prev_memo[:60]
 
     async def on_submit(self, interaction: discord.Interaction):
+        guild = interaction.guild or self.board_view.guild
+        if guild is None:
+            await core.safe_send_response(
+                interaction,
+                "ℹ️ 생일은 서버별로 따로 등록됩니다. 서버 채널에서 다시 시도해 주세요!",
+                ephemeral=True,
+            )
+            return
+
         raw = self.mm_dd_input.value.strip().replace("/", "-").replace(".", "-").replace(" ", "-")
         m = re.match(r"^(\d{1,2})-(\d{1,2})$", raw)
         if not m:
@@ -4765,28 +4815,28 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 내 생일 등록 및 �
             return
 
         await core.safe_defer(interaction)
-        u_key = str(interaction.user.id)
 
         def _save_modal_bday() -> dict:
             with core._DATA_LOCK:
                 data = core.load_data()
-                b_map = core.ensure_dict_path(data, "birthdays")
-                prev_year = int(core.as_dict(b_map.get(u_key)).get("last_celebrated_year", 0) or 0)
-                b_map[u_key] = {
-                    "user_id": interaction.user.id,
-                    "user_name": interaction.user.display_name,
-                    "guild_id": interaction.guild_id or 0,
-                    "month": month,
-                    "day": day,
-                    "memo": (self.memo_input.value or "").strip(),
-                    "last_celebrated_year": prev_year,
-                }
+                core.set_guild_birthday_in_data(
+                    data,
+                    guild.id,
+                    interaction.user.id,
+                    interaction.user.display_name,
+                    month,
+                    day,
+                    (self.memo_input.value or "").strip(),
+                    guild_name=guild.name,
+                )
                 core.save_data(data)
                 return data
 
         data = await asyncio.to_thread(_save_modal_bday)
         self.board_view.data = data
+        self.board_view.guild = guild
         self.board_view.user = interaction.user
+        self.board_view._sync_button_states()
         try:
             await core.safe_edit_response(interaction, embed=self.board_view.build_embed(), view=self.board_view)
         except Exception:
@@ -4796,8 +4846,14 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 내 생일 등록 및 �
                 except Exception:
                     pass
         try:
+            client = getattr(interaction, "client", None)
+            if client is not None:
+                asyncio.create_task(refresh_posted_birthday_boards(client, guild_id=guild.id))
+        except Exception:
+            pass
+        try:
             await interaction.followup.send(
-                f"✅ **{interaction.user.display_name}** ({interaction.user.mention}) 님의 생일(`{month:02d}월 {day:02d}일`)이 등록되었습니다!",
+                f"✅ **[{guild.name}]** 서버에 **{interaction.user.display_name}** ({interaction.user.mention}) 님의 생일(`{month:02d}월 {day:02d}일`)이 저장되었습니다!",
                 ephemeral=True,
             )
         except Exception:
@@ -4810,6 +4866,26 @@ class BirthdayBoardView(core.SafeView):
         self.user = user
         self.guild = guild
         self.data = data
+        self._sync_button_states()
+
+    def _get_guild_bday_map(self) -> dict[str, dict]:
+        gid = getattr(self.guild, "id", None) if self.guild else None
+        gname = getattr(self.guild, "name", None) if self.guild else None
+        return core.get_guild_birthdays_map(self.data, gid, guild_name=gname)
+
+    def _sync_button_states(self) -> None:
+        """현재 유저의 이 서버 생일 등록 여부에 따라 등록/수정 버튼의 라벨과 색상을 직관적으로 맞춥니다."""
+        my_bday = None
+        if self.user is not None:
+            my_bday = self._get_guild_bday_map().get(str(self.user.id))
+        if hasattr(self, "register_bday_btn"):
+            if my_bday:
+                self.register_bday_btn.label = "✏️ 내 생일 수정"
+                self.register_bday_btn.style = discord.ButtonStyle.primary
+            else:
+                self.register_bday_btn.label = "🎂 내 생일 등록"
+                self.register_bday_btn.style = discord.ButtonStyle.success
+            self.register_bday_btn.emoji = None
 
     def _days_until_birthday(self, month: int, day: int, today: datetime.date) -> int:
         try:
@@ -4826,16 +4902,20 @@ class BirthdayBoardView(core.SafeView):
 
     def build_embed(self, public: bool = False) -> discord.Embed:
         today = datetime.datetime.now(core.KST).date()
-        b_map = core.as_dict(self.data.get("birthdays"))
+        b_map = self._get_guild_bday_map()
         g_name = self.guild.name if self.guild else "세카이 통합"
 
         entries = []
         for u_key, info in b_map.items():
             if not isinstance(info, dict) or "month" not in info or "day" not in info:
                 continue
-            if self.guild and (public or self.user is None or int(u_key) != self.user.id) and not self.guild.get_member(int(u_key)):
+            try:
+                uid_int = int(info.get("user_id") or u_key)
+            except (ValueError, TypeError):
                 continue
-            rem_days = self._days_until_birthday(info["month"], info["day"], today)
+            if self.guild and (public or self.user is None or uid_int != self.user.id) and not self.guild.get_member(uid_int):
+                continue
+            rem_days = self._days_until_birthday(int(info["month"]), int(info["day"]), today)
             entries.append((rem_days, info))
 
         entries.sort(key=lambda x: x[0])
@@ -4844,12 +4924,12 @@ class BirthdayBoardView(core.SafeView):
             who_display = f"{self.user.mention} (`{self.user.display_name}`)"
             my_bday = b_map.get(str(self.user.id))
             if my_bday:
-                my_rem = self._days_until_birthday(my_bday["month"], my_bday["day"], today)
+                my_rem = self._days_until_birthday(int(my_bday["month"]), int(my_bday["day"]), today)
                 my_dday_str = "🎉 **오늘이 바로 생일입니다!**" if my_rem == 0 else f"`D-{my_rem}일`"
-                my_status = f"✅ **`{my_bday['month']:02d}월 {my_bday['day']:02d}일`** ({my_dday_str})"
+                my_status = f"✅ **`{int(my_bday['month']):02d}월 {int(my_bday['day']):02d}일`** ({my_dday_str})"
             else:
-                my_status = "*(미등록)*"
-            my_line = f"👤 **내 생일 ({who_display}):** {my_status}\n"
+                my_status = "*(이 서버 미등록)*"
+            my_line = f"👤 **이 서버 내 생일 ({who_display}):** {my_status}\n"
         else:
             my_line = ""
 
@@ -4858,10 +4938,10 @@ class BirthdayBoardView(core.SafeView):
             badge = "🎉 **[TODAY! 오늘 생일!]**" if rem_days == 0 else (f"🔥 **`D-{rem_days}`**" if rem_days <= 14 else f"`D-{rem_days}`")
             memo_part = f" — 💬 *\"{info['memo']}\"*" if info.get("memo") else ""
             lines.append(
-                f"**{idx}.** 🎂 **`{info['month']:02d}월 {info['day']:02d}일`** — <@{info['user_id']}> (`{info.get('user_name', '멤버')}`) · {badge}{memo_part}"
+                f"**{idx}.** 🎂 **`{int(info['month']):02d}월 {int(info['day']):02d}일`** — <@{info['user_id']}> (`{info.get('user_name', '멤버')}`) · {badge}{memo_part}"
             )
 
-        list_str = "\n".join(lines) if lines else "등록된 생일이 없습니다."
+        list_str = "\n".join(lines) if lines else "이 서버에 등록된 생일이 아직 없습니다."
 
         today_celebrants = [info for rem_d, info in entries if rem_d == 0]
         if today_celebrants:
@@ -4869,25 +4949,122 @@ class BirthdayBoardView(core.SafeView):
             spotlight = f"🎉 **오늘의 주인공:** {cel_names} — 생일 진심으로 축하합니다! 🥳\n"
         elif entries:
             nxt_d, nxt_i = entries[0]
-            spotlight = f"⏳ **다음 생일 주인공:** <@{nxt_i['user_id']}> (`{nxt_i['month']:02d}월 {nxt_i['day']:02d}일` · **`D-{nxt_d}`**)\n"
+            spotlight = f"⏳ **다음 생일 주인공:** <@{nxt_i['user_id']}> (`{int(nxt_i['month']):02d}월 {int(nxt_i['day']):02d}일` · **`D-{nxt_d}`**)\n"
         else:
             spotlight = ""
 
-        footer_line = "\n\n🔄 *매일 자정(KST) 자동 갱신 · 내 생일 등록은 `/설정` ➔ 생일 전광판*" if public else ""
+        footer_line = "\n\n🔄 *매일 자정(KST) 및 등록·수정 시 자동 갱신 · 내 생일 등록은 `/설정` ➔ 생일 전광판*" if public else ""
         embed = discord.Embed(
             title=f"🎂 [{g_name}] 멤버 생일 전광판",
             description=(
                 f"{spotlight}"
                 f"{my_line}"
-                f"🎁 **당일 혜택:** 자정 자동 축하 & **`+500 💎`** 지급\n\n"
-                f"### 🎈 다가오는 생일 목록\n{list_str}{footer_line}"
+                f"🎁 **당일 혜택:** 자정 자동 축하 & **`+500 💎`** 지급 *(연 1회 · 서버별 개별 등록)*\n\n"
+                f"### 🎈 다가오는 생일 목록 ({len(entries)}명)\n{list_str}{footer_line}"
             ),
             color=discord.Color.from_rgb(255, 105, 180),
             timestamp=datetime.datetime.now(core.KST)
         )
         return embed
 
-    @discord.ui.button(label="📌 채널 게시", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🎂 내 생일 등록", style=discord.ButtonStyle.success, row=0)
+    async def register_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild or self.guild
+        if guild is None:
+            await core.safe_send_response(
+                interaction,
+                "ℹ️ 생일은 서버별로 따로 등록됩니다. 서버 채널에서 이용해 주세요!",
+                ephemeral=True,
+            )
+            return
+        self.guild = guild
+        existing = core.get_user_birthday_in_guild(
+            self.data, guild.id, interaction.user.id, guild_name=guild.name
+        )
+        await interaction.response.send_modal(BirthdayRegisterModal(self, existing_bday=existing))
+
+    @discord.ui.button(label="🗑️ 내 생일 삭제", style=discord.ButtonStyle.danger, row=0)
+    async def delete_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild or self.guild
+        if guild is None:
+            await core.safe_send_response(
+                interaction,
+                "ℹ️ 생일은 서버별로 따로 관리됩니다. 서버 채널에서 이용해 주세요!",
+                ephemeral=True,
+            )
+            return
+        now_m = time.monotonic()
+        arm_map = getattr(self, "_confirm_bday_del_until", None)
+        if not isinstance(arm_map, dict):
+            arm_map = {}
+            self._confirm_bday_del_until = arm_map
+        if now_m > float(arm_map.get(interaction.user.id, 0.0) or 0.0):
+            arm_map[interaction.user.id] = now_m + 15.0
+            await core.safe_send_response(
+                interaction,
+                f"⚠️ **[{guild.name}]** 서버에 등록된 **내 생일 정보**를 삭제합니다. 정말 삭제하시려면 **15초 이내에 `[🗑️ 내 생일 삭제]` 버튼을 한 번 더** 눌러주세요.",
+                ephemeral=True,
+            )
+            return
+        arm_map.pop(interaction.user.id, None)
+        await core.safe_defer(interaction, ephemeral=True)
+        self.user = interaction.user
+        self.guild = guild
+
+        def _del_board_bday() -> tuple[bool, dict]:
+            with core._DATA_LOCK:
+                data = core.load_data()
+                ok = core.delete_guild_birthday_in_data(
+                    data, guild.id, interaction.user.id, guild_name=guild.name
+                )
+                if ok:
+                    core.save_data(data)
+                return ok, data
+
+        deleted, data = await asyncio.to_thread(_del_board_bday)
+        if deleted:
+            self.data = data
+            self._sync_button_states()
+            if interaction.message:
+                try:
+                    await interaction.message.edit(embed=self.build_embed(), view=self)
+                except Exception:
+                    pass
+            try:
+                client = getattr(interaction, "client", None)
+                if client is not None:
+                    asyncio.create_task(refresh_posted_birthday_boards(client, guild_id=guild.id))
+            except Exception:
+                pass
+            await interaction.followup.send(
+                f"🗑️ **[{guild.name}]** 서버에서 **{interaction.user.display_name}** ({interaction.user.mention}) 님의 생일 정보가 삭제되었습니다.",
+                ephemeral=True,
+            )
+        else:
+            await interaction.followup.send(
+                f"ℹ️ **[{guild.name}]** 서버에 **{interaction.user.display_name}**님의 등록된 생일 정보가 없습니다.",
+                ephemeral=True,
+            )
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
+    async def refresh_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        guild = interaction.guild or self.guild
+
+        def _reload() -> dict:
+            with core._DATA_LOCK:
+                d = core.load_data()
+                if guild is not None and core.maybe_migrate_legacy_birthdays_for_guild_in_data(d, guild) > 0:
+                    core.save_data(d)
+                return d
+
+        self.data = await asyncio.to_thread(_reload)
+        self.guild = guild
+        self.user = interaction.user
+        self._sync_button_states()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="📌 채널 게시", style=discord.ButtonStyle.secondary, row=1)
     async def post_board_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild
         perms = getattr(interaction.user, "guild_permissions", None)
@@ -4899,7 +5076,15 @@ class BirthdayBoardView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 이 채널에는 게시할 수 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
+
+        def _load_for_post() -> dict:
+            with core._DATA_LOCK:
+                d = core.load_data()
+                if core.maybe_migrate_legacy_birthdays_for_guild_in_data(d, guild) > 0:
+                    core.save_data(d)
+                return d
+
+        data = await asyncio.to_thread(_load_for_post)
         embed = BirthdayBoardView(interaction.user, guild, data).build_embed(public=True)
         try:
             msg = await channel.send(embed=embed)
@@ -4925,70 +5110,21 @@ class BirthdayBoardView(core.SafeView):
             except Exception:
                 pass
         await interaction.followup.send(
-            "✅ 생일 전광판을 이 채널에 게시했습니다. 매일 자정(KST)마다 자동으로 갱신됩니다. (서버당 1개, 새로 게시하면 이전 게시물은 삭제)",
+            "✅ 이 서버 생일 전광판을 현재 채널에 게시했습니다. 매일 자정(KST) 및 멤버 생일 등록·수정 시 자동으로 갱신됩니다. (서버당 1개, 새로 게시하면 이전 게시물은 삭제)",
             ephemeral=True,
         )
 
-    @discord.ui.button(label="🎂 내 생일 등록/수정", style=discord.ButtonStyle.primary, row=0)
-    async def register_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(BirthdayRegisterModal(self))
 
-    @discord.ui.button(label="🗑️ 내 생일 삭제", style=discord.ButtonStyle.danger, row=0)
-    async def delete_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        now_m = time.monotonic()
-        arm_map = getattr(self, "_confirm_bday_del_until", None)
-        if not isinstance(arm_map, dict):
-            arm_map = {}
-            self._confirm_bday_del_until = arm_map
-        if now_m > float(arm_map.get(interaction.user.id, 0.0) or 0.0):
-            arm_map[interaction.user.id] = now_m + 15.0
-            await core.safe_send_response(
-                interaction,
-                "⚠️ 등록된 **내 생일 정보**를 삭제합니다. 정말 삭제하시려면 **15초 이내에 `[🗑️ 내 생일 삭제]` 버튼을 한 번 더** 눌러주세요.",
-                ephemeral=True,
-            )
-            return
-        arm_map.pop(interaction.user.id, None)
-        await core.safe_defer(interaction, ephemeral=True)
-        u_key = str(interaction.user.id)
-        self.user = interaction.user
-
-        def _del_board_bday() -> tuple[bool, dict]:
-            with core._DATA_LOCK:
-                data = core.load_data()
-                b_map = core.ensure_dict_path(data, "birthdays")
-                if u_key in b_map:
-                    del b_map[u_key]
-                    core.save_data(data)
-                    return True, data
-                return False, data
-
-        deleted, data = await asyncio.to_thread(_del_board_bday)
-        if deleted:
-            self.data = data
-            if interaction.message:
-                try:
-                    await interaction.message.edit(embed=self.build_embed(), view=self)
-                except Exception:
-                    pass
-            await interaction.followup.send(
-                f"🗑️ **{interaction.user.display_name}** ({interaction.user.mention}) 님의 생일 정보가 삭제되었습니다.",
-                ephemeral=True,
-            )
-        else:
-            await interaction.followup.send(
-                f"ℹ️ **{interaction.user.display_name}**님의 등록된 생일 정보가 없습니다.",
-                ephemeral=True,
-            )
-
-
-async def refresh_posted_birthday_boards(bot) -> int:
-    """채널에 게시된 생일 전광판 메시지를 최신 상태로 갱신 (자정 스케줄러에서 호출)."""
+async def refresh_posted_birthday_boards(bot, guild_id: int | None = None) -> int:
+    """채널에 게시된 생일 전광판 메시지를 최신 상태로 갱신 (자정 스케줄러 및 서버 생일 변경 시 호출)."""
     data = await asyncio.to_thread(core.load_data)
     posts = core.as_dict(data.get("birthday_board_posts"))
+    target_key = str(guild_id) if guild_id else None
     stale: list[str] = []
     updated = 0
     for g_key, rec in list(posts.items()):
+        if target_key is not None and str(g_key) != target_key:
+            continue
         try:
             guild = bot.get_guild(int(g_key))
             if guild is None or not isinstance(rec, dict):

@@ -6096,7 +6096,13 @@ class MasterDashboardView(core.SafeView):
         if category == "general":
             if page == 0:
                 dday_cnt = len(core.filter_guild_ddays(self.data.get("ddays"), self.guild))
-                bday_cnt = len(core.as_dict(self.data.get("birthdays")))
+                bday_cnt = len(
+                    core.get_guild_birthdays_map(
+                        self.data,
+                        getattr(self.guild, "id", None) if self.guild else None,
+                        guild_name=getattr(self.guild, "name", None) if self.guild else None,
+                    )
+                )
                 return f"📌 이 서버 D-Day `{dday_cnt}개` · 생일 등록 `{bday_cnt}명`"
             if page == 1:
                 pls = core.ensure_user_playlists(profile, u_name)
@@ -6334,8 +6340,17 @@ class MasterDashboardView(core.SafeView):
     async def _act_birthday_board(self, interaction: discord.Interaction):
         try:
             await core.safe_defer(interaction)
-            data = await asyncio.to_thread(core.load_data)
-            view = dday.BirthdayBoardView(interaction.user, interaction.guild, data)
+            guild = interaction.guild
+
+            def _load_bday_data() -> dict:
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    if guild is not None and core.maybe_migrate_legacy_birthdays_for_guild_in_data(d, guild) > 0:
+                        core.save_data(d)
+                    return d
+
+            data = await asyncio.to_thread(_load_bday_data)
+            view = dday.BirthdayBoardView(interaction.user, guild, data)
             msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:

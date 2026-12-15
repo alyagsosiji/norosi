@@ -651,7 +651,7 @@ class OtherLifeCollectionView(core.SafeView):
 
         # Row 0: Navigation (Summary / Endings / History / Play)
         btn_summary = discord.ui.Button(
-            label="📊요약",
+            label="📊 요약",
             style=discord.ButtonStyle.primary if self.tab == "summary" else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:tab_summary",
@@ -660,7 +660,7 @@ class OtherLifeCollectionView(core.SafeView):
         self.add_item(btn_summary)
 
         btn_endings = discord.ui.Button(
-            label="📚도감",
+            label="📚 도감",
             style=discord.ButtonStyle.primary if self.tab == "endings" else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:tab_endings",
@@ -669,7 +669,7 @@ class OtherLifeCollectionView(core.SafeView):
         self.add_item(btn_endings)
 
         btn_history = discord.ui.Button(
-            label="📖전기",
+            label="📖 전기",
             style=discord.ButtonStyle.primary if self.tab == "history" else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:tab_history",
@@ -678,7 +678,7 @@ class OtherLifeCollectionView(core.SafeView):
         self.add_item(btn_history)
 
         btn_play = discord.ui.Button(
-            label="🎮플레이",
+            label="🎮 플레이",
             style=discord.ButtonStyle.success,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:open_play",
@@ -697,7 +697,7 @@ class OtherLifeCollectionView(core.SafeView):
 
             # Row 4: -10p / prev / search / next / +10p
             btn_prev10 = discord.ui.Button(
-                label="⏪-10",
+                label="⏪ -10",
                 style=discord.ButtonStyle.secondary,
                 disabled=(self.page <= 0),
                 row=4,
@@ -707,7 +707,7 @@ class OtherLifeCollectionView(core.SafeView):
             self.add_item(btn_prev10)
 
             btn_prev = discord.ui.Button(
-                label="◀이전",
+                label="◀ 이전",
                 style=discord.ButtonStyle.secondary,
                 disabled=(self.page <= 0),
                 row=4,
@@ -716,7 +716,7 @@ class OtherLifeCollectionView(core.SafeView):
             btn_prev.callback = self._on_prev
             self.add_item(btn_prev)
 
-            search_lbl = "🔍검색중" if self.search_query else "🔍검색"
+            search_lbl = "🔍 필터" if self.search_query else "🔍 검색"
             btn_search = discord.ui.Button(
                 label=search_lbl[:45],
                 style=discord.ButtonStyle.primary if self.search_query else discord.ButtonStyle.secondary,
@@ -727,7 +727,7 @@ class OtherLifeCollectionView(core.SafeView):
             self.add_item(btn_search)
 
             btn_next = discord.ui.Button(
-                label="다음▶",
+                label="다음 ▶",
                 style=discord.ButtonStyle.secondary,
                 disabled=(self.page >= max_p),
                 row=4,
@@ -737,7 +737,7 @@ class OtherLifeCollectionView(core.SafeView):
             self.add_item(btn_next)
 
             btn_next10 = discord.ui.Button(
-                label="⏩+10",
+                label="+10 ⏩",
                 style=discord.ButtonStyle.secondary,
                 disabled=(self.page >= max_p),
                 row=4,

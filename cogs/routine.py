@@ -109,7 +109,7 @@ class DailyRoutineHubView(core.SafeView):
         )
         return embed
 
-    @discord.ui.button(label="🎁일괄수령", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🎁 일괄수령", style=discord.ButtonStyle.success, row=0)
     async def btn_bulk_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():
@@ -128,7 +128,7 @@ class DailyRoutineHubView(core.SafeView):
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
             await interaction.followup.send("\n".join(logs), ephemeral=True)
 
-    @discord.ui.button(label="📅출석", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="📅 출석", style=discord.ButtonStyle.primary, row=0)
     async def btn_attend(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         from cogs import dday
@@ -144,7 +144,7 @@ class DailyRoutineHubView(core.SafeView):
         else:
             await interaction.followup.send(embed=embed, view=view, wait=True)
 
-    @discord.ui.button(label="🎟️주간추첨", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🎟️ 주간추첨", style=discord.ButtonStyle.success, row=0)
     async def btn_weekly_lottery(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         from cogs import economy
@@ -153,7 +153,7 @@ class DailyRoutineHubView(core.SafeView):
         v = economy.LotteryStudioView(interaction.user, self.guild_id, overview=ov)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
-    @discord.ui.button(label="🌾농장", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🌾 농장", style=discord.ButtonStyle.secondary, row=0)
     async def btn_farm(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         from cogs import life
@@ -162,7 +162,7 @@ class DailyRoutineHubView(core.SafeView):
         msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
-    @discord.ui.button(label="🎣낚시의뢰", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🎣 낚시", style=discord.ButtonStyle.secondary, row=1)
     async def btn_quest(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         from cogs import fishing
@@ -170,19 +170,19 @@ class DailyRoutineHubView(core.SafeView):
         v = fishing.FishingQuestView(interaction.user, self.guild_id, summary=summary)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
-    @discord.ui.button(label="🎯주간미션", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="🎯 주간미션", style=discord.ButtonStyle.primary, row=1)
     async def btn_weekly(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = WeeklyMissionView(interaction.user, self.guild_id)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
-    @discord.ui.button(label="💱환전소", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="💱 환전소", style=discord.ButtonStyle.primary, row=1)
     async def btn_exchange(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = CurrencyExchangeView(interaction.user, self.guild_id)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
-    @discord.ui.button(label="🌱오늘목표", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🌱 오늘목표", style=discord.ButtonStyle.secondary, row=1)
     async def btn_todo(self, interaction: discord.Interaction, button: discord.ui.Button):
         gid = self.guild_id or (interaction.guild_id or 0)
         if gid and not core.is_guild_feature_enabled(gid, "feat_todo_grass"):
@@ -204,7 +204,7 @@ class DailyRoutineHubView(core.SafeView):
         v = dday.TodoTrackerView(interaction.user, profile)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
-    @discord.ui.button(label="💑물주기", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="💑 물주기", style=discord.ButtonStyle.secondary, row=2)
     async def btn_partner_water(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ok, msg = await asyncio.to_thread(
@@ -215,13 +215,13 @@ class DailyRoutineHubView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=not ok)
 
-    @discord.ui.button(label="🏆쇼케이스", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="🏆 쇼케이스", style=discord.ButtonStyle.secondary, row=2)
     async def btn_showcase(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         v = ShowcaseView(interaction.user, self.guild_id)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
-    @discord.ui.button(label="🔔알림설정", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="🔔 알림", style=discord.ButtonStyle.secondary, row=2)
     async def btn_notify_prefs(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         from cogs import dday
@@ -230,7 +230,7 @@ class DailyRoutineHubView(core.SafeView):
         nv = dday.PersonalNotifySettingsView(interaction.user, prefs=prefs)
         await interaction.followup.send(embed=nv.build_embed(), view=nv, ephemeral=True)
 
-    @discord.ui.button(label="🔄새로고침", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.status_msg = ""
