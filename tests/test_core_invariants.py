@@ -4001,6 +4001,7 @@ class TestFishingBanners(unittest.TestCase):
                     _assert_rows_compact(dash, f"dashboard:{state_tag}:home")
 
                     # 2) Every category & every page (owner + regular member)
+                    chopped_labels = {"오늘", "월간", "지금", "협동", "채널", "비활성", "즉석 미니"}
                     for cat_key, pages in dash._pages_cache.items():
                         for pg_idx in range(len(pages)):
                             dash.current_category = cat_key
@@ -4008,6 +4009,25 @@ class TestFishingBanners(unittest.TestCase):
                             dash.sub_mode = None
                             dash.refresh_components()
                             _assert_rows_compact(dash, f"dashboard:{state_tag}:{cat_key}:p{pg_idx + 1}")
+                            for r in (0, 1):
+                                feat_btns = [
+                                    item for item in dash.children
+                                    if isinstance(item, discord.ui.Button) and item.row == r
+                                ]
+                                if feat_btns:
+                                    feat_px = sum(_est_btn_px(b) for b in feat_btns) + max(0, len(feat_btns) - 1) * 9.0
+                                    self.assertLessEqual(
+                                        feat_px,
+                                        360.0,
+                                        f"dashboard:{state_tag}:{cat_key}:p{pg_idx + 1} row {r} exceeds 360px ({feat_px:.1f}px)",
+                                    )
+                                    for fb in feat_btns:
+                                        lbl_txt = str(fb.label or "")
+                                        for bad_tok in chopped_labels:
+                                            self.assertFalse(
+                                                lbl_txt.endswith(bad_tok) and len(lbl_txt) <= len(bad_tok) + 3,
+                                                f"Chopped dashboard label detected in {cat_key} p{pg_idx + 1}: {lbl_txt!r}",
+                                            )
 
                     # 3) Every sub-mode panel (must be <= 3 buttons per feature row)
                     for sk in sub_keys:
@@ -4135,8 +4155,16 @@ class TestFishingBanners(unittest.TestCase):
             return px
 
         def _assert_compact(view: discord.ui.View, label_ctx: str) -> None:
-            if hasattr(view, "to_components"):
-                view.to_components()
+            comp_rows = view.to_components() if hasattr(view, "to_components") else []
+            if comp_rows:
+                self.assertLessEqual(len(comp_rows), 5, f"{label_ctx}: to_components exceeds 5 rows ({len(comp_rows)})")
+                for row_idx, rdict in enumerate(comp_rows):
+                    mpx = core.estimate_mobile_row_px(rdict)
+                    self.assertLessEqual(
+                        mpx,
+                        385.0,
+                        f"{label_ctx} rendered row {row_idx}: {mpx:.1f}px > 385px",
+                    )
             by_row: dict[int, list[discord.ui.Button]] = {}
             cids: set[str] = set()
             for item in view.children:
@@ -4249,6 +4277,18 @@ class TestFishingBanners(unittest.TestCase):
                     fv.to_components()
                     self.assertEqual(b_dyn.label, "🎵 동적")
                     self.assertIsNone(b_dyn.emoji)
+
+                    rv = _FoldTestView()
+                    wide_labels = ["✨ 매우긴첫번째버튼", "🎲 두번째긴버튼", "🎁 세번째긴버튼", "💎 네번째긴버튼", "🏆 다섯번째버튼"]
+                    for wi, wlbl in enumerate(wide_labels):
+                        rv.add_item(discord.ui.Button(label=wlbl, row=0, custom_id=f"norosi:_FoldTestView:w{wi}"))
+                    before_meta = [(c.label, c.custom_id, c.row) for c in rv.children]
+                    reflowed = rv.to_components()
+                    self.assertGreater(len(reflowed), 1, "Expected wide 5-button row to reflow across multiple rows")
+                    self.assertLessEqual(len(reflowed), 5)
+                    for rdict in reflowed:
+                        self.assertLessEqual(core.estimate_mobile_row_px(rdict), 385.0)
+                    self.assertEqual([(c.label, c.custom_id, c.row) for c in rv.children], before_meta)
                 finally:
                     core.SAFE_VIEW_REGISTRY.pop("_FoldTestView", None)
 
@@ -4392,6 +4432,322 @@ class TestFishingBanners(unittest.TestCase):
                 hi.search_keyword = "카프카"
                 hi._build()
                 _assert_compact(hi, "HSRInventoryView:search")
+            finally:
+                core.BOT_OWNER_ID = prev_owner
+                cleanup()
+
+        asyncio.run(_run())
+
+
+    def test_personal_notify_dnd_deferred_queue_birthday_d1_and_banner_subs(self):
+        """Verify #6 personal notify extensions: KST DND window, deferred DM queue, birthday D-1, and banner change notifications."""
+        import asyncio
+        import datetime
+        from unittest.mock import MagicMock
+        import bot as bot_mod
+        import core
+        from cogs import dday as dday_cog
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            try:
+                ok_w, w_parsed, _ = core.parse_dnd_window_text("23:00~07:00")
+                self.assertTrue(ok_w)
+                self.assertEqual(w_parsed, {"enabled": True, "start_hour": 23, "end_hour": 7})
+                ok_bad, bad_parsed, _ = core.parse_dnd_window_text("25:00~08:00")
+                self.assertFalse(ok_bad)
+                self.assertIsNone(bad_parsed)
+
+                uid = 881001
+                core.set_user_notify_dnd(uid, True, 23, 7, "유저A")
+                d = core.load_data()
+
+                # Wrap-around 23:00~07:00 KST
+                self.assertTrue(core.is_in_user_dnd_window(d, uid, datetime.datetime(2026, 12, 15, 23, 30, tzinfo=core.KST)))
+                self.assertTrue(core.is_in_user_dnd_window(d, uid, datetime.datetime(2026, 12, 16, 6, 59, tzinfo=core.KST)))
+                self.assertFalse(core.is_in_user_dnd_window(d, uid, datetime.datetime(2026, 12, 16, 7, 0, tzinfo=core.KST)))
+                self.assertFalse(core.is_in_user_dnd_window(d, uid, datetime.datetime(2026, 12, 15, 22, 59, tzinfo=core.KST)))
+
+                # Same-day window 13:00~15:00 KST
+                core.set_user_notify_dnd(uid, True, 13, 15, "유저A")
+                d = core.load_data()
+                self.assertTrue(core.is_in_user_dnd_window(d, uid, datetime.datetime(2026, 12, 15, 13, 0, tzinfo=core.KST)))
+                self.assertTrue(core.is_in_user_dnd_window(d, uid, datetime.datetime(2026, 12, 15, 14, 59, tzinfo=core.KST)))
+                self.assertFalse(core.is_in_user_dnd_window(d, uid, datetime.datetime(2026, 12, 15, 12, 59, tzinfo=core.KST)))
+                self.assertFalse(core.is_in_user_dnd_window(d, uid, datetime.datetime(2026, 12, 15, 15, 0, tzinfo=core.KST)))
+
+                # Deferred DM queue dedup + hold during DND + release after DND
+                added1 = core.enqueue_user_pending_notify_dm_in_data(
+                    d, uid, "생일 D-1 알림", "내일은 생일!", dedup_key="bday_d1:2026-12-16"
+                )
+                added_dup = core.enqueue_user_pending_notify_dm_in_data(
+                    d, uid, "생일 D-1 알림", "중복", dedup_key="bday_d1:2026-12-16"
+                )
+                self.assertTrue(added1)
+                self.assertFalse(added_dup)
+
+                during_dnd = core.pop_due_pending_notify_dms_in_data(
+                    d, now_kst=datetime.datetime(2026, 12, 15, 13, 30, tzinfo=core.KST)
+                )
+                self.assertEqual(during_dnd, [])
+
+                after_dnd = core.pop_due_pending_notify_dms_in_data(
+                    d, now_kst=datetime.datetime(2026, 12, 15, 15, 5, tzinfo=core.KST)
+                )
+                self.assertEqual(len(after_dnd), 1)
+                self.assertEqual(after_dnd[0][0], str(uid))
+                self.assertEqual(after_dnd[0][1]["title"], "생일 D-1 알림")
+                self.assertEqual(
+                    core.pop_due_pending_notify_dms_in_data(
+                        d, now_kst=datetime.datetime(2026, 12, 15, 15, 10, tzinfo=core.KST)
+                    ),
+                    [],
+                )
+
+                # Banner notification subscriptions & change detection
+                subs, prefs_after = core.set_user_banner_notify_subs(uid, ["proseka_fes"], "유저A")
+                self.assertEqual(subs, ["proseka_fes"])
+                self.assertTrue(prefs_after["banner"])
+
+                b = bot_mod.NorosiBot()
+                d_ban = core.load_data()
+                d_ban.setdefault("gacha_pickup", {})["banner_type"] = "normal"
+                # Seed run (no previous baseline -> silent seed)
+                first_dms, first_changed = b._collect_banner_change_dms(
+                    d_ban, now_kst=datetime.datetime(2026, 12, 15, 10, 0, tzinfo=core.KST)
+                )
+                self.assertEqual(first_dms, [])
+                self.assertTrue(first_changed)
+
+                # Transition to Colorful Fes outside DND -> queued/returned DM
+                d_ban["gacha_pickup"]["banner_type"] = "fes"
+                fes_dms, fes_changed = b._collect_banner_change_dms(
+                    d_ban, now_kst=datetime.datetime(2026, 12, 15, 10, 1, tzinfo=core.KST)
+                )
+                self.assertTrue(fes_changed)
+                self.assertEqual(len(fes_dms), 1)
+                self.assertEqual(fes_dms[0][0], str(uid))
+                self.assertIn("컬러풀 페스", fes_dms[0][1]["title"])
+
+                # Same state again -> no duplicate
+                dup_dms, _ = b._collect_banner_change_dms(
+                    d_ban, now_kst=datetime.datetime(2026, 12, 15, 10, 2, tzinfo=core.KST)
+                )
+                self.assertEqual(dup_dms, [])
+
+                # Unsubscribe empties banner toggle too
+                subs_off, prefs_off = core.set_user_banner_notify_subs(uid, [], "유저A")
+                self.assertEqual(subs_off, [])
+                self.assertFalse(prefs_off["banner"])
+
+                # Birthday D-1 opt-in & PersonalNotifySettingsView layout check (defaults to True)
+                init_p = core.get_user_personal_notify_prefs(core.load_data(), uid)
+                self.assertTrue(init_p["birthday_d1"])
+                _, d1_off, p_off = core.toggle_user_personal_notify_pref(uid, "birthday_d1", "유저A")
+                self.assertFalse(d1_off)
+                self.assertFalse(p_off["birthday_d1"])
+                _, d1_on, all_p = core.toggle_user_personal_notify_pref(uid, "birthday_d1", "유저A")
+                self.assertTrue(all_p["birthday_d1"])
+                self.assertTrue(d1_on)
+                u_mock = MagicMock(id=uid, display_name="유저A")
+                nv = dday_cog.PersonalNotifySettingsView(
+                    u_mock,
+                    prefs=all_p,
+                    dnd={"enabled": True, "start_hour": 23, "end_hour": 7},
+                    banner_subs=["proseka_fes"],
+                )
+                n_rows = nv.to_components()
+                self.assertLessEqual(len(n_rows), 5)
+                for row_dict in n_rows:
+                    self.assertLessEqual(core.estimate_mobile_row_px(row_dict), 385.0)
+            finally:
+                cleanup()
+
+        asyncio.run(_run())
+
+    def test_dashboard_recent_used_features_mru_quick_jump_and_embed(self):
+        """Verify #7 /설정 MRU tracking (cap 5), permission/disabled filtering in quick_jump_select, routing, and Home embed summary."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import core
+        import cogs.dashboard as dash_mod
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            owner_id = 777001
+            member_id = 777002
+            prev_owner = core.BOT_OWNER_ID
+            core.BOT_OWNER_ID = owner_id
+            try:
+                uid = member_id
+                cbs = [
+                    "_act_attendance",
+                    "_act_fishing",
+                    "_act_music_recommend",
+                    "_act_gacha_main",
+                    "_act_life_hub",
+                    "_act_today_fortune",
+                    "_act_attendance",  # promote duplicate to front
+                    "_act_admin_dday",  # admin-only item to verify member filtering
+                ]
+                for cb_name in cbs:
+                    with core._DATA_LOCK:
+                        d_mut = core.load_data()
+                        core.record_user_recent_dashboard_feature_in_data(d_mut, uid, cb_name, "멤버")
+                        core.save_data(d_mut)
+
+                d = core.load_data()
+                recent = core.get_user_recent_dashboard_features(d, uid)
+                self.assertLessEqual(len(recent), 5)
+                self.assertEqual(recent[0], "_act_admin_dday")
+                self.assertEqual(recent[1], "_act_attendance")
+                self.assertEqual(len(set(recent)), len(recent))
+
+                # Disable fishing on guild 100
+                store = core._get_guild_toggle_store(d, 100, create=True)
+                store["features"]["feat_fishing"] = False
+                core.save_data(d)
+
+                u_member = types.SimpleNamespace(
+                    id=member_id,
+                    display_name="Member",
+                    mention=f"<@{member_id}>",
+                    guild_permissions=types.SimpleNamespace(
+                        administrator=False,
+                        manage_guild=False,
+                        manage_roles=False,
+                        manage_channels=False,
+                        manage_messages=False,
+                    ),
+                )
+                guild = types.SimpleNamespace(id=100, name="TestGuild", owner_id=owner_id, get_member=lambda x: u_member if x == member_id else None)
+                client = types.SimpleNamespace(
+                    user=types.SimpleNamespace(id=999999, display_name="Norosi"),
+                    application_id=999999,
+                    owner_id=owner_id,
+                    get_cog=lambda name: None,
+                )
+                dash = dash_mod.MasterDashboardView(bot=client, user=u_member, guild=guild, data=core.load_data())
+                dash.current_category = "home"
+                dash.refresh_components()
+
+                qj_sel = next(
+                    c for c in dash.children
+                    if getattr(c, "custom_id", "") == "norosi:Settings:quick_jump_select"
+                )
+                qj_opts = qj_sel.options
+                self.assertLessEqual(len(qj_opts), 25)
+                recent_vals = [opt.value for opt in qj_opts if str(opt.value).startswith("recent:")]
+                self.assertIn("recent:_act_attendance", recent_vals)
+                self.assertNotIn("recent:_act_admin_dday", recent_vals)
+                self.assertNotIn("recent:_act_fishing", recent_vals)
+
+                emb = dash._build_home_embed()
+                emb_blob = "\n".join([emb.description or ""] + [f"{f.name}\n{f.value}" for f in emb.fields])
+                self.assertIn("최근 사용", emb_blob)
+
+                # Verify recent:<cb_name> selection invokes target callback
+                real_att_item = next(
+                    it
+                    for cat_pages in dash._pages_cache.values()
+                    for p_obj in cat_pages
+                    for it in p_obj.get("items", [])
+                    if dash._extract_callback_name(it.get("cb")) == "_act_attendance"
+                )
+                mock_cb = AsyncMock()
+                mock_cb._feat_cb_name = "_act_attendance"
+                inter = MagicMock(
+                    user=u_member,
+                    guild=guild,
+                    guild_id=guild.id,
+                    client=client,
+                    data={"values": ["recent:_act_attendance"]},
+                )
+                with patch.dict(real_att_item, {"cb": mock_cb}):
+                    await dash._on_home_quick_jump_selected(inter)
+                mock_cb.assert_awaited_once_with(inter)
+            finally:
+                core.BOT_OWNER_ID = prev_owner
+                cleanup()
+
+        asyncio.run(_run())
+
+    def test_owner_console_channel_binding_commands_and_safety(self):
+        """Verify Owner Console Channel binding, guild cleanup, non-owner/#/@everyone safety, and secret redaction."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+        import discord
+        import bot as bot_mod
+        import core
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            owner_id = 777001
+            other_id = 777002
+            prev_owner = core.BOT_OWNER_ID
+            core.BOT_OWNER_ID = owner_id
+            try:
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    s_dict = core.ensure_dict_path(d, "settings")
+                    con_map = s_dict.setdefault("owner_console_channels", {})
+                    con_map["100"] = 555001
+                    con_map["200"] = 555002
+                    core.save_data(d)
+
+                d2 = core.normalize_data(core.load_data())
+                self.assertEqual(d2["settings"]["owner_console_channels"].get("100"), 555001)
+                core.delete_all_guild_data(100)
+                d3 = core.load_data()
+                self.assertNotIn("100", d3["settings"].get("owner_console_channels", {}))
+                self.assertIn("200", d3["settings"].get("owner_console_channels", {}))
+
+                # Re-bind guild 100 channel 555001 for dispatch tests
+                with core._DATA_LOCK:
+                    d4 = core.load_data()
+                    d4.setdefault("settings", {}).setdefault("owner_console_channels", {})["100"] = 555001
+                    core.save_data(d4)
+
+                b = bot_mod.NorosiBot()
+                b.process_commands = AsyncMock()
+                ch_mock = MagicMock(id=555001)
+                ch_mock.send = AsyncMock()
+                guild_mock = types.SimpleNamespace(id=100, name="OpsGuild", member_count=42, get_channel=lambda cid: ch_mock if cid == 555001 else None)
+
+                # Non-owner / bot / webhook / '#' comment / '!' prefix should be ignored via on_message
+                for bad_msg in (
+                    types.SimpleNamespace(author=types.SimpleNamespace(id=other_id, bot=False), webhook_id=None, guild=guild_mock, channel=ch_mock, content="도움"),
+                    types.SimpleNamespace(author=types.SimpleNamespace(id=owner_id, bot=True), webhook_id=None, guild=guild_mock, channel=ch_mock, content="도움"),
+                    types.SimpleNamespace(author=types.SimpleNamespace(id=owner_id, bot=False), webhook_id=999, guild=guild_mock, channel=ch_mock, content="도움"),
+                    types.SimpleNamespace(author=types.SimpleNamespace(id=owner_id, bot=False), webhook_id=None, guild=guild_mock, channel=ch_mock, content="# 메모용 주석"),
+                    types.SimpleNamespace(author=types.SimpleNamespace(id=owner_id, bot=False), webhook_id=None, guild=guild_mock, channel=ch_mock, content="!상태"),
+                ):
+                    await b.on_message(bad_msg)
+                ch_mock.send.assert_not_called()
+
+                # Owner executes console commands (including through on_message)
+                for cmd_txt in ("도움", "상태", "배너", "유저", "db", "git status"):
+                    ch_mock.send.reset_mock()
+                    ok_msg = types.SimpleNamespace(
+                        author=types.SimpleNamespace(id=owner_id, bot=False),
+                        webhook_id=None,
+                        guild=guild_mock,
+                        channel=ch_mock,
+                        content=cmd_txt,
+                    )
+                    await b.on_message(ok_msg)
+                    ch_mock.send.assert_awaited()
+                    call_kw = ch_mock.send.call_args.kwargs
+                    am = call_kw.get("allowed_mentions")
+                    self.assertIsNotNone(am)
+                    self.assertEqual(am.to_dict(), discord.AllowedMentions.none().to_dict())
+
+                # Redact secrets check
+                fake_tok = "gsk_1234567890abcdefghij1234567890"
+                red = core.redact_secrets(f"Bearer {fake_tok}")
+                self.assertNotIn(fake_tok, red)
             finally:
                 core.BOT_OWNER_ID = prev_owner
                 cleanup()

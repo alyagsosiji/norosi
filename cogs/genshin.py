@@ -803,7 +803,7 @@ class GenshinFatePathView(core.SafeView):
         b_clear = discord.ui.Button(
             label="❌ 궤도 해제",
             style=discord.ButtonStyle.danger,
-            row=0,
+            row=1,
             custom_id="norosi:GenshinFatePathView:clear",
         )
 
@@ -816,7 +816,7 @@ class GenshinFatePathView(core.SafeView):
         b_back = discord.ui.Button(
             label="↩️ 기원으로 돌아가기",
             style=discord.ButtonStyle.secondary,
-            row=0,
+            row=1,
             custom_id="norosi:GenshinFatePathView:back_to_gacha",
         )
         b_back.callback = self._on_back_to_gacha

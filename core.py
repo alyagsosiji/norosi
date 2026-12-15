@@ -1000,6 +1000,52 @@ _SAFE_VIEW_ALIASES: dict[str, str] = {
 }
 
 
+def estimate_mobile_button_px(btn_or_comp: Any) -> float:
+    """디스코드 모바일(Android) 실측 폰트·패딩 기준으로 버튼 1개의 가로 폭(px)을 추정합니다."""
+    if isinstance(btn_or_comp, dict):
+        if btn_or_comp.get("type", 2) != 2:
+            return 0.0
+        lbl = str(btn_or_comp.get("label") or "")
+        em = btn_or_comp.get("emoji")
+    else:
+        lbl = str(getattr(btn_or_comp, "label", "") or "")
+        em = getattr(btn_or_comp, "emoji", None)
+    has_sep = em is not None and str(em) != ""
+    px = 63.0 if has_sep else 33.0
+    for ch in lbl:
+        code = ord(ch)
+        if code in (0xFE0F, 0xFE0E, 0x200D):
+            continue
+        if (
+            (0x1F000 <= code <= 0x1FAFF)
+            or (0x2600 <= code <= 0x27BF)
+            or (0x2300 <= code <= 0x23FF)
+            or (0x2B00 <= code <= 0x2BFF)
+        ):
+            px += 14.0
+        elif code in (0x25C0, 0x25B6):
+            px += 10.0
+        elif code == 0x00B7:
+            px += 4.5
+        elif code > 127:
+            px += 10.25
+        elif ("A" <= ch <= "Z") or ch == "/":
+            px += 8.2
+        elif ch == " ":
+            px += 4.0
+        else:
+            px += 6.0
+    return px
+
+
+def estimate_mobile_row_px(row_dict: dict) -> float:
+    """ActionRow 딕셔너리 1줄의 모바일 예상 가로 폭(px)을 반환합니다 (버튼 전용 줄만 합산)."""
+    cs = row_dict.get("components") or []
+    if not cs or any(c.get("type") != 2 for c in cs):
+        return 0.0
+    return sum(estimate_mobile_button_px(c) for c in cs) + 9.0 * max(0, len(cs) - 1)
+
+
 class SafeView(discord.ui.View):
     """'애플리케이션 응답 없음' 먹통 방지 및 봇 재시작/코드 반영 후에도 버튼이 영구 유지되는 커스텀 UI View 래퍼"""
 
@@ -1129,11 +1175,44 @@ class SafeView(discord.ui.View):
         self._fold_unicode_button_emoji(item)
         return super().add_item(item)
 
+    @classmethod
+    def _reflow_mobile_component_rows(cls, rows: list[dict], max_row_px: float = 375.0) -> list[dict]:
+        """여유 행(최대 5행)이 있는 뷰에서 모바일 가로 폭(max_row_px)을 넘는 버튼 줄을 균형 분할합니다."""
+        out = [{"type": r.get("type", 1), "components": list(r.get("components") or [])} for r in (rows or [])]
+        while len(out) < 5:
+            best_idx = -1
+            best_px = max_row_px
+            for idx, r in enumerate(out):
+                cs = r["components"]
+                if len(cs) < 2 or any(c.get("type") != 2 for c in cs):
+                    continue
+                w = estimate_mobile_row_px(r)
+                if w > best_px:
+                    best_px = w
+                    best_idx = idx
+            if best_idx < 0:
+                break
+            cs = out[best_idx]["components"]
+            n = len(cs)
+            if n == 5:
+                split = 3 if estimate_mobile_row_px({"type": 1, "components": cs[:3]}) <= max_row_px else 2
+            elif n == 4:
+                split = 2
+            elif n == 3:
+                split = 2
+            else:
+                split = 1
+            out[best_idx:best_idx + 1] = [
+                {"type": 1, "components": cs[:split]},
+                {"type": 1, "components": cs[split:]},
+            ]
+        return out
+
     def to_components(self):
         for child in list(getattr(self, "children", [])):
             self._sanitize_ui_item(child)
             self._fold_unicode_button_emoji(child)
-        return super().to_components()
+        return self._reflow_mobile_component_rows(super().to_components())
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         """버튼/드롭다운 조작 시 뷰가 붙어 있는 메시지와 최근 인터랙션을 기억하고 블랙리스트·점검 모드를 검사합니다 (봇 주인은 항상 통과)."""
@@ -4278,6 +4357,8 @@ DEFAULT_CONFIG = {
         "dday_alert_channel_id": None,
         "default_category_id": None,
         "terminal_log_channel_id": None,
+        "owner_console_channels": {},
+        "last_notified_banners": {},
         "emoji_upscale_guilds": {},
         "emoji_upscale_messages": {},
         "voice_247_guilds": {},
@@ -5689,6 +5770,10 @@ def normalize_data(data):
         data["settings"].setdefault(k, copy.deepcopy(v) if isinstance(v, (dict, list)) else v)
     if not isinstance(data["settings"].get("terminal_log_channels"), dict):
         data["settings"]["terminal_log_channels"] = coerce_dict_like(data["settings"].get("terminal_log_channels"))
+    if not isinstance(data["settings"].get("owner_console_channels"), dict):
+        data["settings"]["owner_console_channels"] = coerce_dict_like(data["settings"].get("owner_console_channels"))
+    if not isinstance(data["settings"].get("last_notified_banners"), dict):
+        data["settings"]["last_notified_banners"] = coerce_dict_like(data["settings"].get("last_notified_banners"))
     if not isinstance(data["settings"].get("github_webhooks"), dict):
         data["settings"]["github_webhooks"] = coerce_dict_like(data["settings"].get("github_webhooks"))
     if not isinstance(data["settings"].get("emoji_upscale_guilds"), dict):
@@ -11804,6 +11889,8 @@ OWNER_IMMUNE_CALLBACK_NAMES: frozenset[str] = frozenset({
     "_sub_owner_term_bind_detailed",
     "_sub_owner_term_bind_summary",
     "_sub_owner_term_unbind",
+    "_sub_owner_console_bind",
+    "_sub_owner_console_unbind",
     "_act_admin_github_webhook",
     "_sub_owner_github_unbind",
     "_act_owner_backup_sync_hub",
@@ -13738,6 +13825,7 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
                 "update_notice_channels",
                 "terminal_log_channels",
                 "terminal_log_modes",
+                "owner_console_channels",
                 "github_webhooks",
             ):
                 sb = settings.get(s_key)
@@ -13761,28 +13849,46 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
 
 
 # ==========================================
-# 통합 개인 알림 설정 (DM ON/OFF)
+# 통합 개인 알림 설정 (DM ON/OFF · 방해금지 · 배너 구독)
 # ==========================================
-PERSONAL_NOTIFY_CATALOG: dict[str, dict[str, str]] = {
-    "attendance": {"label": "📅 출석체크 리마인드", "desc": "오늘 아직 출석하지 않았을 때 안내"},
-    "farm": {"label": "🌾 농장 수확 완료 알림", "desc": "재배 중인 작물 수확 가능 시 알림"},
-    "lottery": {"label": "🎟️ 주간 추첨 결과 알림", "desc": "주간 무료 추첨 당첨 시 DM 알림"},
-    "birthday": {"label": "🎂 생일 축하 DM 알림", "desc": "생일 당일 축하 메시지 및 보상 안내"},
-    "dday": {"label": "⏰ 리마인더 & 비밀 D-Day DM", "desc": "예약 리마인더 및 타임캡슐 D-Day DM 발송"},
+PERSONAL_NOTIFY_CATALOG: dict[str, dict[str, Any]] = {
+    "attendance": {"label": "📅 출석체크 리마인드", "short": "출석", "desc": "21시 미출석 시 리마인드 DM", "default": True},
+    "farm": {"label": "🌾 농장 수확 완료 알림", "short": "농장", "desc": "재배 중인 작물 수확 가능 시 DM", "default": True},
+    "lottery": {"label": "🎟️ 주간 추첨 결과 알림", "short": "추첨", "desc": "주간 무료 추첨 당첨 시 DM", "default": True},
+    "birthday": {"label": "🎂 생일 축하 DM 알림", "short": "생일", "desc": "생일 당일 축하 및 500💎 안내", "default": True},
+    "dday": {"label": "⏰ 리마인더 & 비밀 D-Day DM", "short": "일정", "desc": "예약 리마인더 · 비밀/파트너 D-Day DM", "default": True},
+    "birthday_d1": {"label": "🎈 생일 전날(D-1) 알림", "short": "생일D-1", "desc": "내 생일 하루 전 미리 알림 DM", "default": True},
+    "banner": {"label": "🎪 배너 · 픽업 시작 알림", "short": "배너", "desc": "구독한 글로벌 배너·픽업 시작 시 DM", "default": False},
 }
+
+BANNER_NOTIFY_CATALOG: dict[str, dict[str, str]] = {
+    "proseka_fes": {"label": "🎊 프로세카 컬러풀 페스", "desc": "★4·생일 6% 2배 페스 시작 시"},
+    "proseka_birthday": {"label": "🎂 프로세카 생일 배너", "desc": "프로세카 생일 스페셜 시작 시"},
+    "fishing_all_weather": {"label": "🌈 낚시 전천후 기상 배너", "desc": "날씨·시간 무관 전천후 배너 시작 시"},
+    "fishing_star_up": {"label": "⭐ 낚시 성급 확률 UP 배너", "desc": "★3~★5 고성급 UP 배너 시작 시"},
+    "fishing_trophy": {"label": "👑 낚시 대물·변이 특화 배너", "desc": "대물·변이 확률 UP 배너 시작 시"},
+    "genshin_pickup": {"label": "🌠 원신 픽업 로테이션", "desc": "원신 이벤트 기원 배너 전환 시"},
+    "hsr_pickup": {"label": "🚄 스타레일 워프 로테이션", "desc": "스타레일 이벤트 워프 전환 시"},
+}
+
+NOTIFY_DND_PRESETS: list[tuple[int, int] | None] = [None, (23, 8), (0, 9), (1, 9)]
 
 
 def get_user_personal_notify_prefs(data: dict, user_id: int | str) -> dict[str, bool]:
-    """유저별 개인 알림(DM) ON/OFF 설정 딕셔너리를 반환합니다 (기본값 모두 True)."""
+    """유저별 개인 알림(DM) ON/OFF 설정 딕셔너리를 반환합니다."""
     u_prof = safe_get_dict(data, "user_profiles", str(user_id))
     saved = as_dict(u_prof.get("personal_notify"))
-    return {k: bool(saved.get(k, True)) for k in PERSONAL_NOTIFY_CATALOG}
+    return {
+        k: bool(saved.get(k, meta.get("default", True)))
+        for k, meta in PERSONAL_NOTIFY_CATALOG.items()
+    }
 
 
 def is_user_personal_notify_enabled(data: dict, user_id: int | str, notify_key: str) -> bool:
     if notify_key not in PERSONAL_NOTIFY_CATALOG:
         return True
-    return get_user_personal_notify_prefs(data, user_id).get(notify_key, True)
+    default_val = bool(PERSONAL_NOTIFY_CATALOG[notify_key].get("default", True))
+    return get_user_personal_notify_prefs(data, user_id).get(notify_key, default_val)
 
 
 def toggle_user_personal_notify_pref(user_id: int | str, notify_key: str, user_name: str = "유저") -> tuple[bool, bool, dict[str, bool]]:
@@ -13793,11 +13899,245 @@ def toggle_user_personal_notify_pref(user_id: int | str, notify_key: str, user_n
         data = load_data()
         prof = ensure_user_profile(data, str(user_id), user_name)
         prefs = as_dict(prof.get("personal_notify"))
-        cur = bool(prefs.get(notify_key, True))
+        default_val = bool(PERSONAL_NOTIFY_CATALOG[notify_key].get("default", True))
+        cur = bool(prefs.get(notify_key, default_val))
         prefs[notify_key] = not cur
         prof["personal_notify"] = prefs
         save_data(data)
-        return True, prefs[notify_key], {k: bool(prefs.get(k, True)) for k in PERSONAL_NOTIFY_CATALOG}
+        updated = {
+            k: bool(prefs.get(k, meta.get("default", True)))
+            for k, meta in PERSONAL_NOTIFY_CATALOG.items()
+        }
+        return True, prefs[notify_key], updated
+
+
+def parse_dnd_window_text(raw: str) -> tuple[bool, dict | None, str]:
+    """방해금지 시간 문자열('23~08', 'OFF' 등)을 파싱합니다."""
+    s = (raw or "").strip()
+    if not s or s.lower() in ("off", "끔", "끄기", "해제", "none", "0", "없음"):
+        return True, None, "해제"
+    cleaned = re.sub(r"\s*시\s*", "", s)
+    m = re.fullmatch(r"(\d{1,2})(?::00)?\s*[~\-–—]\s*(\d{1,2})(?::00)?", cleaned)
+    if not m:
+        return False, None, "형식이 올바르지 않습니다. `23~08` 또는 `OFF` 형태로 입력해 주세요."
+    s_h = int(m.group(1))
+    e_h = int(m.group(2))
+    if not (0 <= s_h <= 23 and 0 <= e_h <= 23):
+        return False, None, "시각은 `0`부터 `23` 사이의 정수로 입력해 주세요. (예: `23~08`)"
+    if s_h == e_h:
+        return False, None, "시작 시각과 종료 시각은 서로 다르게 입력해 주세요. (예: `23~08`)"
+    return True, {"enabled": True, "start_hour": s_h, "end_hour": e_h}, f"{s_h:02d}:00 ~ {e_h:02d}:00 (KST)"
+
+
+def get_user_notify_dnd(data: dict, user_id: int | str) -> dict[str, Any]:
+    u_prof = safe_get_dict(data, "user_profiles", str(user_id))
+    raw = as_dict(u_prof.get("notify_dnd"))
+    enabled = bool(raw.get("enabled", False))
+    try:
+        start_h = max(0, min(23, int(raw.get("start_hour", 23))))
+    except Exception:
+        start_h = 23
+    try:
+        end_h = max(0, min(23, int(raw.get("end_hour", 8))))
+    except Exception:
+        end_h = 8
+    return {"enabled": enabled, "start_hour": start_h, "end_hour": end_h}
+
+
+def set_user_notify_dnd(
+    user_id: int | str,
+    enabled: bool,
+    start_hour: int = 23,
+    end_hour: int = 8,
+    user_name: str = "유저",
+) -> dict[str, Any]:
+    s_h = max(0, min(23, int(start_hour)))
+    e_h = max(0, min(23, int(end_hour)))
+    with _DATA_LOCK:
+        data = load_data()
+        prof = ensure_user_profile(data, str(user_id), user_name)
+        dnd_cfg = {"enabled": bool(enabled) and (s_h != e_h), "start_hour": s_h, "end_hour": e_h}
+        prof["notify_dnd"] = dnd_cfg
+        save_data(data)
+        return dict(dnd_cfg)
+
+
+def format_user_notify_dnd(dnd: dict | None, compact: bool = False) -> str:
+    cfg = dnd if isinstance(dnd, dict) else {}
+    if not cfg.get("enabled"):
+        return "OFF" if compact else "꺼짐 (24시간 수신)"
+    s_h = int(cfg.get("start_hour", 23) or 0)
+    e_h = int(cfg.get("end_hour", 8) or 0)
+    if compact:
+        return f"{s_h:02d}~{e_h:02d}"
+    return f"{s_h:02d}:00 ~ {e_h:02d}:00 (KST)"
+
+
+def is_in_user_dnd_window(data: dict, user_id: int | str, now_kst: datetime.datetime | None = None) -> bool:
+    cfg = get_user_notify_dnd(data, user_id)
+    if not cfg.get("enabled"):
+        return False
+    s_h = int(cfg.get("start_hour", 23))
+    e_h = int(cfg.get("end_hour", 8))
+    if s_h == e_h:
+        return False
+    cur_h = (now_kst or datetime.datetime.now(KST)).hour
+    if s_h > e_h:
+        return cur_h >= s_h or cur_h < e_h
+    return s_h <= cur_h < e_h
+
+
+def get_user_banner_notify_subs(data: dict, user_id: int | str) -> list[str]:
+    u_prof = safe_get_dict(data, "user_profiles", str(user_id))
+    raw = u_prof.get("banner_notify_subs")
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        k = str(item or "").strip()
+        if k in BANNER_NOTIFY_CATALOG and k not in seen:
+            seen.add(k)
+            out.append(k)
+    return out
+
+
+def set_user_banner_notify_subs(
+    user_id: int | str,
+    subs: list[str],
+    user_name: str = "유저",
+) -> tuple[list[str], dict[str, bool]]:
+    valid: list[str] = []
+    seen: set[str] = set()
+    for item in subs or []:
+        k = str(item or "").strip()
+        if k in BANNER_NOTIFY_CATALOG and k not in seen:
+            seen.add(k)
+            valid.append(k)
+    with _DATA_LOCK:
+        data = load_data()
+        prof = ensure_user_profile(data, str(user_id), user_name)
+        prof["banner_notify_subs"] = valid
+        prefs = as_dict(prof.get("personal_notify"))
+        prefs["banner"] = bool(valid)
+        prof["personal_notify"] = prefs
+        save_data(data)
+        updated_prefs = {
+            k: bool(prefs.get(k, meta.get("default", True)))
+            for k, meta in PERSONAL_NOTIFY_CATALOG.items()
+        }
+        return valid, updated_prefs
+
+
+def enqueue_user_pending_notify_dm_in_data(
+    data: dict,
+    user_id: int | str,
+    title: str,
+    description: str,
+    color_int: int = 0x38BDF8,
+    dedup_key: str = "",
+    footer: str = "",
+) -> bool:
+    """방해금지 시간대 동안 발생한 개인 DM을 지연 발송 큐에 저장합니다 (유저당 최대 10건)."""
+    uid_str = str(user_id or "").strip()
+    if not uid_str.isdigit():
+        return False
+    prof = ensure_user_profile(data, uid_str)
+    raw_q = prof.get("pending_notify_dms")
+    queue: list[dict] = [x for x in raw_q if isinstance(x, dict)] if isinstance(raw_q, list) else []
+    d_key = str(dedup_key or "").strip()[:100]
+    if d_key and any(x.get("dedup_key") == d_key for x in queue):
+        return False
+    queue.append({
+        "title": str(title or "🔔 알림")[:256],
+        "description": str(description or "")[:2000],
+        "color": int(color_int),
+        "dedup_key": d_key,
+        "footer": str(footer or "")[:200],
+        "created_at": time.time(),
+    })
+    if len(queue) > 10:
+        queue = queue[-10:]
+    prof["pending_notify_dms"] = queue
+    return True
+
+
+def pop_due_pending_notify_dms_in_data(
+    data: dict,
+    now_kst: datetime.datetime | None = None,
+    limit: int = 40,
+) -> list[tuple[str, dict]]:
+    """방해금지 시간이 해제된 유저의 지연 DM 큐에서 발송할 알림을 꺼냅니다 (48시간 초과분 자동 폐기)."""
+    now_ts = now_kst.timestamp() if now_kst is not None else time.time()
+    cutoff = now_ts - 48 * 3600
+    due: list[tuple[str, dict]] = []
+    u_profs = as_dict(data.get("user_profiles"))
+    for u_key, prof in u_profs.items():
+        if not isinstance(prof, dict) or not str(u_key).isdigit():
+            continue
+        raw_q = prof.get("pending_notify_dms")
+        if not isinstance(raw_q, list) or not raw_q:
+            continue
+        fresh_q = [
+            x for x in raw_q
+            if isinstance(x, dict) and float(x.get("created_at", now_ts) or 0) >= cutoff
+        ]
+        if len(fresh_q) != len(raw_q):
+            prof["pending_notify_dms"] = fresh_q
+        if not fresh_q:
+            continue
+        if is_in_user_dnd_window(data, u_key, now_kst=now_kst):
+            continue
+        remaining: list[dict] = []
+        for idx, item in enumerate(fresh_q):
+            if len(due) < limit:
+                due.append((str(u_key), item))
+            else:
+                remaining = fresh_q[idx:]
+                break
+        prof["pending_notify_dms"] = remaining
+        if len(due) >= limit:
+            break
+    return due
+
+
+# ==========================================
+# /설정 최근 사용 기능 MRU 추적
+# ==========================================
+def get_user_recent_dashboard_features(data: dict, user_id: int | str, limit: int = 5) -> list[str]:
+    u_prof = safe_get_dict(data, "user_profiles", str(user_id))
+    raw = u_prof.get("recent_dashboard_cbs")
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for cb_name in raw:
+        s = str(cb_name or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def record_user_recent_dashboard_feature_in_data(
+    data: dict,
+    user_id: int | str,
+    cb_name: str,
+    user_name: str = "유저",
+    limit: int = 5,
+) -> list[str]:
+    uid_str = str(user_id or "").strip()
+    cb = str(cb_name or "").strip()
+    if not uid_str.isdigit() or not cb:
+        return []
+    prof = ensure_user_profile(data, uid_str, user_name)
+    prev = [str(x).strip() for x in (prof.get("recent_dashboard_cbs") or []) if isinstance(x, str) and str(x).strip()]
+    updated = [cb] + [x for x in prev if x != cb]
+    updated = updated[:max(1, int(limit))]
+    prof["recent_dashboard_cbs"] = updated
+    return updated
 
 
 # ==========================================

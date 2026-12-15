@@ -1090,23 +1090,93 @@ class RecurringTodoManageView(core.SafeView):
         )
 
 
-class PersonalNotifySettingsView(core.SafeView):
-    """출석 · 농장 · 주간추첨 · 생일 · 리마인더/디데이 통합 개인 알림(DM ON/OFF) 설정 뷰"""
+class NotifyDndTimeModal(core.SafeModal, title="🌙 방해금지(DND) 시간 직접 입력"):
+    dnd_input = discord.ui.TextInput(
+        label="방해금지 시간대 (KST 기준 0~23시)",
+        placeholder="예: 23~08 (밤 11시~오전 8시) 또는 OFF",
+        default="23~08",
+        required=True,
+        max_length=20,
+    )
 
-    def __init__(self, user: discord.abc.User, prefs: dict[str, bool] | None = None):
+    def __init__(self, parent_view: "PersonalNotifySettingsView"):
+        super().__init__()
+        self.parent_view = parent_view
+        cur = parent_view.dnd if isinstance(parent_view.dnd, dict) else {}
+        if cur.get("enabled"):
+            self.dnd_input.default = f"{int(cur.get('start_hour', 23)):02d}~{int(cur.get('end_hour', 8)):02d}"
+        else:
+            self.dnd_input.default = "OFF"
+
+    async def on_submit(self, interaction: discord.Interaction):
+        ok, parsed, msg = core.parse_dnd_window_text(str(self.dnd_input.value or ""))
+        if not ok:
+            await core.safe_send_response(interaction, f"❌ {msg}", ephemeral=True)
+            return
+        if parsed is None:
+            updated_dnd = await asyncio.to_thread(
+                core.set_user_notify_dnd, interaction.user.id, False, 23, 8, interaction.user.display_name
+            )
+        else:
+            updated_dnd = await asyncio.to_thread(
+                core.set_user_notify_dnd,
+                interaction.user.id,
+                True,
+                int(parsed["start_hour"]),
+                int(parsed["end_hour"]),
+                interaction.user.display_name,
+            )
+        self.parent_view.dnd = updated_dnd
+        self.parent_view._rebuild()
+        try:
+            await interaction.response.edit_message(embed=self.parent_view.build_embed(), view=self.parent_view)
+        except Exception:
+            await core.safe_send_response(
+                interaction,
+                f"🌙 방해금지 시간이 **`{core.format_user_notify_dnd(updated_dnd)}`** 으로 저장되었습니다.",
+                ephemeral=True,
+            )
+
+
+class PersonalNotifySettingsView(core.SafeView):
+    """출석 · 농장 · 주간추첨 · 생일(당일/D-1) · 일정 · 배너 구독 · 방해금지 통합 개인 알림 설정 뷰"""
+
+    def __init__(
+        self,
+        user: discord.abc.User,
+        prefs: dict[str, bool] | None = None,
+        dnd: dict | None = None,
+        banner_subs: list[str] | None = None,
+    ):
         super().__init__(timeout=300)
         self.user = user
-        self.prefs = prefs if prefs is not None else core.get_user_personal_notify_prefs(core.get_cached_data_ro(), user.id)
+        cached = core.get_cached_data_ro()
+        self.prefs = prefs if prefs is not None else core.get_user_personal_notify_prefs(cached, user.id)
+        self.dnd = dnd if dnd is not None else core.get_user_notify_dnd(cached, user.id)
+        self.banner_subs = list(banner_subs) if banner_subs is not None else core.get_user_banner_notify_subs(cached, user.id)
+        self._rebuild()
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if getattr(interaction, "user", None) is not None:
+            self.user = interaction.user
+        cached = core.get_cached_data_ro()
+        uid = getattr(self.user, "id", 0) or 0
+        self.prefs = core.get_user_personal_notify_prefs(cached, uid)
+        self.dnd = core.get_user_notify_dnd(cached, uid)
+        self.banner_subs = core.get_user_banner_notify_subs(cached, uid)
         self._rebuild()
 
     def _rebuild(self):
         self.clear_items()
+        # Row 0 (4버튼) + Row 1 (3버튼): 개인 알림 7종 ON/OFF
         for idx, (k, meta) in enumerate(core.PERSONAL_NOTIFY_CATALOG.items()):
-            on = bool(self.prefs.get(k, True))
+            default_val = bool(meta.get("default", True))
+            on = bool(self.prefs.get(k, default_val))
+            short_lbl = str(meta.get("short") or meta["label"].split(" ", 1)[-1])
             btn = discord.ui.Button(
-                label=f"{'🟢' if on else '⚪'} {meta['label'].split(' ', 1)[-1]}"[:40],
+                label=f"{'🟢' if on else '⚪'}{short_lbl}"[:40],
                 style=discord.ButtonStyle.success if on else discord.ButtonStyle.secondary,
-                row=0 if idx < 3 else 1,
+                row=0 if idx < 4 else 1,
                 custom_id=f"norosi:PersonalNotifySettingsView:toggle_{k}",
             )
 
@@ -1125,14 +1195,133 @@ class PersonalNotifySettingsView(core.SafeView):
             btn.callback = _cb
             self.add_item(btn)
 
+        # Row 2: 배너·픽업 시작 DM 다중 구독 선택
+        sub_opts = [
+            discord.SelectOption(
+                label=meta["label"][:100],
+                value=b_key,
+                description=meta["desc"][:100],
+                default=(b_key in self.banner_subs),
+            )
+            for b_key, meta in core.BANNER_NOTIFY_CATALOG.items()
+        ]
+        banner_sel = discord.ui.Select(
+            placeholder="🎪 구독할 배너·픽업 알림 선택 (복수 선택 가능)...",
+            min_values=0,
+            max_values=len(sub_opts),
+            options=sub_opts,
+            row=2,
+            custom_id="norosi:PersonalNotifySettingsView:banner_subs",
+        )
+
+        async def _on_banner_subs(interaction: discord.Interaction):
+            if interaction.user.id != self.user.id:
+                await core.safe_send_response(interaction, "❌ 본인의 알림 설정만 변경할 수 있습니다.", ephemeral=True)
+                return
+            await core.safe_defer(interaction, ephemeral=True)
+            vals = list((interaction.data or {}).get("values") or []) if isinstance(interaction.data, dict) else []
+            new_subs, updated_prefs = await asyncio.to_thread(
+                core.set_user_banner_notify_subs, interaction.user.id, vals, interaction.user.display_name
+            )
+            self.banner_subs = new_subs
+            self.prefs = updated_prefs
+            self._rebuild()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+        banner_sel.callback = _on_banner_subs
+        self.add_item(banner_sel)
+
+        # Row 3: 방해금지 프리셋 순환 + 시간 직접입력 + 새로고침
+        dnd_on = bool(isinstance(self.dnd, dict) and self.dnd.get("enabled"))
+        dnd_compact = core.format_user_notify_dnd(self.dnd, compact=True)
+        dnd_lbl = f"🌙{dnd_compact}시" if dnd_on else "🌙방해:OFF"
+        btn_dnd_cycle = discord.ui.Button(
+            label=dnd_lbl[:40],
+            style=discord.ButtonStyle.primary if dnd_on else discord.ButtonStyle.secondary,
+            row=3,
+            custom_id="norosi:PersonalNotifySettingsView:dnd_cycle",
+        )
+
+        async def _on_dnd_cycle(interaction: discord.Interaction):
+            if interaction.user.id != self.user.id:
+                await core.safe_send_response(interaction, "❌ 본인의 알림 설정만 변경할 수 있습니다.", ephemeral=True)
+                return
+            await core.safe_defer(interaction, ephemeral=True)
+            cur = self.dnd if isinstance(self.dnd, dict) else {}
+            cur_pair = (int(cur.get("start_hour", 23)), int(cur.get("end_hour", 8))) if cur.get("enabled") else None
+            presets = core.NOTIFY_DND_PRESETS
+            nxt_idx = (presets.index(cur_pair) + 1) % len(presets) if cur_pair in presets else 1
+            nxt = presets[nxt_idx]
+            if nxt is None:
+                updated_dnd = await asyncio.to_thread(
+                    core.set_user_notify_dnd, interaction.user.id, False, 23, 8, interaction.user.display_name
+                )
+            else:
+                updated_dnd = await asyncio.to_thread(
+                    core.set_user_notify_dnd, interaction.user.id, True, nxt[0], nxt[1], interaction.user.display_name
+                )
+            self.dnd = updated_dnd
+            self._rebuild()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+        btn_dnd_cycle.callback = _on_dnd_cycle
+        self.add_item(btn_dnd_cycle)
+
+        btn_dnd_modal = discord.ui.Button(
+            label="⏰시간설정",
+            style=discord.ButtonStyle.secondary,
+            row=3,
+            custom_id="norosi:PersonalNotifySettingsView:dnd_modal",
+        )
+
+        async def _on_dnd_modal(interaction: discord.Interaction):
+            if interaction.user.id != self.user.id:
+                await core.safe_send_response(interaction, "❌ 본인의 알림 설정만 변경할 수 있습니다.", ephemeral=True)
+                return
+            await interaction.response.send_modal(NotifyDndTimeModal(self))
+
+        btn_dnd_modal.callback = _on_dnd_modal
+        self.add_item(btn_dnd_modal)
+
+        btn_refresh = discord.ui.Button(
+            label="🔄새로고침",
+            style=discord.ButtonStyle.secondary,
+            row=3,
+            custom_id="norosi:PersonalNotifySettingsView:refresh",
+        )
+
+        async def _on_refresh(interaction: discord.Interaction):
+            if interaction.user.id != self.user.id:
+                await core.safe_send_response(interaction, "❌ 본인의 알림 설정만 변경할 수 있습니다.", ephemeral=True)
+                return
+            await core.safe_defer(interaction, ephemeral=True)
+            fresh = await asyncio.to_thread(core.load_data)
+            self.prefs = core.get_user_personal_notify_prefs(fresh, interaction.user.id)
+            self.dnd = core.get_user_notify_dnd(fresh, interaction.user.id)
+            self.banner_subs = core.get_user_banner_notify_subs(fresh, interaction.user.id)
+            self._rebuild()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+        btn_refresh.callback = _on_refresh
+        self.add_item(btn_refresh)
+
     def build_embed(self) -> discord.Embed:
         lines = []
         for k, meta in core.PERSONAL_NOTIFY_CATALOG.items():
-            on = bool(self.prefs.get(k, True))
+            default_val = bool(meta.get("default", True))
+            on = bool(self.prefs.get(k, default_val))
             lines.append(f"• {meta['label']} — **`{'🟢 ON' if on else '⚪ OFF'}`**\n  └ *{meta['desc']}*")
+        dnd_str = core.format_user_notify_dnd(self.dnd, compact=False)
+        sub_names = [core.BANNER_NOTIFY_CATALOG[s]["label"] for s in self.banner_subs if s in core.BANNER_NOTIFY_CATALOG]
+        sub_line = ", ".join(sub_names) if sub_names else "구독 중인 배너 없음 (아래 드롭다운에서 선택)"
+        lines.append(
+            f"\n🌙 **방해금지(DND) 시간대:** **`{dnd_str}`**\n"
+            f"  └ *방해금지 시간 중 도착한 DM은 대기열에 보관되었다가 종료 직후 일괄 전달됩니다.*"
+        )
+        lines.append(f"🎪 **배너 구독 목록:** {sub_line}")
         return discord.Embed(
             title=f"🔔 {self.user.display_name}님의 개인 알림 설정 (DM)",
-            description="\n".join(lines),
+            description="\n".join(lines)[:4096],
             color=0x38BDF8,
             timestamp=datetime.datetime.now(core.KST),
         )

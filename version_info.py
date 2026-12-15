@@ -11,6 +11,34 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-15",
+        "title": "개인 알림 방해금지·배너 구독·생일 D-1, `/설정` 최근 사용 기능, 봇주 원격 콘솔 채널 및 모바일 UI 전면 최적화",
+        "user_notes": {
+            "added": [
+                "개인 알림에 **방해금지 시간대(KST)** 와 해제 시각 이후 자동 지연 발송, **생일 전날(D-1) 사전 알림**, **글로벌 배너·픽업 시작 구독 알림**을 추가했어요.",
+                "`/설정` 홈 화면에 내가 방금 쓴 기능을 최대 5개까지 기억해 주는 **최근 사용 기능** 빠른 이동 목록과 요약 줄을 추가했어요.",
+                "봇 주인이 지정한 채널에 일반 채팅으로 봇 상태·배너·유저·DB 조회와 원격 제어를 바로 실행할 수 있는 **봇주 전용 원격 콘솔 채널** 연동 기능을 추가했어요 (`!콘솔연동` / `!콘솔해제` 또는 `/설정` ➔ 고급 4p ➔ 터미널).",
+            ],
+            "improved": [
+                "프로세카·낚시·생활·음악·타인의 삶·루틴·후원·티켓·원신 등 모든 기능 화면의 버튼 길이를 스마트폰(Android) 기준으로 다듬고, `/설정` 카테고리 3×2 버튼 폭을 균일하게 통일해 어색하게 잘리던 표현을 없앴어요.",
+            ],
+            "fixed": [
+                "모바일 화면에서 5버튼 줄이 한 줄 폭을 넘겨 `...` 로 잘리거나 칸이 어긋나 보이던 현상을 공통 컴포넌트 자동 행 리플로우와 전역 버튼 폭 정밀 보정으로 해결했어요.",
+            ],
+        },
+        "added": [
+            "core.py / cogs/dday.py / bot.py: 개인 알림 방해금지 시간대(KST) + pending_notify_dms 지연 큐, birthday_d1 사전 알림, BANNER_NOTIFY_CATALOG 구독 및 _collect_banner_change_dms 자동 감지 추가",
+            "core.py / cogs/dashboard.py: recent_dashboard_cbs(최대 5개) MRU 기록, quick_jump_select recent:<cb> 우선 배치(권한·비활성 필터 적용), 홈 임베드 최근 사용 요약 표시 추가",
+            "bot.py / core.py / cogs/dashboard.py: owner_console_channels 연동·해제(!콘솔연동/!콘솔해제 및 터미널 패널), BOT_OWNER_ID 전용 채팅 콘솔 명령 처리(비밀 마스킹·멘션 차단·길드 탈퇴 자동 정리) 추가",
+        ],
+        "fixed": [
+            "core.py / cogs/*: SafeView._reflow_mobile_component_rows 자동 행 분할(children/custom_id 불변) 및 186개 전 SafeView <=385px 모바일 실측 맞춤 + GenshinFatePathView 행 분리",
+            "cogs/dashboard.py: _COMPACT_BTN_LABEL_OVERRIDES 균일 4글자/3글자 폭 정렬 및 어색한 축약 라벨 제거",
+            "tests/test_core_invariants.py: 전 SafeView <=385px·자동 리플로우·/설정 균일 폭 및 #6·#7·원격 콘솔 회귀 테스트 추가",
+        ],
+    },
+    {
+        "commit": "9a1845a",
         "date": "2026-12-14",
         "title": "모바일(Android) 버튼 글자 잘림(`...`)·줄바꿈 전역 해결 및 `/설정` 가로폭 최적화",
         "user_notes": {

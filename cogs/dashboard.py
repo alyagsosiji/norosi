@@ -1733,69 +1733,111 @@ HOME_SHORTCUT_MAP: Dict[str, Dict[str, Any]] = {item["key"]: item for item in HO
 HOME_SHORTCUT_KEYS: set[str] = set(HOME_SHORTCUT_MAP.keys())
 
 _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
-    # 2단계 카테고리 버튼 (임베드·검색·도움말 원본 라벨은 유지하고 모바일 385px 맞춤 간결화)
-    "프로세카 미래시·이벤트": "프세카 일정",
-    "내 임시음성방 리모컨": "임시방 제어",
-    "환영/작별 배너 설정": "환영·작별",
-    "음악 스케줄러 설정": "음악 스케줄",
-    "[봇주인] 프로세카 픽업": "프세카",
-    "[봇주인] 원신 픽업": "원신",
-    "[봇주인] 스타레일 픽업": "스타레일",
-    "[봇주인] 낚시 배너": "낚시배너",
-    "[봇주인] 터미널·GitHub": "터미널",
-    "[봇주인] 백업 & 동기화": "백업",
-    "[봇주인] 봇 상태 진단": "봇진단",
-    "가챠등록·천장·셀렉트": "등록·천장",
-    "원신 배너·무기·성유물": "원신 배너",
-    "스타레일 배너·광추·유물": "스타 배너",
-    "낚시 출조 (3대수역)": "낚시 출조",
-    "주말·제철 낚시대회": "낚시대회",
-    "내 프라이빗 수족관": "내 수족관",
-    "낚시 장비·미끼상점": "낚시 상점",
-    "생활 통합 대시보드": "생활 허브",
-    "농장·공동농장·펫·요리": "농장·펫·요리",
-    "타인의 삶 엔딩도감": "인생 도감",
-    "통합 도감 & 확률표": "통합 도감",
-    "통합 PNG 프로필카드": "PNG 프로필",
-    "프로세카 내 프로필": "프세카 정보",
-    "중복카드 선택·일괄환전": "중복 환전",
-    "원신 보관함 & 파티": "원신 보관함",
-    "스타레일 보관함·편대": "스타 보관함",
-    "오늘목표 & 은하수잔디": "오늘목표",
-    "개인 스마트 알림예약": "알림 예약",
-    "골드⇄크리스탈 환전": "화폐 환전",
-    "내 수집품 쇼케이스": "쇼케이스",
-    # 3단계 세부 제어판 & 2단계/토글 공통 간결 라벨
-    "서버 기능 ON/OFF": "기능 ON/OFF",
-    "역할버튼 빠른제작": "역할버튼",
-    "반응역할 스튜디오": "반응역할",
-    "스마트 공지발송": "공지 발송",
-    "1:1 문의티켓 설정": "1:1 티켓",
-    "실시간 카운트다운": "카운트다운",
-    "자동 고정메시지": "고정메시지",
-    "SNS 링크보정 설정": "링크보정",
-    "D-Day & 채널 설정": "D-Day 채널",
-    "서버 데이터초기화": "초기화",
+    # 2단계 카테고리 버튼 (모바일 3x2 균일 4글자 · 92px 격자 정렬, 검색/임베드 원본 라벨 유지)
+    # 🌐 일반 1~3p
+    "오늘 출석체크": "출석체크",
+    "월간 출석달력": "출석달력",
+    "출석체크 랭킹": "출석랭킹",
+    "D-Day 전광판": "디데이판",
+    "생일 전광판": "생일보드",
+    "프로세카 미래시·이벤트": "세카이표",
+    "플리 스튜디오": "플리관리",
+    "무드 음성 라디오": "무드방송",
+    "지금 음악추천": "음악추천",
+    "내 애청곡 보관함": "애청곡함",
+    "배속·헤드셋·음성방": "배속제어",
+    "내 임시음성방 리모컨": "내음성방",
     "실시간 서버통계": "서버통계",
     "게임 파티모집": "파티모집",
-    "예약 이벤트 RSVP": "예약 이벤트",
-    "내 애청곡 보관함": "애청곡",
-    "타인의 삶 플레이": "타인의 삶",
+    "예약 이벤트 RSVP": "예약일정",
+    "실시간 날씨": "날씨예보",
+    "협동 릴레이소설": "릴레이글",
+    "봇 건의 & 피드백": "봇건의함",
+    # ⚙️ 고급 1~3p (4글자) & 4p (3글자 · 4열 정렬)
+    "서버 기능 ON/OFF": "기능관리",
+    "역할버튼 빠른제작": "역할버튼",
+    "반응역할 스튜디오": "반응역할",
+    "스마트 공지발송": "공지발송",
+    "1:1 문의티켓 설정": "문의티켓",
+    "실시간 카운트다운": "타이머판",
+    "임시음성방 설정": "자동음성",
+    "자동 고정메시지": "고정공지",
+    "SNS 링크보정 설정": "링크보정",
+    "레이드 비상방어": "비상방어",
+    "이모지 업스케일": "화질확대",
+    "실시간 감사로그": "감사로그",
+    "환영/작별 배너 설정": "환영배너",
+    "채널 메시지청소": "채팅청소",
+    "비활성 멤버감사": "잠수감사",
+    "D-Day & 채널 설정": "일정채널",
+    "음악 스케줄러 설정": "음악예약",
+    "서버 데이터초기화": "초기화창",
+    "[봇주인] 프로세카 픽업": "프세카",
+    "[봇주인] 원신 픽업": "원신픽",
+    "[봇주인] 스타레일 픽업": "스타픽",
+    "[봇주인] 낚시 배너": "낚시픽",
+    "[봇주인] 터미널·GitHub": "터미널",
+    "[봇주인] 백업 & 동기화": "백업실",
+    "[봇주인] 봇 상태 진단": "봇진단",
+    # 🎮 미니게임 1~4p
+    "프로세카 10회 뽑기": "세카뽑기",
+    "가챠등록·천장·셀렉트": "천장교환",
+    "세카이 라이브": "협동공연",
+    "마스터 랭크 돌파": "랭크돌파",
+    "3D 의상실 & 헤어": "의상헤어",
+    "마이세카이 미니룸": "세카이룸",
+    "원신 10회 기원": "원신기원",
+    "원신 배너·무기·성유물": "원신배너",
+    "원신 페이몬 상점": "원신상점",
+    "스타레일 10회 워프": "스타워프",
+    "스타레일 배너·광추·유물": "스타배너",
+    "스타레일 상점": "스타상점",
+    "낚시 출조 (3대수역)": "낚시출조",
+    "주말·제철 낚시대회": "낚시대회",
+    "내 프라이빗 수족관": "내수족관",
+    "낚시 장비·미끼상점": "낚시상점",
+    "생활 통합 대시보드": "생활허브",
+    "농장·공동농장·펫·요리": "농장요리",
+    "타인의 삶 플레이": "타인의삶",
+    "타인의 삶 엔딩도감": "인생도감",
     "실시간 끝말잇기": "끝말잇기",
-    "스릴 러시안룰렛": "러시안룰렛",
-    "칭호 상점 & 배지": "칭호 상점",
-    "내 디스코드 정보": "내 정보",
-    "원신 10회 기원": "원신 10연",
-    "원신 페이몬 상점": "원신 상점",
-    "마스터 랭크 돌파": "마스터 랭크",
-    "3D 의상실 & 헤어": "3D 의상실",
-    "오늘의 일일 루틴": "일일 루틴",
-    "통합 주간 미션": "주간 미션",
-    "프로세카 10회 뽑기": "프세카 10연",
-    "스타레일 10회 워프": "스타 10연",
+    "스릴 러시안룰렛": "룰렛게임",
+    "통합 도감 & 확률표": "통합도감",
+    "통합 랭킹 보드": "통합랭킹",
+    # 👤 개인 1~4p
+    "통합 PNG 프로필카드": "내프로필",
+    "프로세카 내 프로필": "세카정보",
+    "최애(오시) 설정": "최애설정",
+    "칭호 상점 & 배지": "칭호상점",
+    "크리스탈 송금": "재화송금",
+    "내 디스코드 정보": "계정정보",
+    "프로세카 보관함": "카드창고",
+    "중복카드 선택·일괄환전": "중복환전",
+    "5인 덱 & 카드강화": "카드강화",
+    "원신 보관함 & 파티": "원신창고",
+    "스타레일 보관함·편대": "스타창고",
+    "낚시 가방 & 퀘스트": "낚시가방",
+    "오늘목표 & 은하수잔디": "오늘목표",
+    "뽀모도로 집중모드": "집중모드",
+    "하드코어 스터디": "열공모드",
+    "개인 스마트 알림예약": "알림설정",
+    "나만의 비밀 D-Day": "비밀일정",
+    "내 생일 & 파트너": "생일짝꿍",
+    "오늘의 일일 루틴": "일일루틴",
+    "통합 주간 미션": "주간미션",
+    "골드⇄크리스탈 환전": "화폐환전",
+    "내 수집품 쇼케이스": "쇼케이스",
+    "파트너 농장 물주기": "짝꿍농장",
+    "즉석 미니 대전": "즉석대전",
+    # 3단계 세부 제어판 & 토글 공통 간결 라벨
+    "역할버튼": "역할버튼",
+    "원신 10연": "원신 10연",
+    "마스터 랭크": "마스터 랭크",
+    "3D 의상실": "3D 의상실",
+    "프로세카 10연": "프세카 10연",
+    "스타레일 10연": "스타 10연",
     "스타레일 워프 확률표": "스타 확률표",
     "스타레일 워프랭킹": "스타 랭킹",
-    "크리스탈 송금": "재화 송금",
     "한섭(KR) 실시간 이벤트": "한섭 이벤트",
     "일섭(JP) 실시간 이벤트": "일섭 이벤트",
     "현재 채널 소설 현황/이어쓰기": "소설 현황",
@@ -1851,6 +1893,8 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "대물·변이 특화 배너 (체장·변이 ↑)": "대물·변이",
     "일반 출조로 초기화 (기본값)": "일반 복원",
     "현재 낚시 배너 상태 확인": "배너 상태",
+    "원격 콘솔 채널 연동": "콘솔 연동",
+    "원격 콘솔 연동 해제": "콘솔 해제",
     "터미널로그 연동 · 상세 버전": "터미널 상세",
     "터미널로그 연동 · 요약 버전": "터미널 요약",
     "현재 서버 터미널로그 해제": "터미널 해제",
@@ -1870,15 +1914,18 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "후원자 칭호·배지 관리 (!후원자-관리)": "후원자 관리",
     "유저·서버 차단 관리 (블랙리스트)": "차단 관리",
     "현재 서버 설정·권한 자가진단": "자가진단",
+    "프로세카 카드도감": "프세카 도감",
     "스타레일 은하 아카이브": "스타 도감",
     "낚시 36,700종 어류도감": "어류 도감",
     "타인의 삶 1,000엔딩 도감": "인생 도감",
     "프로세카 배너 확률표": "프세카 확률",
     "낚시 현재 배너 현황": "낚시 배너",
     "출석체크 랭킹 Top 10": "출석 랭킹",
+    "프로세카 가챠랭킹": "프세카 랭킹",
     "원신 수집·명예의전당": "원신 랭킹",
     "낚시 최대어(cm·kg) 랭킹": "대물 랭킹",
     "주말·제철 낚시대회 순위": "대회 순위",
+    "타인의 삶 엔딩랭킹": "인생 랭킹",
     "통합 순자산·크리스탈 랭킹": "자산 랭킹",
     "프로세카 가챠 등록 (★1 지급)": "사전 등록",
     "프로세카 10회 연속뽑기": "10연 뽑기",
@@ -1920,6 +1967,7 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "내 보유 카드 키워드 검색": "카드 검색",
     "특수 뽑기·천장·셀렉트": "특수 뽑기",
     "원신 보관함 (육성·잠금)": "원신 보관함",
+    "원신 4인 파티 편성": "원신 파티",
     "원신 여행자 프로필 조회": "여행자 정보",
     "여행자 프로필 설정 (대표캐/문구)": "프로필 설정",
     "배너별 기원 & 연습모드": "배너별 기원",
@@ -1936,6 +1984,7 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "장비 강화·미끼 제작 공방": "강화·공방",
     "내 프라이빗 수족관 (PNG·먹이)": "내 수족관",
     "일일 낚시 퀘스트 (3종)": "낚시 의뢰",
+    "낚시 장비·미끼 상점": "장비·상점",
     "내 낚시꾼 라이선스 프로필": "낚시 정보",
     "실시간 낚시 기상 & 조황 예보": "기상·예보",
     "1:1 대물 낚시 대결 (무료 친선)": "낚시 대결",
@@ -1945,22 +1994,9 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "파트너(짝꿍) 신청하기": "파트너 신청",
     "파트너 관계 해제하기": "파트너 해제",
     "나만의 비밀 D-Day 보드": "비밀 D-Day",
-    # 카탈로그·서브모드 자연 축약 보강
-    "배속·헤드셋·음성방": "배속·음성방",
-    "마이세카이 미니룸": "마이세카이",
-    "5인 덱 & 카드강화": "5인 덱·강화",
-    "낚시 가방 & 퀘스트": "가방·의뢰",
-    "뽀모도로 집중모드": "뽀모도로",
-    "나만의 비밀 D-Day": "비밀 D-Day",
-    "파트너 농장 물주기": "파트너 물주기",
     "한섭 미래시 캘린더": "한섭 미래시",
     "새 릴레이소설 시작": "소설 시작",
     "진행 중 소설 중단": "소설 중단",
-    "프로세카 카드도감": "프세카 도감",
-    "프로세카 가챠랭킹": "프세카 랭킹",
-    "타인의 삶 엔딩랭킹": "인생 랭킹",
-    "원신 4인 파티 편성": "원신 파티",
-    "낚시 장비·미끼 상점": "장비·상점",
     "0.75x 감성 배속": "0.75x 배속",
     "1.0x 표준 배속": "1.0x 표준",
     "1.25x 경쾌 배속": "1.25x 배속",
@@ -1981,14 +2017,13 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "일일루틴 · 주간미션 · 잔디 · 스터디 · 파트너": "루틴·스터디",
     "서버 관리 도구 (역할·공지·티켓·청소)": "관리 도구",
     "서버 자동화 6종 (기본 OFF 기능 모음)": "자동화 6종",
-    # 개별 서버 기능 ON/OFF 버튼 자연 축약 (77종 중 중복·단축 보정)
+    # 개별 서버 기능 ON/OFF 버튼 자연 축약
     "배속 · 헤드셋 제어": "배속·헤드셋",
     "프로세카 뽑기 · 천장 · 셀렉트": "프세카 뽑기",
     "세카이 협동 라이브": "세카이 곡",
     "마스터 랭크 & 캐랭 깃발": "마스터·캐랭",
     "프로세카 보관함 · 5인 덱 · 교환": "보관함·덱",
     "프로세카 도감 · 확률표 · 랭킹": "도감·랭킹",
-    "주말 · 제철 낚시대회": "낚시대회",
     "전 분야 통합 랭킹 보드": "통합 랭킹",
     "프로세카 내 프로필 & 오시 설정": "프세카 정보",
     "내 생일 & 파트너 스튜디오": "생일·파트너",
@@ -1997,9 +2032,6 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "자동 고정메시지 (Sticky)": "고정메시지",
     "채널 메시지청소 & 잠수감사": "청소·감사",
     "D-Day/음악 스케줄러 & 초기화": "일정·음악",
-    "레이드 비상방어": "레이드 방어",
-    "이모지 업스케일": "이모지 확장",
-    "실시간 감사로그": "감사로그",
 }
 
 _PAREN_TAIL_RE = re.compile(r"\s*\([^)]*\)\s*$")
@@ -2845,11 +2877,8 @@ class FeatureDisabledQuickAdminView(core.SafeView):
 
     def _rebuild_buttons(self):
         self.clear_items()
-        feat_meta = core.GUILD_FEATURE_MAP.get(self.feat_key, {})
-        feat_lbl = feat_meta.get("label", "기능")
-
         btn_on = discord.ui.Button(
-            label=f"이 기능 즉시 켜기 ({feat_lbl})"[:80],
+            label="기능 켜기",
             emoji="🟢",
             style=discord.ButtonStyle.success,
             row=0,
@@ -2860,7 +2889,7 @@ class FeatureDisabledQuickAdminView(core.SafeView):
 
         if callable(self.original_cb):
             btn_run = discord.ui.Button(
-                label="켜고 바로 실행/설정 열기",
+                label="켜고 실행",
                 emoji="▶️",
                 style=discord.ButtonStyle.primary,
                 row=0,
@@ -2870,20 +2899,20 @@ class FeatureDisabledQuickAdminView(core.SafeView):
             self.add_item(btn_run)
 
             btn_cfg = discord.ui.Button(
-                label="설정 스튜디오 먼저 열기",
+                label="설정 열기",
                 emoji="⚙️",
                 style=discord.ButtonStyle.secondary,
-                row=0,
+                row=1,
                 custom_id=f"norosi:FeatureDisabledQuickAdminView:cfg:{self.feat_key}",
             )
             btn_cfg.callback = self._on_open_studio_only
             self.add_item(btn_cfg)
 
         btn_hub = discord.ui.Button(
-            label="서버 기능 ON/OFF 제어판",
+            label="ON/OFF",
             emoji="🎛️",
             style=discord.ButtonStyle.secondary,
-            row=0,
+            row=1,
             custom_id=f"norosi:FeatureDisabledQuickAdminView:hub:{self.feat_key}",
         )
         btn_hub.callback = self._on_open_toggle_hub
@@ -4059,6 +4088,52 @@ class MasterDashboardView(core.SafeView):
         is_on = core.is_guild_feature_enabled(gid, feat_key, self.data)
         return is_on, feat_key
 
+    _RECENT_EXCLUDE_CBS = frozenset({
+        "_act_feature_search",
+        "_act_home_shortcuts",
+        "_act_open_help",
+        "_act_admin_feature_toggle",
+        "_act_invite",
+        "_act_terms_privacy",
+        "_act_user_data_delete",
+        "_act_sponsor",
+    })
+
+    def _find_catalog_item_by_cb_name(self, cb_name: str) -> Optional[Dict[str, Any]]:
+        if not cb_name:
+            return None
+        for cat_key, cat_pages in (getattr(self, "_pages_cache", None) or {}).items():
+            for p_idx, page_obj in enumerate(cat_pages):
+                for item in page_obj.get("items", []):
+                    if self._extract_callback_name(item.get("cb")) == cb_name:
+                        enriched = dict(item)
+                        enriched["_category"] = cat_key
+                        enriched["_page"] = p_idx
+                        return enriched
+        return None
+
+    def _record_recent_feature(self, interaction: discord.Interaction, cb_name: str) -> None:
+        if not cb_name or cb_name in self._RECENT_EXCLUDE_CBS:
+            return
+        if not self._find_catalog_item_by_cb_name(cb_name):
+            return
+        u_obj = getattr(interaction, "user", None) or self.user
+        uid = getattr(u_obj, "id", 0) or 0
+        if not uid:
+            return
+        uname = getattr(u_obj, "display_name", "유저") or "유저"
+        if isinstance(self.data, dict):
+            core.record_user_recent_dashboard_feature_in_data(self.data, uid, cb_name, uname, limit=5)
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                core.async_mutate_data(
+                    lambda d: core.record_user_recent_dashboard_feature_in_data(d, uid, cb_name, uname, limit=5)
+                )
+            )
+        except RuntimeError:
+            pass
+
     def _wrap_feature_guard(
         self,
         cb: Callable[[discord.Interaction], Awaitable[None]],
@@ -4091,6 +4166,7 @@ class MasterDashboardView(core.SafeView):
                     else:
                         await core.safe_send_response(interaction, embed=embed, ephemeral=True)
                     return
+            self._record_recent_feature(interaction, cb_name)
             await cb(interaction)
 
         _guarded._feat_cb_name = cb_name
@@ -5018,7 +5094,7 @@ class MasterDashboardView(core.SafeView):
             self.add_item(btn_adv)
 
             btn_mini = discord.ui.Button(
-                label="미니게임",
+                label="게임",
                 emoji="🎮",
                 style=discord.ButtonStyle.success,
                 row=0,
@@ -5063,37 +5139,58 @@ class MasterDashboardView(core.SafeView):
                 qb.callback = self._wrap_feature_guard(q_cb, s_meta["label"])
                 self.add_item(qb)
 
-            # Row 2: 올인원 빠른 실행 · 즐겨찾기 편집 · 라디오 · 이벤트 · 랭킹 · 도감 셀렉터 (최대 25개 제한 준수: 24개)
+            # Row 2: 최근 사용 기능 추천(최대 5종) + 올인원 빠른 실행 셀렉터 (총 25개 제한 준수)
+            tier_rank = {PERM_USER: 0, PERM_ADMIN: 1, PERM_OWNER: 2}
+            caller_rank = tier_rank.get(caller_tier, 0)
+            recent_opts: List[discord.SelectOption] = []
+            for r_cb in core.get_user_recent_dashboard_features(self.data, uid, limit=5):
+                r_item = self._find_catalog_item_by_cb_name(r_cb)
+                if not r_item:
+                    continue
+                if caller_rank < tier_rank.get(r_item.get("perm", PERM_USER), 0):
+                    continue
+                is_r_on, _ = self._is_callback_enabled_in_guild(r_item.get("cb"))
+                if not is_r_on:
+                    continue
+                recent_opts.append(
+                    discord.SelectOption(
+                        label=f"🕘 [최근] {r_item['emoji']} {r_item['label']}"[:100],
+                        value=f"recent:{r_cb}"[:100],
+                        description=f"최근 사용 · {r_item.get('desc', '')}"[:100],
+                    )
+                )
+
+            static_opts = [
+                discord.SelectOption(label="🔍 통합 기능 검색 (키워드 점프)", value="feature_search", description="키워드로 90+ 기능 즉시 실행"),
+                discord.SelectOption(label="🎛️ [관리자] 서버 기능 ON/OFF 제어판", value="admin_feature_toggle", description="모듈·세부 기능 ON/OFF (기본OFF 제외 전체ON)"),
+                discord.SelectOption(label="⭐ 홈 즐겨찾기 단축바 편집", value="home_shortcuts", description="홈 버튼 5개 커스텀"),
+                discord.SelectOption(label="🏅 내 업적 & 뱃지 (13종)", value="achievements", description="크로스 기능 업적 달성 현황"),
+                discord.SelectOption(label="📅 D-Day 채널·알림·보관소 설정", value="admin_dday", description="전광판 채널·카테고리·9시 알림·보관소"),
+                discord.SelectOption(label="📻 무드 음성 라디오", value="mood_radio", description="6대 분위기 BGM"),
+                discord.SelectOption(label="🗓️ 예약 이벤트 신청표", value="guild_events", description="RSVP·대기열·알림"),
+                discord.SelectOption(label="🏆 전 분야 통합 랭킹", value="ranking_hub", description="8대 순위표"),
+                discord.SelectOption(label="📅 출석체크 랭킹", value="att_rank"),
+                discord.SelectOption(label="🎤 프로세카 가챠 랭킹", value="sekai_rank"),
+                discord.SelectOption(label="🌠 원신 수집 랭킹", value="gi_rank"),
+                discord.SelectOption(label="🚄 스타레일 워프 랭킹", value="hsr_rank"),
+                discord.SelectOption(label="🎣 낚시 대물·대회 랭킹", value="fish_rank"),
+                discord.SelectOption(label="👶 타인의 삶 엔딩 랭킹", value="ol_rank"),
+                discord.SelectOption(label="🏦 통합 순자산 랭킹", value="eco_rank"),
+                discord.SelectOption(label="📖 5대 통합 도감·확률표", value="pokedex_hub"),
+                discord.SelectOption(label="🎒 프로세카 카드 보관함", value="sekai_inv"),
+                discord.SelectOption(label="👗 캐릭터 3D 의상실", value="sekai_costume"),
+                discord.SelectOption(label="⚔️ 세카이 협동 라이브", value="sekai_live"),
+                discord.SelectOption(label="💿 플레이리스트 스튜디오", value="music_pl"),
+                discord.SelectOption(label="🤖 봇 초대 & 서포트 서버 (/초대)", value="invite", description="외부 서버 초대 링크 및 공식 서포트 안내"),
+                discord.SelectOption(label="📜 이용약관 · 개인정보 처리방침 (/약관)", value="terms", description="약관 · 개인정보 · 비공식 팬 시뮬레이터 면책"),
+                discord.SelectOption(label="🗑️ 내 데이터 영구 삭제 (/데이터삭제)", value="data_delete", description="내 모든 프로필·보관함 데이터 즉시 파기"),
+                discord.SelectOption(label="💖 팀 봉화 후원하기 (/후원)", value="sponsor", description="순수 자발적 후원 · 전용 치장 칭호/배지"),
+            ]
             quick_sel = discord.ui.Select(
-                placeholder="🔍 빠른 실행 · 즐겨찾기 편집 · 랭킹 · 도감 · 약관/초대...",
+                placeholder="🔍 최근 사용 · 빠른 실행 · 랭킹 · 도감 · 약관/초대...",
                 custom_id="norosi:Settings:quick_jump_select",
                 row=2,
-                options=[
-                    discord.SelectOption(label="🔍 통합 기능 검색 (키워드 점프)", value="feature_search", description="키워드로 90+ 기능 즉시 실행"),
-                    discord.SelectOption(label="🎛️ [관리자] 서버 기능 ON/OFF 제어판", value="admin_feature_toggle", description="모듈·세부 기능 ON/OFF (기본OFF 제외 전체ON)"),
-                    discord.SelectOption(label="⭐ 홈 즐겨찾기 단축바 편집", value="home_shortcuts", description="홈 버튼 5개 커스텀"),
-                    discord.SelectOption(label="🏅 내 업적 & 뱃지 (13종)", value="achievements", description="크로스 기능 업적 달성 현황"),
-                    discord.SelectOption(label="📅 D-Day 채널·알림·보관소 설정", value="admin_dday", description="전광판 채널·카테고리·9시 알림·보관소"),
-                    discord.SelectOption(label="📻 무드 음성 라디오", value="mood_radio", description="6대 분위기 BGM"),
-                    discord.SelectOption(label="🗓️ 예약 이벤트 신청표", value="guild_events", description="RSVP·대기열·알림"),
-                    discord.SelectOption(label="🏆 전 분야 통합 랭킹", value="ranking_hub", description="8대 순위표"),
-                    discord.SelectOption(label="📅 출석체크 랭킹", value="att_rank"),
-                    discord.SelectOption(label="🎤 프로세카 가챠 랭킹", value="sekai_rank"),
-                    discord.SelectOption(label="🌠 원신 수집 랭킹", value="gi_rank"),
-                    discord.SelectOption(label="🚄 스타레일 워프 랭킹", value="hsr_rank"),
-                    discord.SelectOption(label="🎣 낚시 대물·대회 랭킹", value="fish_rank"),
-                    discord.SelectOption(label="👶 타인의 삶 엔딩 랭킹", value="ol_rank"),
-                    discord.SelectOption(label="🏦 통합 순자산 랭킹", value="eco_rank"),
-                    discord.SelectOption(label="📖 5대 통합 도감·확률표", value="pokedex_hub"),
-                    discord.SelectOption(label="🎒 프로세카 카드 보관함", value="sekai_inv"),
-                    discord.SelectOption(label="👗 캐릭터 3D 의상실", value="sekai_costume"),
-                    discord.SelectOption(label="⚔️ 세카이 협동 라이브", value="sekai_live"),
-                    discord.SelectOption(label="💿 플레이리스트 스튜디오", value="music_pl"),
-                    discord.SelectOption(label="🤖 봇 초대 & 서포트 서버 (/초대)", value="invite", description="외부 서버 초대 링크 및 공식 서포트 안내"),
-                    discord.SelectOption(label="📜 이용약관 · 개인정보 처리방침 (/약관)", value="terms", description="약관 · 개인정보 · 비공식 팬 시뮬레이터 면책"),
-                    discord.SelectOption(label="🗑️ 내 데이터 영구 삭제 (/데이터삭제)", value="data_delete", description="내 모든 프로필·보관함 데이터 즉시 파기"),
-                    discord.SelectOption(label="💖 팀 봉화 후원하기 (/후원)", value="sponsor", description="순수 자발적 후원 · 전용 치장 칭호/배지"),
-                ][:25],
+                options=(recent_opts + static_opts)[:25],
             )
             quick_sel.callback = self._on_home_quick_jump_selected
             self.add_item(quick_sel)
@@ -5110,7 +5207,7 @@ class MasterDashboardView(core.SafeView):
             self.add_item(prev_btn)
 
             ind_btn = discord.ui.Button(
-                label=f"🏠 홈 {flat_total}p",
+                label=f"홈 {flat_total}p",
                 style=discord.ButtonStyle.secondary,
                 disabled=True,
                 row=3,
@@ -5129,7 +5226,7 @@ class MasterDashboardView(core.SafeView):
             self.add_item(next_btn)
 
             help_btn = discord.ui.Button(
-                label="도움말",
+                label="도움",
                 emoji="📖",
                 style=discord.ButtonStyle.secondary,
                 row=3,
@@ -5139,7 +5236,7 @@ class MasterDashboardView(core.SafeView):
             self.add_item(help_btn)
 
             ref_btn = discord.ui.Button(
-                label="새로고침",
+                label="갱신",
                 emoji="🔄",
                 style=discord.ButtonStyle.primary,
                 row=3,
@@ -5198,12 +5295,12 @@ class MasterDashboardView(core.SafeView):
             b.callback = self._wrap_feature_guard(item["cb"], item["label"])
             self.add_item(b)
 
-        # Row 2: 4대 카테고리 빠른 전환 바 (일반 · 고급 · 미니게임 · 개인) + 관리자 전용 [🎛️ ON/OFF]
+        # Row 2: 4대 카테고리 빠른 전환 바 (일반 · 고급 · 게임 · 개인) + 관리자 전용 [🎛️ ON/OFF]
         show_onoff = caller_tier in (PERM_ADMIN, PERM_OWNER) and not (self.current_category == "advanced" and self.current_page == 3)
         for cat_key in CATEGORY_ORDER:
             c_meta = CATEGORY_INFO[cat_key]
             is_cur = (cat_key == self.current_category)
-            c_lbl = c_meta["label"].split(" ", 1)[-1]
+            c_lbl = "게임" if cat_key == "minigame" else c_meta["label"].split(" ", 1)[-1]
             c_btn = discord.ui.Button(
                 label=c_lbl if show_onoff else f"{c_meta['emoji']} {c_lbl}",
                 style=discord.ButtonStyle.primary if is_cur else discord.ButtonStyle.secondary,
@@ -5289,10 +5386,10 @@ class MasterDashboardView(core.SafeView):
     @staticmethod
     def _get_category_page_short_labels(cat_key: str, total_pages: int) -> List[str]:
         preset = {
-            "general": ["1p 출석·일정", "2p 음악·라디오", "3p 통계·파티"],
-            "advanced": ["1p기능·역할", "2p음성·보안", "3p환영·일정", "4p👑봇주"],
-            "minigame": ["1p프세카", "2p원신·스타", "3p낚시·생활", "4p게임·랭킹"],
-            "personal": ["1p프로필", "2p보관함·덱", "3p목표·짝꿍", "4p루틴·대전"],
+            "general": ["1p 출석", "2p 음악", "3p 통계"],
+            "advanced": ["1p 기능", "2p 보안", "3p 관리", "4p 봇주"],
+            "minigame": ["1p 가챠", "2p 원신", "3p 낚시", "4p 게임"],
+            "personal": ["1p 명함", "2p 창고", "3p 목표", "4p 루틴"],
         }.get(cat_key, [])
         return [preset[i] if i < len(preset) else f"{i + 1}p" for i in range(total_pages)]
 
@@ -5364,6 +5461,20 @@ class MasterDashboardView(core.SafeView):
         val = (interaction.data.get("values") or [None])[0] if isinstance(interaction.data, dict) else None
         if not val:
             await core.safe_defer(interaction, ephemeral=True)
+            return
+        if isinstance(val, str) and val.startswith("recent:"):
+            cb_name = val.split(":", 1)[1].strip()
+            r_item = self._find_catalog_item_by_cb_name(cb_name)
+            if not r_item or not callable(r_item.get("cb")):
+                await core.safe_send_response(interaction, "❌ 해당 최근 기능을 찾을 수 없습니다.", ephemeral=True)
+                return
+            caller_tier = detect_user_perm_tier_sync(interaction.user, interaction.guild or self.guild)
+            tier_rank = {PERM_USER: 0, PERM_ADMIN: 1, PERM_OWNER: 2}
+            if tier_rank.get(caller_tier, 0) < tier_rank.get(r_item.get("perm", PERM_USER), 0):
+                await core.safe_send_response(interaction, "⛔ 해당 기능은 권한이 필요합니다.", ephemeral=True)
+                return
+            guarded = self._wrap_feature_guard(r_item["cb"], r_item["label"])
+            await guarded(interaction)
             return
         jump_map = {
             "feature_search": self._act_feature_search,
@@ -5582,13 +5693,15 @@ class MasterDashboardView(core.SafeView):
                 ],
             },
             "owner_terminal": {
-                "title": "🖥️ [봇 주인 전용] VM 터미널 로그 & GitHub 배포 알림 제어판",
-                "desc": "VM 서버의 실시간 터미널 출력(stdout/stderr)을 상세 버전 또는 요약 버전으로 중계하고, GitHub 배포 알림 채널을 연동·해제합니다.",
+                "title": "🖥️ [봇 주인 전용] VM 터미널 로그 · 원격 콘솔 · GitHub 알림 제어판",
+                "desc": "VM 실시간 터미널 출력(상세/요약), `!` 없이 채팅으로 봇을 조작하는 대화형 원격 콘솔, 그리고 GitHub 배포 알림 채널을 연동·해제합니다.",
                 "perm": PERM_OWNER,
                 "buttons": [
                     ("터미널로그 연동 · 상세 버전", "📋", discord.ButtonStyle.success, self._sub_owner_term_bind_detailed),
                     ("터미널로그 연동 · 요약 버전", "⚡", discord.ButtonStyle.primary, self._sub_owner_term_bind_summary),
                     ("현재 서버 터미널로그 해제", "🛑", discord.ButtonStyle.danger, self._sub_owner_term_unbind),
+                    ("원격 콘솔 채널 연동", "💬", discord.ButtonStyle.success, self._sub_owner_console_bind),
+                    ("원격 콘솔 연동 해제", "🔕", discord.ButtonStyle.secondary, self._sub_owner_console_unbind),
                     ("현재 채널 GitHub 배포알림 연동", "🐙", discord.ButtonStyle.primary, self._act_admin_github_webhook),
                     ("현재 서버 GitHub 배포알림 해제", "🚫", discord.ButtonStyle.secondary, self._sub_owner_github_unbind),
                 ],
@@ -5912,6 +6025,16 @@ class MasterDashboardView(core.SafeView):
             f"> 💎 **`{crystals:,}`** · 🪙 **`{fish_gold:,}`**  ·  💖 오시 **`{oshi}`**  ·  {att_short}",
             f"> 🎮 프세카 **`{sekai_cards}`** · 원신 **`{gi_items}`** · 스타레일 **`{hsr_items}`**  ·  📅 D-Day **`{dday_cnt}개`** · ⭐ **`{sc_badge}`**",
         ]
+        tier_rank = {PERM_USER: 0, PERM_ADMIN: 1, PERM_OWNER: 2}
+        caller_rank = tier_rank.get(tier, 0)
+        recent_labels: List[str] = []
+        for r_cb in core.get_user_recent_dashboard_features(self.data, u_key, limit=4):
+            r_item = self._find_catalog_item_by_cb_name(r_cb)
+            if not r_item or caller_rank < tier_rank.get(r_item.get("perm", PERM_USER), 0):
+                continue
+            recent_labels.append(f"`{r_item['emoji']} {_compact_btn_label(r_item['label'], max_units=12)}`")
+        if recent_labels:
+            desc_lines.append(f"> 🕘 **최근 사용:** {' · '.join(recent_labels)}")
 
         embed = discord.Embed(
             title="⚙️ norosi 통합 설정",
@@ -7150,6 +7273,50 @@ class MasterDashboardView(core.SafeView):
 
         await asyncio.to_thread(_unbind)
         await interaction.followup.send("🛑 현재 서버의 VM 터미널 실시간 로그 전송이 해제되었습니다.", ephemeral=True)
+
+    async def _sub_owner_console_bind(self, interaction: discord.Interaction):
+        if not await self.check_bot_owner_permission(interaction, action_name="원격 콘솔 채널 연동"):
+            return
+        if not interaction.guild or not isinstance(interaction.channel, discord.TextChannel):
+            await core.safe_send_response(interaction, "❌ 서버 텍스트 채널에서만 지정할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        g_key = str(interaction.guild_id)
+        ch_id = int(interaction.channel.id)
+
+        def _bind_console():
+            with core._DATA_LOCK:
+                data = core.load_data()
+                c_map = core.ensure_dict_path(data, "settings", "owner_console_channels")
+                c_map[g_key] = ch_id
+                core.save_data(data)
+                return len(c_map)
+
+        cnt = await asyncio.to_thread(_bind_console)
+        await interaction.followup.send(
+            f"💬 **봇 주인 원격 콘솔 채널 연동 완료:** 이제 {interaction.channel.mention} 채널에서 `!` 없이 `도움`, `상태`, `로그`, `유저`, `배너`, `db`, `git status` 등을 바로 입력할 수 있습니다! (연동 서버: `{cnt}개`)",
+            ephemeral=True,
+        )
+
+    async def _sub_owner_console_unbind(self, interaction: discord.Interaction):
+        if not await self.check_bot_owner_permission(interaction, action_name="원격 콘솔 채널 해제"):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        g_key = str(interaction.guild_id or "global")
+
+        def _unbind_console():
+            with core._DATA_LOCK:
+                data = core.load_data()
+                c_map = core.ensure_dict_path(data, "settings", "owner_console_channels")
+                existed = g_key in c_map
+                c_map.pop(g_key, None)
+                if existed:
+                    core.save_data(data)
+                return existed
+
+        existed = await asyncio.to_thread(_unbind_console)
+        msg = "🔕 현재 서버의 봇 주인 원격 콘솔 채널 연동을 해제했습니다." if existed else "ℹ️ 현재 서버에 연동된 원격 콘솔 채널이 없습니다."
+        await interaction.followup.send(msg, ephemeral=True)
 
     async def _act_owner_backup_sync_hub(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="전체 DB 백업 & 슬래시 동기화"):

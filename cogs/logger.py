@@ -753,7 +753,7 @@ class ServerLogHubView(core.SafeView):
 
             # Row 4: 통합 현황판 복귀 / 세부 항목 전체 켜기 / 세부 항목 기본값 / 이 카테고리 테스트 발송
             btn_back = discord.ui.Button(
-                label="⬅️ 전체 목록",
+                label="⬅️목록",
                 style=discord.ButtonStyle.secondary,
                 row=4,
                 custom_id="norosi:ServerLogHubView:back_overview",
@@ -762,7 +762,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_back)
 
             btn_sub_all_on = discord.ui.Button(
-                label="✅ 세부 전체 ON",
+                label="✅전체ON",
                 style=discord.ButtonStyle.success,
                 disabled=(not cat_on),
                 row=4,
@@ -772,7 +772,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_sub_all_on)
 
             btn_sub_default = discord.ui.Button(
-                label="🔄 기본값",
+                label="🔄기본값",
                 style=discord.ButtonStyle.secondary,
                 disabled=(not cat_on),
                 row=4,
@@ -782,7 +782,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_sub_default)
 
             btn_cat_test = discord.ui.Button(
-                label="🧪 테스트 발송",
+                label="🧪테스트",
                 style=discord.ButtonStyle.primary,
                 disabled=(not cat_on),
                 row=4,
