@@ -4911,7 +4911,115 @@ class TestFishingBanners(unittest.TestCase):
                 refreshed_count = await dday_cog.refresh_posted_birthday_boards(fake_bot, guild_id=100)
                 self.assertEqual(refreshed_count, 1)
                 msg_100.edit.assert_awaited_once()
+                edit_kwargs = msg_100.edit.await_args.kwargs
+                self.assertIsInstance(edit_kwargs.get("view"), dday_cog.PostedBirthdayBoardView)
+                self.assertIn("🎂 내 생일 등록", edit_kwargs["embed"].description or "")
                 msg_200.edit.assert_not_called()
+
+                # 5b) PostedBirthdayBoardView persistent buttons, mobile width, modal register & 2-step delete
+                dday_cog.PostedBirthdayBoardView._confirm_bday_del_until.clear()
+                dday_cog.PostedBirthdayBoardView._guild_refresh_ts.clear()
+                pub_view = dday_cog.PostedBirthdayBoardView()
+                self.assertIsNone(pub_view.timeout)
+                self.assertEqual(pub_view.register_my_bday_btn.label, "🎂 내 생일 등록")
+                self.assertEqual(pub_view.delete_my_bday_btn.label, "🗑️ 내 생일 삭제")
+                self.assertEqual(pub_view.refresh_public_board_btn.label, "🔄 새로고침")
+                pub_rows = pub_view.to_components()
+                self.assertEqual(len(pub_rows), 1)
+                self.assertLessEqual(core.estimate_mobile_row_px(pub_rows[0]), 385.0)
+                for item in pub_view.children:
+                    self.assertTrue(bool(getattr(item, "custom_id", None)))
+                    self.assertIsNone(getattr(item, "emoji", None))
+
+                # Click [🎂 내 생일 등록] on posted board -> opens BirthdayRegisterModal -> submits & updates board
+                pub_msg = MagicMock()
+                pub_msg.id = 601
+                pub_msg.edit = AsyncMock()
+                sent_modals = []
+
+                class _FakeResp:
+                    def __init__(self):
+                        self._done = False
+                        self.sent = []
+                        self.deferred = False
+
+                    def is_done(self):
+                        return self._done
+
+                    async def send_modal(self, modal):
+                        self._done = True
+                        sent_modals.append(modal)
+
+                    async def defer(self, **kwargs):
+                        self._done = True
+                        self.deferred = True
+
+                    async def send_message(self, content=None, **kwargs):
+                        self._done = True
+                        self.sent.append((content, kwargs))
+
+                    async def edit_message(self, **kwargs):
+                        self._done = True
+
+                user_c = types.SimpleNamespace(id=9003, display_name="신규멤버", mention="<@9003>")
+                inter_open = types.SimpleNamespace(
+                    guild=guild_haeun,
+                    user=user_c,
+                    message=pub_msg,
+                    client=fake_bot,
+                    response=_FakeResp(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await pub_view.register_my_bday_btn.callback(inter_open)
+                self.assertEqual(len(sent_modals), 1)
+                opened_modal = sent_modals[0]
+                self.assertIsNone(opened_modal.board_view)
+                self.assertIs(opened_modal._public_board_message, pub_msg)
+
+                opened_modal.mm_dd_input._value = "07-19"
+                opened_modal.memo_input._value = "전광판 직등록"
+                inter_submit = types.SimpleNamespace(
+                    guild=guild_haeun,
+                    user=user_c,
+                    message=pub_msg,
+                    client=fake_bot,
+                    response=_FakeResp(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await opened_modal.on_submit(inter_submit)
+                d_after_pub_reg = core.load_data()
+                rec_c = core.get_user_birthday_in_guild(d_after_pub_reg, guild_haeun.id, user_c.id, guild_name=guild_haeun.name)
+                self.assertIsNotNone(rec_c)
+                self.assertEqual((rec_c["month"], rec_c["day"], rec_c["memo"]), (7, 19, "전광판 직등록"))
+                self.assertIsNone(core.get_user_birthday_in_guild(d_after_pub_reg, guild_other.id, user_c.id, guild_name=guild_other.name))
+                pub_msg.edit.assert_awaited_once()
+                self.assertIsInstance(pub_msg.edit.await_args.kwargs.get("view"), dday_cog.PostedBirthdayBoardView)
+
+                # Click [🗑️ 내 생일 삭제] twice (1st arms across fresh view instance, 2nd deletes & updates board)
+                pub_msg.edit.reset_mock()
+                inter_del_1 = types.SimpleNamespace(
+                    guild=guild_haeun,
+                    user=user_c,
+                    message=pub_msg,
+                    client=fake_bot,
+                    response=_FakeResp(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await pub_view.delete_my_bday_btn.callback(inter_del_1)
+                self.assertIsNotNone(core.get_user_birthday_in_guild(core.load_data(), guild_haeun.id, user_c.id, guild_name=guild_haeun.name))
+
+                pub_view_fresh = dday_cog.PostedBirthdayBoardView()
+                inter_del_2 = types.SimpleNamespace(
+                    guild=guild_haeun,
+                    user=user_c,
+                    message=pub_msg,
+                    client=fake_bot,
+                    response=_FakeResp(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await pub_view_fresh.delete_my_bday_btn.callback(inter_del_2)
+                self.assertIsNone(core.get_user_birthday_in_guild(core.load_data(), guild_haeun.id, user_c.id, guild_name=guild_haeun.name))
+                pub_msg.edit.assert_awaited_once()
 
                 # 6) Deletion isolation (guild & user cleanup)
                 d_del = core.load_data()

@@ -731,6 +731,13 @@ class NorosiBot(commands.Bot):
         except Exception as e:
             print(f"ℹ️ 반응역할 지속 View 복원 건너뜀: {e}", flush=True)
 
+        # 채널 게시 생일 전광판 지속 View 등록 (봇 재시작 후에도 '내 생일 등록/삭제/새로고침' 버튼 즉시 작동)
+        try:
+            from cogs.dday import PostedBirthdayBoardView
+            self.add_view(PostedBirthdayBoardView())
+        except Exception as e:
+            print(f"ℹ️ 생일 전광판 지속 View 등록 건너뜀: {e}", flush=True)
+
         print("📚 [3/4] 프로세카 · 원신 · 스타레일 한국어 DB 백그라운드 캐시 워밍 시작...", flush=True)
         asyncio.create_task(asyncio.to_thread(core.load_proseka_kr_db))
         import genshin_core, hsr_core
