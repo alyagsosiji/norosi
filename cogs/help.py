@@ -2102,6 +2102,10 @@ class HelpCategoryView(core.SafeView):
             self.perm_user_btn.label: "user",
             self.perm_admin_btn.label: "admin",
             self.perm_owner_btn.label: "owner",
+            "👥 전체": "all",
+            "👤 일반": "user",
+            "🛡️ 관리자": "admin",
+            "👑 봇주인": "owner",
         }
         indicator = ""
         try:
@@ -2115,7 +2119,12 @@ class HelpCategoryView(core.SafeView):
                     label = getattr(comp, "label", None) or ""
                     if label in perm_map and getattr(comp, "style", None) == discord.ButtonStyle.primary:
                         self.perm_filter = perm_map[label]
-                    if label.startswith("🏠 ") or label.startswith("📄 "):
+                    if (
+                        label.startswith("🏠 ")
+                        or label.startswith("📄 ")
+                        or label.startswith("홈 ")
+                        or re.match(r"^\d+\s*/\s*\d+$", label.strip())
+                    ):
                         indicator = label
         except Exception:
             return
@@ -2126,8 +2135,8 @@ class HelpCategoryView(core.SafeView):
             if m_kw and m_kw.group(1) != "없음":
                 self.search_kw = m_kw.group(1)
         is_all_home_capable = (self.category == "all" and not self.search_kw.strip() and self.perm_filter == "all")
-        m = re.search(r"📄\s*(\d+)\s*/", indicator)
-        if indicator.startswith("🏠"):
+        m = re.search(r"(\d+)\s*/\s*\d+", indicator)
+        if indicator.startswith(("🏠", "홈")):
             self.page = 0
         elif m:
             n = int(m.group(1))
@@ -2155,15 +2164,15 @@ class HelpCategoryView(core.SafeView):
             if self.page == 0:
                 self.prev_page_btn.disabled = True
                 self.next_page_btn.disabled = False
-                self.page_indicator_btn.label = f"🏠 {total_p}p"
+                self.page_indicator_btn.label = f"홈 {total_p}p"
             else:
                 self.prev_page_btn.disabled = False
                 self.next_page_btn.disabled = (self.page >= max_p)
-                self.page_indicator_btn.label = f"📄 {self.page}/{total_p}"
+                self.page_indicator_btn.label = f"{self.page}/{total_p}"
         else:
             self.prev_page_btn.disabled = (self.page <= 0)
             self.next_page_btn.disabled = (self.page >= max_p)
-            self.page_indicator_btn.label = f"📄 {self.page + 1}/{total_p}"
+            self.page_indicator_btn.label = f"{self.page + 1}/{total_p}"
 
         # Row 3: 슬라이딩 페이지 번호 바로 이동 버튼 (최대 5개)
         core.sync_page_number_buttons(
@@ -2197,7 +2206,7 @@ class HelpCategoryView(core.SafeView):
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
     # Row 1: 권한 등급별 원클릭 필터 + 키워드 검색 모달
-    @discord.ui.button(label="👥 전체", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="전체", style=discord.ButtonStyle.primary, row=1)
     async def perm_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.perm_filter = "all"
         self.page = 0 if (self.category != "all" or self.search_kw.strip()) else 1
@@ -2205,7 +2214,7 @@ class HelpCategoryView(core.SafeView):
         embed = build_help_embed(self.category, self.search_kw, self.page, self.perm_filter)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="👤 일반", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="일반", style=discord.ButtonStyle.secondary, row=1)
     async def perm_user_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.perm_filter = "user"
         self.page = 0
@@ -2213,7 +2222,7 @@ class HelpCategoryView(core.SafeView):
         embed = build_help_embed(self.category, self.search_kw, self.page, self.perm_filter)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="🛡️ 관리자", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="관리자", style=discord.ButtonStyle.secondary, row=1)
     async def perm_admin_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.perm_filter = "admin"
         self.page = 0
@@ -2221,7 +2230,7 @@ class HelpCategoryView(core.SafeView):
         embed = build_help_embed(self.category, self.search_kw, self.page, self.perm_filter)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="👑 봇주인", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="봇주인", style=discord.ButtonStyle.secondary, row=1)
     async def perm_owner_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.perm_filter = "owner"
         self.page = 0
@@ -2229,7 +2238,7 @@ class HelpCategoryView(core.SafeView):
         embed = build_help_embed(self.category, self.search_kw, self.page, self.perm_filter)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="🔍 검색", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="검색", style=discord.ButtonStyle.secondary, row=1)
     async def search_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(HelpSearchModal(self))
 
@@ -2241,7 +2250,7 @@ class HelpCategoryView(core.SafeView):
         embed = build_help_embed(self.category, self.search_kw, self.page, self.perm_filter)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="📄 1/1", style=discord.ButtonStyle.secondary, disabled=True, row=2)
+    @discord.ui.button(label="1/1", style=discord.ButtonStyle.secondary, disabled=True, row=2)
     async def page_indicator_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
 
@@ -2253,7 +2262,7 @@ class HelpCategoryView(core.SafeView):
         embed = build_help_embed(self.category, self.search_kw, self.page, self.perm_filter)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="🏠 요약", style=discord.ButtonStyle.primary, row=2)
+    @discord.ui.button(label="요약", style=discord.ButtonStyle.primary, row=2)
     async def home_summary_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.category = "all"
         self.search_kw = ""
@@ -2264,7 +2273,7 @@ class HelpCategoryView(core.SafeView):
         embed = build_help_embed("all", "", 0, "all")
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="⚙️ /설정", style=discord.ButtonStyle.success, row=2)
+    @discord.ui.button(label="/설정", style=discord.ButtonStyle.success, row=2)
     async def open_quick_menu_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         bot_ref = self.bot_instance or interaction.client

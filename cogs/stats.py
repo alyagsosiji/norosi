@@ -1793,7 +1793,7 @@ class SupporterManageView(core.SafeView):
             "supporter": "T1",
             "EXPIRING": "만료",
         }.get(self.tier_filter, "전체")
-        self.btn_filter_tier.label = "🔍검색" if self.search_query else f"🔍{short_filter}"
+        self.btn_filter_tier.label = "검색중" if self.search_query else short_filter
 
         # 후원자 DB 빠른 선택 드롭다운 구성 (최대 25명)
         db_options: list[discord.SelectOption] = []
@@ -2025,7 +2025,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🏷️ 부여할 등급·칭호 프리셋을 **`{t_meta['tier_label']}`** (`{t_meta['full_title']}`) 항목으로 선택했습니다.",
         )
 
-    @discord.ui.button(label="💖모두", style=discord.ButtonStyle.success, row=3)
+    @discord.ui.button(label="모두부여", style=discord.ButtonStyle.success, row=3)
     async def btn_grant_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2046,7 +2046,7 @@ class SupporterManageView(core.SafeView):
             notice=f"✅ <@{self.target_user_id}> 님에게 **`{st['tier_label']}`** 등급과 **`{st['display_title']}`** 칭호 및 프로필 배지를 일괄 부여했습니다!{dm_tag}",
         )
 
-    @discord.ui.button(label="🏷️칭호", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="칭호", style=discord.ButtonStyle.primary, row=3)
     async def btn_grant_title(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2067,7 +2067,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🏷️ <@{self.target_user_id}> 님의 등급·칭호를 **`{st['tier_label']}`** (`{st['display_title']}`) 항목으로 변경했습니다!{dm_tag}",
         )
 
-    @discord.ui.button(label="🎖️배지", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="배지", style=discord.ButtonStyle.secondary, row=3)
     async def btn_toggle_badge(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2084,25 +2084,25 @@ class SupporterManageView(core.SafeView):
             notice=f"🎖️ <@{self.target_user_id}> 님의 후원자 전용 배지 상태를 **{state_str}** 상태로 변경했습니다.",
         )
 
-    @discord.ui.button(label="✍️직접", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="직접", style=discord.ButtonStyle.primary, row=3)
     async def btn_open_custom_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(SupporterCustomModal(self))
 
-    @discord.ui.button(label="🔎검색", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="검색", style=discord.ButtonStyle.secondary, row=3)
     async def btn_open_search_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(SupporterSearchFilterModal(self))
 
-    @discord.ui.button(label="◀이전", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="◀", style=discord.ButtonStyle.secondary, row=4)
     async def btn_prev_page(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page = max(0, self.page - 1)
         await self.refresh_message(interaction)
 
-    @discord.ui.button(label="다음▶", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="▶", style=discord.ButtonStyle.secondary, row=4)
     async def btn_next_page(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page += 1
         await self.refresh_message(interaction)
 
-    @discord.ui.button(label="🔍전체", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="전체", style=discord.ButtonStyle.secondary, row=4)
     async def btn_filter_tier(self, interaction: discord.Interaction, button: discord.ui.Button):
         cur_idx = self.TIER_FILTER_CYCLE.index(self.tier_filter) if self.tier_filter in self.TIER_FILTER_CYCLE else 0
         self.tier_filter = self.TIER_FILTER_CYCLE[(cur_idx + 1) % len(self.TIER_FILTER_CYCLE)]
@@ -2110,7 +2110,7 @@ class SupporterManageView(core.SafeView):
         f_lbl = self.TIER_FILTER_LABELS.get(self.tier_filter, "🌐 전체 등급")
         await self.refresh_message(interaction, notice=f"🔍 대시보드 리스트 필터가 **{f_lbl}** 기준으로 변경되었습니다.")
 
-    @discord.ui.button(label="🗑️칭호", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="칭호회수", style=discord.ButtonStyle.secondary, row=4)
     async def btn_revoke_title(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2126,7 +2126,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🗑️ <@{self.target_user_id}> 님의 후원자 전용 칭호를 회수하고 기본 칭호로 초기화했습니다.",
         )
 
-    @discord.ui.button(label="🚫회수", style=discord.ButtonStyle.danger, row=4)
+    @discord.ui.button(label="전체회수", style=discord.ButtonStyle.danger, row=4)
     async def btn_revoke_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2135,7 +2135,7 @@ class SupporterManageView(core.SafeView):
             interaction,
             f"revoke_supporter:{self.target_user_id}",
             f"⚠️ **<@{self.target_user_id}> 님의 모든 후원자 칭호·배지 및 자격을 회수합니다!**\n"
-            "정말 회수하시려면 **15초 이내에 `[🚫 전체회수]` 버튼을 한 번 더** 눌러주세요.",
+            "정말 회수하시려면 **15초 이내에 `[전체회수]` 버튼을 한 번 더** 눌러주세요.",
         ):
             return
         await core.safe_defer(interaction)
@@ -2427,7 +2427,7 @@ class GuildDataDeleteView(core.SafeView):
         return discord.Embed(
             title=f"⚠️ [{self.guild_name}] 서버 데이터 영구 파기 확인",
             description=(
-                "아래 **`[⚠️ 이 서버의 모든 설정·통계 영구 삭제]`** 버튼을 누르시면 현재 서버의 모든 설정 데이터가 즉시 파기되며 **복구할 수 없습니다.**\n\n"
+                "아래 **`[⚠️ 서버 데이터 영구 삭제]`** 버튼을 누르시면 현재 서버의 모든 설정 데이터가 즉시 파기되며 **복구할 수 없습니다.**\n\n"
                 "• 감사 로그 설정 · 서버 채팅/음성 통계 · 서버 출석부\n"
                 "• 자동 고정 메시지 · 환영/작별 배너 · 1:1 문의 티켓 · 역할 지급 패널\n"
                 "• 서버 공동 농장 · 임시 음성방 · 예약 이벤트 · 카운트다운 · 기능 ON/OFF 설정"
@@ -2447,7 +2447,7 @@ class GuildDataDeleteView(core.SafeView):
             return False
         return True
 
-    @discord.ui.button(label="⚠️ 이 서버의 모든 설정·통계 영구 삭제", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="⚠️ 서버 데이터 영구 삭제", style=discord.ButtonStyle.danger, row=0)
     async def btn_confirm_guild_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)

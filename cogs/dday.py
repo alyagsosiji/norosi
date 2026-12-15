@@ -5062,18 +5062,21 @@ class BirthdayBoardView(core.SafeView):
         )
 
         # 서버별 실시간 생일 카운트다운 컴포넌트 필드
+        theme_disp = core.resolve_birthday_theme_display(summary)
         if today_list:
             t_first = today_list[0]
+            rem_txt = core.format_birthday_remaining_time(t_first)
             cd_val = (
                 f"🎉 **생일 파티 진행 중!** (`{len(today_list)}명`)\n"
-                f"⏰ 자정 종료까지: <t:{summary['party_end_ts']}:R> (`{t_first['hours_left']:02d}시간 {t_first['minutes_left']:02d}분`)\n"
+                f"⏰ <t:{summary['party_end_ts']}:R> (`{rem_txt}`)\n"
                 f"{t_first['progress_bar']} **`100%`**"
             )
         elif next_entry is not None:
+            rem_txt = core.format_birthday_remaining_time(next_entry)
             cd_val = (
                 f"🎯 <@{next_entry['user_id']}> (`{next_entry['month']:02d}/{next_entry['day']:02d}` · {next_entry['season_badge']})\n"
                 f"⏰ 실시간 카운트다운: <t:{next_entry['target_ts']}:R>\n"
-                f"🕒 **`D-{next_entry['days_left']}`** (`{next_entry['hours_left']:02d}시간 {next_entry['minutes_left']:02d}분` 남음)\n"
+                f"🕒 **`D-{next_entry['days_left']}`** · `{rem_txt}`\n"
                 f"{next_entry['progress_bar']} **`{next_entry['progress_pct']}%`**"
             )
         else:
@@ -5089,7 +5092,8 @@ class BirthdayBoardView(core.SafeView):
                 f"👥 등록 멤버: **`{summary['total_count']}명`**\n"
                 f"📅 이번 달 생일: **`{summary['this_month_count']}명`**\n"
                 f"🔥 30일 이내: **`{summary['within_30d_count']}명`**\n"
-                f"✨ 효과 테마: **{theme_meta['label']}**"
+                f"✨ 현재 테마: **{theme_disp['effective_label']}**\n"
+                f"-# 다음 테마: {theme_disp['next_label']}"
             ),
             inline=True,
         )
@@ -5134,7 +5138,7 @@ class BirthdayBoardView(core.SafeView):
         )
         await interaction.response.send_modal(BirthdayRegisterModal(self, existing_bday=existing))
 
-    @discord.ui.button(label="🗑️ 내 생일 삭제", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="🗑️ 내 생일 삭제", style=discord.ButtonStyle.danger, row=2)
     async def delete_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild or self.guild
         if guild is None:
@@ -5197,11 +5201,11 @@ class BirthdayBoardView(core.SafeView):
             )
         else:
             await interaction.followup.send(
-                f"ℹ️ **[{guild.name}]** 서버에 **{interaction.user.display_name}**님의 등록된 생일 정보가 없습니다.",
+                f"ℹ️ **[{guild.name}]** 서버에 **{interaction.user.display_name}**님의 등록된 생일 정보가 없습니다.\n-# 등록하시려면 위 `[🎂 내 생일 등록]` 버튼을 눌러주세요!",
                 ephemeral=True,
             )
 
-    @discord.ui.button(label="⏱️ 카운트다운", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="⏱️ 카운트다운", style=discord.ButtonStyle.primary, row=0)
     async def open_countdown_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild or self.guild
         await core.safe_defer(interaction, ephemeral=True)
@@ -5436,13 +5440,15 @@ class ServerBirthdayCountdownView(core.SafeView):
             "soon": f"30일 이내 임박 생일 ({len(filtered)}명)",
         }
 
+        theme_disp = core.resolve_birthday_theme_display(summary, focus_entry=focus)
         if focus is not None:
+            rem_txt = core.format_birthday_remaining_time(focus)
             if focus["is_today"]:
                 focus_block = (
                     f"{divider}\n"
                     f"🎉 **TODAY! 오늘 생일 주인공:** <@{focus['user_id']}> (`{focus['user_name']}`)\n"
                     f"📅 **생일:** `{focus['month']:02d}월 {focus['day']:02d}일` ({focus['season_badge']})\n"
-                    f"⏰ **파티 종료(자정)까지:** <t:{summary['party_end_ts']}:R> (`{focus['hours_left']:02d}시간 {focus['minutes_left']:02d}분`)\n"
+                    f"⏰ **파티 종료(자정)까지:** <t:{summary['party_end_ts']}:R> (`{rem_txt}`)\n"
                     f"{focus['progress_bar']} **`100%`**"
                 )
             else:
@@ -5450,7 +5456,7 @@ class ServerBirthdayCountdownView(core.SafeView):
                     f"{divider}\n"
                     f"🎯 **포커스 카운트다운:** <@{focus['user_id']}> (`{focus['user_name']}`)\n"
                     f"📅 **생일:** `{focus['month']:02d}월 {focus['day']:02d}일` ({focus['season_badge']})\n"
-                    f"⏰ **실시간 카운트다운:** <t:{focus['target_ts']}:R> · **`D-{focus['days_left']}`** (`{focus['hours_left']:02d}시간 {focus['minutes_left']:02d}분` 남음)\n"
+                    f"⏰ **실시간 카운트다운:** <t:{focus['target_ts']}:R> · **`D-{focus['days_left']}`** (`{rem_txt}`)\n"
                     f"{focus['progress_bar']} **`{focus['progress_pct']}%`**"
                 )
             if focus.get("memo"):
@@ -5472,7 +5478,10 @@ class ServerBirthdayCountdownView(core.SafeView):
         )
         embed.add_field(
             name="🎨 현재 애니메이션 효과",
-            value=f"**{theme_meta['label']}** *(하단 `[🎨 효과 전환]`으로 4종 애니메이션 미리보기)*",
+            value=(
+                f"**{theme_disp['effective_label']}**\n"
+                f"-# 하단 `[🎨 효과 전환]` 클릭 시 **{theme_disp['next_label']}** 미리보기 (총 4종)"
+            ),
             inline=False,
         )
         if has_banner:
@@ -5529,7 +5538,7 @@ class ServerBirthdayCountdownView(core.SafeView):
         self.filter_mode = "month"
         await self._render_update(interaction)
 
-    @discord.ui.button(label="🔥 30일 이내", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔥 30일", style=discord.ButtonStyle.secondary, row=1)
     async def filter_soon_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.filter_mode = "soon"
@@ -5608,7 +5617,7 @@ class PostedBirthdayBoardView(core.SafeView):
         label="🗑️ 내 생일 삭제",
         style=discord.ButtonStyle.danger,
         custom_id="norosi:PostedBirthdayBoardView:delete_my_bday_btn",
-        row=0,
+        row=2,
     )
     async def delete_my_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild
@@ -5669,7 +5678,7 @@ class PostedBirthdayBoardView(core.SafeView):
         label="🔄 새로고침",
         style=discord.ButtonStyle.secondary,
         custom_id="norosi:PostedBirthdayBoardView:refresh_public_board_btn",
-        row=0,
+        row=1,
     )
     async def refresh_public_board_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild
@@ -5708,7 +5717,7 @@ class PostedBirthdayBoardView(core.SafeView):
         label="⏱️ 카운트다운",
         style=discord.ButtonStyle.primary,
         custom_id="norosi:PostedBirthdayBoardView:countdown_detail_btn",
-        row=1,
+        row=0,
     )
     async def countdown_detail_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild

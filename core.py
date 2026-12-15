@@ -1177,8 +1177,8 @@ class SafeView(discord.ui.View):
         return super().add_item(item)
 
     @classmethod
-    def _reflow_mobile_component_rows(cls, rows: list[dict], max_row_px: float = 375.0) -> list[dict]:
-        """여유 행(최대 5행)이 있는 뷰에서 모바일 가로 폭(max_row_px)을 넘는 버튼 줄을 균형 분할합니다."""
+    def _reflow_mobile_component_rows(cls, rows: list[dict], max_row_px: float = 310.0) -> list[dict]:
+        """여유 행(최대 5행)이 있는 뷰에서 모바일 가로 폭(max_row_px)을 넘는 버튼 줄을 가장 균형 있게 자동 분할합니다."""
         out = [{"type": r.get("type", 1), "components": list(r.get("components") or [])} for r in (rows or [])]
         while len(out) < 5:
             best_idx = -1
@@ -1195,17 +1195,21 @@ class SafeView(discord.ui.View):
                 break
             cs = out[best_idx]["components"]
             n = len(cs)
-            if n == 5:
-                split = 3 if estimate_mobile_row_px({"type": 1, "components": cs[:3]}) <= max_row_px else 2
-            elif n == 4:
-                split = 2
-            elif n == 3:
-                split = 2
-            else:
-                split = 1
+            # 분할 후 양쪽 행 중 최대 폭이 가장 작아지는 균형 분할 지점 선택
+            best_split = max(1, n // 2)
+            best_pair_max = float("inf")
+            for cand in range(1, n):
+                lw = estimate_mobile_row_px({"type": 1, "components": cs[:cand]})
+                rw = estimate_mobile_row_px({"type": 1, "components": cs[cand:]})
+                pair_max = max(lw, rw)
+                if pair_max < best_pair_max - 0.5 or (
+                    abs(pair_max - best_pair_max) <= 0.5 and cand > best_split
+                ):
+                    best_pair_max = pair_max
+                    best_split = cand
             out[best_idx:best_idx + 1] = [
-                {"type": 1, "components": cs[:split]},
-                {"type": 1, "components": cs[split:]},
+                {"type": 1, "components": cs[:best_split]},
+                {"type": 1, "components": cs[best_split:]},
             ]
         return out
 
@@ -1287,18 +1291,18 @@ class SafeView(discord.ui.View):
         print(f"⚠️ [UI View 버튼 오류] {type(self).__name__}.{item_label}: {type(error).__name__}: {error}", flush=True)
         traceback.print_exc()
         if isinstance(error, discord.Forbidden):
-            msg = "❌ 봇에 이 채널/역할을 제어할 권한이 부족합니다. 서버 권한 설정을 확인해 주세요."
+            msg = "❌ 봇에 이 채널·역할을 제어할 권한이 부족해요.\n-# 서버 관리자에게 봇 권한(메시지·임베드·역할 관리)을 확인해 달라고 요청해 주세요."
         elif isinstance(error, discord.NotFound):
-            msg = "⌛ 메시지 또는 요청이 만료되었습니다. `/설정`이나 해당 명령어로 패널을 새로 열어주세요."
+            msg = "⌛ 이 버튼 메뉴의 유효 시간이 지났어요.\n-# `/설정` 또는 해당 명령어를 다시 입력해 새 화면을 열어 주세요!"
         elif isinstance(error, discord.HTTPException):
             if getattr(error, "status", None) == 429:
-                msg = "⏳ 디스코드 요청 제한(Rate Limit)이 잠시 발생했습니다. 2~3초 뒤 다시 눌러주세요."
+                msg = "⏳ 잠시 요청이 몰려 제한(Rate Limit)이 걸렸어요.\n-# 2~3초 뒤에 버튼을 다시 눌러 주세요!"
             else:
-                msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+                msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했어요.\n-# 잠시 후 버튼을 다시 눌러 주세요."
         else:
             record_runtime_error(f"{type(self).__name__}.{item_label}", error)
             safe_err = redact_secrets(str(error))[:160]
-            msg = f"⚠️ 버튼 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`"
+            msg = f"⚠️ 버튼 처리 중 일시적인 오류가 발생했어요.\n-# 잠시 후 다시 시도하거나 문제가 계속되면 관리자에게 알려주세요. (`{safe_err}`)"
         try:
             await safe_send_response(interaction, msg, ephemeral=True)
         except Exception:
@@ -15268,6 +15272,96 @@ def _draw_4pt_sparkle(draw: Any, cx: float, cy: float, r: float, color: tuple[in
     draw.polygon(pts, fill=color)
 
 
+def format_birthday_remaining_time(entry: dict[str, Any] | None, *, compact: bool = False) -> str:
+    """생일 카운트다운 엔트리의 정확한 남은 시간을 자연스러운 한국어 문자열로 포맷합니다.
+
+    - 오늘 생일(`is_today=True`): 자정 종료까지 남은 시·분 (예: `자정까지 9시간 30분 남음`)
+    - 24시간 이상 남음(`exact_days > 0`): `4일 9시간 30분 남음` (compact: `4일 9시간 30분`)
+    - 24시간 미만 남음(`exact_days == 0`): `9시간 30분 남음`
+    """
+    if not isinstance(entry, dict):
+        return "생일 등록 대기중"
+    h = max(0, int(entry.get("hours_left", 0) or 0))
+    m = max(0, int(entry.get("minutes_left", 0) or 0))
+    if entry.get("is_today"):
+        if h == 0 and m == 0:
+            return "곧 자정 종료"
+        if h == 0:
+            return f"자정까지 {m}분" if compact else f"자정까지 {m}분 남음"
+        return f"자정까지 {h}시간 {m:02d}분" if compact else f"자정까지 {h}시간 {m:02d}분 남음"
+    exact_days = max(0, int(entry.get("exact_days", 0) or 0))
+    if exact_days > 0:
+        if compact:
+            return f"{exact_days}일 {h}시간 {m:02d}분"
+        return f"{exact_days}일 {h}시간 {m:02d}분 남음"
+    if h == 0 and m == 0:
+        return "곧 생일 시작!"
+    if h == 0:
+        return f"{m}분 남음"
+    return f"{h}시간 {m:02d}분" if compact else f"{h}시간 {m:02d}분 남음"
+
+
+def resolve_birthday_theme_display(
+    summary: dict[str, Any],
+    *,
+    focus_entry: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """현재 서버 테마 키와 실제 적용 중인 자동 모드(파티/임박/기본), 다음 전환 테마 정보를 반환합니다."""
+    theme_key = str(summary.get("theme_key") or "auto").strip().lower()
+    if theme_key not in BIRTHDAY_BOARD_THEMES:
+        theme_key = "auto"
+    theme_meta = BIRTHDAY_BOARD_THEMES[theme_key]
+    mode = str(summary.get("effective_mode") or "normal")
+    spot = focus_entry if isinstance(focus_entry, dict) else summary.get("next_entry")
+    today_list = summary.get("today_list") or []
+    is_party = bool((spot and spot.get("is_today")) or (focus_entry is None and today_list))
+
+    if theme_key == "auto":
+        if is_party:
+            effective_short = "자동(파티)"
+            effective_label = "✨ 자동 축제 · 파티 효과 적용중"
+        elif mode == "imminent":
+            effective_short = "자동(임박)"
+            effective_label = "✨ 자동 축제 · 임박 효과 적용중"
+        else:
+            effective_short = "자동 축제"
+            effective_label = "✨ 자동 축제 · 기본 효과"
+    else:
+        effective_short = str(theme_meta.get("short") or theme_key)
+        effective_label = str(theme_meta.get("label") or effective_short)
+
+    try:
+        nxt_idx = (BIRTHDAY_BOARD_THEME_ORDER.index(theme_key) + 1) % len(BIRTHDAY_BOARD_THEME_ORDER)
+    except ValueError:
+        nxt_idx = 0
+    next_key = BIRTHDAY_BOARD_THEME_ORDER[nxt_idx]
+    next_meta = BIRTHDAY_BOARD_THEMES[next_key]
+    return {
+        "theme_key": theme_key,
+        "effective_short": effective_short,
+        "effective_label": effective_label,
+        "next_key": next_key,
+        "next_label": str(next_meta.get("label") or next_key),
+    }
+
+
+def _clip_pil_text(draw: Any, text: str, font: Any, max_width: int) -> str:
+    """Pillow textbbox 측정으로 지정 픽셀 폭을 넘지 않도록 텍스트를 깔끔하게 줄입니다."""
+    s = str(text or "")
+    if not s or font is None or max_width <= 20:
+        return s
+    while len(s) > 4:
+        try:
+            bbox = draw.textbbox((0, 0), s, font=font)
+            tw = bbox[2] - bbox[0]
+        except Exception:
+            break
+        if tw <= max_width:
+            break
+        s = s[:-2].rstrip() + "…"
+    return s
+
+
 def build_birthday_board_banner_gif_bytes(
     summary: dict[str, Any],
     *,
@@ -15282,6 +15376,7 @@ def build_birthday_board_banner_gif_bytes(
         frames_n = max(6, min(20, int(num_frames)))
         theme_key = str(summary.get("theme_key") or "auto")
         theme_meta = BIRTHDAY_BOARD_THEMES.get(theme_key, BIRTHDAY_BOARD_THEMES["auto"])
+        theme_disp = resolve_birthday_theme_display(summary, focus_entry=focus_entry)
         mode = str(summary.get("effective_mode") or "normal")
         guild_name = _sanitize_grid_text(str(summary.get("guild_name") or "서버"))[:22]
         total_cnt = int(summary.get("total_count", 0) or 0)
@@ -15324,6 +15419,7 @@ def build_birthday_board_banner_gif_bytes(
         font_sub = _get_grid_font(16, bold=False)
         font_badge_big = _get_grid_font(34, bold=True)
         font_badge_sm = _get_grid_font(14, bold=True)
+        font_badge_xs = _get_grid_font(12, bold=True)
         font_xs = _get_grid_font(13, bold=False)
 
         # 결정적 시드 기반 파티클 (프레임 간 완벽한 순환 루프)
@@ -15378,36 +15474,38 @@ def build_birthday_board_banner_gif_bytes(
             for i in range(14)
         ]
 
-        # 표시 텍스트 미리 정제
-        header_txt = _sanitize_grid_text(f"BIRTHDAY BOARD  ·  {guild_name}")
-        theme_tag = _sanitize_grid_text(f"{theme_meta['short']}  |  {total_cnt}명 등록")
+        # 표시 텍스트 미리 정제 (정확한 잔여 일·시·분 및 실효 테마 표기)
+        header_txt = _sanitize_grid_text(f"생일 전광판  ·  {guild_name}")
+        theme_short = _sanitize_grid_text(theme_disp["effective_short"])
+        badge_sub_fallback = None
         if is_party:
+            party_ref = focus_entry if focus_entry is not None else (today_list[0] if today_list else None)
             if focus_entry is not None:
                 hero_title = _sanitize_grid_text(f"HAPPY BIRTHDAY! {focus_entry.get('user_name', '멤버')}님")
                 hero_sub = _sanitize_grid_text(f"{int(focus_entry['month']):02d}월 {int(focus_entry['day']):02d}일  ·  오늘이 바로 생일 주인공!")
-                badge_main = "TODAY!"
-                badge_sub = _sanitize_grid_text(f"파티 {int(focus_entry.get('hours_left', 0))}h {int(focus_entry.get('minutes_left', 0)):02d}m 남음")
-                prog_pct = 100
             else:
                 names = ", ".join(str(x.get("user_name") or "멤버") for x in today_list[:2])
                 if len(today_list) > 2:
                     names += f" 외 {len(today_list) - 2}명"
                 hero_title = _sanitize_grid_text(f"HAPPY BIRTHDAY! {names}")
                 hero_sub = _sanitize_grid_text(f"오늘의 생일 주인공 {len(today_list)}명  ·  함께 축하해주세요!")
-                badge_main = "TODAY!"
-                badge_sub = _sanitize_grid_text("생일 파티 진행중")
-                prog_pct = 100
+            badge_main = "TODAY!"
+            badge_sub = _sanitize_grid_text(format_birthday_remaining_time(party_ref, compact=True))
+            prog_pct = 100
         elif spot is not None:
             s_name = _sanitize_grid_text(str(spot.get("user_name") or "멤버"))[:16]
             s_m, s_d = int(spot["month"]), int(spot["day"])
             s_days = int(spot["days_left"])
-            s_h, s_min = int(spot.get("hours_left", 0)), int(spot.get("minutes_left", 0))
+            s_ed = max(0, int(spot.get("exact_days", 0) or 0))
+            s_h = max(0, int(spot.get("hours_left", 0) or 0))
             hero_title = _sanitize_grid_text(f"다음 생일 주인공: {s_name}")
             memo_s = _sanitize_grid_text(str(spot.get("memo") or ""))[:24]
             memo_part = f"  ·  \"{memo_s}\"" if memo_s else f"  ·  이번 달 생일 {this_month_cnt}명"
             hero_sub = _sanitize_grid_text(f"{s_m:02d}월 {s_d:02d}일{memo_part}")
             badge_main = f"D-{s_days}"
-            badge_sub = _sanitize_grid_text(f"{s_h:02d}시간 {s_min:02d}분 남음")
+            badge_sub = _sanitize_grid_text(format_birthday_remaining_time(spot, compact=False))
+            if s_ed > 0:
+                badge_sub_fallback = _sanitize_grid_text(f"{s_ed}일 {s_h}시간 남음")
             prog_pct = int(spot.get("progress_pct", 50) or 50)
         else:
             hero_title = _sanitize_grid_text("우리 서버 첫 생일을 등록해보세요!")
@@ -15416,18 +15514,29 @@ def build_birthday_board_banner_gif_bytes(
             badge_sub = _sanitize_grid_text("생일 등록 대기중")
             prog_pct = 0
 
-        # 제목 길이 클리핑
-        if font_title is not None:
-            tmp_draw = ImageDraw.Draw(base_bg)
-            max_tw = 470
-            while len(hero_title) > 10:
-                try:
-                    tw = tmp_draw.textbbox((0, 0), hero_title, font=font_title)[2]
-                except Exception:
-                    break
-                if tw <= max_tw:
-                    break
-                hero_title = hero_title[:-2] + "…"
+        prog_label = _sanitize_grid_text(f"진행률 {prog_pct}%  ·  테마: {theme_short}  ·  {total_cnt}명 등록")
+
+        # 영역별 폭 클리핑 (우측 카운트다운 박스 rx1=532와 겹침 방지)
+        tmp_draw = ImageDraw.Draw(base_bg)
+        header_txt = _clip_pil_text(tmp_draw, header_txt, font_tag, 470)
+        hero_title = _clip_pil_text(tmp_draw, hero_title, font_title, 470)
+        hero_sub = _clip_pil_text(tmp_draw, hero_sub, font_sub, 470)
+        prog_label = _clip_pil_text(tmp_draw, prog_label, font_xs, 466)
+
+        # 우측 카운트다운 뱃지 하단 텍스트가 180px을 넘으면 컴팩트 폰트/축약 문자열 자동 선택
+        badge_sub_font = font_badge_sm
+        if font_badge_sm is not None:
+            try:
+                sb_w = tmp_draw.textbbox((0, 0), badge_sub, font=font_badge_sm)[2]
+                if sb_w > 180:
+                    badge_sub_font = font_badge_xs or font_badge_sm
+                    sb_w2 = tmp_draw.textbbox((0, 0), badge_sub, font=badge_sub_font)[2]
+                    if sb_w2 > 180 and badge_sub_fallback:
+                        badge_sub = badge_sub_fallback
+                        badge_sub_font = font_badge_sm
+                    badge_sub = _clip_pil_text(tmp_draw, badge_sub, badge_sub_font, 180)
+            except Exception:
+                pass
 
         palette_frames: list[Any] = []
         for f_idx in range(frames_n):
@@ -15541,23 +15650,22 @@ def build_birthday_board_banner_gif_bytes(
             draw.text((40, 36), header_txt, font=font_tag, fill=(*accent, 245))
             draw.text((40, 62), hero_title, font=font_title, fill=(255, 255, 255, 255))
             draw.text((40, 102), hero_sub, font=font_sub, fill=(224, 228, 250, 235))
-            prog_label = _sanitize_grid_text(f"COUNTDOWN PROGRESS  {prog_pct}%   ·   {theme_tag}")
             draw.text((40, 127), prog_label, font=font_xs, fill=(205, 218, 245, 220))
 
             # 우측 카운트다운 뱃지 텍스트 중앙 정렬
             rcx = (rx1 + rx2) // 2
-            top_lbl = _sanitize_grid_text("SERVER COUNTDOWN")
+            top_lbl = _sanitize_grid_text("실시간 카운트다운")
             try:
                 tb = draw.textbbox((0, 0), top_lbl, font=font_xs)
                 draw.text((rcx - (tb[2] - tb[0]) // 2, ry1 + 14), top_lbl, font=font_xs, fill=(*accent, 230))
                 mb = draw.textbbox((0, 0), badge_main, font=font_badge_big)
                 draw.text((rcx - (mb[2] - mb[0]) // 2, ry1 + 42), badge_main, font=font_badge_big, fill=(255, 255, 255, 255))
-                sb = draw.textbbox((0, 0), badge_sub, font=font_badge_sm)
-                draw.text((rcx - (sb[2] - sb[0]) // 2, ry1 + 96), badge_sub, font=font_badge_sm, fill=(255, 236, 178, 245))
+                sb = draw.textbbox((0, 0), badge_sub, font=badge_sub_font)
+                draw.text((rcx - (sb[2] - sb[0]) // 2, ry1 + 98), badge_sub, font=badge_sub_font, fill=(255, 236, 178, 245))
             except Exception:
                 draw.text((rx1 + 18, ry1 + 14), top_lbl, font=font_xs, fill=(*accent, 230))
                 draw.text((rx1 + 24, ry1 + 46), badge_main, font=font_badge_big, fill=(255, 255, 255, 255))
-                draw.text((rx1 + 18, ry1 + 96), badge_sub, font=font_badge_sm, fill=(255, 236, 178, 245))
+                draw.text((rx1 + 18, ry1 + 98), badge_sub, font=badge_sub_font, fill=(255, 236, 178, 245))
 
             rgb_frame = frame.convert("RGB")
             adapt_pal = getattr(getattr(Image, "Palette", Image), "ADAPTIVE", getattr(Image, "ADAPTIVE", 1))

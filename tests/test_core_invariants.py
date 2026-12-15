@@ -4927,9 +4927,9 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertEqual(pub_view.countdown_detail_btn.label, "⏱️ 카운트다운")
                 self.assertEqual(pub_view.cycle_theme_btn.label, "🎨 테마 전환")
                 pub_rows = pub_view.to_components()
-                self.assertEqual(len(pub_rows), 2)
+                self.assertEqual(len(pub_rows), 3)
                 for rdict in pub_rows:
-                    self.assertLessEqual(core.estimate_mobile_row_px(rdict), 385.0)
+                    self.assertLessEqual(core.estimate_mobile_row_px(rdict), 350.0)
                 for item in pub_view.children:
                     self.assertTrue(bool(getattr(item, "custom_id", None)))
                     self.assertIsNone(getattr(item, "emoji", None))
@@ -5109,6 +5109,29 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertEqual(snap_b["next_entry"]["user_id"], 6001)
                 self.assertEqual(snap_b["next_entry"]["season_badge"], "❄️ 겨울")
 
+                # 1b) Remaining-time & theme display helpers (fixes days omission & auto theme mismatch)
+                self.assertEqual(
+                    core.format_birthday_remaining_time(snap_a["today_list"][0]),
+                    "자정까지 9시간 30분 남음",
+                )
+                self.assertEqual(
+                    core.format_birthday_remaining_time(entry_5002),
+                    "4일 9시간 30분 남음",
+                )
+                self.assertEqual(
+                    core.format_birthday_remaining_time({"is_today": False, "exact_days": 0, "hours_left": 9, "minutes_left": 30}),
+                    "9시간 30분 남음",
+                )
+                auto_today_theme = core.resolve_birthday_theme_display(snap_a)
+                self.assertIn("자동", auto_today_theme["effective_label"])
+                self.assertIn("파티", auto_today_theme["effective_label"])
+                self.assertIn("컨페티", auto_today_theme["next_label"])
+                auto_imminent = core.resolve_birthday_theme_display(
+                    {"theme_key": "auto", "effective_mode": "imminent", "today_list": []}
+                )
+                self.assertIn("자동", auto_imminent["effective_label"])
+                self.assertIn("임박", auto_imminent["effective_label"])
+
                 # 2) Per-server theme cycle & isolation
                 self.assertEqual(core.get_guild_birthday_theme(d, guild_a.id), "auto")
                 self.assertEqual(core.cycle_guild_birthday_theme_in_data(d, guild_a.id), "confetti")
@@ -5116,8 +5139,9 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertEqual(core.get_guild_birthday_theme(d, guild_b.id), "auto")
                 core.save_data(d)
 
-                # 3) Animated GIF renderer executes all frames & produces valid GIF payload when Pillow is present
+                # 3) Animated GIF renderer executes all frames, draws pure Korean remaining-time/theme labels, and produces valid GIF payload
                 saved_gif_calls = []
+                drawn_texts = []
 
                 class _DummyImg:
                     def __init__(self, mode="RGBA", size=(760, 210)):
@@ -5135,8 +5159,10 @@ class TestFishingBanners(unittest.TestCase):
                     def rectangle(self, *a, **kw): pass
                     def ellipse(self, *a, **kw): pass
                     def rounded_rectangle(self, *a, **kw): pass
-                    def text(self, *a, **kw): pass
-                    def textbbox(self, *a, **kw): return (0, 0, 120, 20)
+                    def text(self, xy, text, *a, **kw):
+                        drawn_texts.append(str(text))
+                    def textbbox(self, xy, text, *a, **kw):
+                        return (0, 0, max(20, len(str(text)) * 10), 20)
 
                 fake_image_mod = types.SimpleNamespace(
                     new=lambda mode, size, color=None: _DummyImg(mode, size),
@@ -5152,8 +5178,16 @@ class TestFishingBanners(unittest.TestCase):
                         gif_bytes, gif_name = core.build_birthday_board_banner_gif_bytes(snap_t, num_frames=8)
                         self.assertEqual(gif_name, "birthday_board_banner.gif")
                         self.assertTrue(gif_bytes.startswith(b"GIF89a"))
-                    self.assertEqual(len(saved_gif_calls), 4)
-                    for kw in saved_gif_calls:
+                    # Also render a multi-day upcoming board (guild_b) to verify days+hours+minutes text on GIF
+                    snap_b_gif = core.compute_guild_birthday_countdowns(
+                        d, guild_b.id, guild_name=guild_b.name, member_filter=guild_b.get_member, now_kst=now_fixed, theme_override="auto"
+                    )
+                    core.build_birthday_board_banner_gif_bytes(snap_b_gif, num_frames=4)
+                    self.assertEqual(len(saved_gif_calls), 5)
+                    self.assertTrue(any("자정까지 9시간 30분" in t for t in drawn_texts), f"Expected Korean today countdown in GIF: {drawn_texts[:20]}")
+                    self.assertTrue(any("일 9시간 30분" in t for t in drawn_texts), f"Expected Korean multi-day countdown in GIF: {drawn_texts[-20:]}")
+                    self.assertTrue(any("테마:" in t for t in drawn_texts), f"Expected Korean theme tag in GIF: {drawn_texts[:20]}")
+                    for kw in saved_gif_calls[:4]:
                         self.assertEqual(kw.get("format"), "GIF")
                         self.assertTrue(kw.get("save_all"))
                         self.assertEqual(kw.get("loop"), 0)
@@ -5169,6 +5203,7 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertTrue(any("실시간 카운트다운" in fn for fn in field_names))
                 self.assertTrue(any("애니메이션" in fn for fn in field_names))
                 self.assertIn("<t:", emb_with_banner.fields[0].value)
+                self.assertIn("다음 테마:", "\n".join(f.value for f in emb_with_banner.fields))
 
                 # 5) ServerBirthdayCountdownView interactive filters, member selector, theme preview, focus-me, and mobile width
                 cd_view = dday_cog.ServerBirthdayCountdownView(user_2, guild_a, d)
@@ -5234,6 +5269,143 @@ class TestFishingBanners(unittest.TestCase):
                 )
                 await pub_v.cycle_theme_btn.callback(inter_admin_theme)
                 self.assertEqual(core.get_guild_birthday_theme(core.load_data(), guild_a.id), "sakura")
+            finally:
+                cleanup()
+
+        asyncio.run(_run())
+
+    def test_mobile_button_ux_no_truncation_and_no_cramped_emojis(self):
+        """Ensure SafeView mobile reflow threshold <=310px, zero cramped no-space emoji button labels, and mobile-safe widths across key feature views."""
+        import ast
+        import inspect
+        import pathlib
+        import re
+        import types
+        import discord
+        from cogs import (
+            dashboard as dash_mod,
+            dday as dday_cog,
+            fishing as fish_cog,
+            gacha as gacha_cog,
+            genshin as gi_cog,
+            help as help_cog,
+            hsr as hsr_cog,
+            life as life_cog,
+            logger as log_cog,
+            music as music_cog,
+            other_life as ol_cog,
+            routine as routine_cog,
+        )
+
+        # 1) SafeView mobile reflow threshold tightened to <=310px
+        sig = inspect.signature(core.SafeView._reflow_mobile_component_rows)
+        self.assertLessEqual(float(sig.parameters["max_row_px"].default), 310.0)
+
+        # 2) Zero cramped no-space emoji button labels across all cogs/*.py
+        cramped_re = re.compile(
+            r"^([\U0001F300-\U0001FAFF\u2600-\u27BF\u23E9-\u23FA][\uFE0F\u20E3\u200D\U0001F300-\U0001FAFF]*)([가-힣A-Za-z0-9/+\-])"
+        )
+        cogs_dir = pathlib.Path(__file__).resolve().parent.parent / "cogs"
+        cramped_hits = []
+        for py_path in sorted(cogs_dir.glob("*.py")):
+            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    fn = node.func
+                    fname = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+                    if fname in ("Button", "button"):
+                        for kw in node.keywords:
+                            if kw.arg == "label":
+                                for sub in ast.walk(kw.value):
+                                    if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and cramped_re.match(sub.value):
+                                        cramped_hits.append((py_path.name, node.lineno, sub.value))
+        self.assertEqual(cramped_hits, [], f"Found cramped no-space emoji button labels: {cramped_hits[:10]}")
+
+        # 3) Realistic mobile row width check across key feature views (<= 350px real px, <= 5 rows)
+        def _real_btn_px(lbl: str, has_emoji: bool = False) -> float:
+            px = 28.0 + (20.0 if has_emoji else 0.0)
+            for ch in lbl:
+                cp = ord(ch)
+                if cp >= 0x1F000 or (0x2600 <= cp <= 0x27BF) or (0x2300 <= cp <= 0x23FF):
+                    px += 19.0
+                elif ch in ("\ufe0f", "\u200d", "\u20e3"):
+                    px += 0.0
+                elif cp > 127:
+                    px += 13.0
+                else:
+                    px += 7.5
+            return px
+
+        def _real_row_px(row_dict: dict) -> float:
+            btns = [c for c in row_dict.get("components", []) if c.get("type") == 2]
+            if not btns:
+                return 0.0
+            return sum(_real_btn_px(str(b.get("label") or ""), bool(b.get("emoji"))) for b in btns) + max(0, len(btns) - 1) * 8.0
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            try:
+                fake_user = types.SimpleNamespace(
+                    id=501,
+                    display_name="모바일유저",
+                    mention="<@501>",
+                    guild_permissions=discord.Permissions(administrator=True),
+                )
+                fake_guild = types.SimpleNamespace(
+                    id=200,
+                    name="모바일서버",
+                    owner_id=501,
+                    get_member=lambda uid: fake_user if uid == 501 else None,
+                    get_channel=lambda cid: None,
+                    me=types.SimpleNamespace(id=1, display_name="Norosi", mention="<@1>"),
+                )
+                fake_bot = types.SimpleNamespace(
+                    user=types.SimpleNamespace(id=1, display_name="Norosi"),
+                    owner_id=501,
+                    get_cog=lambda n: None,
+                    cogs={},
+                )
+                data = core.load_data()
+                views_to_check = [
+                    ("BirthdayBoardView", dday_cog.BirthdayBoardView(fake_user, fake_guild, data)),
+                    ("PostedBirthdayBoardView", dday_cog.PostedBirthdayBoardView()),
+                    ("ServerBirthdayCountdownView", dday_cog.ServerBirthdayCountdownView(fake_user, fake_guild, data)),
+                    ("FishingCastView", fish_cog.FishingCastView(fake_user, guild_id=200)),
+                    ("FishingBagView", fish_cog.FishingBagView(fake_user, guild_id=200)),
+                    ("FishingPokedexView", fish_cog.FishingPokedexView(fake_user, guild_id=200)),
+                    ("FishingShopView", fish_cog.FishingShopView(fake_user, guild_id=200)),
+                    ("GachaPullAgainView", gacha_cog.GachaPullAgainView(fake_user, guild_id=200)),
+                    ("PlaylistStudioView", music_cog.PlaylistStudioView(fake_user, fake_user, data)),
+                    ("VoicePlayerControlView", music_cog.VoicePlayerControlView(guild_id=200)),
+                    ("DailyRoutineHubView", routine_cog.DailyRoutineHubView(fake_user, guild_id=200)),
+                    ("HelpCategoryView", help_cog.HelpCategoryView()),
+                    ("FarmView", life_cog.FarmView(fake_user, guild_id=200)),
+                    ("OtherLifeCollectionView", ol_cog.OtherLifeCollectionView(fake_user, guild_id=200)),
+                    ("OtherLifeGameView", ol_cog.OtherLifeGameView(fake_user, guild_id=200)),
+                    ("GenshinPokedexView", gi_cog.GenshinPokedexView(fake_user, guild_id=200)),
+                    ("HSRPokedexView", hsr_cog.HSRPokedexView(fake_user, guild_id=200)),
+                    ("MasterDashboardView:home", dash_mod.MasterDashboardView(bot=fake_bot, user=fake_user, guild=fake_guild, data=data)),
+                ]
+                for mod in core.GUILD_FEATURE_MODULES:
+                    views_to_check.append(
+                        (f"GuildFeatureToggleView:{mod['key']}", dash_mod.GuildFeatureToggleView(bot=fake_bot, user=fake_user, guild=fake_guild, data=data, initial_module_key=mod["key"]))
+                    )
+                for sel_cat in (None, "message"):
+                    slh = log_cog.ServerLogHubView(guild=fake_guild, guild_cfg={})
+                    slh.selected_category = sel_cat
+                    slh.rebuild_components()
+                    views_to_check.append((f"ServerLogHubView:{sel_cat}", slh))
+
+                for vname, vobj in views_to_check:
+                    rows = vobj.to_components()
+                    self.assertLessEqual(len(rows), 5, f"{vname}: exceeds 5 action rows ({len(rows)})")
+                    for idx, rdict in enumerate(rows):
+                        rpx = _real_row_px(rdict)
+                        self.assertLessEqual(
+                            rpx,
+                            350.0,
+                            f"{vname} row {idx} exceeds 350px mobile budget ({rpx:.1f}px): {[c.get('label') for c in rdict.get('components', [])]}",
+                        )
             finally:
                 cleanup()
 

@@ -507,30 +507,30 @@ class FishingCastView(core.SafeView):
         self.bait_select.refresh()
         self.bait_select.disabled = phase in ("waiting_bite", "biting")
 
-        # 핵심 액션 버튼 상태 (간결한 라벨로 6,000B 페이로드 여유 유지)
+        # 핵심 액션 버튼 상태 (모바일 줄바꿈/말줄임 방지용 간결 라벨)
         if phase == "waiting_bite":
             self.btn_cast.disabled = True
-            self.btn_cast.label = "🌊 대기중..."
+            self.btn_cast.label = "대기중"
             self.btn_pull.disabled = True
             self.btn_pull.style = discord.ButtonStyle.secondary
-            self.btn_pull.label = "⏳대기"
+            self.btn_pull.label = "대기"
             self.btn_retract.disabled = False
         elif phase == "biting":
             self.btn_cast.disabled = True
-            self.btn_cast.label = "⚡입질"
+            self.btn_cast.label = "입질!"
             self.btn_pull.disabled = False
             self.btn_pull.style = discord.ButtonStyle.success
-            self.btn_pull.label = "🎣당겨!"
+            self.btn_pull.label = "당겨!"
             self.btn_retract.disabled = False
         else:
             self.btn_cast.disabled = False
-            self.btn_cast.label = "⚡빠른" if auto_on else "🪝투척"
+            self.btn_cast.label = "빠른" if auto_on else "투척"
             self.btn_pull.disabled = True
             self.btn_pull.style = discord.ButtonStyle.secondary
-            self.btn_pull.label = "🎣당겨"
+            self.btn_pull.label = "당겨"
             self.btn_retract.disabled = True
 
-        self.btn_auto_toggle.label = "⏩ON" if auto_on else "⏩OFF"
+        self.btn_auto_toggle.label = "자동 켬" if auto_on else "자동 끔"
         self.btn_auto_toggle.style = discord.ButtonStyle.primary if auto_on else discord.ButtonStyle.secondary
         self.btn_open_banner.label = banner["button_label"]
         self.btn_open_banner.style = discord.ButtonStyle.primary if banner["id"] != "standard" else discord.ButtonStyle.secondary
@@ -549,12 +549,12 @@ class FishingCastView(core.SafeView):
         cur_fish = cur_entry.get("fish") if isinstance(cur_entry, dict) else (pending[0] if pending else None)
         is_cur_locked = bool(isinstance(cur_fish, dict) and cur_fish.get("locked"))
         if len(pending) > 1:
-            self.btn_sell_last.label = f"💰 {len(pending)}건 판매"
-            self.btn_tank_last.label = "🐠 전시"
+            self.btn_sell_last.label = f"{len(pending)}건판매"
+            self.btn_tank_last.label = "전시"
         else:
-            self.btn_sell_last.label = "💰 판매"
-            self.btn_tank_last.label = "🐠 수족관"
-        self.btn_lock_last.label = "🔓 해제" if is_cur_locked else "🔒 잠금"
+            self.btn_sell_last.label = "판매"
+            self.btn_tank_last.label = "수족관"
+        self.btn_lock_last.label = "해제" if is_cur_locked else "잠금"
         self.btn_lock_last.style = discord.ButtonStyle.danger if is_cur_locked else discord.ButtonStyle.secondary
         self.btn_sell_last.disabled = not has_catch
         self.btn_tank_last.disabled = not has_catch
@@ -961,7 +961,7 @@ class FishingCastView(core.SafeView):
                     except Exception:
                         pass
 
-    @discord.ui.button(label="🪝투척", style=discord.ButtonStyle.primary, row=2)
+    @discord.ui.button(label="투척", style=discord.ButtonStyle.primary, row=2)
     async def btn_cast(self, interaction: discord.Interaction, button: discord.ui.Button):
         allowed, rem_sec = fishing_core.check_and_update_fishing_cooldown(interaction.user.id, guild_id=self.guild_id)
         if not allowed:
@@ -1131,7 +1131,7 @@ class FishingCastView(core.SafeView):
             if sess.cast_seq == my_seq and sess.phase == "waiting_bite":
                 sess.wait_task = asyncio.create_task(_wait_and_bite())
 
-    @discord.ui.button(label="🎣당겨", style=discord.ButtonStyle.secondary, disabled=True, row=2)
+    @discord.ui.button(label="당겨", style=discord.ButtonStyle.secondary, disabled=True, row=2)
     async def btn_pull(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         target_msg = interaction.message or self.message
@@ -1196,7 +1196,7 @@ class FishingCastView(core.SafeView):
         )
         await self._present_catch_result(interaction, target_msg, res)
 
-    @discord.ui.button(label="🛑회수", style=discord.ButtonStyle.danger, disabled=True, row=2)
+    @discord.ui.button(label="회수", style=discord.ButtonStyle.danger, disabled=True, row=2)
     async def btn_retract(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         sess = _get_or_create_cast_session(self.guild_id, self.user.id)
@@ -1215,7 +1215,7 @@ class FishingCastView(core.SafeView):
             clear_attachments=True,
         )
 
-    @discord.ui.button(label="⏩OFF", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="자동 끔", style=discord.ButtonStyle.secondary, row=2)
     async def btn_auto_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         cur_auto = bool(self.summary["user"].get("auto_mode", False))
@@ -1227,7 +1227,7 @@ class FishingCastView(core.SafeView):
             auto_mode=not cur_auto,
         )
         self.sync_controls(phase="idle")
-        mode_txt = "⚡ **빠른 자동 채집 모드 ON!** 이제 `[⚡빠른]`을 누르면 기다림 없이 즉시 채집됩니다." if not cur_auto else "🎣 **타이밍 미니게임 모드 복귀!** 입질 손맛을 즐겨보세요."
+        mode_txt = "⚡ **빠른 자동 채집 모드 ON!** 이제 `[빠른]`을 누르면 기다림 없이 즉시 채집됩니다." if not cur_auto else "🎣 **타이밍 미니게임 모드 복귀!** 입질 손맛을 즐겨보세요."
         await _safe_update_message_or_interaction(
             interaction,
             interaction.message or self.message,
@@ -1236,7 +1236,7 @@ class FishingCastView(core.SafeView):
             clear_attachments=True,
         )
 
-    @discord.ui.button(label="🎪일반", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="일반", style=discord.ButtonStyle.secondary, row=2)
     async def btn_open_banner(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         await self.refresh_summary()
@@ -1270,7 +1270,7 @@ class FishingCastView(core.SafeView):
         new_idx = min(len(entries) - 1, self.catch_card_idx + 1)
         await self._present_catch_result(interaction, interaction.message or self.message, self.last_catch, card_idx=new_idx)
 
-    @discord.ui.button(label="💰 판매", style=discord.ButtonStyle.success, disabled=True, row=3)
+    @discord.ui.button(label="판매", style=discord.ButtonStyle.success, disabled=True, row=3)
     async def btn_sell_last(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         pending = self._get_pending_fish_list()
@@ -1299,7 +1299,7 @@ class FishingCastView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message or self.message, **upd_kw)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="🐠 수족관", style=discord.ButtonStyle.primary, disabled=True, row=3)
+    @discord.ui.button(label="수족관", style=discord.ButtonStyle.primary, disabled=True, row=3)
     async def btn_tank_last(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         pending = self._get_pending_fish_list()
@@ -1333,7 +1333,7 @@ class FishingCastView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message or self.message, **upd_kw)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="🔒 잠금", style=discord.ButtonStyle.secondary, disabled=True, row=3)
+    @discord.ui.button(label="잠금", style=discord.ButtonStyle.secondary, disabled=True, row=3)
     async def btn_lock_last(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         entries = self._get_catch_entries()
@@ -1360,7 +1360,7 @@ class FishingCastView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message or self.message, view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="🛒상점", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="상점", style=discord.ButtonStyle.secondary, row=4)
     async def btn_open_shop(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         summary = await asyncio.to_thread(
@@ -1370,7 +1370,7 @@ class FishingCastView(core.SafeView):
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
-    @discord.ui.button(label="🎒가방", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="가방", style=discord.ButtonStyle.secondary, row=4)
     async def btn_open_bag(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         summary = await asyncio.to_thread(
@@ -1380,7 +1380,7 @@ class FishingCastView(core.SafeView):
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
-    @discord.ui.button(label="📖도감", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="도감", style=discord.ButtonStyle.secondary, row=4)
     async def btn_open_pokedex(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         stats = await asyncio.to_thread(
@@ -1390,7 +1390,7 @@ class FishingCastView(core.SafeView):
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
-    @discord.ui.button(label="📜의뢰", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="의뢰", style=discord.ButtonStyle.secondary, row=4)
     async def btn_open_quest(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         summary = await asyncio.to_thread(
@@ -1400,7 +1400,7 @@ class FishingCastView(core.SafeView):
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
-    @discord.ui.button(label="🏆랭킹", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="랭킹", style=discord.ButtonStyle.secondary, row=4)
     async def btn_open_rank(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         view = FishingRankingView(self.user, self.guild_id)
@@ -1911,18 +1911,18 @@ class FishingBagView(core.SafeView):
         self.btn_next.disabled = (self.page >= total_p - 1)
         self.btn_select_page.disabled = (len(page_items) == 0)
         self.btn_clear_sel.disabled = not has_sel
-        self.btn_clear_sel.label = f"↩️ 해제 ({n_sel})" if n_sel else "↩️ 해제"
+        self.btn_clear_sel.label = f"해제({n_sel})" if n_sel else "해제"
         self.btn_lock_sel.disabled = (unlocked_sel == 0)
         self.btn_unlock_sel.disabled = (locked_sel == 0)
         self.btn_sell_one.disabled = not has_sel
-        self.btn_sell_one.label = f"💰 선택판매 ({n_sel})" if n_sel else "💰 선택판매"
+        self.btn_sell_one.label = f"판매({n_sel})" if n_sel else "선택판매"
         self.btn_to_tank.disabled = not has_sel
-        self.btn_to_tank.label = f"🐠 전시 ({n_sel})" if n_sel else "🐠 수족관"
+        self.btn_to_tank.label = f"전시({n_sel})" if n_sel else "수족관"
         self.btn_gift_sel.disabled = (n_sel != 1)
 
-        hab_lbl = {"all": "전체장소", "lake": "🏞️ 호수", "river": "🌊 강", "sea": "⚓ 바다"}.get(self.habitat_filter, "전체장소")
+        hab_lbl = {"all": "전체장소", "lake": "호수", "river": "강", "sea": "바다"}.get(self.habitat_filter, "전체장소")
         self.btn_filter_hab.label = f"📍 {hab_lbl}"
-        self.btn_filter_rar.label = "⭐ 전체성급" if self.rarity_filter == 0 else f"⭐ ★{self.rarity_filter} 필터"
+        self.btn_filter_rar.label = "⭐ 전체성급" if self.rarity_filter == 0 else f"⭐ ★{self.rarity_filter}"
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -2024,7 +2024,7 @@ class FishingBagView(core.SafeView):
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="☑️ 전체선택", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="전체선택", style=discord.ButtonStyle.secondary, row=2)
     async def btn_select_page(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         sel_set = set(self.selected_uids)
@@ -2036,14 +2036,14 @@ class FishingBagView(core.SafeView):
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="↩️ 해제", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="해제", style=discord.ButtonStyle.secondary, row=2)
     async def btn_clear_sel(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.selected_uids = []
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔒 잠금", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="잠금", style=discord.ButtonStyle.secondary, row=2)
     async def btn_lock_sel(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         if not self.selected_uids:
@@ -2057,7 +2057,7 @@ class FishingBagView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="🔓 잠금해제", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="잠금해제", style=discord.ButtonStyle.secondary, row=2)
     async def btn_unlock_sel(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         if not self.selected_uids:
@@ -2071,7 +2071,7 @@ class FishingBagView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="💰 선택판매", style=discord.ButtonStyle.success, row=3)
+    @discord.ui.button(label="선택판매", style=discord.ButtonStyle.success, row=3)
     async def btn_sell_one(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         target_uids = list(self.selected_uids)
@@ -2099,7 +2099,7 @@ class FishingBagView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="🐠 수족관", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="수족관", style=discord.ButtonStyle.primary, row=3)
     async def btn_to_tank(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         target_uids = list(self.selected_uids)
@@ -2122,7 +2122,7 @@ class FishingBagView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="💸 전체판매", style=discord.ButtonStyle.danger, row=3)
+    @discord.ui.button(label="전체판매", style=discord.ButtonStyle.danger, row=3)
     async def btn_sell_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         now_m = time.monotonic()
         armed_until = float(getattr(self, "_confirm_sell_all_until", 0.0) or 0.0)
@@ -2131,7 +2131,7 @@ class FishingBagView(core.SafeView):
             await core.safe_send_response(
                 interaction,
                 "⚠️ **잠금(`🔒`)하지 않은 모든 물고기(★1~★5)가 즉시 판매됩니다!**\n"
-                "정말 전체 판매하시려면 **15초 이내에 `[💸 전체판매]` 버튼을 한 번 더** 눌러주세요.",
+                "정말 전체 판매하시려면 **15초 이내에 `[전체판매]` 버튼을 한 번 더** 눌러주세요.",
                 ephemeral=True,
             )
             return
@@ -2149,11 +2149,11 @@ class FishingBagView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="↩️ 뒤로", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="뒤로", style=discord.ButtonStyle.secondary, row=3)
     async def btn_back_fishing(self, interaction: discord.Interaction, button: discord.ui.Button):
         await _return_to_fishing_cast(interaction, self.guild_id, in_place=True)
 
-    @discord.ui.button(label="🧹저성", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="저성", style=discord.ButtonStyle.secondary, row=4)
     async def btn_sell_low(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ok, msg, _, _ = await asyncio.to_thread(
@@ -2168,7 +2168,7 @@ class FishingBagView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="✨중복", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="중복", style=discord.ButtonStyle.secondary, row=4)
     async def btn_dedup_sell(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ok, msg, _, _ = await asyncio.to_thread(
@@ -2182,7 +2182,7 @@ class FishingBagView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="🧪미끼", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="미끼", style=discord.ButtonStyle.secondary, row=4)
     async def btn_quick_craft(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ok, msg, _ = await asyncio.to_thread(
@@ -2196,7 +2196,7 @@ class FishingBagView(core.SafeView):
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="🎁선물", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="선물", style=discord.ButtonStyle.secondary, row=4)
     async def btn_gift_sel(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         if len(self.selected_uids) != 1:
@@ -2208,7 +2208,7 @@ class FishingBagView(core.SafeView):
             await interaction.followup.send("⚠️ 선택한 물고기를 찾지 못했습니다.", ephemeral=True)
             return
         if sel_item.get("locked"):
-            await interaction.followup.send("🔒 잠금 보호 중인 물고기입니다! 먼저 `[🔓 잠금해제]` 후 선물해 주세요.", ephemeral=True)
+            await interaction.followup.send("🔒 잠금 보호 중인 물고기입니다! 먼저 `[잠금해제]` 후 선물해 주세요.", ephemeral=True)
             return
         label = f"★{sel_item.get('rarity', 1)} {sel_item.get('name', '물고기')} ({float(sel_item.get('length_cm', 0)):.1f}cm)"
         gift_view = FishingGiftRecipientView(self.user, self.guild_id, fish_uid=sel_uid, fish_label=label)
@@ -2218,7 +2218,7 @@ class FishingBagView(core.SafeView):
             ephemeral=True,
         )
 
-    @discord.ui.button(label="📈시세", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="시세", style=discord.ButtonStyle.secondary, row=4)
     async def btn_open_market(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         mv = FishingMarketView(self.user, self.guild_id)
@@ -2654,7 +2654,7 @@ class FishingPokedexView(core.SafeView):
         )
         return embed
 
-    @discord.ui.button(label="🏞️호수", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="호수", style=discord.ButtonStyle.primary, row=0)
     async def btn_tab_lake(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.tab = "lake"
@@ -2663,7 +2663,7 @@ class FishingPokedexView(core.SafeView):
         self.sync_buttons()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🌊강", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="강", style=discord.ButtonStyle.secondary, row=0)
     async def btn_tab_river(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.tab = "river"
@@ -2672,7 +2672,7 @@ class FishingPokedexView(core.SafeView):
         self.sync_buttons()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="⚓바다", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="바다", style=discord.ButtonStyle.secondary, row=0)
     async def btn_tab_sea(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.tab = "sea"
@@ -2681,7 +2681,7 @@ class FishingPokedexView(core.SafeView):
         self.sync_buttons()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="✅보유", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="보유", style=discord.ButtonStyle.secondary, row=0)
     async def btn_tab_owned(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.tab = "owned"
@@ -2690,7 +2690,7 @@ class FishingPokedexView(core.SafeView):
         self.sync_buttons()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔒미보유", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="미보유", style=discord.ButtonStyle.secondary, row=0)
     async def btn_tab_unowned(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.tab = "unowned"
@@ -2699,14 +2699,14 @@ class FishingPokedexView(core.SafeView):
         self.sync_buttons()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="⏪ -10", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="-10", style=discord.ButtonStyle.secondary, row=1)
     async def btn_prev_10(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.page = max(0, self.page - 10)
         self.sync_buttons()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="◀", style=discord.ButtonStyle.secondary, row=1)
     async def btn_prev(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.page = max(0, self.page - 1)
@@ -2718,14 +2718,14 @@ class FishingPokedexView(core.SafeView):
         self.message = interaction.message or self.message
         await interaction.response.send_modal(FishingPokedexSearchModal(self))
 
-    @discord.ui.button(label="다음 ▶", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="▶", style=discord.ButtonStyle.secondary, row=1)
     async def btn_next(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.page += 1
         self.sync_buttons()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="+10 ⏩", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="+10", style=discord.ButtonStyle.secondary, row=1)
     async def btn_next_10(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.page += 10
@@ -3369,70 +3369,70 @@ class FishingShopView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST),
         )
 
-    @discord.ui.button(label="🎣낚싯대", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="낚싯대", style=discord.ButtonStyle.primary, row=1)
     async def btn_cat_rod(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.category = "rod"
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🌀릴", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="릴", style=discord.ButtonStyle.secondary, row=1)
     async def btn_cat_reel(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.category = "reel"
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🕸️그물", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="그물", style=discord.ButtonStyle.secondary, row=1)
     async def btn_cat_net(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.category = "net"
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🪱미끼", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="미끼", style=discord.ButtonStyle.secondary, row=1)
     async def btn_cat_bait(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.category = "bait"
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🐠확장", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="수조", style=discord.ButtonStyle.secondary, row=1)
     async def btn_cat_tank(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.category = "tank_expand"
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🎒 가방확장", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="가방", style=discord.ButtonStyle.secondary, row=2)
     async def btn_cat_bag(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.category = "bag_expand"
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔨 장비강화", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="강화", style=discord.ButtonStyle.secondary, row=2)
     async def btn_cat_enhance(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.category = "enhance"
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🧪 미끼제작", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="제작", style=discord.ButtonStyle.secondary, row=2)
     async def btn_cat_craft(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.category = "craft"
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🎨 수조테마", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="테마", style=discord.ButtonStyle.secondary, row=2)
     async def btn_cat_theme(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.category = "tank_theme"
         self.sync_controls()
         await _safe_update_message_or_interaction(interaction, interaction.message, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="📈 어시장시세", style=discord.ButtonStyle.success, row=2)
+    @discord.ui.button(label="시세", style=discord.ButtonStyle.success, row=2)
     async def btn_cat_market(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         mv = FishingMarketView(self.user, self.guild_id)

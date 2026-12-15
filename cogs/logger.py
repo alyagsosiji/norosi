@@ -666,7 +666,7 @@ class ServerLogHubView(core.SafeView):
 
             # Row 3: 기본 채널 현재 채널로 지정 / 전체 로그 마스터 ON·OFF
             btn_set_here = discord.ui.Button(
-                label="📢 현재 채널 기본지정",
+                label="📢 현재 채널 지정",
                 style=discord.ButtonStyle.primary,
                 row=3,
                 custom_id="norosi:ServerLogHubView:set_global_here",
@@ -695,7 +695,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_modal)
 
             btn_test = discord.ui.Button(
-                label="🧪 테스트 로그",
+                label="🧪 테스트",
                 style=discord.ButtonStyle.success,
                 row=4,
                 custom_id="norosi:ServerLogHubView:test_log",
@@ -704,7 +704,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_test)
 
             btn_reset_all = discord.ui.Button(
-                label="🔄 설정 초기화",
+                label="🔄 초기화",
                 style=discord.ButtonStyle.secondary,
                 row=4,
                 custom_id="norosi:ServerLogHubView:reset_all",
@@ -724,7 +724,7 @@ class ServerLogHubView(core.SafeView):
 
             # Row 3: 카테고리 ON/OFF 토글 / 현재 채널 지정 / 기본 채널 공유 복귀
             btn_cat_toggle = discord.ui.Button(
-                label="🟢 카테고리 ON" if cat_on else "🔴 카테고리 OFF",
+                label="🟢 켜짐" if cat_on else "🔴 꺼짐",
                 style=discord.ButtonStyle.success if cat_on else discord.ButtonStyle.danger,
                 row=3,
                 custom_id="norosi:ServerLogHubView:cat_toggle",
@@ -733,7 +733,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_cat_toggle)
 
             btn_cat_here = discord.ui.Button(
-                label="📢 현재 채널 지정",
+                label="📢 이 채널",
                 style=discord.ButtonStyle.primary,
                 row=3,
                 custom_id="norosi:ServerLogHubView:cat_here",
@@ -742,7 +742,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_cat_here)
 
             btn_cat_clear_ch = discord.ui.Button(
-                label="🔗 기본 채널 공유",
+                label="🔗 기본 공유",
                 style=discord.ButtonStyle.secondary,
                 disabled=(not cat_ch_id),
                 row=3,
@@ -753,7 +753,7 @@ class ServerLogHubView(core.SafeView):
 
             # Row 4: 통합 현황판 복귀 / 세부 항목 전체 켜기 / 세부 항목 기본값 / 이 카테고리 테스트 발송
             btn_back = discord.ui.Button(
-                label="⬅️목록",
+                label="목록",
                 style=discord.ButtonStyle.secondary,
                 row=4,
                 custom_id="norosi:ServerLogHubView:back_overview",
@@ -762,7 +762,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_back)
 
             btn_sub_all_on = discord.ui.Button(
-                label="✅전체ON",
+                label="전체 켜기",
                 style=discord.ButtonStyle.success,
                 disabled=(not cat_on),
                 row=4,
@@ -772,7 +772,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_sub_all_on)
 
             btn_sub_default = discord.ui.Button(
-                label="🔄기본값",
+                label="기본값",
                 style=discord.ButtonStyle.secondary,
                 disabled=(not cat_on),
                 row=4,
@@ -782,7 +782,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_sub_default)
 
             btn_cat_test = discord.ui.Button(
-                label="🧪테스트",
+                label="테스트",
                 style=discord.ButtonStyle.primary,
                 disabled=(not cat_on),
                 row=4,

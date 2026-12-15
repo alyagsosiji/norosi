@@ -886,7 +886,7 @@ class TitleStudioView(core.SafeView):
         self.add_item(TitleShopSelect(self, self.stats))
         self.add_item(ProfileThemeSelect(self, self.stats))
         btn_card = discord.ui.Button(
-            label="🪪 프로필카드 미리보기",
+            label="🪪 프로필 미리보기",
             style=discord.ButtonStyle.primary,
             row=2,
             custom_id="norosi:TitleStudioView:preview_card",
@@ -895,7 +895,7 @@ class TitleStudioView(core.SafeView):
         self.add_item(btn_card)
 
         btn_cuff = discord.ui.Button(
-            label="🎤 프세카 커스텀명함",
+            label="🎤 프세카 명함",
             style=discord.ButtonStyle.primary,
             row=2,
             custom_id="norosi:TitleStudioView:preview_cuff",

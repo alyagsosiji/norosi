@@ -35,11 +35,11 @@ def _fmt_countdown(ready_at: float, now_ts: float) -> str:
 def _add_life_tab_switcher(view: discord.ui.View, active_tab: str, guild_id: int, row: int = 4) -> None:
     """개인농장 · 공동농장 · 펫 · 요리 · 생활 허브 간 1클릭 즉시 전환 탭 바를 하단에 부착합니다."""
     tabs = [
-        ("farm", "🌾 농장"),
-        ("gfarm", "🤝 공동"),
-        ("pet", "🐾 펫"),
-        ("cook", "🍳 요리"),
-        ("hub", "🏠 허브"),
+        ("farm", "농장"),
+        ("gfarm", "공동"),
+        ("pet", "펫"),
+        ("cook", "요리"),
+        ("hub", "허브"),
     ]
     for key, label in tabs:
         is_cur = key == active_tab
@@ -206,14 +206,14 @@ class FarmView(core.SafeView):
         self.add_item(FarmPlantSelect(self, lu.get("seeds") or {}))
 
         actions = [
-            ("⚡ 일괄", discord.ButtonStyle.success, 2, "quick_manage", self._on_quick_manage),
-            ("🌱 파종", discord.ButtonStyle.success, 2, "auto_replant", self._on_auto_replant),
-            ("💧 물주기", discord.ButtonStyle.primary, 2, "water_all", self._on_water),
-            ("✨ 비료", discord.ButtonStyle.secondary, 2, "fert_all", self._on_fertilize),
-            ("🧺 수확", discord.ButtonStyle.secondary, 3, "harvest_all", self._on_harvest),
-            ("💰 판매", discord.ButtonStyle.primary, 3, "sell_all", self._on_sell),
-            ("🚜 확장", discord.ButtonStyle.secondary, 3, "expand", self._on_expand),
-            ("🔄 갱신", discord.ButtonStyle.secondary, 3, "refresh", self._on_refresh),
+            ("일괄 관리", discord.ButtonStyle.success, 2, "quick_manage", self._on_quick_manage),
+            ("파종", discord.ButtonStyle.success, 2, "auto_replant", self._on_auto_replant),
+            ("물주기", discord.ButtonStyle.primary, 2, "water_all", self._on_water),
+            ("비료", discord.ButtonStyle.secondary, 2, "fert_all", self._on_fertilize),
+            ("수확", discord.ButtonStyle.secondary, 3, "harvest_all", self._on_harvest),
+            ("판매", discord.ButtonStyle.primary, 3, "sell_all", self._on_sell),
+            ("확장", discord.ButtonStyle.secondary, 3, "expand", self._on_expand),
+            ("새로고침", discord.ButtonStyle.secondary, 3, "refresh", self._on_refresh),
         ]
         for lbl, st, row, cid_sfx, cb in actions:
             btn = discord.ui.Button(label=lbl, style=st, row=row, custom_id=f"norosi:FarmView:{cid_sfx}")
@@ -792,14 +792,14 @@ class CookingView(core.SafeView):
         self.add_item(CookRecipeSelect(self))
         self.add_item(EatDishSelect(self, lu.get("dishes") or {}))
         btn_auto = discord.ui.Button(
-            label="⚡ 조리 후 즉시 취식: ON" if self.auto_eat else "📦 조리 후 보관 모드",
+            label="⚡ 즉시 취식: ON" if self.auto_eat else "📦 조리 후 보관",
             style=discord.ButtonStyle.success if self.auto_eat else discord.ButtonStyle.primary,
             row=2,
             custom_id="norosi:CookingView:toggle_auto_eat",
         )
         btn_auto.callback = self._on_toggle_auto_eat
         self.add_item(btn_auto)
-        btn_ref = discord.ui.Button(label="🔄 버프·재료 새로고침", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:CookingView:refresh")
+        btn_ref = discord.ui.Button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:CookingView:refresh")
         btn_ref.callback = self._on_refresh
         self.add_item(btn_ref)
         _add_life_tab_switcher(self, "cook", self.guild_id, row=4)
@@ -928,7 +928,7 @@ class LifeDashboardView(core.SafeView):
         msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
-    @discord.ui.button(label="🐾 펫 키우기", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="🐾 펫", style=discord.ButtonStyle.primary, row=0)
     async def btn_pet(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ov = await asyncio.to_thread(

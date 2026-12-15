@@ -651,7 +651,7 @@ class OtherLifeCollectionView(core.SafeView):
 
         # Row 0: Navigation (Summary / Endings / History / Play)
         btn_summary = discord.ui.Button(
-            label="📊 요약",
+            label="요약",
             style=discord.ButtonStyle.primary if self.tab == "summary" else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:tab_summary",
@@ -660,7 +660,7 @@ class OtherLifeCollectionView(core.SafeView):
         self.add_item(btn_summary)
 
         btn_endings = discord.ui.Button(
-            label="📚 도감",
+            label="도감",
             style=discord.ButtonStyle.primary if self.tab == "endings" else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:tab_endings",
@@ -669,7 +669,7 @@ class OtherLifeCollectionView(core.SafeView):
         self.add_item(btn_endings)
 
         btn_history = discord.ui.Button(
-            label="📖 전기",
+            label="전기",
             style=discord.ButtonStyle.primary if self.tab == "history" else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:tab_history",
@@ -678,7 +678,7 @@ class OtherLifeCollectionView(core.SafeView):
         self.add_item(btn_history)
 
         btn_play = discord.ui.Button(
-            label="🎮 플레이",
+            label="플레이",
             style=discord.ButtonStyle.success,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:open_play",
@@ -697,7 +697,7 @@ class OtherLifeCollectionView(core.SafeView):
 
             # Row 4: -10p / prev / search / next / +10p
             btn_prev10 = discord.ui.Button(
-                label="⏪ -10",
+                label="-10",
                 style=discord.ButtonStyle.secondary,
                 disabled=(self.page <= 0),
                 row=4,
@@ -707,7 +707,7 @@ class OtherLifeCollectionView(core.SafeView):
             self.add_item(btn_prev10)
 
             btn_prev = discord.ui.Button(
-                label="◀ 이전",
+                label="◀",
                 style=discord.ButtonStyle.secondary,
                 disabled=(self.page <= 0),
                 row=4,
@@ -727,7 +727,7 @@ class OtherLifeCollectionView(core.SafeView):
             self.add_item(btn_search)
 
             btn_next = discord.ui.Button(
-                label="다음 ▶",
+                label="▶",
                 style=discord.ButtonStyle.secondary,
                 disabled=(self.page >= max_p),
                 row=4,
@@ -737,7 +737,7 @@ class OtherLifeCollectionView(core.SafeView):
             self.add_item(btn_next)
 
             btn_next10 = discord.ui.Button(
-                label="+10 ⏩",
+                label="+10",
                 style=discord.ButtonStyle.secondary,
                 disabled=(self.page >= max_p),
                 row=4,
@@ -1369,7 +1369,7 @@ class OtherLifeGameView(core.SafeView):
             self.add_item(OtherLifeScaleSelect(self, self.selected_scale, row=1))
 
             btn_start = discord.ui.Button(
-                label="🌱 이 설정으로 인생 시작!",
+                label="🌱 인생 시작",
                 style=discord.ButtonStyle.success,
                 row=2,
                 custom_id="norosi:OtherLifeGameView:start_life",
@@ -1379,7 +1379,7 @@ class OtherLifeGameView(core.SafeView):
 
             if isinstance(active, dict) and not active.get("finished"):
                 btn_resume = discord.ui.Button(
-                    label="📖 진행 중 인생 이어하기",
+                    label="📖 이어하기",
                     style=discord.ButtonStyle.primary,
                     row=2,
                     custom_id="norosi:OtherLifeGameView:resume_life",
@@ -1388,9 +1388,9 @@ class OtherLifeGameView(core.SafeView):
                 self.add_item(btn_resume)
 
             btn_col = discord.ui.Button(
-                label=f"📜 엔딩 도감 ({unlocked_cnt}/{total_endings})",
+                label=f"📜 도감 ({unlocked_cnt}/{total_endings})",
                 style=discord.ButtonStyle.secondary,
-                row=2,
+                row=3,
                 custom_id="norosi:OtherLifeGameView:open_collection",
             )
             btn_col.callback = self._on_open_collection
@@ -1399,25 +1399,25 @@ class OtherLifeGameView(core.SafeView):
             btn_rank = discord.ui.Button(
                 label="🏆 서버 랭킹",
                 style=discord.ButtonStyle.secondary,
-                row=2,
+                row=3,
                 custom_id="norosi:OtherLifeGameView:open_ranking",
             )
             btn_rank.callback = self._on_open_ranking
             self.add_item(btn_rank)
 
             btn_seed = discord.ui.Button(
-                label="🌱 시드 공유 시작",
+                label="🌱 시드 시작",
                 style=discord.ButtonStyle.secondary,
-                row=3,
+                row=4,
                 custom_id="norosi:OtherLifeGameView:open_seed_modal",
             )
             btn_seed.callback = self._on_open_seed_modal
             self.add_item(btn_seed)
 
             btn_ch = discord.ui.Button(
-                label="🏅 시즌 도전과제",
+                label="🏅 도전과제",
                 style=discord.ButtonStyle.secondary,
-                row=3,
+                row=4,
                 custom_id="norosi:OtherLifeGameView:open_challenges",
             )
             btn_ch.callback = self._on_open_challenges
@@ -1427,7 +1427,7 @@ class OtherLifeGameView(core.SafeView):
         # ── Finished Mode (엔딩 도달 화면) ──
         if active.get("finished"):
             btn_quick = discord.ui.Button(
-                label="🌱 새 타인의 삶 시작",
+                label="🌱 새 인생 시작",
                 style=discord.ButtonStyle.success,
                 row=0,
                 custom_id="norosi:OtherLifeGameView:quick_new_life",
@@ -1436,7 +1436,7 @@ class OtherLifeGameView(core.SafeView):
             self.add_item(btn_quick)
 
             btn_setup = discord.ui.Button(
-                label="🧬 출신·배율 고르기",
+                label="🧬 출신·배율 설정",
                 style=discord.ButtonStyle.primary,
                 row=0,
                 custom_id="norosi:OtherLifeGameView:goto_setup",
@@ -1445,9 +1445,9 @@ class OtherLifeGameView(core.SafeView):
             self.add_item(btn_setup)
 
             btn_chron = discord.ui.Button(
-                label="📖 전체 일대기",
+                label="📖 일대기",
                 style=discord.ButtonStyle.secondary,
-                row=0,
+                row=1,
                 custom_id="norosi:OtherLifeGameView:open_chronicle",
             )
             btn_chron.callback = self._on_open_chronicle
@@ -1456,7 +1456,7 @@ class OtherLifeGameView(core.SafeView):
             btn_col = discord.ui.Button(
                 label=f"📜 도감 ({unlocked_cnt}/{total_endings})",
                 style=discord.ButtonStyle.secondary,
-                row=0,
+                row=1,
                 custom_id="norosi:OtherLifeGameView:open_collection",
             )
             btn_col.callback = self._on_open_collection
@@ -1465,13 +1465,13 @@ class OtherLifeGameView(core.SafeView):
             btn_rank = discord.ui.Button(
                 label="🏆 랭킹",
                 style=discord.ButtonStyle.secondary,
-                row=0,
+                row=1,
                 custom_id="norosi:OtherLifeGameView:open_ranking",
             )
             btn_rank.callback = self._on_open_ranking
             self.add_item(btn_rank)
 
-            self.add_item(OtherLifeScaleSelect(self, str(u.get("preferred_scale") or self.selected_scale), row=1))
+            self.add_item(OtherLifeScaleSelect(self, str(u.get("preferred_scale") or self.selected_scale), row=2))
             return
 
         # ── Active Play Mode (18개 분기점 플레이) ──
@@ -1518,7 +1518,7 @@ class OtherLifeGameView(core.SafeView):
         quiet_disabled = (int(active.get("quiet_in_stage", 0) or 0) >= max_q) or (cur_age >= ceiling) or (cur_age >= 95)
 
         btn_quiet = discord.ui.Button(
-            label="⏳ 1년 조용히",
+            label="1년 대기",
             style=discord.ButtonStyle.secondary,
             disabled=quiet_disabled,
             row=util_row,
@@ -1528,7 +1528,7 @@ class OtherLifeGameView(core.SafeView):
         self.add_item(btn_quiet)
 
         btn_tick = discord.ui.Button(
-            label="🔄 세월 확인",
+            label="세월확인",
             style=discord.ButtonStyle.secondary,
             row=util_row,
             custom_id="norosi:OtherLifeGameView:refresh_time",
@@ -1537,7 +1537,7 @@ class OtherLifeGameView(core.SafeView):
         self.add_item(btn_tick)
 
         btn_col = discord.ui.Button(
-            label=f"📜 도감 ({unlocked_cnt}/{total_endings})",
+            label="도감",
             style=discord.ButtonStyle.secondary,
             row=util_row,
             custom_id="norosi:OtherLifeGameView:open_collection",
@@ -1546,7 +1546,7 @@ class OtherLifeGameView(core.SafeView):
         self.add_item(btn_col)
 
         btn_rank = discord.ui.Button(
-            label="🏆 랭킹",
+            label="랭킹",
             style=discord.ButtonStyle.secondary,
             row=util_row,
             custom_id="norosi:OtherLifeGameView:open_ranking",
@@ -1555,7 +1555,7 @@ class OtherLifeGameView(core.SafeView):
         self.add_item(btn_rank)
 
         btn_reset = discord.ui.Button(
-            label="🔁 새 인생",
+            label="새 인생",
             style=discord.ButtonStyle.danger,
             row=util_row,
             custom_id="norosi:OtherLifeGameView:request_reset",

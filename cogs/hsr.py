@@ -1449,6 +1449,11 @@ class HSRPokedexView(core.SafeView):
             "❔ 미보유": "unowned",
             "📋 전체 도감": "all",
             "📖 전체 도감": "all",
+            "✨ 보유": "owned",
+            "보유": "owned",
+            "미보유": "unowned",
+            "📖 전체": "all",
+            "전체": "all",
         }
         kf_map = {
             "전체": "all",
@@ -1519,7 +1524,7 @@ class HSRPokedexView(core.SafeView):
         max_page = max(0, (len(items) - 1) // self._per_page)
         self.page = max(0, min(self.page, max_page))
 
-        for lbl, key in [("✨ 보유 목록", "owned"), ("❔ 미보유", "unowned"), ("📖 전체 도감", "all")]:
+        for lbl, key in [("보유", "owned"), ("미보유", "unowned"), ("전체", "all")]:
             b = discord.ui.Button(
                 label=lbl,
                 style=discord.ButtonStyle.primary if self.tab == key else discord.ButtonStyle.secondary,
@@ -1542,7 +1547,7 @@ class HSRPokedexView(core.SafeView):
             self.add_item(b)
 
         b_search = discord.ui.Button(
-            label="🔍 도감 검색" if not self.search_keyword else f"🔍 '{self.search_keyword[:8]}'",
+            label="🔍 검색" if not self.search_keyword else f"🔍 '{self.search_keyword[:6]}'",
             style=discord.ButtonStyle.primary if self.search_keyword else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:HSRPokedexView:search",
@@ -1562,7 +1567,7 @@ class HSRPokedexView(core.SafeView):
             b_clear = discord.ui.Button(
                 label="✖️ 검색 해제",
                 style=discord.ButtonStyle.danger,
-                row=0,
+                row=3,
                 custom_id="norosi:HSRPokedexView:clear_search",
             )
 
@@ -1665,7 +1670,7 @@ class HSRPokedexView(core.SafeView):
         b_back = discord.ui.Button(
             label="↩️ 워프로 돌아가기",
             style=discord.ButtonStyle.secondary,
-            row=2,
+            row=3,
             custom_id="norosi:HSRPokedexView:back_to_gacha",
         )
 
