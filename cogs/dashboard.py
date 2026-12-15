@@ -6351,7 +6351,11 @@ class MasterDashboardView(core.SafeView):
 
             data = await asyncio.to_thread(_load_bday_data)
             view = dday.BirthdayBoardView(interaction.user, guild, data)
-            msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            embed, banner_file = await view.build_embed_and_banner()
+            send_kw: dict = {"embed": embed, "view": view, "wait": True}
+            if banner_file is not None:
+                send_kw["file"] = banner_file
+            msg = await interaction.followup.send(**send_kw)
             view.message = msg
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 생일 전광판 조회 중 오류: {e}", ephemeral=True)

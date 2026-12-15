@@ -5,6 +5,7 @@ import re
 import copy
 import json
 import time
+import math
 import random
 import socket
 import ipaddress
@@ -4433,6 +4434,7 @@ DEFAULT_CONFIG = {
     "birthdays": {},
     "guild_birthdays": {},
     "birthday_board_posts": {},
+    "birthday_board_themes": {},
     "reminders": [],
     "suggestions": [],
     "reaction_roles": {},
@@ -5977,6 +5979,8 @@ def normalize_data(data):
     data["guild_birthdays"] = _normalize_guild_user_map(data.get("guild_birthdays"))
     raw_bday_posts = coerce_dict_like(data.get("birthday_board_posts"))
     data["birthday_board_posts"] = {str(k): v for k, v in raw_bday_posts.items() if isinstance(v, dict)}
+    raw_bday_themes = coerce_dict_like(data.get("birthday_board_themes"))
+    data["birthday_board_themes"] = {str(k): str(v) for k, v in raw_bday_themes.items() if isinstance(v, str) and v}
 
     if "reminders" not in data or not isinstance(data["reminders"], list):
         data["reminders"] = []
@@ -6310,6 +6314,11 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
     for g_key, p_info in as_dict(local_norm.get("birthday_board_posts")).items():
         if str(g_key) not in merged_bday_posts and isinstance(p_info, dict):
             merged_bday_posts[str(g_key)] = copy.deepcopy(p_info)
+
+    merged_bday_themes = ensure_dict_path(merged, "birthday_board_themes")
+    for g_key, t_val in as_dict(local_norm.get("birthday_board_themes")).items():
+        if str(g_key) not in merged_bday_themes and isinstance(t_val, str) and t_val:
+            merged_bday_themes[str(g_key)] = t_val
 
     existing_rem_ids = {r.get("id") for r in merged.get("reminders", []) if isinstance(r, dict)}
     for r_item in local_norm.get("reminders", []):
@@ -13821,6 +13830,7 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
             ("guild_feature_toggles", "서버 기능 ON/OFF 설정"),
             ("guild_birthdays", "서버 생일 등록 정보"),
             ("birthday_board_posts", "서버 생일 전광판 게시 정보"),
+            ("birthday_board_themes", "서버 생일 전광판 애니메이션 테마"),
             ("github_webhook_configs", "GitHub 웹훅 연동 설정"),
             ("github_webhooks", "GitHub 웹훅 연동 설정(레거시)"),
         ):
@@ -14966,6 +14976,613 @@ def iter_all_guild_birthdays(data: dict) -> list[tuple[str, str, dict]]:
                 seen_pairs.add((g_str, u_str))
                 out.append((g_str, u_str, b_info))
     return out
+
+
+# ==========================================
+# 생일 전광판 애니메이션 테마 & 서버별 카운트다운 엔진 + 움직이는 GIF 배너 렌더러
+# ==========================================
+BIRTHDAY_BOARD_THEME_ORDER: tuple[str, ...] = ("auto", "confetti", "aurora", "sakura")
+
+BIRTHDAY_BOARD_THEMES: dict[str, dict[str, Any]] = {
+    "auto": {
+        "key": "auto",
+        "label": "✨ 자동 축제",
+        "short": "자동 축제",
+        "embed_rgb": (255, 105, 180),
+        "accent_rgb": (255, 182, 222),
+        "bg_top": (32, 18, 66),
+        "bg_mid": (82, 28, 104),
+        "bg_bot": (152, 54, 128),
+        "particle": "mixed",
+        "divider": "✨🎈🎂✨🎈🎂✨",
+    },
+    "confetti": {
+        "key": "confetti",
+        "label": "🎊 네온 파티",
+        "short": "네온 파티",
+        "embed_rgb": (255, 86, 168),
+        "accent_rgb": (255, 222, 92),
+        "bg_top": (48, 12, 62),
+        "bg_mid": (132, 26, 98),
+        "bg_bot": (208, 68, 118),
+        "particle": "confetti",
+        "divider": "🎉🎊🎈🎂🎈🎊🎉",
+    },
+    "aurora": {
+        "key": "aurora",
+        "label": "🌌 오로라 야경",
+        "short": "오로라 야경",
+        "embed_rgb": (88, 200, 255),
+        "accent_rgb": (118, 255, 218),
+        "bg_top": (12, 20, 52),
+        "bg_mid": (24, 58, 98),
+        "bg_bot": (62, 34, 116),
+        "particle": "aurora",
+        "divider": "🌌✨💫🎂💫✨🌌",
+    },
+    "sakura": {
+        "key": "sakura",
+        "label": "🌸 벚꽃 파스텔",
+        "short": "벚꽃 파스텔",
+        "embed_rgb": (255, 148, 194),
+        "accent_rgb": (255, 232, 214),
+        "bg_top": (64, 24, 58),
+        "bg_mid": (146, 56, 106),
+        "bg_bot": (214, 118, 148),
+        "particle": "sakura",
+        "divider": "🌸🌷🎀🎂🎀🌷🌸",
+    },
+}
+
+
+def get_guild_birthday_theme(data: dict, guild_id: int | str | None) -> str:
+    """서버별 생일 전광판 애니메이션 테마 키를 반환합니다 (기본값: 'auto')."""
+    if guild_id is None:
+        return "auto"
+    raw = as_dict(data.get("birthday_board_themes")).get(str(guild_id).strip(), "auto")
+    key = str(raw or "auto").strip().lower()
+    return key if key in BIRTHDAY_BOARD_THEMES else "auto"
+
+
+def set_guild_birthday_theme_in_data(data: dict, guild_id: int | str, theme_key: str) -> str:
+    """서버별 생일 전광판 애니메이션 테마를 저장하고 정규화된 키를 반환합니다."""
+    norm_key = str(theme_key or "auto").strip().lower()
+    if norm_key not in BIRTHDAY_BOARD_THEMES:
+        norm_key = "auto"
+    themes = ensure_dict_path(data, "birthday_board_themes")
+    themes[str(guild_id).strip()] = norm_key
+    return norm_key
+
+
+def cycle_guild_birthday_theme_in_data(data: dict, guild_id: int | str) -> str:
+    """서버별 생일 전광판 애니메이션 테마를 다음 테마로 순환 저장합니다."""
+    cur = get_guild_birthday_theme(data, guild_id)
+    try:
+        idx = BIRTHDAY_BOARD_THEME_ORDER.index(cur)
+    except ValueError:
+        idx = 0
+    nxt = BIRTHDAY_BOARD_THEME_ORDER[(idx + 1) % len(BIRTHDAY_BOARD_THEME_ORDER)]
+    return set_guild_birthday_theme_in_data(data, guild_id, nxt)
+
+
+def get_birthday_season_badge(month: int) -> str:
+    """월(1~12)에 맞는 계절 이모지 배지를 반환합니다."""
+    if month in (3, 4, 5):
+        return "🌸 봄"
+    if month in (6, 7, 8):
+        return "🌊 여름"
+    if month in (9, 10, 11):
+        return "🍁 가을"
+    return "❄️ 겨울"
+
+
+def render_birthday_countdown_bar(days_left: int, width: int = 10) -> tuple[str, int]:
+    """다음 생일까지의 근접도를 컬러 게이지와 퍼센트(0~100)로 렌더링합니다."""
+    w = max(5, min(14, int(width)))
+    d = max(0, int(days_left))
+    if d == 0:
+        return "🎉" + ("💖" * (w - 2)) + "🎉", 100
+    pct = max(1, min(99, int(round((1.0 - min(d, 365) / 365.0) * 100))))
+    filled = max(1, min(w, int(round(pct / 100.0 * w))))
+    rainbow = ("🟥", "🟧", "🟨", "🟩", "🟦", "🟪", "🩷", "🩵", "💜", "💛", "🧡", "❤️", "💚", "💙")
+    bar = "".join(rainbow[i % len(rainbow)] for i in range(filled)) + ("▫️" * (w - filled))
+    return bar, pct
+
+
+def compute_guild_birthday_countdowns(
+    data: dict,
+    guild_id: int | str | None,
+    *,
+    guild_name: str | None = None,
+    member_ids: set[int] | None = None,
+    member_filter: Callable[[int], Any] | None = None,
+    now_kst: datetime.datetime | None = None,
+    include_user_id: int | None = None,
+    theme_override: str | None = None,
+) -> dict[str, Any]:
+    """서버별 생일 카운트다운 스냅샷(D-Day, 잔여 시·분, Unix 타임스탬프, 진행률, 테마)을 계산합니다."""
+    now_dt = now_kst if isinstance(now_kst, datetime.datetime) else datetime.datetime.now(KST)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=KST)
+    else:
+        now_dt = now_dt.astimezone(KST)
+    today = now_dt.date()
+
+    b_map = get_guild_birthdays_map(data, guild_id, guild_name=guild_name)
+    entries: list[dict[str, Any]] = []
+
+    tonight_end_dt = datetime.datetime(today.year, today.month, today.day, 0, 0, 0, tzinfo=KST) + datetime.timedelta(days=1)
+    party_end_ts = int(tonight_end_dt.timestamp())
+
+    for u_key, info in b_map.items():
+        if not isinstance(info, dict) or "month" not in info or "day" not in info:
+            continue
+        try:
+            uid_int = int(info.get("user_id") or u_key)
+            month = int(info["month"])
+            day = int(info["day"])
+        except (ValueError, TypeError):
+            continue
+        if not (1 <= month <= 12 and 1 <= day <= 31):
+            continue
+        if include_user_id is None or uid_int != include_user_id:
+            if member_ids is not None and uid_int not in member_ids:
+                continue
+            if member_filter is not None and not member_filter(uid_int):
+                continue
+
+        try:
+            this_year_date = datetime.date(today.year, month, day)
+        except ValueError:
+            this_year_date = datetime.date(today.year, 2, 28)
+
+        is_today = (this_year_date == today)
+        if is_today:
+            target_date = this_year_date
+            days_left = 0
+            total_seconds = 0
+            hours_left = 0
+            minutes_left = 0
+            target_dt = tonight_end_dt
+        else:
+            if this_year_date < today:
+                try:
+                    target_date = datetime.date(today.year + 1, month, day)
+                except ValueError:
+                    target_date = datetime.date(today.year + 1, 2, 28)
+            else:
+                target_date = this_year_date
+            target_dt = datetime.datetime(target_date.year, target_date.month, target_date.day, 0, 0, 0, tzinfo=KST)
+            delta = target_dt - now_dt
+            total_seconds = max(0, int(delta.total_seconds()))
+            days_left = (target_date - today).days
+            rem_after_days = max(0, total_seconds - max(0, days_left - 1) * 86400) if days_left > 0 else total_seconds
+            # 실효 잔여 일/시/분 (현재 시각 기준 정확한 남은 시간)
+            exact_days = total_seconds // 86400
+            rem_sec = total_seconds % 86400
+            hours_left = rem_sec // 3600
+            minutes_left = (rem_sec % 3600) // 60
+            # 자정 전 D-1 표기와 exact_days 차이를 구분 보존
+            _ = rem_after_days
+            exact_days_val = exact_days
+
+        if is_today:
+            exact_days_val = 0
+            rem_party_sec = max(0, int((tonight_end_dt - now_dt).total_seconds()))
+            party_hours = rem_party_sec // 3600
+            party_minutes = (rem_party_sec % 3600) // 60
+        else:
+            party_hours = hours_left
+            party_minutes = minutes_left
+
+        bar_str, pct = render_birthday_countdown_bar(days_left, width=10)
+        if is_today:
+            urgency = "today"
+        elif days_left <= 7:
+            urgency = "imminent"
+        elif days_left <= 30:
+            urgency = "soon"
+        else:
+            urgency = "upcoming"
+
+        entries.append({
+            "user_id": uid_int,
+            "user_name": str(info.get("user_name") or "멤버"),
+            "month": month,
+            "day": day,
+            "memo": str(info.get("memo") or "").strip(),
+            "days_left": days_left,
+            "exact_days": exact_days_val,
+            "hours_left": party_hours,
+            "minutes_left": party_minutes,
+            "total_seconds": total_seconds,
+            "target_ts": int(target_dt.timestamp()),
+            "is_today": is_today,
+            "urgency": urgency,
+            "progress_bar": bar_str,
+            "progress_pct": pct,
+            "season_badge": get_birthday_season_badge(month),
+        })
+
+    entries.sort(key=lambda e: (e["days_left"], e["total_seconds"], e["month"], e["day"], e["user_id"]))
+    today_list = [e for e in entries if e["is_today"]]
+    this_month_count = sum(1 for e in entries if e["month"] == today.month)
+    within_30d_count = sum(1 for e in entries if e["days_left"] <= 30)
+    next_entry = entries[0] if entries else None
+
+    if today_list:
+        effective_mode = "today"
+    elif next_entry and next_entry["days_left"] <= 7:
+        effective_mode = "imminent"
+    elif next_entry:
+        effective_mode = "normal"
+    else:
+        effective_mode = "empty"
+
+    theme_key = str(theme_override or get_guild_birthday_theme(data, guild_id)).strip().lower()
+    if theme_key not in BIRTHDAY_BOARD_THEMES:
+        theme_key = "auto"
+
+    return {
+        "guild_id": str(guild_id) if guild_id is not None else "0",
+        "guild_name": str(guild_name or "세카이 통합"),
+        "now_kst": now_dt,
+        "today_date": today,
+        "entries": entries,
+        "today_list": today_list,
+        "next_entry": next_entry,
+        "total_count": len(entries),
+        "this_month_count": this_month_count,
+        "within_30d_count": within_30d_count,
+        "party_end_ts": party_end_ts,
+        "theme_key": theme_key,
+        "theme_meta": BIRTHDAY_BOARD_THEMES[theme_key],
+        "effective_mode": effective_mode,
+    }
+
+
+def _lerp_rgb(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    t = max(0.0, min(1.0, float(t)))
+    return (
+        int(c1[0] + (c2[0] - c1[0]) * t),
+        int(c1[1] + (c2[1] - c1[1]) * t),
+        int(c1[2] + (c2[2] - c1[2]) * t),
+    )
+
+
+def _draw_4pt_sparkle(draw: Any, cx: float, cy: float, r: float, color: tuple[int, int, int, int]) -> None:
+    """4각 반짝임(스파클) 별을 그립니다."""
+    if r < 1.5:
+        return
+    inner = max(1.0, r * 0.28)
+    pts = [
+        (cx, cy - r),
+        (cx + inner, cy - inner),
+        (cx + r, cy),
+        (cx + inner, cy + inner),
+        (cx, cy + r),
+        (cx - inner, cy + inner),
+        (cx - r, cy),
+        (cx - inner, cy - inner),
+    ]
+    draw.polygon(pts, fill=color)
+
+
+def build_birthday_board_banner_gif_bytes(
+    summary: dict[str, Any],
+    *,
+    focus_entry: dict[str, Any] | None = None,
+    num_frames: int = 14,
+) -> tuple[bytes | None, str | None]:
+    """서버별 생일 전광판용 다채로운 애니메이션 GIF 배너(760x210px, 무한 루프)를 생성합니다."""
+    if Image is None or ImageDraw is None:
+        return None, None
+    try:
+        W, H = 760, 210
+        frames_n = max(6, min(20, int(num_frames)))
+        theme_key = str(summary.get("theme_key") or "auto")
+        theme_meta = BIRTHDAY_BOARD_THEMES.get(theme_key, BIRTHDAY_BOARD_THEMES["auto"])
+        mode = str(summary.get("effective_mode") or "normal")
+        guild_name = _sanitize_grid_text(str(summary.get("guild_name") or "서버"))[:22]
+        total_cnt = int(summary.get("total_count", 0) or 0)
+        this_month_cnt = int(summary.get("this_month_count", 0) or 0)
+
+        spot = focus_entry if isinstance(focus_entry, dict) else summary.get("next_entry")
+        today_list = summary.get("today_list") or []
+        is_party = bool((spot and spot.get("is_today")) or (focus_entry is None and today_list))
+
+        # 테마 & 상황에 맞는 다채로운 컬러 팔레트 선택
+        if theme_key == "auto" and is_party:
+            bg_top, bg_mid, bg_bot = (54, 12, 68), (156, 30, 108), (228, 86, 126)
+            accent = (255, 224, 96)
+            particle_mode = "confetti"
+        elif theme_key == "auto" and mode == "imminent":
+            bg_top, bg_mid, bg_bot = (36, 18, 72), (124, 42, 118), (210, 96, 124)
+            accent = (255, 198, 120)
+            particle_mode = "mixed"
+        else:
+            bg_top = theme_meta["bg_top"]
+            bg_mid = theme_meta["bg_mid"]
+            bg_bot = theme_meta["bg_bot"]
+            accent = theme_meta["accent_rgb"]
+            particle_mode = str(theme_meta.get("particle") or "mixed")
+
+        # 기본 그라데이션 배경 미리 1회 생성 (성능 최적화)
+        base_bg = Image.new("RGBA", (W, H), (*bg_top, 255))
+        base_draw = ImageDraw.Draw(base_bg)
+        for y in range(H):
+            frac = y / max(1, H - 1)
+            if frac < 0.55:
+                c = _lerp_rgb(bg_top, bg_mid, frac / 0.55)
+            else:
+                c = _lerp_rgb(bg_mid, bg_bot, (frac - 0.55) / 0.45)
+            base_draw.line([(0, y), (W, y)], fill=(*c, 255))
+
+        # 폰트 준비
+        font_tag = _get_grid_font(13, bold=True)
+        font_title = _get_grid_font(26, bold=True)
+        font_sub = _get_grid_font(16, bold=False)
+        font_badge_big = _get_grid_font(34, bold=True)
+        font_badge_sm = _get_grid_font(14, bold=True)
+        font_xs = _get_grid_font(13, bold=False)
+
+        # 결정적 시드 기반 파티클 (프레임 간 완벽한 순환 루프)
+        rng = random.Random(f"bday_{summary.get('guild_id', '0')}_{theme_key}")
+        confetti_palette = [
+            (255, 99, 164),
+            (255, 214, 79),
+            (92, 230, 255),
+            (132, 255, 184),
+            (196, 140, 255),
+            (255, 148, 92),
+        ]
+        sakura_palette = [
+            (255, 182, 212),
+            (255, 210, 228),
+            (255, 152, 192),
+            (255, 232, 240),
+        ]
+        aurora_palette = [
+            (92, 242, 214),
+            (108, 196, 255),
+            (182, 134, 255),
+            (255, 168, 232),
+        ]
+        bulb_palette = [
+            (255, 118, 182),
+            (255, 224, 102),
+            (102, 232, 255),
+            (142, 255, 188),
+            (204, 154, 255),
+        ]
+
+        particles = []
+        for i in range(24):
+            particles.append({
+                "x0": rng.uniform(18, W - 18),
+                "y0": rng.uniform(0, H),
+                "spd_y": rng.choice([1.0, 2.0]),
+                "spd_x": rng.uniform(-18.0, 22.0),
+                "sway": rng.uniform(6.0, 18.0),
+                "phase": rng.uniform(0, math.tau),
+                "size": rng.uniform(4.0, 9.0),
+                "color": (
+                    sakura_palette[i % len(sakura_palette)]
+                    if particle_mode == "sakura"
+                    else (aurora_palette[i % len(aurora_palette)] if particle_mode == "aurora" else confetti_palette[i % len(confetti_palette)])
+                ),
+            })
+
+        sparkles = [
+            (rng.uniform(35, W - 35), rng.uniform(24, H - 24), rng.uniform(5.0, 11.0), rng.uniform(0, math.tau), confetti_palette[i % len(confetti_palette)])
+            for i in range(14)
+        ]
+
+        # 표시 텍스트 미리 정제
+        header_txt = _sanitize_grid_text(f"BIRTHDAY BOARD  ·  {guild_name}")
+        theme_tag = _sanitize_grid_text(f"{theme_meta['short']}  |  {total_cnt}명 등록")
+        if is_party:
+            if focus_entry is not None:
+                hero_title = _sanitize_grid_text(f"HAPPY BIRTHDAY! {focus_entry.get('user_name', '멤버')}님")
+                hero_sub = _sanitize_grid_text(f"{int(focus_entry['month']):02d}월 {int(focus_entry['day']):02d}일  ·  오늘이 바로 생일 주인공!")
+                badge_main = "TODAY!"
+                badge_sub = _sanitize_grid_text(f"파티 {int(focus_entry.get('hours_left', 0))}h {int(focus_entry.get('minutes_left', 0)):02d}m 남음")
+                prog_pct = 100
+            else:
+                names = ", ".join(str(x.get("user_name") or "멤버") for x in today_list[:2])
+                if len(today_list) > 2:
+                    names += f" 외 {len(today_list) - 2}명"
+                hero_title = _sanitize_grid_text(f"HAPPY BIRTHDAY! {names}")
+                hero_sub = _sanitize_grid_text(f"오늘의 생일 주인공 {len(today_list)}명  ·  함께 축하해주세요!")
+                badge_main = "TODAY!"
+                badge_sub = _sanitize_grid_text("생일 파티 진행중")
+                prog_pct = 100
+        elif spot is not None:
+            s_name = _sanitize_grid_text(str(spot.get("user_name") or "멤버"))[:16]
+            s_m, s_d = int(spot["month"]), int(spot["day"])
+            s_days = int(spot["days_left"])
+            s_h, s_min = int(spot.get("hours_left", 0)), int(spot.get("minutes_left", 0))
+            hero_title = _sanitize_grid_text(f"다음 생일 주인공: {s_name}")
+            memo_s = _sanitize_grid_text(str(spot.get("memo") or ""))[:24]
+            memo_part = f"  ·  \"{memo_s}\"" if memo_s else f"  ·  이번 달 생일 {this_month_cnt}명"
+            hero_sub = _sanitize_grid_text(f"{s_m:02d}월 {s_d:02d}일{memo_part}")
+            badge_main = f"D-{s_days}"
+            badge_sub = _sanitize_grid_text(f"{s_h:02d}시간 {s_min:02d}분 남음")
+            prog_pct = int(spot.get("progress_pct", 50) or 50)
+        else:
+            hero_title = _sanitize_grid_text("우리 서버 첫 생일을 등록해보세요!")
+            hero_sub = _sanitize_grid_text("아래 [내 생일 등록] 버튼으로 간편하게 등록할 수 있어요")
+            badge_main = "D-DAY"
+            badge_sub = _sanitize_grid_text("생일 등록 대기중")
+            prog_pct = 0
+
+        # 제목 길이 클리핑
+        if font_title is not None:
+            tmp_draw = ImageDraw.Draw(base_bg)
+            max_tw = 470
+            while len(hero_title) > 10:
+                try:
+                    tw = tmp_draw.textbbox((0, 0), hero_title, font=font_title)[2]
+                except Exception:
+                    break
+                if tw <= max_tw:
+                    break
+                hero_title = hero_title[:-2] + "…"
+
+        palette_frames: list[Any] = []
+        for f_idx in range(frames_n):
+            t = f_idx / float(frames_n)
+            angle = t * math.tau
+            pulse = 0.5 + 0.5 * math.sin(angle)
+
+            frame = base_bg.copy()
+            overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            od = ImageDraw.Draw(overlay)
+
+            # 1) 오로라 리본 / 부드러운 배경 빛 물결
+            for wave_i in range(2):
+                wave_pts = []
+                w_amp = 16 + wave_i * 8
+                w_base_y = 66 + wave_i * 64
+                w_col = (
+                    (92, 240, 214, 34) if particle_mode == "aurora"
+                    else ((255, 198, 224, 30) if particle_mode == "sakura" else (255, 162, 224, 28))
+                )
+                for x in range(0, W + 24, 24):
+                    wy = w_base_y + math.sin((x / W) * math.tau * 1.5 + angle + wave_i * 1.8) * w_amp
+                    wave_pts.append((x, wy))
+                band_pts = wave_pts + [(x, y + 26) for (x, y) in reversed(wave_pts)]
+                od.polygon(band_pts, fill=w_col)
+
+            # 2) 대각선 쉬머 광택 스위프 (매끄러운 전광판 광택 효과)
+            sweep_x = int(-140 + t * (W + 280))
+            shimmer_poly = [
+                (sweep_x, 0),
+                (sweep_x + 76, 0),
+                (sweep_x - 24, H),
+                (sweep_x - 100, H),
+            ]
+            od.polygon(shimmer_poly, fill=(255, 255, 255, 20))
+
+            # 3) 테마별 움직이는 파티클 (콘페티 / 벚꽃잎 / 오로라 보케 / 풍선)
+            for p in particles:
+                py = (p["y0"] + t * H * p["spd_y"]) % H
+                px = (p["x0"] + math.sin(angle + p["phase"]) * p["sway"] + (t * p["spd_x"] if particle_mode == "sakura" else 0.0)) % W
+                sz = p["size"]
+                pr, pg, pb = p["color"]
+                if particle_mode == "confetti":
+                    flip = abs(math.cos(angle * 2.0 + p["phase"]))
+                    hw = max(1.5, sz * 0.75 * flip)
+                    hh = max(2.0, sz * 0.45)
+                    od.rectangle([px - hw, py - hh, px + hw, py + hh], fill=(pr, pg, pb, 210))
+                elif particle_mode == "sakura":
+                    od.ellipse([px - sz, py - sz * 0.55, px + sz, py + sz * 0.55], fill=(pr, pg, pb, 175))
+                elif particle_mode == "aurora":
+                    glow_r = sz * (1.2 + 0.35 * math.sin(angle + p["phase"]))
+                    od.ellipse([px - glow_r, py - glow_r, px + glow_r, py + glow_r], fill=(pr, pg, pb, 55))
+                    od.ellipse([px - sz * 0.4, py - sz * 0.4, px + sz * 0.4, py + sz * 0.4], fill=(255, 255, 255, 165))
+                else:
+                    # mixed: 반짝이 도트 + 부드러운 파티 보케
+                    od.ellipse([px - sz * 0.7, py - sz * 0.7, px + sz * 0.7, py + sz * 0.7], fill=(pr, pg, pb, 145))
+
+            # 4) 반짝이는 4각 스파클 / 폭죽 버스트
+            for sx, sy, sr, sphase, scol in sparkles:
+                tw = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(angle * 2.0 + sphase))
+                _draw_4pt_sparkle(od, sx, sy, sr * tw, (*scol, int(110 + 135 * tw)))
+
+            # 5) 글래스모피즘 전광판 카드 패널
+            od.rounded_rectangle([18, 22, W - 18, H - 22], radius=18, fill=(14, 12, 30, 142), outline=(*accent, int(130 + 90 * pulse)), width=2)
+
+            # 6) 상단 & 하단 체이싱 마키 전구 애니메이션 (전자 전광판 감성)
+            bulb_count = 20
+            for bi in range(bulb_count):
+                bx = 34 + bi * ((W - 68) / max(1, bulb_count - 1))
+                c_idx = (bi + f_idx) % len(bulb_palette)
+                br, bg_c, bb = bulb_palette[c_idx]
+                lit = ((bi + f_idx) % 2 == 0)
+                alpha_glow = 125 if lit else 45
+                alpha_core = 245 if lit else 120
+                for by in (11, H - 11):
+                    od.ellipse([bx - 6, by - 6, bx + 6, by + 6], fill=(br, bg_c, bb, alpha_glow))
+                    od.ellipse([bx - 3, by - 3, bx + 3, by + 3], fill=(br, bg_c, bb, alpha_core))
+
+            # 7) 우측 서버 카운트다운 펄싱 뱃지 박스
+            rx1, ry1, rx2, ry2 = 532, 38, 728, 172
+            ring_pad = int(2 + 4 * pulse)
+            od.rounded_rectangle(
+                [rx1 - ring_pad, ry1 - ring_pad, rx2 + ring_pad, ry2 + ring_pad],
+                radius=18,
+                outline=(*accent, int(70 + 120 * pulse)),
+                width=2,
+            )
+            od.rounded_rectangle(
+                [rx1, ry1, rx2, ry2],
+                radius=16,
+                fill=(26, 18, 52, 208),
+                outline=(*accent, 235),
+                width=2,
+            )
+
+            # 8) 좌측 카운트다운 진행률 게이지 바 (움직이는 광택 헤드 포함)
+            gx1, gy1, gx2, gy2 = 40, 148, 502, 166
+            od.rounded_rectangle([gx1, gy1, gx2, gy2], radius=9, fill=(255, 255, 255, 36))
+            fill_w = max(18, int((gx2 - gx1) * (prog_pct / 100.0))) if prog_pct > 0 else 0
+            if fill_w > 0:
+                bar_col = (255, 214, 92, 235) if is_party else (*accent, 230)
+                od.rounded_rectangle([gx1, gy1, gx1 + fill_w, gy2], radius=9, fill=bar_col)
+                # 바 내부 움직이는 하이라이트 점
+                tip_x = gx1 + max(8, int((fill_w - 8) * ((t * 1.0) % 1.0)))
+                od.ellipse([tip_x - 6, gy1 + 2, tip_x + 6, gy2 - 2], fill=(255, 255, 255, 195))
+
+            frame = Image.alpha_composite(frame, overlay)
+            draw = ImageDraw.Draw(frame)
+
+            # 텍스트 렌더링
+            draw.text((40, 36), header_txt, font=font_tag, fill=(*accent, 245))
+            draw.text((40, 62), hero_title, font=font_title, fill=(255, 255, 255, 255))
+            draw.text((40, 102), hero_sub, font=font_sub, fill=(224, 228, 250, 235))
+            prog_label = _sanitize_grid_text(f"COUNTDOWN PROGRESS  {prog_pct}%   ·   {theme_tag}")
+            draw.text((40, 127), prog_label, font=font_xs, fill=(205, 218, 245, 220))
+
+            # 우측 카운트다운 뱃지 텍스트 중앙 정렬
+            rcx = (rx1 + rx2) // 2
+            top_lbl = _sanitize_grid_text("SERVER COUNTDOWN")
+            try:
+                tb = draw.textbbox((0, 0), top_lbl, font=font_xs)
+                draw.text((rcx - (tb[2] - tb[0]) // 2, ry1 + 14), top_lbl, font=font_xs, fill=(*accent, 230))
+                mb = draw.textbbox((0, 0), badge_main, font=font_badge_big)
+                draw.text((rcx - (mb[2] - mb[0]) // 2, ry1 + 42), badge_main, font=font_badge_big, fill=(255, 255, 255, 255))
+                sb = draw.textbbox((0, 0), badge_sub, font=font_badge_sm)
+                draw.text((rcx - (sb[2] - sb[0]) // 2, ry1 + 96), badge_sub, font=font_badge_sm, fill=(255, 236, 178, 245))
+            except Exception:
+                draw.text((rx1 + 18, ry1 + 14), top_lbl, font=font_xs, fill=(*accent, 230))
+                draw.text((rx1 + 24, ry1 + 46), badge_main, font=font_badge_big, fill=(255, 255, 255, 255))
+                draw.text((rx1 + 18, ry1 + 96), badge_sub, font=font_badge_sm, fill=(255, 236, 178, 245))
+
+            rgb_frame = frame.convert("RGB")
+            adapt_pal = getattr(getattr(Image, "Palette", Image), "ADAPTIVE", getattr(Image, "ADAPTIVE", 1))
+            palette_frames.append(rgb_frame.convert("P", palette=adapt_pal, colors=128))
+
+        if not palette_frames:
+            return None, None
+        buf = io.BytesIO()
+        palette_frames[0].save(
+            buf,
+            format="GIF",
+            save_all=True,
+            append_images=palette_frames[1:],
+            duration=90,
+            loop=0,
+            optimize=True,
+        )
+        raw_bytes = buf.getvalue()
+        if not raw_bytes:
+            return None, None
+        return raw_bytes, "birthday_board_banner.gif"
+    except Exception as exc:
+        print(f"⚠️ [생일 전광판 GIF 렌더 예외] {exc}", flush=True)
+        return None, None
+
 
 
 

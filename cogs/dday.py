@@ -658,7 +658,11 @@ class CommandRemoteSelect(discord.ui.Select):
 
             data = await asyncio.to_thread(_load_bday_qs)
             view = BirthdayBoardView(interaction.user, guild, data)
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            embed, banner_file = await view.build_embed_and_banner()
+            send_kw: dict = {"embed": embed, "view": view, "wait": True}
+            if banner_file is not None:
+                send_kw["file"] = banner_file
+            await interaction.followup.send(**send_kw)
         elif val == "reminder":
             await core.safe_defer(interaction, ephemeral=True)
             data = await asyncio.to_thread(core.load_data)
@@ -4695,7 +4699,11 @@ class DDayCog(commands.Cog):
             data = await asyncio.to_thread(_load_bday)
 
         view = BirthdayBoardView(interaction.user, guild, data)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        embed, banner_file = await view.build_embed_and_banner()
+        send_kw: dict = {"embed": embed, "view": view, "wait": True}
+        if banner_file is not None:
+            send_kw["file"] = banner_file
+        await interaction.followup.send(**send_kw)
 
     # ==========================================
     # 카테고리 4 - 1: /알림예약 (개인 맞춤형 스마트 알리미)
@@ -4848,20 +4856,28 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 이 서버 내 생일 �
             self.board_view.guild = guild
             self.board_view.user = interaction.user
             self.board_view._sync_button_states()
+            embed, banner_file = await self.board_view.build_embed_and_banner()
+            edit_kw: dict = {"embed": embed, "view": self.board_view}
+            if banner_file is not None:
+                edit_kw["attachments"] = [banner_file]
             try:
-                await core.safe_edit_response(interaction, embed=self.board_view.build_embed(), view=self.board_view)
+                await core.safe_edit_response(interaction, **edit_kw)
             except Exception:
                 if interaction.message:
                     try:
-                        await interaction.message.edit(embed=self.board_view.build_embed(), view=self.board_view)
+                        await interaction.message.edit(**edit_kw)
                     except Exception:
                         pass
         else:
             target_msg = self._public_board_message or interaction.message
             if target_msg is not None and hasattr(target_msg, "edit"):
                 try:
-                    pub_embed = BirthdayBoardView(guild.me or interaction.user, guild, data).build_embed(public=True)
-                    await target_msg.edit(embed=pub_embed, view=PostedBirthdayBoardView())
+                    pub_view_builder = BirthdayBoardView(guild.me or interaction.user, guild, data)
+                    pub_embed, pub_file = await pub_view_builder.build_embed_and_banner(public=True)
+                    pub_kw: dict = {"embed": pub_embed, "view": PostedBirthdayBoardView()}
+                    if pub_file is not None:
+                        pub_kw["attachments"] = [pub_file]
+                    await target_msg.edit(**pub_kw)
                     edited_public_msg_id = getattr(target_msg, "id", None)
                 except Exception:
                     pass
@@ -4883,8 +4899,40 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 이 서버 내 생일 �
             pass
 
 
+def _build_birthday_banner_file_sync(
+    summary: dict,
+    *,
+    focus_entry: dict | None = None,
+) -> discord.File | None:
+    """애니메이션 GIF 배너 바이트를 discord.File 객체로 감싸 반환합니다."""
+    raw, fname = core.build_birthday_board_banner_gif_bytes(summary, focus_entry=focus_entry)
+    if not raw or not fname:
+        return None
+    return discord.File(io.BytesIO(raw), filename=fname)
+
+
+def _format_countdown_entry_line(idx: int, entry: dict) -> str:
+    """생일 목록 한 줄을 실시간 카운트다운(<t:...:R>)과 긴급도 배지로 포맷팅합니다."""
+    rem_days = int(entry.get("days_left", 0) or 0)
+    target_ts = int(entry.get("target_ts", 0) or 0)
+    if entry.get("is_today"):
+        badge = f"🎉 **TODAY! 오늘 생일** · 파티 종료 <t:{target_ts}:R>"
+    elif rem_days <= 7:
+        badge = f"🔥 **`D-{rem_days}`** (<t:{target_ts}:R>)"
+    elif rem_days <= 30:
+        badge = f"✨ **`D-{rem_days}`** (<t:{target_ts}:R>)"
+    else:
+        badge = f"🎈 `D-{rem_days}` (<t:{target_ts}:R>)"
+    memo = str(entry.get("memo") or "").strip()
+    memo_part = f" — 💬 *\"{memo}\"*" if memo else ""
+    return (
+        f"**{idx}.** 🎂 **`{int(entry['month']):02d}월 {int(entry['day']):02d}일`** — "
+        f"<@{entry['user_id']}> (`{entry.get('user_name', '멤버')}`) · {badge}{memo_part}"
+    )
+
+
 class BirthdayBoardView(core.SafeView):
-    def __init__(self, user: discord.User, guild: discord.Guild | None, data: dict):
+    def __init__(self, user: discord.User | None, guild: discord.Guild | None, data: dict):
         super().__init__(timeout=300)
         self.user = user
         self.guild = guild
@@ -4923,72 +4971,152 @@ class BirthdayBoardView(core.SafeView):
             return (next_bday - today).days
         return (this_year_bday - today).days
 
-    def build_embed(self, public: bool = False) -> discord.Embed:
-        today = datetime.datetime.now(core.KST).date()
-        b_map = self._get_guild_bday_map()
-        g_name = self.guild.name if self.guild else "세카이 통합"
+    def build_countdown_summary(
+        self,
+        *,
+        public: bool = False,
+        theme_override: str | None = None,
+    ) -> dict:
+        gid = getattr(self.guild, "id", None) if self.guild else None
+        gname = getattr(self.guild, "name", None) if self.guild else "세카이 통합"
+        member_filter = self.guild.get_member if self.guild is not None and hasattr(self.guild, "get_member") else None
+        include_uid = None if public or self.user is None else getattr(self.user, "id", None)
+        return core.compute_guild_birthday_countdowns(
+            self.data,
+            gid,
+            guild_name=gname,
+            member_filter=member_filter,
+            include_user_id=include_uid,
+            theme_override=theme_override,
+        )
 
-        entries = []
-        for u_key, info in b_map.items():
-            if not isinstance(info, dict) or "month" not in info or "day" not in info:
-                continue
-            try:
-                uid_int = int(info.get("user_id") or u_key)
-            except (ValueError, TypeError):
-                continue
-            if self.guild and (public or self.user is None or uid_int != self.user.id) and not self.guild.get_member(uid_int):
-                continue
-            rem_days = self._days_until_birthday(int(info["month"]), int(info["day"]), today)
-            entries.append((rem_days, info))
+    def build_embed(
+        self,
+        public: bool = False,
+        *,
+        has_banner: bool = False,
+        theme_override: str | None = None,
+    ) -> discord.Embed:
+        summary = self.build_countdown_summary(public=public, theme_override=theme_override)
+        entries = summary["entries"]
+        today_list = summary["today_list"]
+        next_entry = summary["next_entry"]
+        g_name = summary["guild_name"]
+        theme_meta = summary["theme_meta"]
+        divider = theme_meta.get("divider", "✨🎈🎂✨🎈🎂✨")
 
-        entries.sort(key=lambda x: x[0])
+        if today_list:
+            embed_rgb = (255, 198, 72) if summary["theme_key"] == "auto" else theme_meta["embed_rgb"]
+        else:
+            embed_rgb = theme_meta["embed_rgb"]
 
         if not public and self.user is not None:
             who_display = f"{self.user.mention} (`{self.user.display_name}`)"
-            my_bday = b_map.get(str(self.user.id))
-            if my_bday:
-                my_rem = self._days_until_birthday(int(my_bday["month"]), int(my_bday["day"]), today)
-                my_dday_str = "🎉 **오늘이 바로 생일입니다!**" if my_rem == 0 else f"`D-{my_rem}일`"
-                my_status = f"✅ **`{int(my_bday['month']):02d}월 {int(my_bday['day']):02d}일`** ({my_dday_str})"
+            my_entry = next((e for e in entries if e["user_id"] == self.user.id), None)
+            if my_entry:
+                if my_entry["is_today"]:
+                    my_dday_str = f"🎉 **오늘이 바로 생일입니다!** (파티 종료 <t:{my_entry['target_ts']}:R>)"
+                else:
+                    my_dday_str = f"`D-{my_entry['days_left']}일` · <t:{my_entry['target_ts']}:R>"
+                my_status = f"✅ **`{my_entry['month']:02d}월 {my_entry['day']:02d}일`** ({my_dday_str})"
             else:
                 my_status = "*(이 서버 미등록)*"
             my_line = f"👤 **이 서버 내 생일 ({who_display}):** {my_status}\n"
         else:
             my_line = ""
 
-        lines = []
-        for idx, (rem_days, info) in enumerate(entries[:12], start=1):
-            badge = "🎉 **[TODAY! 오늘 생일!]**" if rem_days == 0 else (f"🔥 **`D-{rem_days}`**" if rem_days <= 14 else f"`D-{rem_days}`")
-            memo_part = f" — 💬 *\"{info['memo']}\"*" if info.get("memo") else ""
-            lines.append(
-                f"**{idx}.** 🎂 **`{int(info['month']):02d}월 {int(info['day']):02d}일`** — <@{info['user_id']}> (`{info.get('user_name', '멤버')}`) · {badge}{memo_part}"
+        if today_list:
+            cel_names = ", ".join(f"<@{c['user_id']}>" for c in today_list)
+            hero_banner = (
+                f"✨🎊🎈🎉🎂🎉🎈🎊✨\n"
+                f"🎉 **오늘의 주인공:** {cel_names} — 생일 진심으로 축하합니다! 🥳\n"
             )
+        elif next_entry is not None:
+            hero_banner = (
+                f"{divider}\n"
+                f"⏳ **다음 생일 주인공:** <@{next_entry['user_id']}> "
+                f"(`{next_entry['month']:02d}월 {next_entry['day']:02d}일` · **`D-{next_entry['days_left']}`** · <t:{next_entry['target_ts']}:R>)\n"
+            )
+        else:
+            hero_banner = f"{divider}\n"
 
+        lines = [_format_countdown_entry_line(idx, e) for idx, e in enumerate(entries[:12], start=1)]
         list_str = "\n".join(lines) if lines else "이 서버에 등록된 생일이 아직 없습니다."
 
-        today_celebrants = [info for rem_d, info in entries if rem_d == 0]
-        if today_celebrants:
-            cel_names = ", ".join(f"<@{c['user_id']}>" for c in today_celebrants)
-            spotlight = f"🎉 **오늘의 주인공:** {cel_names} — 생일 진심으로 축하합니다! 🥳\n"
-        elif entries:
-            nxt_d, nxt_i = entries[0]
-            spotlight = f"⏳ **다음 생일 주인공:** <@{nxt_i['user_id']}> (`{int(nxt_i['month']):02d}월 {int(nxt_i['day']):02d}일` · **`D-{nxt_d}`**)\n"
-        else:
-            spotlight = ""
+        footer_line = (
+            "\n\n🔄 *매일 자정(KST) 및 등록·수정 시 자동 갱신 · 아래 `[🎂 내 생일 등록]` 또는 `[⏱️ 카운트다운]` 버튼을 눌러보세요!*"
+            if public
+            else ""
+        )
 
-        footer_line = "\n\n🔄 *매일 자정(KST) 및 등록·수정 시 자동 갱신 · 아래 `[🎂 내 생일 등록]` 버튼으로 바로 등록·수정하세요!*" if public else ""
         embed = discord.Embed(
             title=f"🎂 [{g_name}] 멤버 생일 전광판",
             description=(
-                f"{spotlight}"
+                f"{hero_banner}"
                 f"{my_line}"
                 f"🎁 **당일 혜택:** 자정 자동 축하 & **`+500 💎`** 지급 *(연 1회 · 서버별 개별 등록)*\n\n"
                 f"### 🎈 다가오는 생일 목록 ({len(entries)}명)\n{list_str}{footer_line}"
             ),
-            color=discord.Color.from_rgb(255, 105, 180),
-            timestamp=datetime.datetime.now(core.KST)
+            color=discord.Color.from_rgb(*embed_rgb),
+            timestamp=summary["now_kst"],
         )
+
+        # 서버별 실시간 생일 카운트다운 컴포넌트 필드
+        if today_list:
+            t_first = today_list[0]
+            cd_val = (
+                f"🎉 **생일 파티 진행 중!** (`{len(today_list)}명`)\n"
+                f"⏰ 자정 종료까지: <t:{summary['party_end_ts']}:R> (`{t_first['hours_left']:02d}시간 {t_first['minutes_left']:02d}분`)\n"
+                f"{t_first['progress_bar']} **`100%`**"
+            )
+        elif next_entry is not None:
+            cd_val = (
+                f"🎯 <@{next_entry['user_id']}> (`{next_entry['month']:02d}/{next_entry['day']:02d}` · {next_entry['season_badge']})\n"
+                f"⏰ 실시간 카운트다운: <t:{next_entry['target_ts']}:R>\n"
+                f"🕒 **`D-{next_entry['days_left']}`** (`{next_entry['hours_left']:02d}시간 {next_entry['minutes_left']:02d}분` 남음)\n"
+                f"{next_entry['progress_bar']} **`{next_entry['progress_pct']}%`**"
+            )
+        else:
+            cd_val = (
+                "⏳ 아직 카운트다운할 생일이 없습니다.\n"
+                "아래 `[🎂 내 생일 등록]` 버튼으로 첫 생일을 등록해 주세요!"
+            )
+
+        embed.add_field(name=f"⏱️ [{g_name}] 실시간 카운트다운", value=cd_val, inline=True)
+        embed.add_field(
+            name="🎨 전광판 현황 & 애니메이션",
+            value=(
+                f"👥 등록 멤버: **`{summary['total_count']}명`**\n"
+                f"📅 이번 달 생일: **`{summary['this_month_count']}명`**\n"
+                f"🔥 30일 이내: **`{summary['within_30d_count']}명`**\n"
+                f"✨ 효과 테마: **{theme_meta['label']}**"
+            ),
+            inline=True,
+        )
+
+        if has_banner:
+            embed.set_image(url="attachment://birthday_board_banner.gif")
         return embed
+
+    async def build_embed_and_banner(
+        self,
+        *,
+        public: bool = False,
+        focus_entry: dict | None = None,
+        theme_override: str | None = None,
+    ) -> tuple[discord.Embed, discord.File | None]:
+        summary = self.build_countdown_summary(public=public, theme_override=theme_override)
+        banner_file = await asyncio.to_thread(
+            _build_birthday_banner_file_sync,
+            summary,
+            focus_entry=focus_entry,
+        )
+        embed = self.build_embed(
+            public=public,
+            has_banner=(banner_file is not None),
+            theme_override=theme_override,
+        )
+        return embed, banner_file
 
     @discord.ui.button(label="🎂 내 생일 등록", style=discord.ButtonStyle.success, row=0)
     async def register_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5050,7 +5178,11 @@ class BirthdayBoardView(core.SafeView):
             self._sync_button_states()
             if interaction.message:
                 try:
-                    await interaction.message.edit(embed=self.build_embed(), view=self)
+                    embed, banner_file = await self.build_embed_and_banner()
+                    edit_kw: dict = {"embed": embed, "view": self}
+                    if banner_file is not None:
+                        edit_kw["attachments"] = [banner_file]
+                    await interaction.message.edit(**edit_kw)
                 except Exception:
                     pass
             try:
@@ -5069,6 +5201,62 @@ class BirthdayBoardView(core.SafeView):
                 ephemeral=True,
             )
 
+    @discord.ui.button(label="⏱️ 카운트다운", style=discord.ButtonStyle.primary, row=1)
+    async def open_countdown_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild or self.guild
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        cd_view = ServerBirthdayCountdownView(interaction.user, guild, data)
+        cd_embed, cd_file = await cd_view.build_embed_and_banner()
+        send_kw: dict = {"embed": cd_embed, "view": cd_view, "ephemeral": True}
+        if cd_file is not None:
+            send_kw["file"] = cd_file
+        await interaction.followup.send(**send_kw)
+
+    @discord.ui.button(label="🎨 테마 전환", style=discord.ButtonStyle.secondary, row=1)
+    async def cycle_theme_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild or self.guild
+        if guild is None:
+            await core.safe_send_response(
+                interaction,
+                "ℹ️ 테마 설정은 서버 채널에서 이용할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction)
+
+        def _cycle() -> tuple[str, dict]:
+            with core._DATA_LOCK:
+                d = core.load_data()
+                new_t = core.cycle_guild_birthday_theme_in_data(d, guild.id)
+                core.save_data(d)
+                return new_t, d
+
+        new_theme, data = await asyncio.to_thread(_cycle)
+        self.data = data
+        self.guild = guild
+        self.user = interaction.user
+        self._sync_button_states()
+        embed, banner_file = await self.build_embed_and_banner()
+        edit_kw: dict = {"embed": embed, "view": self}
+        if banner_file is not None:
+            edit_kw["attachments"] = [banner_file]
+        await core.safe_edit_response(interaction, **edit_kw)
+        try:
+            client = getattr(interaction, "client", None)
+            if client is not None:
+                asyncio.create_task(refresh_posted_birthday_boards(client, guild_id=guild.id))
+        except Exception:
+            pass
+        t_label = core.BIRTHDAY_BOARD_THEMES.get(new_theme, {}).get("label", new_theme)
+        try:
+            await interaction.followup.send(
+                f"🎨 **[{guild.name}]** 생일 전광판 애니메이션 테마가 **{t_label}** 효과로 변경되었습니다!",
+                ephemeral=True,
+            )
+        except Exception:
+            pass
+
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
@@ -5085,9 +5273,13 @@ class BirthdayBoardView(core.SafeView):
         self.guild = guild
         self.user = interaction.user
         self._sync_button_states()
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        embed, banner_file = await self.build_embed_and_banner()
+        edit_kw: dict = {"embed": embed, "view": self}
+        if banner_file is not None:
+            edit_kw["attachments"] = [banner_file]
+        await core.safe_edit_response(interaction, **edit_kw)
 
-    @discord.ui.button(label="📌 채널 게시", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="📌 채널 게시", style=discord.ButtonStyle.secondary, row=2)
     async def post_board_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild
         perms = getattr(interaction.user, "guild_permissions", None)
@@ -5108,9 +5300,13 @@ class BirthdayBoardView(core.SafeView):
                 return d
 
         data = await asyncio.to_thread(_load_for_post)
-        embed = BirthdayBoardView(interaction.user, guild, data).build_embed(public=True)
+        board_builder = BirthdayBoardView(interaction.user, guild, data)
+        embed, banner_file = await board_builder.build_embed_and_banner(public=True)
+        send_kw: dict = {"embed": embed, "view": PostedBirthdayBoardView()}
+        if banner_file is not None:
+            send_kw["file"] = banner_file
         try:
-            msg = await channel.send(embed=embed, view=PostedBirthdayBoardView())
+            msg = await channel.send(**send_kw)
         except Exception as e:
             await interaction.followup.send(f"❌ 게시 실패 (봇의 메시지 전송/임베드 권한 확인): {e}", ephemeral=True)
             return
@@ -5133,9 +5329,241 @@ class BirthdayBoardView(core.SafeView):
             except Exception:
                 pass
         await interaction.followup.send(
-            "✅ 이 서버 생일 전광판을 현재 채널에 게시했습니다. 멤버들이 전광판의 `[🎂 내 생일 등록]` 버튼으로 바로 등록·수정할 수 있으며, 매일 자정(KST) 및 변경 시 자동으로 갱신됩니다. (서버당 1개, 새로 게시하면 이전 게시물은 삭제)",
+            "✅ 이 서버 생일 전광판을 현재 채널에 게시했습니다. 멤버들이 전광판의 `[🎂 내 생일 등록]` · `[⏱️ 카운트다운]` 버튼을 바로 이용할 수 있으며, 매일 자정(KST) 및 변경 시 자동으로 갱신됩니다. (서버당 1개, 새로 게시하면 이전 게시물은 삭제)",
             ephemeral=True,
         )
+
+
+class ServerBirthdayCountdownView(core.SafeView):
+    """서버별 생일 카운트다운 전용 인터랙티브 컴포넌트 (멤버 선택 · 기간 필터 · 애니메이션 효과 미리보기)."""
+
+    def __init__(
+        self,
+        user: discord.User | None = None,
+        guild: discord.Guild | None = None,
+        data: dict | None = None,
+        *,
+        filter_mode: str = "all",
+        focus_user_id: int | None = None,
+        preview_theme: str | None = None,
+    ):
+        super().__init__(timeout=300)
+        self.user = user
+        self.guild = guild
+        self.data = data if isinstance(data, dict) else core.get_cached_data_ro()
+        self.filter_mode = filter_mode if filter_mode in ("all", "month", "soon") else "all"
+        self.focus_user_id = focus_user_id
+        self.preview_theme = preview_theme
+        self._sync_components()
+
+    def _compute_summary(self) -> dict:
+        gid = getattr(self.guild, "id", None) if self.guild else None
+        gname = getattr(self.guild, "name", None) if self.guild else "세카이 통합"
+        member_filter = self.guild.get_member if self.guild is not None and hasattr(self.guild, "get_member") else None
+        include_uid = getattr(self.user, "id", None) if self.user is not None else None
+        return core.compute_guild_birthday_countdowns(
+            self.data,
+            gid,
+            guild_name=gname,
+            member_filter=member_filter,
+            include_user_id=include_uid,
+            theme_override=self.preview_theme,
+        )
+
+    def _get_filtered_entries(self, summary: dict) -> list[dict]:
+        entries = list(summary["entries"])
+        today_month = summary["today_date"].month
+        if self.filter_mode == "month":
+            return [e for e in entries if e["month"] == today_month]
+        if self.filter_mode == "soon":
+            return [e for e in entries if e["days_left"] <= 30]
+        return entries
+
+    def _resolve_focus_entry(self, summary: dict) -> dict | None:
+        entries = summary["entries"]
+        if not entries:
+            return None
+        if self.focus_user_id is not None:
+            for e in entries:
+                if e["user_id"] == self.focus_user_id:
+                    return e
+        return entries[0]
+
+    def _sync_components(self) -> None:
+        summary = self._compute_summary()
+        entries = summary["entries"]
+        opts = [
+            discord.SelectOption(
+                label="👑 다음 생일 주인공 (자동 카운트다운)",
+                value="auto",
+                description="이 서버에서 가장 임박한 생일 카운트다운 표시",
+                default=(self.focus_user_id is None),
+            )
+        ]
+        for e in entries[:24]:
+            uid_s = str(e["user_id"])
+            tag = "TODAY!" if e["is_today"] else f"D-{e['days_left']}"
+            opts.append(
+                discord.SelectOption(
+                    label=f"🎂 {e['user_name'][:32]} ({e['month']:02d}/{e['day']:02d})",
+                    value=uid_s,
+                    description=f"{tag} · {e['season_badge']} · 진행률 {e['progress_pct']}%",
+                    default=(self.focus_user_id == e["user_id"]),
+                )
+            )
+        if hasattr(self, "member_countdown_select"):
+            self.member_countdown_select.options = opts
+            self.member_countdown_select.disabled = False
+
+        if hasattr(self, "filter_all_btn"):
+            self.filter_all_btn.style = discord.ButtonStyle.primary if self.filter_mode == "all" else discord.ButtonStyle.secondary
+        if hasattr(self, "filter_month_btn"):
+            self.filter_month_btn.style = discord.ButtonStyle.primary if self.filter_mode == "month" else discord.ButtonStyle.secondary
+        if hasattr(self, "filter_soon_btn"):
+            self.filter_soon_btn.style = discord.ButtonStyle.primary if self.filter_mode == "soon" else discord.ButtonStyle.secondary
+
+    def build_embed(self, *, has_banner: bool = False) -> discord.Embed:
+        summary = self._compute_summary()
+        focus = self._resolve_focus_entry(summary)
+        filtered = self._get_filtered_entries(summary)
+        g_name = summary["guild_name"]
+        theme_meta = summary["theme_meta"]
+        divider = theme_meta.get("divider", "✨🎈🎂✨🎈🎂✨")
+
+        filter_titles = {
+            "all": f"전체 목록 ({len(filtered)}명)",
+            "month": f"이번 달 ({summary['today_date'].month}월) 생일 ({len(filtered)}명)",
+            "soon": f"30일 이내 임박 생일 ({len(filtered)}명)",
+        }
+
+        if focus is not None:
+            if focus["is_today"]:
+                focus_block = (
+                    f"{divider}\n"
+                    f"🎉 **TODAY! 오늘 생일 주인공:** <@{focus['user_id']}> (`{focus['user_name']}`)\n"
+                    f"📅 **생일:** `{focus['month']:02d}월 {focus['day']:02d}일` ({focus['season_badge']})\n"
+                    f"⏰ **파티 종료(자정)까지:** <t:{summary['party_end_ts']}:R> (`{focus['hours_left']:02d}시간 {focus['minutes_left']:02d}분`)\n"
+                    f"{focus['progress_bar']} **`100%`**"
+                )
+            else:
+                focus_block = (
+                    f"{divider}\n"
+                    f"🎯 **포커스 카운트다운:** <@{focus['user_id']}> (`{focus['user_name']}`)\n"
+                    f"📅 **생일:** `{focus['month']:02d}월 {focus['day']:02d}일` ({focus['season_badge']})\n"
+                    f"⏰ **실시간 카운트다운:** <t:{focus['target_ts']}:R> · **`D-{focus['days_left']}`** (`{focus['hours_left']:02d}시간 {focus['minutes_left']:02d}분` 남음)\n"
+                    f"{focus['progress_bar']} **`{focus['progress_pct']}%`**"
+                )
+            if focus.get("memo"):
+                focus_block += f"\n💬 **소원 메모:** *\"{focus['memo']}\"*"
+        else:
+            focus_block = (
+                f"{divider}\n"
+                "⏳ 이 서버에 등록된 생일이 아직 없습니다. 전광판의 `[🎂 내 생일 등록]` 버튼으로 첫 생일을 등록해 보세요!"
+            )
+
+        rows = [_format_countdown_entry_line(i, e) for i, e in enumerate(filtered[:10], start=1)]
+        list_body = "\n".join(rows) if rows else "해당 조건에 맞는 서버 생일이 없습니다."
+
+        embed = discord.Embed(
+            title=f"⏱️ [{g_name}] 서버 생일 카운트다운",
+            description=f"{focus_block}\n\n### 📋 {filter_titles[self.filter_mode]}\n{list_body}",
+            color=discord.Color.from_rgb(*theme_meta["embed_rgb"]),
+            timestamp=summary["now_kst"],
+        )
+        embed.add_field(
+            name="🎨 현재 애니메이션 효과",
+            value=f"**{theme_meta['label']}** *(하단 `[🎨 효과 전환]`으로 4종 애니메이션 미리보기)*",
+            inline=False,
+        )
+        if has_banner:
+            embed.set_image(url="attachment://birthday_board_banner.gif")
+        return embed
+
+    async def build_embed_and_banner(self) -> tuple[discord.Embed, discord.File | None]:
+        summary = self._compute_summary()
+        focus = self._resolve_focus_entry(summary)
+        banner_file = await asyncio.to_thread(
+            _build_birthday_banner_file_sync,
+            summary,
+            focus_entry=focus,
+        )
+        embed = self.build_embed(has_banner=(banner_file is not None))
+        return embed, banner_file
+
+    async def _render_update(self, interaction: discord.Interaction) -> None:
+        self._sync_components()
+        embed, banner_file = await self.build_embed_and_banner()
+        edit_kw: dict = {"embed": embed, "view": self}
+        if banner_file is not None:
+            edit_kw["attachments"] = [banner_file]
+        await core.safe_edit_response(interaction, **edit_kw)
+
+    @discord.ui.select(
+        placeholder="🎂 카운트다운할 서버 멤버를 선택하세요",
+        min_values=1,
+        max_values=1,
+        options=[discord.SelectOption(label="👑 다음 생일 주인공 (자동 카운트다운)", value="auto")],
+        row=0,
+    )
+    async def member_countdown_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        await core.safe_defer(interaction)
+        val = select.values[0] if select.values else "auto"
+        if val == "auto":
+            self.focus_user_id = None
+        else:
+            try:
+                self.focus_user_id = int(val)
+            except (TypeError, ValueError):
+                self.focus_user_id = None
+        await self._render_update(interaction)
+
+    @discord.ui.button(label="📋 전체", style=discord.ButtonStyle.primary, row=1)
+    async def filter_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.filter_mode = "all"
+        await self._render_update(interaction)
+
+    @discord.ui.button(label="📅 이번 달", style=discord.ButtonStyle.secondary, row=1)
+    async def filter_month_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.filter_mode = "month"
+        await self._render_update(interaction)
+
+    @discord.ui.button(label="🔥 30일 이내", style=discord.ButtonStyle.secondary, row=1)
+    async def filter_soon_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.filter_mode = "soon"
+        await self._render_update(interaction)
+
+    @discord.ui.button(label="🎨 효과 전환", style=discord.ButtonStyle.secondary, row=2)
+    async def preview_theme_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        summary = self._compute_summary()
+        cur = summary["theme_key"]
+        order = core.BIRTHDAY_BOARD_THEME_ORDER
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "confetti"
+        self.preview_theme = nxt
+        await self._render_update(interaction)
+
+    @discord.ui.button(label="🎂 내 생일", style=discord.ButtonStyle.success, row=2)
+    async def focus_me_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        summary = self._compute_summary()
+        mine = next((e for e in summary["entries"] if e["user_id"] == interaction.user.id), None)
+        if mine is None:
+            await interaction.followup.send(
+                f"ℹ️ **[{summary['guild_name']}]** 서버에 아직 내 생일이 등록되어 있지 않습니다. 전광판의 `[🎂 내 생일 등록]` 버튼으로 등록해 주세요!",
+                ephemeral=True,
+            )
+            return
+        self.focus_user_id = interaction.user.id
+        await self._render_update(interaction)
+
+    @discord.ui.button(label="🔄 갱신", style=discord.ButtonStyle.secondary, row=2)
+    async def refresh_cd_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        self.data = await asyncio.to_thread(core.load_data)
+        await self._render_update(interaction)
 
 
 class PostedBirthdayBoardView(core.SafeView):
@@ -5219,8 +5647,12 @@ class PostedBirthdayBoardView(core.SafeView):
         if deleted:
             if interaction.message and hasattr(interaction.message, "edit"):
                 try:
-                    pub_embed = BirthdayBoardView(guild.me or interaction.user, guild, data).build_embed(public=True)
-                    await interaction.message.edit(embed=pub_embed, view=PostedBirthdayBoardView())
+                    pub_builder = BirthdayBoardView(guild.me or interaction.user, guild, data)
+                    pub_embed, pub_file = await pub_builder.build_embed_and_banner(public=True)
+                    edit_kw: dict = {"embed": pub_embed, "view": PostedBirthdayBoardView()}
+                    if pub_file is not None:
+                        edit_kw["attachments"] = [pub_file]
+                    await interaction.message.edit(**edit_kw)
                 except Exception:
                     pass
             await interaction.followup.send(
@@ -5265,12 +5697,80 @@ class PostedBirthdayBoardView(core.SafeView):
                 return d
 
         data = await asyncio.to_thread(_reload)
-        pub_embed = BirthdayBoardView(guild.me or interaction.user, guild, data).build_embed(public=True)
-        await core.safe_edit_response(interaction, embed=pub_embed, view=PostedBirthdayBoardView())
+        pub_builder = BirthdayBoardView(guild.me or interaction.user, guild, data)
+        pub_embed, pub_file = await pub_builder.build_embed_and_banner(public=True)
+        edit_kw: dict = {"embed": pub_embed, "view": PostedBirthdayBoardView()}
+        if pub_file is not None:
+            edit_kw["attachments"] = [pub_file]
+        await core.safe_edit_response(interaction, **edit_kw)
+
+    @discord.ui.button(
+        label="⏱️ 카운트다운",
+        style=discord.ButtonStyle.primary,
+        custom_id="norosi:PostedBirthdayBoardView:countdown_detail_btn",
+        row=1,
+    )
+    async def countdown_detail_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        if guild is None:
+            await core.safe_send_response(interaction, "ℹ️ 서버 채널에서 이용해 주세요.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        cd_view = ServerBirthdayCountdownView(interaction.user, guild, data)
+        cd_embed, cd_file = await cd_view.build_embed_and_banner()
+        send_kw: dict = {"embed": cd_embed, "view": cd_view, "ephemeral": True}
+        if cd_file is not None:
+            send_kw["file"] = cd_file
+        await interaction.followup.send(**send_kw)
+
+    @discord.ui.button(
+        label="🎨 테마 전환",
+        style=discord.ButtonStyle.secondary,
+        custom_id="norosi:PostedBirthdayBoardView:cycle_theme_btn",
+        row=1,
+    )
+    async def cycle_theme_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        if guild is None:
+            await core.safe_send_response(interaction, "ℹ️ 서버 채널에서 이용해 주세요.", ephemeral=True)
+            return
+        perms = getattr(interaction.user, "guild_permissions", None)
+        if not (perms and (perms.manage_guild or perms.administrator)):
+            await core.safe_send_response(
+                interaction,
+                "🎨 공개 전광판의 서버 기본 테마 변경은 관리자 권한이 필요합니다. 개인 미리보기는 `[⏱️ 카운트다운]` 버튼 안에서 자유롭게 전환해 볼 수 있어요!",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction)
+
+        def _cycle_pub() -> tuple[str, dict]:
+            with core._DATA_LOCK:
+                d = core.load_data()
+                new_t = core.cycle_guild_birthday_theme_in_data(d, guild.id)
+                core.save_data(d)
+                return new_t, d
+
+        new_theme, data = await asyncio.to_thread(_cycle_pub)
+        pub_builder = BirthdayBoardView(guild.me or interaction.user, guild, data)
+        pub_embed, pub_file = await pub_builder.build_embed_and_banner(public=True)
+        edit_kw: dict = {"embed": pub_embed, "view": PostedBirthdayBoardView()}
+        if pub_file is not None:
+            edit_kw["attachments"] = [pub_file]
+        await core.safe_edit_response(interaction, **edit_kw)
+        t_label = core.BIRTHDAY_BOARD_THEMES.get(new_theme, {}).get("label", new_theme)
+        try:
+            await interaction.followup.send(
+                f"🎨 **[{guild.name}]** 공개 생일 전광판 테마가 **{t_label}** 애니메이션 효과로 전환되었습니다!",
+                ephemeral=True,
+            )
+        except Exception:
+            pass
 
 
 async def refresh_posted_birthday_boards(bot, guild_id: int | None = None) -> int:
-    """채널에 게시된 생일 전광판 메시지를 최신 상태로 갱신 (자정 스케줄러 및 서버 생일 변경 시 호출)."""
+    """채널에 게시된 생일 전광판 메시지를 최신 상태와 애니메이션 배너로 갱신 (자정 스케줄러 및 서버 생일 변경 시 호출)."""
     data = await asyncio.to_thread(core.load_data)
     posts = core.as_dict(data.get("birthday_board_posts"))
     target_key = str(guild_id) if guild_id else None
@@ -5287,8 +5787,12 @@ async def refresh_posted_birthday_boards(bot, guild_id: int | None = None) -> in
             ch_id = int(rec.get("channel_id", 0) or 0)
             channel = guild.get_channel(ch_id) or await guild.fetch_channel(ch_id)
             msg = await channel.fetch_message(int(rec.get("message_id", 0) or 0))
-            embed = BirthdayBoardView(guild.me, guild, data).build_embed(public=True)
-            await msg.edit(embed=embed, view=PostedBirthdayBoardView())
+            board_builder = BirthdayBoardView(guild.me, guild, data)
+            embed, banner_file = await board_builder.build_embed_and_banner(public=True)
+            edit_kw: dict = {"embed": embed, "view": PostedBirthdayBoardView()}
+            if banner_file is not None:
+                edit_kw["attachments"] = [banner_file]
+            await msg.edit(**edit_kw)
             updated += 1
         except (discord.NotFound, discord.Forbidden):
             stale.append(g_key)

@@ -4924,9 +4924,12 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertEqual(pub_view.register_my_bday_btn.label, "🎂 내 생일 등록")
                 self.assertEqual(pub_view.delete_my_bday_btn.label, "🗑️ 내 생일 삭제")
                 self.assertEqual(pub_view.refresh_public_board_btn.label, "🔄 새로고침")
+                self.assertEqual(pub_view.countdown_detail_btn.label, "⏱️ 카운트다운")
+                self.assertEqual(pub_view.cycle_theme_btn.label, "🎨 테마 전환")
                 pub_rows = pub_view.to_components()
-                self.assertEqual(len(pub_rows), 1)
-                self.assertLessEqual(core.estimate_mobile_row_px(pub_rows[0]), 385.0)
+                self.assertEqual(len(pub_rows), 2)
+                for rdict in pub_rows:
+                    self.assertLessEqual(core.estimate_mobile_row_px(rdict), 385.0)
                 for item in pub_view.children:
                     self.assertTrue(bool(getattr(item, "custom_id", None)))
                     self.assertIsNone(getattr(item, "emoji", None))
@@ -5032,11 +5035,205 @@ class TestFishingBanners(unittest.TestCase):
                 d_after_guild_del = core.load_data()
                 self.assertNotIn("200", d_after_guild_del.get("guild_birthdays", {}))
                 self.assertNotIn("200", d_after_guild_del.get("birthday_board_posts", {}))
+                self.assertNotIn("200", d_after_guild_del.get("birthday_board_themes", {}))
                 self.assertIn("100", d_after_guild_del.get("guild_birthdays", {}))
 
                 core.delete_all_user_data(9002)
                 d_after_user_del = core.load_data()
                 self.assertNotIn("9002", d_after_user_del.get("guild_birthdays", {}).get("100", {}))
+            finally:
+                cleanup()
+
+        asyncio.run(_run())
+
+    def test_birthday_board_animations_and_per_server_countdown_component(self):
+        """Verify animated GIF banner rendering, per-server animation themes, live countdown math, and ServerBirthdayCountdownView UI."""
+        import datetime as _dt
+        import types
+        import discord
+        from unittest.mock import AsyncMock, patch
+        import cogs.dday as dday_cog
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            try:
+                now_fixed = _dt.datetime(2026, 6, 15, 14, 30, 0, tzinfo=core.KST)
+                guild_a = types.SimpleNamespace(
+                    id=101,
+                    name="알파 서버",
+                    get_member=lambda uid: types.SimpleNamespace(id=uid) if uid in (5001, 5002, 5003) else None,
+                    me=types.SimpleNamespace(id=1, display_name="Norosi", mention="<@1>"),
+                )
+                guild_b = types.SimpleNamespace(
+                    id=202,
+                    name="베타 서버",
+                    get_member=lambda uid: types.SimpleNamespace(id=uid) if uid in (6001,) else None,
+                    me=types.SimpleNamespace(id=1, display_name="Norosi", mention="<@1>"),
+                )
+                user_1 = types.SimpleNamespace(id=5001, display_name="오늘주인공", mention="<@5001>", guild_permissions=discord.Permissions(administrator=True))
+                user_2 = types.SimpleNamespace(id=5002, display_name="임박멤버", mention="<@5002>", guild_permissions=discord.Permissions.none())
+
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    core.set_guild_birthday_in_data(d, guild_a.id, 5001, "오늘주인공", 6, 15, "축하해줘!", guild_name=guild_a.name)
+                    core.set_guild_birthday_in_data(d, guild_a.id, 5002, "임박멤버", 6, 20, "5일 남음", guild_name=guild_a.name)
+                    core.set_guild_birthday_in_data(d, guild_a.id, 5003, "가을멤버", 10, 3, "가을 생일", guild_name=guild_a.name)
+                    core.set_guild_birthday_in_data(d, guild_b.id, 6001, "베타멤버", 12, 25, "크리스마스", guild_name=guild_b.name)
+                    core.save_data(d)
+
+                # 1) Per-server countdown snapshot math & isolation
+                snap_a = core.compute_guild_birthday_countdowns(
+                    d, guild_a.id, guild_name=guild_a.name, member_filter=guild_a.get_member, now_kst=now_fixed
+                )
+                snap_b = core.compute_guild_birthday_countdowns(
+                    d, guild_b.id, guild_name=guild_b.name, member_filter=guild_b.get_member, now_kst=now_fixed
+                )
+                self.assertEqual(snap_a["total_count"], 3)
+                self.assertEqual(snap_a["this_month_count"], 2)
+                self.assertEqual(snap_a["within_30d_count"], 2)
+                self.assertEqual(snap_a["effective_mode"], "today")
+                self.assertEqual(len(snap_a["today_list"]), 1)
+                self.assertEqual(snap_a["today_list"][0]["user_id"], 5001)
+                self.assertEqual(snap_a["today_list"][0]["progress_pct"], 100)
+                self.assertEqual(snap_a["today_list"][0]["hours_left"], 9)
+                self.assertEqual(snap_a["today_list"][0]["minutes_left"], 30)
+
+                entry_5002 = next(e for e in snap_a["entries"] if e["user_id"] == 5002)
+                self.assertEqual(entry_5002["days_left"], 5)
+                self.assertEqual(entry_5002["urgency"], "imminent")
+                self.assertGreater(entry_5002["target_ts"], int(now_fixed.timestamp()))
+                self.assertEqual(entry_5002["season_badge"], "🌊 여름")
+
+                self.assertEqual(snap_b["total_count"], 1)
+                self.assertEqual(snap_b["effective_mode"], "normal")
+                self.assertEqual(snap_b["next_entry"]["user_id"], 6001)
+                self.assertEqual(snap_b["next_entry"]["season_badge"], "❄️ 겨울")
+
+                # 2) Per-server theme cycle & isolation
+                self.assertEqual(core.get_guild_birthday_theme(d, guild_a.id), "auto")
+                self.assertEqual(core.cycle_guild_birthday_theme_in_data(d, guild_a.id), "confetti")
+                self.assertEqual(core.cycle_guild_birthday_theme_in_data(d, guild_a.id), "aurora")
+                self.assertEqual(core.get_guild_birthday_theme(d, guild_b.id), "auto")
+                core.save_data(d)
+
+                # 3) Animated GIF renderer executes all frames & produces valid GIF payload when Pillow is present
+                saved_gif_calls = []
+
+                class _DummyImg:
+                    def __init__(self, mode="RGBA", size=(760, 210)):
+                        self.mode = mode
+                        self.size = size
+                    def copy(self): return _DummyImg(self.mode, self.size)
+                    def convert(self, mode, **kw): return _DummyImg(mode, self.size)
+                    def save(self, fp, **kw):
+                        saved_gif_calls.append(kw)
+                        fp.write(b"GIF89a_TEST_ANIMATED_BANNER")
+
+                class _DummyDraw:
+                    def line(self, *a, **kw): pass
+                    def polygon(self, *a, **kw): pass
+                    def rectangle(self, *a, **kw): pass
+                    def ellipse(self, *a, **kw): pass
+                    def rounded_rectangle(self, *a, **kw): pass
+                    def text(self, *a, **kw): pass
+                    def textbbox(self, *a, **kw): return (0, 0, 120, 20)
+
+                fake_image_mod = types.SimpleNamespace(
+                    new=lambda mode, size, color=None: _DummyImg(mode, size),
+                    alpha_composite=lambda im1, im2: _DummyImg("RGBA", im1.size),
+                    ADAPTIVE=1,
+                )
+                fake_draw_mod = types.SimpleNamespace(Draw=lambda im: _DummyDraw())
+                with patch.object(core, "Image", fake_image_mod), patch.object(core, "ImageDraw", fake_draw_mod):
+                    for t_key in core.BIRTHDAY_BOARD_THEME_ORDER:
+                        snap_t = core.compute_guild_birthday_countdowns(
+                            d, guild_a.id, guild_name=guild_a.name, member_filter=guild_a.get_member, now_kst=now_fixed, theme_override=t_key
+                        )
+                        gif_bytes, gif_name = core.build_birthday_board_banner_gif_bytes(snap_t, num_frames=8)
+                        self.assertEqual(gif_name, "birthday_board_banner.gif")
+                        self.assertTrue(gif_bytes.startswith(b"GIF89a"))
+                    self.assertEqual(len(saved_gif_calls), 4)
+                    for kw in saved_gif_calls:
+                        self.assertEqual(kw.get("format"), "GIF")
+                        self.assertTrue(kw.get("save_all"))
+                        self.assertEqual(kw.get("loop"), 0)
+                        self.assertEqual(len(kw.get("append_images", [])), 7)
+
+                # 4) BirthdayBoardView embed includes per-server countdown component fields, live <t:...:R>, and banner attachment
+                board_v = dday_cog.BirthdayBoardView(user_1, guild_a, d)
+                for rdict in board_v.to_components():
+                    self.assertLessEqual(core.estimate_mobile_row_px(rdict), 385.0)
+                emb_with_banner = board_v.build_embed(public=True, has_banner=True)
+                self.assertEqual(emb_with_banner.image.url, "attachment://birthday_board_banner.gif")
+                field_names = [f.name for f in emb_with_banner.fields]
+                self.assertTrue(any("실시간 카운트다운" in fn for fn in field_names))
+                self.assertTrue(any("애니메이션" in fn for fn in field_names))
+                self.assertIn("<t:", emb_with_banner.fields[0].value)
+
+                # 5) ServerBirthdayCountdownView interactive filters, member selector, theme preview, focus-me, and mobile width
+                cd_view = dday_cog.ServerBirthdayCountdownView(user_2, guild_a, d)
+                self.assertLessEqual(len(cd_view.to_components()), 5)
+                for rdict in cd_view.to_components():
+                    if rdict["components"][0]["type"] == 2:
+                        self.assertLessEqual(core.estimate_mobile_row_px(rdict), 385.0)
+                opt_values = [o.value for o in cd_view.member_countdown_select.options]
+                self.assertIn("auto", opt_values)
+                self.assertIn("5001", opt_values)
+                self.assertIn("5002", opt_values)
+                self.assertNotIn("6001", opt_values)
+
+                cd_emb = cd_view.build_embed(has_banner=True)
+                self.assertIn("알파 서버", cd_emb.title)
+                self.assertIn("<t:", cd_emb.description)
+                self.assertEqual(cd_emb.image.url, "attachment://birthday_board_banner.gif")
+
+                # Filter & preview theme & focus-me callbacks
+                class _Resp:
+                    def __init__(self): self._done = False; self.sent = []
+                    def is_done(self): return self._done
+                    async def defer(self, **kw): self._done = True
+                    async def send_message(self, content=None, **kw): self._done = True; self.sent.append((content, kw))
+                    async def edit_message(self, **kw): self._done = True
+
+                inter_cd = types.SimpleNamespace(
+                    guild=guild_a, user=user_2, response=_Resp(),
+                    edit_original_response=AsyncMock(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await cd_view.filter_soon_btn.callback(inter_cd)
+                self.assertEqual(cd_view.filter_mode, "soon")
+
+                prev_theme = cd_view._compute_summary()["theme_key"]
+                await cd_view.preview_theme_btn.callback(inter_cd)
+                self.assertNotEqual(cd_view.preview_theme, prev_theme)
+
+                await cd_view.focus_me_btn.callback(inter_cd)
+                self.assertEqual(cd_view.focus_user_id, user_2.id)
+
+                # 6) PostedBirthdayBoardView [⏱️ 카운트다운] opens ServerBirthdayCountdownView, [🎨 테마 전환] enforces admin check
+                pub_v = dday_cog.PostedBirthdayBoardView()
+                inter_open_cd = types.SimpleNamespace(
+                    guild=guild_a, user=user_2, response=_Resp(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await pub_v.countdown_detail_btn.callback(inter_open_cd)
+                inter_open_cd.followup.send.assert_awaited_once()
+                self.assertIsInstance(inter_open_cd.followup.send.await_args.kwargs.get("view"), dday_cog.ServerBirthdayCountdownView)
+
+                inter_non_admin_theme = types.SimpleNamespace(
+                    guild=guild_a, user=user_2, response=_Resp(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await pub_v.cycle_theme_btn.callback(inter_non_admin_theme)
+                self.assertEqual(core.get_guild_birthday_theme(core.load_data(), guild_a.id), "aurora")
+
+                inter_admin_theme = types.SimpleNamespace(
+                    guild=guild_a, user=user_1, response=_Resp(),
+                    edit_original_response=AsyncMock(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await pub_v.cycle_theme_btn.callback(inter_admin_theme)
+                self.assertEqual(core.get_guild_birthday_theme(core.load_data(), guild_a.id), "sakura")
             finally:
                 cleanup()
 
