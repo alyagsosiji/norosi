@@ -5412,6 +5412,63 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_feature_audit_fixes_regression(self):
+        """Regression guard for reminder parser/callers, !상태 maintenance check, /봇상태 costume count, /타인의삶 help, and welcome formatting."""
+        import community_core
+        import cogs.help as help_cog
+
+        # 1. Reminder natural-language time parser (오후/오전, 오늘/내일/모레, negative rejection)
+        for valid_expr in ("30분 뒤", "1시간 20분 후", "15:30", "오후 8시", "오후 12시 30분", "오전 12시", "내일 오전 9시", "내일 15:30"):
+            dt, label = core.parse_natural_reminder_time(valid_expr)
+            self.assertIsNotNone(dt, f"Expected valid reminder time for {valid_expr!r}, got error: {label!r}")
+            self.assertTrue(label and "KST" in label, f"Expected KST label for {valid_expr!r}, got {label!r}")
+
+        dt_pm8, _ = core.parse_natural_reminder_time("오후 8시")
+        self.assertEqual((dt_pm8.hour, dt_pm8.minute), (20, 0))
+        dt_noon, _ = core.parse_natural_reminder_time("오후 12시 30분")
+        self.assertEqual((dt_noon.hour, dt_noon.minute), (12, 30))
+        dt_mid, _ = core.parse_natural_reminder_time("오전 12시")
+        self.assertEqual((dt_mid.hour, dt_mid.minute), (0, 0))
+
+        for invalid_expr in ("", "0분 뒤", "-5분 뒤", "오후 15시", "오전 0시", "24:00", "99:99"):
+            dt, err = core.parse_natural_reminder_time(invalid_expr)
+            self.assertIsNone(dt, f"Expected invalid reminder time for {invalid_expr!r}, got {dt!r}")
+            self.assertTrue(bool(err))
+
+        # 2. Reminder callers in cogs/dday.py must NOT reject truthy formatted labels
+        root = pathlib.Path(core.__file__).resolve().parent
+        dday_src = (root / "cogs" / "dday.py").read_text(encoding="utf-8")
+        self.assertNotIn("if err or not target_dt:", dday_src)
+        self.assertGreaterEqual(dday_src.count("target_dt, parsed_msg = core.parse_natural_reminder_time("), 2)
+
+        # 3. bot.py uses core.get_maintenance_mode and module-level _LEGACY_PREFIX_VIEW_MAP
+        bot_src = (root / "bot.py").read_text(encoding="utf-8")
+        self.assertNotIn("get_maintenance_status", bot_src)
+        self.assertNotIn('getattr(core, "_LEGACY_PREFIX_VIEW_MAP"', bot_src)
+        self.assertIn("_LEGACY_PREFIX_VIEW_MAP = {", bot_src)
+
+        # 4. cogs/stats.py reads core.PROSEKA_KR_COSTUMES instead of nonexistent PROSEKA_COSTUMES_CACHE
+        stats_src = (root / "cogs" / "stats.py").read_text(encoding="utf-8")
+        self.assertNotIn("PROSEKA_COSTUMES_CACHE", stats_src)
+        self.assertIn("PROSEKA_KR_COSTUMES", stats_src)
+
+        # 5. cogs/help.py uses /타인의삶 (not stale /인생)
+        help_names = {e["name"] for e in help_cog.COMMAND_CATALOG}
+        for expected_cmd in ("/타인의삶 플레이", "/타인의삶 도감", "/타인의삶 랭킹"):
+            self.assertIn(expected_cmd, help_names)
+        for stale_cmd in ("/인생 플레이", "/인생 도감", "/인생 랭킹"):
+            self.assertNotIn(stale_cmd, help_names)
+
+        # 6. community_core.format_welcome_text performs single-pass substitution without double-replacement
+        rendered = community_core.format_welcome_text(
+            "환영 {user} ({username}) @ {server} #{count}",
+            user_mention="<@1>",
+            username="유저{server}{count}",
+            server_name="서버{user}",
+            member_count=42,
+        )
+        self.assertEqual(rendered, "환영 <@1> (유저{server}{count}) @ 서버{user} #42")
+
 
 if __name__ == "__main__":
     unittest.main()

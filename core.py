@@ -11704,16 +11704,22 @@ def pick_bot_word(last_char: str, used_words: set[str]) -> str | None:
 # ==========================================
 def parse_natural_reminder_time(raw_input: str) -> tuple[datetime.datetime | None, str | None]:
     """
-    '30분', '1시간 20분 뒤', '15:30', '오후 3시', '2026-12-25 09:00' 등 자연어 시간을
+    '30분 뒤', '1시간 20분 후', '15:30', '오후 8시', '내일 오전 9시', '2026-12-25 09:00' 등 자연어 시간을
     KST 기준 미래의 datetime 객체와 한국어 설명 문자열로 변환합니다.
+    실패 시 (None, 오류 메시지)를 반환합니다.
     """
     now = datetime.datetime.now(KST)
     s = (raw_input or "").strip()
     if not s:
-        return None, "시간을 입력해 주세요. (예: `30분 뒤`, `1시간 후`, `15:30`)"
+        return None, "시간을 입력해 주세요. (예: `30분 뒤`, `1시간 후`, `15:30`, `오후 8시`)"
+
+    if re.search(r"(?:^|\s)-\s*\d+", s):
+        return None, "음수 시간은 입력할 수 없습니다. 현재 시각 이후로 입력해 주세요."
+
+    day_offset_map = {"오늘": 0, "내일": 1, "모레": 2}
 
     # 1. YYYY-MM-DD HH:MM 형식
-    m_full = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{1,2})$", s)
+    m_full = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{1,2})", s)
     if m_full:
         try:
             dt = datetime.datetime(
@@ -11726,29 +11732,43 @@ def parse_natural_reminder_time(raw_input: str) -> tuple[datetime.datetime | Non
         except ValueError:
             return None, "올바르지 않은 날짜/시간 형식입니다."
 
-    # 2. HH:MM 24시간제 형식 (예: 15:30, 09:00)
-    m_hm = re.match(r"^(\d{1,2}):(\d{1,2})$", s)
+    # 2. [오늘/내일/모레] HH:MM 24시간제 형식 (예: 15:30, 내일 09:00)
+    m_hm = re.fullmatch(r"(?:(오늘|내일|모레)\s+)?(\d{1,2}):(\d{1,2})", s)
     if m_hm:
-        hh, mm = int(m_hm.group(1)), int(m_hm.group(2))
+        day_kw = m_hm.group(1)
+        hh, mm = int(m_hm.group(2)), int(m_hm.group(3))
         if 0 <= hh <= 23 and 0 <= mm <= 59:
             dt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-            if dt <= now:
+            if day_kw is not None:
+                dt += datetime.timedelta(days=day_offset_map[day_kw])
+                if dt <= now:
+                    return None, "이미 지난 시각입니다. 현재 시각 이후로 입력해 주세요."
+            elif dt <= now:
                 dt += datetime.timedelta(days=1)
             return dt, dt.strftime("%Y-%m-%d %H:%M KST")
 
-    # 3. 오전/오후 N시 [M분] 형식
-    m_ampm = re.match(r"^(오전|오후)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?", s)
-    if m_ampm and ("뒤" not in s and "후" not in s):
-        ampm = m_ampm.group(1)
-        hh = int(m_ampm.group(2))
-        mm = int(m_ampm.group(3) or 0)
-        if ampm == "오후" and hh < 12:
-            hh += 12
-        elif ampm == "오전" and hh == 12:
-            hh = 0
-        if 0 <= hh <= 23 and 0 <= mm <= 59:
+    # 3. [오늘/내일/모레] [오전/오후] N시 [M분] 형식 (예: 오후 8시, 내일 오전 9시 30분)
+    m_ampm = re.fullmatch(r"(?:(오늘|내일|모레)\s+)?(오전|오후)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?", s)
+    if m_ampm:
+        day_kw = m_ampm.group(1)
+        ampm = m_ampm.group(2)
+        hh = int(m_ampm.group(3))
+        mm = int(m_ampm.group(4) or 0)
+        valid_clock = True
+        if ampm is not None:
+            if not (1 <= hh <= 12):
+                valid_clock = False
+            elif ampm == "오후" and hh < 12:
+                hh += 12
+            elif ampm == "오전" and hh == 12:
+                hh = 0
+        if valid_clock and 0 <= hh <= 23 and 0 <= mm <= 59:
             dt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-            if dt <= now:
+            if day_kw is not None:
+                dt += datetime.timedelta(days=day_offset_map[day_kw])
+                if dt <= now:
+                    return None, "이미 지난 시각입니다. 현재 시각 이후로 입력해 주세요."
+            elif dt <= now:
                 dt += datetime.timedelta(days=1)
             return dt, dt.strftime("%Y-%m-%d %H:%M KST")
 

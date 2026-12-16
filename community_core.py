@@ -1432,11 +1432,16 @@ def format_welcome_text(
     safe_name = str(username or "멤버").replace("@", "@\u200b")
     safe_server = str(server_name or "서버").replace("@", "@\u200b")
     cnt_str = f"{max(1, int(member_count or 1)):,}"
-    return (
-        base.replace("{user}", str(user_mention or safe_name))
-        .replace("{username}", safe_name)
-        .replace("{server}", safe_server)
-        .replace("{count}", cnt_str)
+    replacements = {
+        "user": str(user_mention or safe_name),
+        "username": safe_name,
+        "server": safe_server,
+        "count": cnt_str,
+    }
+    return re.sub(
+        r"\{(user|username|server|count)\}",
+        lambda m: replacements[m.group(1)],
+        base,
     )
 
 

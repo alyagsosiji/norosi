@@ -2868,7 +2868,7 @@ class StatsCog(commands.Cog):
         reminders_cnt = len(data.get("reminders") or [])
         schedules_cnt = len(data.get("music_schedules") or [])
         proseka_cards_cnt = len(getattr(core, "PROSEKA_KR_CARDS", []) or [])
-        proseka_costumes_cnt = len(getattr(core, "PROSEKA_COSTUMES_CACHE", []) or [])
+        proseka_costumes_cnt = len(getattr(core, "PROSEKA_KR_COSTUMES", {}) or {})
 
         emote_cache_cnt = 0
         try:

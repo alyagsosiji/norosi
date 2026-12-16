@@ -4729,9 +4729,9 @@ class DDayCog(commands.Cog):
         await core.safe_defer(interaction, ephemeral=True)
 
         if 시간 and 내용:
-            target_dt, err = core.parse_natural_reminder_time(시간)
-            if err or not target_dt:
-                await interaction.followup.send(f"❌ **시간 설정 오류:** {err}", ephemeral=True)
+            target_dt, parsed_msg = core.parse_natural_reminder_time(시간)
+            if not target_dt:
+                await interaction.followup.send(f"❌ **시간 설정 오류:** {parsed_msg}", ephemeral=True)
                 return
 
             rem_id = f"rem_{uuid.uuid4().hex[:8]}"
@@ -5841,9 +5841,9 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
         self.hub_view = hub_view
 
     async def on_submit(self, interaction: discord.Interaction):
-        target_dt, err = core.parse_natural_reminder_time(self.time_input.value)
-        if err or not target_dt:
-            await core.safe_send_response(interaction, f"❌ **시간 입력 오류:** {err}", ephemeral=True)
+        target_dt, parsed_msg = core.parse_natural_reminder_time(self.time_input.value)
+        if not target_dt:
+            await core.safe_send_response(interaction, f"❌ **시간 입력 오류:** {parsed_msg}", ephemeral=True)
             return
 
         await core.safe_defer(interaction, ephemeral=True)

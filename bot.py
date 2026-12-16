@@ -30,6 +30,14 @@ from cogs.music import MusicRecommendView
 # ==========================================
 ANSI_ESCAPE_RE = re.compile(r'\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
 
+_LEGACY_PREFIX_VIEW_MAP = {
+    "countdown:": "CountdownCardView",
+    "link_preview:": "LinkCleanupView",
+    "raid_defense:": "RaidAlertControlView",
+    "relay_novel:": "RelayNovelView",
+    "temp_voice:": "TempVoiceControlView",
+}
+
 
 class TerminalStreamTee:
     """VM 터미널(systemd journal) 출력을 유지하면서 동시에 디스코드 로그 큐로 전달하는 스트림 래퍼"""
@@ -1139,7 +1147,7 @@ class NorosiBot(commands.Bot):
                 elif cid.startswith("rr_btn_"):
                     core.record_feature_usage("ReactionRole:toggle", uid)
                 elif cid:
-                    for pref, v_nm in getattr(core, "_LEGACY_PREFIX_VIEW_MAP", {}).items():
+                    for pref, v_nm in _LEGACY_PREFIX_VIEW_MAP.items():
                         if cid.startswith(pref):
                             core.record_feature_usage(f"{v_nm}:action", uid)
                             break
@@ -1223,13 +1231,6 @@ class NorosiBot(commands.Bot):
 
         # 2. 레거시/단축 프리픽스 정규화 및 결정론적 커스텀 ID 패턴: norosi:{ViewClassName}:{item_name}
         orig_custom_id = custom_id
-        _LEGACY_PREFIX_VIEW_MAP = {
-            "countdown:": "CountdownCardView",
-            "link_preview:": "LinkCleanupView",
-            "raid_defense:": "RaidAlertControlView",
-            "relay_novel:": "RelayNovelView",
-            "temp_voice:": "TempVoiceControlView",
-        }
         for pfx, v_cls_name in _LEGACY_PREFIX_VIEW_MAP.items():
             if custom_id.startswith(pfx):
                 custom_id = f"norosi:{v_cls_name}:{custom_id.split(':', 1)[1]}"
@@ -3105,7 +3106,7 @@ class NorosiBot(commands.Bot):
             except Exception:
                 pass
             cached = core.get_cached_data_ro()
-            maint = core.get_maintenance_status(cached) if hasattr(core, "get_maintenance_status") else {"enabled": False}
+            maint = core.get_maintenance_mode(cached)
             loops_info = (
                 f"• 자정: `{'ON' if self.midnight_tasks.is_running() else 'OFF'}` "
                 f"· 알림: `{'ON' if self.personal_notify_loop.is_running() else 'OFF'}` "
