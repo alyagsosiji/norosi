@@ -5526,7 +5526,7 @@ class ServerBirthdayCountdownView(core.SafeView):
                 self.focus_user_id = None
         await self._render_update(interaction)
 
-    @discord.ui.button(label="📋 전체", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="📋 전체보기", style=discord.ButtonStyle.primary, row=1)
     async def filter_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.filter_mode = "all"
@@ -5538,7 +5538,7 @@ class ServerBirthdayCountdownView(core.SafeView):
         self.filter_mode = "month"
         await self._render_update(interaction)
 
-    @discord.ui.button(label="🔥 30일", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔥 30일이내", style=discord.ButtonStyle.secondary, row=1)
     async def filter_soon_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.filter_mode = "soon"
@@ -5568,7 +5568,7 @@ class ServerBirthdayCountdownView(core.SafeView):
         self.focus_user_id = interaction.user.id
         await self._render_update(interaction)
 
-    @discord.ui.button(label="🔄 갱신", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2)
     async def refresh_cd_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.data = await asyncio.to_thread(core.load_data)

@@ -177,7 +177,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 칭호·테마 스튜디오를 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="💖 오시 설정",
+        label="💖 오시설정",
         style=discord.ButtonStyle.secondary,
         row=0,
         custom_id="norosi:ProfileCardView:oshi",
@@ -207,7 +207,7 @@ class ProfileCardView(core.SafeView):
     @discord.ui.button(
         label="🎸 프세카",
         style=discord.ButtonStyle.secondary,
-        row=0,
+        row=1,
         custom_id="norosi:ProfileCardView:sekai_prof",
     )
     async def sekai_prof_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -224,7 +224,7 @@ class ProfileCardView(core.SafeView):
     @discord.ui.button(
         label="🏆 쇼케이스",
         style=discord.ButtonStyle.secondary,
-        row=0,
+        row=1,
         custom_id="norosi:ProfileCardView:showcase",
     )
     async def showcase_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -240,9 +240,9 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 수집품 쇼케이스 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🎁 패스",
+        label="🎁 일일패스 보상",
         style=discord.ButtonStyle.success,
-        row=1,
+        row=2,
         custom_id="norosi:ProfileCardView:daily_pass",
     )
     async def daily_pass_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -262,7 +262,7 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 일일미션 패스 보상 수령 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🪪 명함",
+        label="🪪 프세카명함",
         style=discord.ButtonStyle.primary,
         row=1,
         custom_id="norosi:ProfileCardView:pjsk_cuff",
@@ -296,9 +296,9 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 프로세카 커스텀 명함 생성 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🖼️ 대표전환",
+        label="🖼️ 대표카드 전환",
         style=discord.ButtonStyle.secondary,
-        row=1,
+        row=3,
         custom_id="norosi:ProfileCardView:cycle_showcase",
     )
     async def cycle_showcase_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -321,9 +321,9 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 대표 쇼케이스 전환 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="📊 가챠성적",
+        label="📊 가챠 성적표",
         style=discord.ButtonStyle.secondary,
-        row=1,
+        row=2,
         custom_id="norosi:ProfileCardView:gacha_report",
     )
     async def gacha_report_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -339,9 +339,9 @@ class ProfileCardView(core.SafeView):
             await core.safe_send_response(interaction, f"❌ 가챠 성적표 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
     @discord.ui.button(
-        label="🎨 커스텀",
+        label="🎨 배경 커스텀",
         style=discord.ButtonStyle.secondary,
-        row=1,
+        row=3,
         custom_id="norosi:ProfileCardView:card_custom",
     )
     async def card_custom_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -370,7 +370,7 @@ class ProfileCardView(core.SafeView):
         placeholder="👤 다른 멤버의 프로필 카드로 전환...",
         min_values=1,
         max_values=1,
-        row=2,
+        row=4,
         custom_id="norosi:ProfileCardView:switch_member",
     )
     async def switch_member_select(self, interaction: discord.Interaction, select: discord.ui.UserSelect):

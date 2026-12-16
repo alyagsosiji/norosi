@@ -2362,17 +2362,18 @@ class DashboardSearchResultView(core.SafeView):
             self.add_item(btn)
 
         if not self.matches:
-            for kw_lbl, kw_val, kw_em in (
-                ("출석", "출석", "📅"),
-                ("낚시", "낚시", "🎣"),
-                ("가챠", "프로세카", "🎰"),
-                ("티켓", "티켓", "🎫"),
-                ("날씨", "날씨", "🌤️"),
-            ):
+            quick_keywords = (
+                ("출석체크", "출석", "📅"),
+                ("낚시터", "낚시", "🎣"),
+                ("프로세카", "프로세카", "🎰"),
+                ("1:1 티켓", "티켓", "🎫"),
+                ("날씨예보", "날씨", "🌤️"),
+            )
+            for q_idx, (kw_lbl, kw_val, kw_em) in enumerate(quick_keywords):
                 q_btn = discord.ui.Button(
-                    label=f"{kw_em}{kw_lbl}",
+                    label=f"{kw_em} {kw_lbl}",
                     style=discord.ButtonStyle.secondary,
-                    row=0,
+                    row=0 if q_idx < 3 else 1,
                     custom_id=f"norosi:DashboardSearchResultView:kw_{kw_val}",
                 )
 
@@ -2387,7 +2388,7 @@ class DashboardSearchResultView(core.SafeView):
                 q_btn.callback = _on_quick_kw
                 self.add_item(q_btn)
 
-        nav_row = min(4, ((len(self.matches) - 1) // 3 + 1) if self.matches else 1)
+        nav_row = min(4, ((len(self.matches) - 1) // 3 + 1) if self.matches else 2)
         again_btn = discord.ui.Button(
             label="🔍 다시 검색",
             style=discord.ButtonStyle.primary,
@@ -2909,7 +2910,7 @@ class FeatureDisabledQuickAdminView(core.SafeView):
             self.add_item(btn_cfg)
 
         btn_hub = discord.ui.Button(
-            label="ON/OFF",
+            label="기능 ON/OFF",
             emoji="🎛️",
             style=discord.ButtonStyle.secondary,
             row=1,
@@ -3166,9 +3167,9 @@ class GuildFeatureToggleView(core.SafeView):
             btn.callback = self._make_feature_toggle_cb(f_key)
             self.add_item(btn)
 
-        # Row 3: 모듈 일괄 켜기 / 일괄 끄기 / 기본값 / 현황판
+        # Row 3: 모듈 일괄 켜기 / 일괄 끄기 / 기본복원 / 전체현황
         btn_mod_on = discord.ui.Button(
-            label="전체 켜기",
+            label="전체켜기",
             style=discord.ButtonStyle.success,
             disabled=(cur_mod_sum["enabled_count"] == cur_mod_sum["total_count"]),
             row=3,
@@ -3178,7 +3179,7 @@ class GuildFeatureToggleView(core.SafeView):
         self.add_item(btn_mod_on)
 
         btn_mod_off = discord.ui.Button(
-            label="전체 끄기",
+            label="전체끄기",
             style=discord.ButtonStyle.danger,
             disabled=(cur_mod_sum["enabled_count"] == 0),
             row=3,
@@ -3188,7 +3189,7 @@ class GuildFeatureToggleView(core.SafeView):
         self.add_item(btn_mod_off)
 
         btn_reset = discord.ui.Button(
-            label="기본값",
+            label="기본복원",
             style=discord.ButtonStyle.primary,
             row=3,
             custom_id="norosi:GuildFeatureToggleView:reset_default",
@@ -3197,7 +3198,7 @@ class GuildFeatureToggleView(core.SafeView):
         self.add_item(btn_reset)
 
         btn_ov = discord.ui.Button(
-            label="상세" if self.overview_mode else "현황판",
+            label="상세보기" if self.overview_mode else "전체현황",
             style=discord.ButtonStyle.secondary,
             row=3,
             custom_id="norosi:GuildFeatureToggleView:toggle_overview",
@@ -3205,7 +3206,7 @@ class GuildFeatureToggleView(core.SafeView):
         btn_ov.callback = self._on_toggle_overview
         self.add_item(btn_ov)
 
-        # Row 4: 이전 모듈 / 현재 모듈 위치 / 다음 모듈 / /설정 / 진단
+        # Row 4: 이전 모듈 / 현재 모듈 위치 / 다음 모듈 / 설정홈 / 상태진단
         btn_prev = discord.ui.Button(
             label="◀",
             style=discord.ButtonStyle.secondary,
@@ -3234,7 +3235,7 @@ class GuildFeatureToggleView(core.SafeView):
         self.add_item(btn_next)
 
         btn_back = discord.ui.Button(
-            label="/설정",
+            label="설정홈",
             style=discord.ButtonStyle.primary,
             row=4,
             custom_id="norosi:GuildFeatureToggleView:back_dash",
@@ -3243,7 +3244,7 @@ class GuildFeatureToggleView(core.SafeView):
         self.add_item(btn_back)
 
         btn_diag = discord.ui.Button(
-            label="진단",
+            label="상태진단",
             style=discord.ButtonStyle.success,
             row=4,
             custom_id="norosi:GuildFeatureToggleView:health_check",
@@ -5308,7 +5309,7 @@ class MasterDashboardView(core.SafeView):
 
         if show_onoff:
             toggle_quick_btn = discord.ui.Button(
-                label="ON/OFF",
+                label="기능관리",
                 style=discord.ButtonStyle.success,
                 row=2,
                 custom_id="norosi:Settings:open_feat_toggle",

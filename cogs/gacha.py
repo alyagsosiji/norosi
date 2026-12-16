@@ -1045,7 +1045,7 @@ class DuplicateConvertConfirmView(core.SafeView):
         page_ids = {str(c.get("id")) for c in page_cards if c.get("id") is not None}
         all_page_selected = bool(page_ids) and page_ids.issubset(self.selected_ids)
         self.toggle_page_btn.disabled = not bool(page_ids)
-        self.toggle_page_btn.label = "이쪽해제" if all_page_selected else "이쪽선택"
+        self.toggle_page_btn.label = "페이지해제" if all_page_selected else "페이지선택"
 
         all_selected = bool(valid_ids) and (len(self.selected_ids) == len(valid_ids))
         self.toggle_all_btn.disabled = not bool(valid_ids)
@@ -1232,7 +1232,7 @@ class DuplicateConvertConfirmView(core.SafeView):
             self.page += 1
         await core.safe_edit_response(interaction, embed=self.build_preview_embed(), view=self)
 
-    @discord.ui.button(label="이쪽선택", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="페이지선택", style=discord.ButtonStyle.secondary, row=2)
     async def toggle_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
@@ -1646,11 +1646,11 @@ class GachaPullAgainView(core.SafeView):
                 dis = bool(getattr(comp, "disabled", False))
                 if cid.endswith(":toggle_skip_anim") or "스킵" in lbl:
                     compact_lbl = lbl.replace(" ", "")
-                    if "스킵:ON" in compact_lbl or "스킵✓" in compact_lbl or compact_lbl in ("⏭️스킵", "⏭️스킵ON"):
+                    if "스킵:ON" in compact_lbl or "스킵ON" in compact_lbl or "스킵✓" in compact_lbl or compact_lbl in ("⏭️스킵", "⏭️스킵ON"):
                         self.skip_anim = True
-                    elif "스킵:OFF" in compact_lbl or compact_lbl in ("✨스킵", "✨스킵OFF", "스킵"):
+                    elif "스킵:OFF" in compact_lbl or "스킵OFF" in compact_lbl or compact_lbl in ("✨스킵", "✨스킵OFF", "스킵", "연출스킵"):
                         self.skip_anim = False
-                elif cid.endswith(":toggle_3star_illust") or "3성일러:" in lbl or lbl.strip() in ("3성 ON", "3성 OFF"):
+                elif cid.endswith(":toggle_3star_illust") or "3성일러" in lbl or lbl.strip() in ("3성 ON", "3성 OFF"):
                     if "OFF" in lbl:
                         self.show_3star_illust = False
                     elif "ON" in lbl:
@@ -1663,7 +1663,7 @@ class GachaPullAgainView(core.SafeView):
                     norm_dis = dis
                 elif cid.endswith(":trained_illust_btn") or lbl.replace(" ", "") in ("✨특훈후", "✨후", "특훈후"):
                     train_dis = dis
-                elif cid.endswith(":dual_illust_btn") or lbl.replace(" ", "") in ("🖼️전·후동시", "전·후동시"):
+                elif cid.endswith(":dual_illust_btn") or lbl.replace(" ", "") in ("🖼️전·후동시", "전·후동시", "전후동시"):
                     dual_dis = dis
         if dual_dis is True and (norm_dis is False or train_dis is False):
             btn_mode = "dual"
@@ -1732,10 +1732,10 @@ class GachaPullAgainView(core.SafeView):
 
     def _refresh_components(self):
         if self.skip_anim:
-            self.toggle_skip_anim.label = "스킵✓"
+            self.toggle_skip_anim.label = "스킵 ON"
             self.toggle_skip_anim.style = discord.ButtonStyle.success
         else:
-            self.toggle_skip_anim.label = "스킵"
+            self.toggle_skip_anim.label = "연출스킵"
             self.toggle_skip_anim.style = discord.ButtonStyle.secondary
 
         if self.show_3star_illust:
@@ -1748,30 +1748,37 @@ class GachaPullAgainView(core.SafeView):
         badges = int(self.pity_info.get("badges", 0)) if self.pity_info else None
         ceil_cost = int(self.pity_info.get("ceiling_cost", core.GACHA_CEILING_BADGE_COST))
         if badges is not None:
-            self.open_ceiling_exchange.label = f"배지{badges}"[:80]
+            self.open_ceiling_exchange.label = f"천장({badges})"[:80]
             self.open_ceiling_exchange.style = (
                 discord.ButtonStyle.success if badges >= ceil_cost else discord.ButtonStyle.secondary
             )
         else:
-            self.open_ceiling_exchange.label = "천장"
+            self.open_ceiling_exchange.label = "천장교환"
             self.open_ceiling_exchange.style = discord.ButtonStyle.secondary
 
-        tickets = int(self.pity_info.get("select_tickets", 0)) if self.pity_info else None
-        if tickets is not None:
-            self.open_select_list.label = f"티켓{tickets}"[:80]
-            self.open_select_list.style = (
-                discord.ButtonStyle.success if tickets > 0 else discord.ButtonStyle.secondary
-            )
-        else:
-            self.open_select_list.label = "티켓"
-            self.open_select_list.style = discord.ButtonStyle.secondary
-
         bday_chars = core.get_today_birthday_characters()
+        tickets = int(self.pity_info.get("select_tickets", 0)) if self.pity_info else None
         if bday_chars:
+            self.open_sekai_live.label = "라이브"
+            self.open_wardrobe.label = "의상실"
+            self.open_select_list.label = f"티켓({tickets})"[:80] if tickets is not None else "셀렉트"
+            self.open_select_list.style = (
+                discord.ButtonStyle.success if (tickets or 0) > 0 else discord.ButtonStyle.secondary
+            )
             if self.birthday_free_pull not in self.children:
                 self.add_item(self.birthday_free_pull)
-            self.birthday_free_pull.label = "🎂 생일무료"
+            self.birthday_free_pull.label = "생일무료"
         else:
+            self.open_sekai_live.label = "⚔️ 라이브"
+            self.open_wardrobe.label = "👗 의상실"
+            if tickets is not None:
+                self.open_select_list.label = f"🎟️ 티켓({tickets})"[:80]
+                self.open_select_list.style = (
+                    discord.ButtonStyle.success if tickets > 0 else discord.ButtonStyle.secondary
+                )
+            else:
+                self.open_select_list.label = "🎟️ 셀렉트"
+                self.open_select_list.style = discord.ButtonStyle.secondary
             if self.birthday_free_pull in self.children:
                 self.remove_item(self.birthday_free_pull)
 
@@ -1875,15 +1882,15 @@ class GachaPullAgainView(core.SafeView):
                 edit_in_place=edit_in_place,
             )
 
-    @discord.ui.button(label="1회", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="1회뽑기", style=discord.ButtonStyle.primary, row=0)
     async def pull_one_more(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._handle_repull(interaction, 1)
 
-    @discord.ui.button(label="10회", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="10회뽑기", style=discord.ButtonStyle.success, row=0)
     async def pull_ten_more(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._handle_repull(interaction, 10)
 
-    @discord.ui.button(label="스킵", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="연출스킵", style=discord.ButtonStyle.secondary, row=0)
     async def toggle_skip_anim(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 가챠를 실행한 본인만 연출 설정을 바꿀 수 있습니다.", ephemeral=True)
@@ -1934,7 +1941,7 @@ class GachaPullAgainView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
 
-    @discord.ui.button(label="천장", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="천장교환", style=discord.ButtonStyle.secondary, row=0)
     async def open_ceiling_exchange(self, interaction: discord.Interaction, button: discord.ui.Button):
         is_owner = await self._defer_for_subview(interaction)
         guild_id = interaction.guild_id or 0
@@ -1942,7 +1949,7 @@ class GachaPullAgainView(core.SafeView):
         view = GachaCeilingExchangeView(interaction.user, guild_id=guild_id, parent_gacha_view=parent_ref)
         await self._edit_or_send_subview(interaction, view.build_embed(), view, is_owner_pull=is_owner)
 
-    @discord.ui.button(label="티켓", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🎟️ 셀렉트", style=discord.ButtonStyle.secondary, row=3)
     async def open_select_list(self, interaction: discord.Interaction, button: discord.ui.Button):
         is_owner = await self._defer_for_subview(interaction)
         guild_id = interaction.guild_id or 0
@@ -1984,7 +1991,7 @@ class GachaPullAgainView(core.SafeView):
         view = CardPokedexView(interaction.user, stats, guild_id=guild_id, parent_gacha_view=parent_ref)
         await self._edit_or_send_subview(interaction, view.build_embed(), view, is_owner_pull=is_owner)
 
-    @discord.ui.button(label="랭크", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="캐릭랭크", style=discord.ButtonStyle.secondary, row=1)
     async def open_character_rank(self, interaction: discord.Interaction, button: discord.ui.Button):
         is_owner = await self._defer_for_subview(interaction)
         guild_id = interaction.guild_id or 0
@@ -2208,7 +2215,7 @@ class GachaPullAgainView(core.SafeView):
     async def trained_illust_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_result_illust(interaction, "after_training")
 
-    @discord.ui.button(label="전·후 동시", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="전후동시", style=discord.ButtonStyle.secondary, row=4)
     async def dual_illust_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_result_illust(interaction, "dual")
 
@@ -3943,30 +3950,30 @@ class CharacterRankView(core.SafeView):
             hf = sel_info["highest_flag"]
             is_hf_eq = (hf["char_id"], hf["tier_rank"]) in eq_pairs
             self.quick_equip_btn.disabled = False
-            self.quick_equip_btn.label = "해제" if is_hf_eq else "장착"
+            self.quick_equip_btn.label = "🚩 장착 해제" if is_hf_eq else "🚩 칭호 장착"
             self.quick_equip_btn.style = discord.ButtonStyle.secondary if is_hf_eq else discord.ButtonStyle.primary
         else:
             self.quick_equip_btn.disabled = True
-            self.quick_equip_btn.label = "R5+"
+            self.quick_equip_btn.label = "🔒 랭크5 필요"
             self.quick_equip_btn.style = discord.ButtonStyle.secondary
 
         if sel_info and sel_info["unclaimed_crystals"] > 0:
             self.claim_char_btn.disabled = False
-            self.claim_char_btn.label = "보상"
+            self.claim_char_btn.label = "🎁 선택 보상"
             self.claim_char_btn.style = discord.ButtonStyle.success
         else:
             self.claim_char_btn.disabled = True
-            self.claim_char_btn.label = "없음"
+            self.claim_char_btn.label = "✅ 보상 없음"
             self.claim_char_btn.style = discord.ButtonStyle.secondary
 
         total_unclaimed = sum(r["unclaimed_crystals"] for r in self.all_ranks)
         if total_unclaimed > 0:
             self.claim_all_btn.disabled = False
-            self.claim_all_btn.label = "일괄"
+            self.claim_all_btn.label = "💎 전체 보상"
             self.claim_all_btn.style = discord.ButtonStyle.success
         else:
             self.claim_all_btn.disabled = True
-            self.claim_all_btn.label = "완료"
+            self.claim_all_btn.label = "✅ 모두 수령"
             self.claim_all_btn.style = discord.ButtonStyle.secondary
 
         self.clear_flags_btn.disabled = (len(self.equipped_flags) == 0)
@@ -4145,10 +4152,10 @@ class CharacterRankView(core.SafeView):
         await asyncio.to_thread(self._reload_state)
         await self._commit_update(interaction)
 
-    @discord.ui.button(label="장착", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="🚩 칭호 장착", style=discord.ButtonStyle.primary, row=3)
     async def quick_equip_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.selected_char_id is None:
-            await core.safe_send_response(interaction, "❌ 먼저 캐릭터를 선택해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 먼저 위 드롭다운에서 캐릭터를 선택해 주세요!", ephemeral=True)
             return
         await core.safe_defer(interaction)
         ok, msg, _ = await asyncio.to_thread(
@@ -4158,13 +4165,13 @@ class CharacterRankView(core.SafeView):
         await asyncio.to_thread(self._reload_state)
         await self._commit_update(interaction)
 
-    @discord.ui.button(label="보상", style=discord.ButtonStyle.success, row=3)
+    @discord.ui.button(label="🎁 선택 보상", style=discord.ButtonStyle.success, row=3)
     async def claim_char_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.selected_char_id is None:
-            await core.safe_send_response(interaction, "❌ 먼저 캐릭터를 선택해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 먼저 위 드롭다운에서 캐릭터를 선택해 주세요!", ephemeral=True)
             return
         if self._lock.locked():
-            await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중이에요. 잠시 후 다시 눌러주세요!", ephemeral=True)
             return
         async with self._lock:
             await core.safe_defer(interaction)
@@ -4179,10 +4186,10 @@ class CharacterRankView(core.SafeView):
             await asyncio.to_thread(self._reload_state)
             await self._commit_update(interaction)
 
-    @discord.ui.button(label="일괄", style=discord.ButtonStyle.success, row=3)
+    @discord.ui.button(label="💎 전체 보상", style=discord.ButtonStyle.success, row=3)
     async def claim_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self._lock.locked():
-            await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중입니다. 잠시 후 다시 눌러주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "⏳ 이전 작업을 처리 중이에요. 잠시 후 다시 눌러주세요!", ephemeral=True)
             return
         async with self._lock:
             await core.safe_defer(interaction)
@@ -4197,7 +4204,7 @@ class CharacterRankView(core.SafeView):
             await asyncio.to_thread(self._reload_state)
             await self._commit_update(interaction)
 
-    @discord.ui.button(label="초기화", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="🧹 모두 해제", style=discord.ButtonStyle.secondary, row=4)
     async def clear_flags_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         _, msg = await asyncio.to_thread(core.clear_user_equipped_rank_flags, self.guild_id, interaction.user.id)
@@ -4205,10 +4212,10 @@ class CharacterRankView(core.SafeView):
         await asyncio.to_thread(self._reload_state)
         await self._commit_update(interaction)
 
-    @discord.ui.button(label="갱신", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=4)
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        self.status_note = "🔄 최신 카드·마스터랭크·의상·라이브 기준으로 캐랭을 다시 계산했습니다."
+        self.status_note = "🔄 최신 카드·마스터랭크·의상·라이브 기준으로 캐릭터 랭크를 다시 계산했어요."
         await asyncio.to_thread(self._reload_state)
         await self._commit_update(interaction)
 
@@ -5798,7 +5805,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
         is_different_char = bool(origin_char_id is not None and origin_char_id != self.current_char_id and card_id and card_id > 0)
         self.btn_toggle_view.disabled = not is_different_char
         if not is_different_char:
-            self.btn_toggle_view.label = "일치"
+            self.btn_toggle_view.label = "동일"
             self.btn_toggle_view.style = discord.ButtonStyle.secondary
         else:
             if self.view_mode == "char":
@@ -5810,17 +5817,17 @@ class CharacterCostumeWardrobeView(core.SafeView):
 
         if equipped.get("is_default"):
             self.btn_color_variant.disabled = True
-            self.btn_color_variant.label = "전용"
+            self.btn_color_variant.label = "기본색"
             self.btn_color_variant.style = discord.ButtonStyle.secondary
         elif equipped.get("another_color_unlocked"):
             self.btn_color_variant.disabled = False
-            self.btn_color_variant.label = "컬러"
+            self.btn_color_variant.label = "색상"
             self.btn_color_variant.style = (
                 discord.ButtonStyle.success if equipped.get("color_variant", "orig") != "orig" else discord.ButtonStyle.primary
             )
         else:
             self.btn_color_variant.disabled = False
-            self.btn_color_variant.label = "MR2"
+            self.btn_color_variant.label = "잠금"
             self.btn_color_variant.style = discord.ButtonStyle.secondary
 
     def build_embed(self):
@@ -6004,13 +6011,13 @@ class CharacterCostumeWardrobeView(core.SafeView):
         self.illust_stage = "normal" if self.illust_stage == "after_training" else "after_training"
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="일러", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="원본", style=discord.ButtonStyle.secondary, row=4)
     async def btn_toggle_view(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.view_mode = "costume" if self.view_mode == "char" else "char"
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="컬러", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="색상", style=discord.ButtonStyle.secondary, row=4)
     async def btn_color_variant(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ok, msg, v_info = await asyncio.to_thread(core.cycle_user_costume_color, self.guild_id, interaction.user.id, self.current_char_id)
@@ -7859,9 +7866,9 @@ class MasterRankView(core.SafeView):
                     for opt in getattr(comp, "options", []):
                         if getattr(opt, "default", False) and getattr(opt, "value", None) not in (None, "NONE"):
                             restored_cid = str(opt.value)
-                elif cid.endswith(":btn_stage_normal") or lbl.replace(" ", "") in ("🌸특훈전", "🌸전"):
+                elif cid.endswith(":btn_stage_normal") or lbl.replace(" ", "") in ("🌸특훈전", "🌸전", "특훈전"):
                     norm_dis = bool(getattr(comp, "disabled", False))
-                elif cid.endswith(":btn_stage_trained") or lbl.replace(" ", "") in ("✨특훈후", "✨후"):
+                elif cid.endswith(":btn_stage_trained") or lbl.replace(" ", "") in ("✨특훈후", "✨후", "특훈후"):
                     train_dis = bool(getattr(comp, "disabled", False))
 
         if train_dis is True and norm_dis is False:
@@ -8152,7 +8159,7 @@ class MasterRankView(core.SafeView):
             self.btn_stage_trained.disabled = (not can_train_sel) or (self.illust_stage == "after_training")
             if cur_mr >= 5:
                 self.btn_upgrade_dup.disabled = True
-                self.btn_upgrade_dup.label = "MAX"
+                self.btn_upgrade_dup.label = "최대"
                 self.btn_upgrade_crystal.disabled = True
                 self.btn_upgrade_crystal.label = "완료"
             else:
@@ -8160,7 +8167,7 @@ class MasterRankView(core.SafeView):
                 self.btn_upgrade_dup.disabled = (cnt < 2)
                 self.btn_upgrade_dup.label = f"중복×{max(0, cnt - 1)}" if cnt >= 2 else "없음"
                 self.btn_upgrade_crystal.disabled = False
-                self.btn_upgrade_crystal.label = f"{cost:,}"
+                self.btn_upgrade_crystal.label = f"재화({cost:,})"[:80] if cost < 10000 else f"{cost:,}"
 
         return d, cards, selected
 
@@ -8449,14 +8456,14 @@ class MasterRankView(core.SafeView):
         view = CharacterCostumeWardrobeView(u_obj, guild_id=gid, initial_char_id=init_cid, parent_gacha_view=self.parent_gacha_view)
         await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
 
-    @discord.ui.button(label="기본", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="특훈전", style=discord.ButtonStyle.secondary, row=3)
     async def btn_stage_normal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.illust_stage = "normal"
         data = await asyncio.to_thread(core.load_data)
         await self._commit_ui_update(interaction, data=data, sync_page_to_selected=True)
 
-    @discord.ui.button(label="특훈", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="특훈후", style=discord.ButtonStyle.primary, row=3)
     async def btn_stage_trained(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.illust_stage = "after_training"

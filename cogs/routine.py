@@ -128,7 +128,7 @@ class DailyRoutineHubView(core.SafeView):
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
             await interaction.followup.send("\n".join(logs), ephemeral=True)
 
-    @discord.ui.button(label="📅 출석", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="📅 출석체크", style=discord.ButtonStyle.primary, row=0)
     async def btn_attend(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         from cogs import dday
@@ -153,7 +153,7 @@ class DailyRoutineHubView(core.SafeView):
         v = economy.LotteryStudioView(interaction.user, self.guild_id, overview=ov)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
-    @discord.ui.button(label="🌾 농장", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🌾 내 농장", style=discord.ButtonStyle.secondary, row=1)
     async def btn_farm(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         from cogs import life
@@ -162,7 +162,7 @@ class DailyRoutineHubView(core.SafeView):
         msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
-    @discord.ui.button(label="🎣 낚시", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🎣 낚시의뢰", style=discord.ButtonStyle.secondary, row=1)
     async def btn_quest(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         from cogs import fishing
@@ -204,7 +204,7 @@ class DailyRoutineHubView(core.SafeView):
         v = dday.TodoTrackerView(interaction.user, profile)
         await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
 
-    @discord.ui.button(label="💑 물주기", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="💑 파트너물주기", style=discord.ButtonStyle.secondary, row=2)
     async def btn_partner_water(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         ok, msg = await asyncio.to_thread(

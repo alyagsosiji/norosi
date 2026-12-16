@@ -651,7 +651,7 @@ class OtherLifeCollectionView(core.SafeView):
 
         # Row 0: Navigation (Summary / Endings / History / Play)
         btn_summary = discord.ui.Button(
-            label="요약",
+            label="요약정보",
             style=discord.ButtonStyle.primary if self.tab == "summary" else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:tab_summary",
@@ -660,7 +660,7 @@ class OtherLifeCollectionView(core.SafeView):
         self.add_item(btn_summary)
 
         btn_endings = discord.ui.Button(
-            label="도감",
+            label="엔딩도감",
             style=discord.ButtonStyle.primary if self.tab == "endings" else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:tab_endings",
@@ -669,7 +669,7 @@ class OtherLifeCollectionView(core.SafeView):
         self.add_item(btn_endings)
 
         btn_history = discord.ui.Button(
-            label="전기",
+            label="인생전기",
             style=discord.ButtonStyle.primary if self.tab == "history" else discord.ButtonStyle.secondary,
             row=0,
             custom_id="norosi:OtherLifeCollectionView:tab_history",
@@ -1518,7 +1518,7 @@ class OtherLifeGameView(core.SafeView):
         quiet_disabled = (int(active.get("quiet_in_stage", 0) or 0) >= max_q) or (cur_age >= ceiling) or (cur_age >= 95)
 
         btn_quiet = discord.ui.Button(
-            label="1년 대기",
+            label="⏳ 1년보내기",
             style=discord.ButtonStyle.secondary,
             disabled=quiet_disabled,
             row=util_row,
@@ -1528,7 +1528,7 @@ class OtherLifeGameView(core.SafeView):
         self.add_item(btn_quiet)
 
         btn_tick = discord.ui.Button(
-            label="세월확인",
+            label="🔄 나이갱신",
             style=discord.ButtonStyle.secondary,
             row=util_row,
             custom_id="norosi:OtherLifeGameView:refresh_time",
@@ -1536,26 +1536,8 @@ class OtherLifeGameView(core.SafeView):
         btn_tick.callback = self._on_refresh_time
         self.add_item(btn_tick)
 
-        btn_col = discord.ui.Button(
-            label="도감",
-            style=discord.ButtonStyle.secondary,
-            row=util_row,
-            custom_id="norosi:OtherLifeGameView:open_collection",
-        )
-        btn_col.callback = self._on_open_collection
-        self.add_item(btn_col)
-
-        btn_rank = discord.ui.Button(
-            label="랭킹",
-            style=discord.ButtonStyle.secondary,
-            row=util_row,
-            custom_id="norosi:OtherLifeGameView:open_ranking",
-        )
-        btn_rank.callback = self._on_open_ranking
-        self.add_item(btn_rank)
-
         btn_reset = discord.ui.Button(
-            label="새 인생",
+            label="🌱 새 인생",
             style=discord.ButtonStyle.danger,
             row=util_row,
             custom_id="norosi:OtherLifeGameView:request_reset",
@@ -1573,15 +1555,33 @@ class OtherLifeGameView(core.SafeView):
                 )
             )
 
-        # Row 4: Full Chronicle & Turning Points Viewer
+        # Row 4: Chronicle, Collection & Ranking
         btn_chron = discord.ui.Button(
-            label="📖 살아온 전체 일대기 & 전환점 보기",
+            label="📖 일대기 보기",
             style=discord.ButtonStyle.secondary,
             row=4,
             custom_id="norosi:OtherLifeGameView:open_chronicle",
         )
         btn_chron.callback = self._on_open_chronicle
         self.add_item(btn_chron)
+
+        btn_col = discord.ui.Button(
+            label="📜 엔딩도감",
+            style=discord.ButtonStyle.secondary,
+            row=4,
+            custom_id="norosi:OtherLifeGameView:open_collection",
+        )
+        btn_col.callback = self._on_open_collection
+        self.add_item(btn_col)
+
+        btn_rank = discord.ui.Button(
+            label="🏆 랭킹",
+            style=discord.ButtonStyle.secondary,
+            row=4,
+            custom_id="norosi:OtherLifeGameView:open_ranking",
+        )
+        btn_rank.callback = self._on_open_ranking
+        self.add_item(btn_rank)
 
     def _make_choice_cb(self, choice_id: str):
         async def _cb(interaction: discord.Interaction):

@@ -1951,6 +1951,17 @@ class SupporterManageView(core.SafeView):
                 inline=False,
             )
 
+        embed.add_field(
+            name="🧭 버튼 안내",
+            value=core.build_button_guide(
+                ("일괄부여", "선택한 프리셋 등급·칭호·배지 한번에 지급"),
+                ("칭호", "등급·칭호만 변경"),
+                ("배지", "프로필 후원 배지 ON/OFF"),
+                ("ID입력", "유저 ID·커스텀 칭호·만료일 직접 입력"),
+                ("검색", "이름·ID 검색 및 필터"),
+            ),
+            inline=False,
+        )
         embed.set_footer(text="🔒 [봇 주인 전용 대시보드] 드롭다운에서 후원자를 선택하면 등급·칭호·배지·만료일을 즉시 변경할 수 있습니다.")
         return embed
 
@@ -2025,7 +2036,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🏷️ 부여할 등급·칭호 프리셋을 **`{t_meta['tier_label']}`** (`{t_meta['full_title']}`) 항목으로 선택했습니다.",
         )
 
-    @discord.ui.button(label="모두부여", style=discord.ButtonStyle.success, row=3)
+    @discord.ui.button(label="일괄부여", style=discord.ButtonStyle.success, row=3)
     async def btn_grant_all(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.target_user_id:
             await core.safe_send_response(interaction, "❌ 먼저 관리할 대상 유저를 선택하거나 ID를 입력해주세요.", ephemeral=True)
@@ -2084,7 +2095,7 @@ class SupporterManageView(core.SafeView):
             notice=f"🎖️ <@{self.target_user_id}> 님의 후원자 전용 배지 상태를 **{state_str}** 상태로 변경했습니다.",
         )
 
-    @discord.ui.button(label="직접", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="ID입력", style=discord.ButtonStyle.primary, row=3)
     async def btn_open_custom_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(SupporterCustomModal(self))
 

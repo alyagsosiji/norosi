@@ -1047,6 +1047,19 @@ def estimate_mobile_row_px(row_dict: dict) -> float:
     return sum(estimate_mobile_button_px(c) for c in cs) + 9.0 * max(0, len(cs) - 1)
 
 
+_CRAMPED_BTN_EMOJI_RE = re.compile(
+    r"^([\U0001F300-\U0001FAFF\u2600-\u2604\u2607-\u27BF\u23E9-\u23FA][\uFE0F\u20E3\u200D\U0001F300-\U0001FAFF]*)([가-힣A-Za-z0-9/+\-])"
+)
+
+
+def build_button_guide(*pairs: tuple[str, str]) -> str:
+    """임베드 하단에 붙일 친절하고 간결한 버튼 안내 문구(-# 서브텍스트)를 생성합니다."""
+    parts = [f"**{btn}** {desc}" for btn, desc in pairs if btn and desc]
+    if not parts:
+        return ""
+    return "-# 💡 " + " · ".join(parts)
+
+
 class SafeView(discord.ui.View):
     """'애플리케이션 응답 없음' 먹통 방지 및 봇 재시작/코드 반영 후에도 버튼이 영구 유지되는 커스텀 UI View 래퍼"""
 
@@ -1095,6 +1108,12 @@ class SafeView(discord.ui.View):
                 return
             em = getattr(item, "emoji", None)
             lbl = getattr(item, "label", None)
+            if isinstance(lbl, str) and lbl.strip():
+                lbl_stripped = lbl.strip()
+                m_cramped = _CRAMPED_BTN_EMOJI_RE.match(lbl_stripped)
+                if m_cramped and em is None:
+                    item.label = f"{m_cramped.group(1)} {lbl_stripped[len(m_cramped.group(1)):]}"[:80]
+                    lbl = item.label
             if em is None or not isinstance(lbl, str) or not lbl.strip():
                 return
             if getattr(em, "id", None) is not None:
@@ -1231,7 +1250,7 @@ class SafeView(discord.ui.View):
             if is_user_blacklisted(uid) or (gid and is_guild_blacklisted(gid)):
                 await safe_send_response(
                     interaction,
-                    "🚫 운영 정책 위반으로 봇 이용이 제한된 계정 또는 서버입니다.",
+                    "🚫 운영 정책에 따라 현재 봇 이용이 제한되어 있어요.\n-# 문의가 필요하시면 서버 관리자 또는 봇 운영진에게 알려주세요.",
                     ephemeral=True,
                 )
                 return False
@@ -1239,7 +1258,7 @@ class SafeView(discord.ui.View):
             if getattr(client, "_hot_reload_in_progress", False):
                 await safe_send_response(
                     interaction,
-                    "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 버튼을 눌러 주세요!",
+                    "🚧 **봇 기능을 새로 반영하는 중이에요!**\n-# 5초 정도 뒤에 버튼을 다시 눌러 주세요.",
                     ephemeral=True,
                 )
                 return False

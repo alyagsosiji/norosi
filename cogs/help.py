@@ -2262,7 +2262,7 @@ class HelpCategoryView(core.SafeView):
         embed = build_help_embed(self.category, self.search_kw, self.page, self.perm_filter)
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="요약", style=discord.ButtonStyle.primary, row=2)
+    @discord.ui.button(label="처음으로", style=discord.ButtonStyle.primary, row=2)
     async def home_summary_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.category = "all"
         self.search_kw = ""
@@ -2273,7 +2273,7 @@ class HelpCategoryView(core.SafeView):
         embed = build_help_embed("all", "", 0, "all")
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
-    @discord.ui.button(label="/설정", style=discord.ButtonStyle.success, row=2)
+    @discord.ui.button(label="설정메뉴", style=discord.ButtonStyle.success, row=2)
     async def open_quick_menu_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         bot_ref = self.bot_instance or interaction.client

@@ -1232,7 +1232,7 @@ class HSRItemDetailView(core.SafeView):
 
         if it and it.get("kind") == "char":
             b_lv = discord.ui.Button(
-                label="⬆️ 레벨업 (+10Lv · 여행가이드 2권)" if int(it.get("level", 1)) < 80 else "✅ Lv.80 MAX",
+                label="⬆️ +10레벨업" if int(it.get("level", 1)) < 80 else "✅ Lv.80 최대",
                 style=discord.ButtonStyle.success,
                 disabled=(int(it.get("level", 1)) >= 80),
                 row=0,
@@ -1243,7 +1243,7 @@ class HSRItemDetailView(core.SafeView):
         elif it and it.get("kind") == "relic":
             rel_lv = int(it.get("level", 3))
             b_rlv = discord.ui.Button(
-                label="🔨 유물 강화 (+3강 · 잔화 20)" if rel_lv < 15 else "✅ +15강 MAX",
+                label="🔨 유물 +3강" if rel_lv < 15 else "✅ +15강 최대",
                 style=discord.ButtonStyle.success,
                 disabled=(rel_lv >= 15),
                 row=0,
@@ -1450,6 +1450,7 @@ class HSRPokedexView(core.SafeView):
             "📋 전체 도감": "all",
             "📖 전체 도감": "all",
             "✨ 보유": "owned",
+            "보유함": "owned",
             "보유": "owned",
             "미보유": "unowned",
             "📖 전체": "all",
@@ -1524,7 +1525,7 @@ class HSRPokedexView(core.SafeView):
         max_page = max(0, (len(items) - 1) // self._per_page)
         self.page = max(0, min(self.page, max_page))
 
-        for lbl, key in [("보유", "owned"), ("미보유", "unowned"), ("전체", "all")]:
+        for lbl, key in [("보유함", "owned"), ("미보유", "unowned"), ("전체", "all")]:
             b = discord.ui.Button(
                 label=lbl,
                 style=discord.ButtonStyle.primary if self.tab == key else discord.ButtonStyle.secondary,
@@ -2616,7 +2617,7 @@ class HSRProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 스타레일 프로필 전환 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="✏️ 설정", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:HSRProfileView:edit")
+    @discord.ui.button(label="✏️ 프로필편집", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:HSRProfileView:edit")
     async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             gid = self.guild_id or (interaction.guild_id or 0)
@@ -2640,7 +2641,7 @@ class HSRProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 스타레일 보관함 조회 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="⚔️ 편대", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:HSRProfileView:party")
+    @discord.ui.button(label="⚔️ 편대편성", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:HSRProfileView:party")
     async def party_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             hsr_cog = interaction.client.get_cog("HSRCog")
@@ -2651,19 +2652,7 @@ class HSRProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 스타레일 편대 편성 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="🔄 갱신", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:HSRProfileView:refresh")
-    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        lock = self.get_action_lock()
-        if lock.locked():
-            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
-        try:
-            async with lock:
-                await core.safe_defer(interaction)
-                await self._render_for(interaction, self.target_user or interaction.user)
-        except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 스타레일 프로필 새로고침 오류: {e}", ephemeral=True)
-
-    @discord.ui.button(label="🪪 PNG 카드", style=discord.ButtonStyle.success, row=1, custom_id="norosi:HSRProfileView:png_card")
+    @discord.ui.button(label="🪪 통합 명함", style=discord.ButtonStyle.success, row=2, custom_id="norosi:HSRProfileView:png_card")
     async def png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():
@@ -2677,6 +2666,18 @@ class HSRProfileView(core.SafeView):
                 await economy._send_profile_card(interaction.followup.send, target, gid)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:HSRProfileView:refresh")
+    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        try:
+            async with lock:
+                await core.safe_defer(interaction)
+                await self._render_for(interaction, self.target_user or interaction.user)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 스타레일 프로필 새로고침 오류: {e}", ephemeral=True)
 
 
 # ==========================================

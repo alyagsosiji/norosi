@@ -530,7 +530,7 @@ class StickyDetailConfigView(core.SafeView):
             )
         self.color_select.options = color_options
 
-        self.btn_embed_mode.label = "임베드 ON" if use_embed else "임베드 OFF"
+        self.btn_embed_mode.label = "카드 ON" if use_embed else "카드 OFF"
         self.btn_embed_mode.style = discord.ButtonStyle.success if use_embed else discord.ButtonStyle.secondary
         for _sel in (self.mode_select, self.interval_select, self.delay_select, self.color_select):
             _sel.disabled = False
@@ -538,12 +538,12 @@ class StickyDetailConfigView(core.SafeView):
         if self.cfg:
             self.btn_toggle.disabled = False
             self.btn_remove.disabled = False
-            self.btn_toggle.label = "중지" if enabled else "켜기"
+            self.btn_toggle.label = "일시중지" if enabled else "다시켜기"
             self.btn_toggle.style = discord.ButtonStyle.secondary if enabled else discord.ButtonStyle.success
         else:
             self.btn_toggle.disabled = True
             self.btn_remove.disabled = True
-            self.btn_toggle.label = "토글"
+            self.btn_toggle.label = "사용중지"
             self.btn_toggle.style = discord.ButtonStyle.secondary
 
     def build_embed(self) -> discord.Embed:
@@ -616,7 +616,7 @@ class StickyDetailConfigView(core.SafeView):
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
             await core.safe_send_response(
                 interaction,
-                "ℹ️ 설정값을 미리 반영했습니다! `[✏️ 제목·본문·수치 작성]` 버튼을 눌러 고정 메시지 본문을 등록해 주세요.",
+                "ℹ️ 설정값을 미리 반영했습니다! `[내용작성]` 버튼을 눌러 고정 메시지 본문을 등록해 주세요.",
                 ephemeral=True,
             )
             return
@@ -668,7 +668,7 @@ class StickyDetailConfigView(core.SafeView):
         else:
             await self._update_cfg_fields(interaction, use_embed=True, color=val)
 
-    @discord.ui.button(label="✏️ 작성", style=discord.ButtonStyle.primary, row=4)
+    @discord.ui.button(label="내용작성", style=discord.ButtonStyle.primary, row=4)
     async def btn_edit_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._ensure_context(interaction):
             return
@@ -685,21 +685,21 @@ class StickyDetailConfigView(core.SafeView):
         )
         await interaction.response.send_modal(modal)
 
-    @discord.ui.button(label="임베드 ON", style=discord.ButtonStyle.success, row=4)
+    @discord.ui.button(label="카드 ON", style=discord.ButtonStyle.success, row=4)
     async def btn_embed_mode(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._ensure_context(interaction):
             return
         new_embed_state = not bool(self.cfg.get("use_embed", True))
         await self._update_cfg_fields(interaction, use_embed=new_embed_state)
 
-    @discord.ui.button(label="토글", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="사용중지", style=discord.ButtonStyle.secondary, row=4)
     async def btn_toggle(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._ensure_context(interaction):
             return
         new_state = not bool(self.cfg.get("enabled", True))
         await self._update_cfg_fields(interaction, enabled=new_state)
 
-    @discord.ui.button(label="해제", style=discord.ButtonStyle.danger, row=4)
+    @discord.ui.button(label="고정해제", style=discord.ButtonStyle.danger, row=4)
     async def btn_remove(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self._ensure_context(interaction):
             return
@@ -707,7 +707,7 @@ class StickyDetailConfigView(core.SafeView):
             interaction,
             "remove_sticky",
             "⚠️ **이 채널의 자동 고정 메시지가 해제되고 기존 고정 메시지가 삭제됩니다!**\n"
-            "정말 해제하시려면 **15초 이내에 `[해제]` 버튼을 한 번 더** 눌러주세요.",
+            "정말 해제하시려면 **15초 이내에 `[고정해제]` 버튼을 한 번 더** 눌러주세요.",
         ):
             return
         await core.safe_defer(interaction, ephemeral=True)
@@ -1263,7 +1263,7 @@ class RaidDefenseConfigView(core.SafeView):
     async def edit_threshold(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(RaidThresholdModal(self))
 
-    @discord.ui.button(label="비상잠금", style=discord.ButtonStyle.danger, row=4)
+    @discord.ui.button(label="🚨 비상잠금", style=discord.ButtonStyle.danger, row=4)
     async def manual_lockdown_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         now_m = time.monotonic()
         if now_m > float(getattr(self, "_confirm_lockdown_until", 0.0) or 0.0):
@@ -1271,7 +1271,7 @@ class RaidDefenseConfigView(core.SafeView):
             await core.safe_send_response(
                 interaction,
                 "🚨 **서버 전체 수동 비상잠금을 발동합니다!**\n"
-                "정말 발동하시려면 **15초 이내에 `[비상잠금]` 버튼을 한 번 더** 눌러주세요.",
+                "정말 발동하시려면 **15초 이내에 `[🚨 비상잠금]` 버튼을 한 번 더** 눌러주세요.",
                 ephemeral=True,
             )
             return
@@ -1282,7 +1282,7 @@ class RaidDefenseConfigView(core.SafeView):
             return
         await core.safe_send_response(interaction, "❌ 비상모드 모듈을 찾을 수 없습니다.", ephemeral=True)
 
-    @discord.ui.button(label="잠금해제", style=discord.ButtonStyle.success, row=4)
+    @discord.ui.button(label="🔓 잠금해제", style=discord.ButtonStyle.success, row=4)
     async def manual_unlock_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         cog = interaction.client.get_cog("CommunityCog") if interaction.client else None
         if cog and hasattr(cog, "raid_unlock_cmd"):
@@ -1290,7 +1290,7 @@ class RaidDefenseConfigView(core.SafeView):
             return
         await core.safe_send_response(interaction, "❌ 비상모드 모듈을 찾을 수 없습니다.", ephemeral=True)
 
-    @discord.ui.button(label="기록·갱신", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=4)
     async def refresh_raid_status_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild_id = getattr(self.guild, "id", 0) or interaction.guild_id or 0
         if not guild_id:
@@ -3476,6 +3476,19 @@ class WelcomeConfigView(core.SafeView):
         self.add_item(WelcomeChannelSelect())
         self.add_item(GoodbyeChannelSelect())
         self.add_item(WelcomeAutoRoleSelect())
+        self._sync_toggle_buttons()
+
+    def _sync_toggle_buttons(self):
+        c = self.cfg if isinstance(self.cfg, dict) else {}
+        self.toggle_welcome_btn.style = (
+            discord.ButtonStyle.success if c.get("welcome_enabled") else discord.ButtonStyle.secondary
+        )
+        self.toggle_goodbye_btn.style = (
+            discord.ButtonStyle.success if c.get("goodbye_enabled") else discord.ButtonStyle.secondary
+        )
+        self.toggle_banner_btn.style = (
+            discord.ButtonStyle.success if c.get("banner_enabled", True) else discord.ButtonStyle.secondary
+        )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -3490,6 +3503,7 @@ class WelcomeConfigView(core.SafeView):
         return True
 
     def build_embed(self) -> discord.Embed:
+        self._sync_toggle_buttons()
         c = self.cfg
         gname = getattr(self.guild, "name", None) or "서버"
         w_ch = f"<#{c['welcome_channel_id']}>" if c.get("welcome_channel_id") else "⚠️ 미지정"
@@ -3513,6 +3527,12 @@ class WelcomeConfigView(core.SafeView):
         w_badge_disp = c.get("welcome_card_badge") or community_core.DEFAULT_WELCOME_BADGE
         g_badge_disp = c.get("goodbye_card_badge") or community_core.DEFAULT_GOODBYE_BADGE
 
+        btn_guide = core.build_button_guide(
+            ("환영·작별·배너", "초록=켜짐 / 회색=꺼짐 전환"),
+            ("문구수정", "임베드 제목·본문 편집"),
+            ("이미지", "배너 카드 문구·색상 꾸미기"),
+            ("채널통일", "작별 채널을 환영 채널과 동일하게"),
+        )
         embed = discord.Embed(
             title=f"👋 [{gname}] 환영 / 작별 배너 카드 & 자동 역할 설정",
             description=(
@@ -3529,7 +3549,8 @@ class WelcomeConfigView(core.SafeView):
                 f"💬 **[임베드 본문 멘트 미리보기]**\n"
                 f"• **환영 본문:** {c.get('welcome_message')}\n"
                 f"• **작별 본문:** {c.get('goodbye_message')}\n\n"
-                "💡 치환 변수: `{user}`(멘션), `{username}`(닉네임), `{server}`(서버명), `{count}`(현재 인원수) · 이미 등록된 역할을 1개만 다시 선택하면 개별 해제됩니다."
+                "💡 치환 변수: `{user}`(멘션), `{username}`(닉네임), `{server}`(서버명), `{count}`(현재 인원수) · 이미 등록된 역할을 1개만 다시 선택하면 개별 해제됩니다.\n"
+                f"{btn_guide}"
             ),
             color=color_val,
             timestamp=datetime.datetime.now(core.KST),
@@ -3602,11 +3623,11 @@ class WelcomeConfigView(core.SafeView):
         self.cfg = await asyncio.to_thread(_toggle)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="문구", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="문구수정", style=discord.ButtonStyle.primary, row=0)
     async def edit_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(WelcomeTemplateModal(self))
 
-    @discord.ui.button(label="카드", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="이미지", style=discord.ButtonStyle.primary, row=0)
     async def edit_banner_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.send_modal(WelcomeBannerCardModal(self))
 

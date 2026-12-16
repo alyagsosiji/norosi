@@ -1262,7 +1262,7 @@ class GenshinItemDetailView(core.SafeView):
 
         if it and it.get("kind") == "char":
             b_lv = discord.ui.Button(
-                label="⬆️ 레벨업 (+10Lv · 영웅의경험 2권)" if int(it.get("level", 1)) < 90 else "✅ Lv.90 MAX",
+                label="⬆️ +10레벨업" if int(it.get("level", 1)) < 90 else "✅ Lv.90 최대",
                 style=discord.ButtonStyle.success,
                 disabled=(int(it.get("level", 1)) >= 90),
                 row=0,
@@ -1273,7 +1273,7 @@ class GenshinItemDetailView(core.SafeView):
         elif it and it.get("kind") == "artifact":
             art_lv = int(it.get("level", 4))
             b_alv = discord.ui.Button(
-                label="🔨 성유물 강화 (+4강 · 더스트 20)" if art_lv < 20 else "✅ +20강 MAX",
+                label="🔨 성유물 +4강" if art_lv < 20 else "✅ +20강 최대",
                 style=discord.ButtonStyle.success,
                 disabled=(art_lv >= 20),
                 row=0,
@@ -1474,6 +1474,7 @@ class GenshinPokedexView(core.SafeView):
             "✅ 보유 목록": "owned",
             "✨ 보유 목록": "owned",
             "✨ 보유": "owned",
+            "보유함": "owned",
             "보유": "owned",
             "🔒 미보유 목록": "unowned",
             "❔ 미보유": "unowned",
@@ -1553,7 +1554,7 @@ class GenshinPokedexView(core.SafeView):
         max_page = max(0, (len(items) - 1) // self._per_page)
         self.page = max(0, min(self.page, max_page))
 
-        for lbl, key in [("보유", "owned"), ("미보유", "unowned"), ("전체", "all")]:
+        for lbl, key in [("보유함", "owned"), ("미보유", "unowned"), ("전체", "all")]:
             b = discord.ui.Button(
                 label=lbl,
                 style=discord.ButtonStyle.primary if self.tab == key else discord.ButtonStyle.secondary,
@@ -2572,7 +2573,7 @@ class GenshinProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 프로필 전환 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="✏️ 설정", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:GenshinProfileView:edit")
+    @discord.ui.button(label="✏️ 프로필편집", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:GenshinProfileView:edit")
     async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             gid = self.guild_id or (interaction.guild_id or 0)
@@ -2596,7 +2597,7 @@ class GenshinProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 보관함 조회 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="⚔️ 파티", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:party")
+    @discord.ui.button(label="⚔️ 파티편성", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:party")
     async def party_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
             gi_cog = interaction.client.get_cog("GenshinCog")
@@ -2607,19 +2608,7 @@ class GenshinProfileView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 원신 파티 편성 오류: {e}", ephemeral=True)
 
-    @discord.ui.button(label="🔄 갱신", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:refresh")
-    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        lock = self.get_action_lock()
-        if lock.locked():
-            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
-        try:
-            async with lock:
-                await core.safe_defer(interaction)
-                await self._render_for(interaction, self.target_user or interaction.user)
-        except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 원신 프로필 새로고침 오류: {e}", ephemeral=True)
-
-    @discord.ui.button(label="🪪 PNG 카드", style=discord.ButtonStyle.success, row=1, custom_id="norosi:GenshinProfileView:png_card")
+    @discord.ui.button(label="🪪 통합 명함", style=discord.ButtonStyle.success, row=2, custom_id="norosi:GenshinProfileView:png_card")
     async def png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():
@@ -2633,6 +2622,18 @@ class GenshinProfileView(core.SafeView):
                 await economy._send_profile_card(interaction.followup.send, target, gid)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:GenshinProfileView:refresh")
+    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        try:
+            async with lock:
+                await core.safe_defer(interaction)
+                await self._render_for(interaction, self.target_user or interaction.user)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 원신 프로필 새로고침 오류: {e}", ephemeral=True)
 
 
 # ==========================================
