@@ -1070,11 +1070,20 @@ class NorosiBot(commands.Bot):
                         if item_view is not None and not item_view.is_finished():
                             if _is_stale_view_instance(item_view):
                                 try:
+                                    item_view._norosi_superseded = True
+                                except Exception:
+                                    pass
+                                try:
+                                    vs.remove_view(item_view)
+                                except Exception:
+                                    pass
+                                try:
                                     item_view.stop()
                                 except Exception:
                                     pass
                                 msg_bucket.pop(key, None)
-                                return False
+                                # ViewStore.dispatch_view()가 이미 이번 클릭의 콜백을 예약했으므로 True 반환 (이중 ack 방지)
+                                return True
                             return True
                         # 종료되었거나 유실된 뷰 엔트리는 즉시 정리하여 폴백 복구 허용
                         msg_bucket.pop(key, None)
@@ -1085,11 +1094,20 @@ class NorosiBot(commands.Bot):
                     if item_view is not None and not item_view.is_finished():
                         if _is_stale_view_instance(item_view):
                             try:
+                                item_view._norosi_superseded = True
+                            except Exception:
+                                pass
+                            try:
+                                vs.remove_view(item_view)
+                            except Exception:
+                                pass
+                            try:
                                 item_view.stop()
                             except Exception:
                                 pass
                             none_bucket.pop(key, None)
-                            return False
+                            # ViewStore.dispatch_view()가 이미 이번 클릭의 콜백을 예약했으므로 True 반환 (이중 ack 방지)
+                            return True
                         return True
                     none_bucket.pop(key, None)
         except Exception:
@@ -1127,6 +1145,82 @@ class NorosiBot(commands.Bot):
             except Exception:
                 pass
 
+    def refresh_views_after_reload(self) -> int:
+        """확장 모듈 리로드 후 ViewStore(_views 및 _synced_message_views)의 구버전·종료 View를 정리하고 전역 지속 View를 재등록합니다."""
+        purged = 0
+        try:
+            vs = getattr(getattr(self, "_connection", None), "_view_store", None)
+            if vs is not None:
+                candidates: dict[int, discord.ui.View] = {}
+                synced = getattr(vs, "_synced_message_views", None)
+                if isinstance(synced, dict):
+                    for v in list(synced.values()):
+                        if isinstance(v, discord.ui.View):
+                            candidates[id(v)] = v
+                views_map = getattr(vs, "_views", None)
+                if isinstance(views_map, dict):
+                    for bucket in list(views_map.values()):
+                        if isinstance(bucket, dict):
+                            for item in list(bucket.values()):
+                                iv = getattr(item, "view", None)
+                                if isinstance(iv, discord.ui.View):
+                                    candidates[id(iv)] = iv
+
+                stale_views: list[discord.ui.View] = []
+                for v in candidates.values():
+                    cls_n = v.__class__.__name__
+                    latest_c = core.SAFE_VIEW_REGISTRY.get(cls_n)
+                    is_stale_cls = latest_c is not None and v.__class__ is not latest_c
+                    is_done_view = False
+                    try:
+                        is_done_view = bool(v.is_finished())
+                    except Exception:
+                        pass
+                    if is_stale_cls or is_done_view:
+                        stale_views.append(v)
+
+                stale_obj_ids = {id(v) for v in stale_views}
+                for old_v in stale_views:
+                    purged += 1
+                    try:
+                        old_v._norosi_superseded = True
+                    except Exception:
+                        pass
+                    try:
+                        vs.remove_view(old_v)
+                    except Exception:
+                        pass
+                    try:
+                        old_v.stop()
+                    except Exception:
+                        pass
+
+                if isinstance(views_map, dict) and stale_obj_ids:
+                    for b_key, bucket in list(views_map.items()):
+                        if not isinstance(bucket, dict):
+                            continue
+                        for c_key, item in list(bucket.items()):
+                            iv = getattr(item, "view", None)
+                            if iv is None or id(iv) in stale_obj_ids:
+                                bucket.pop(c_key, None)
+                        if not bucket:
+                            views_map.pop(b_key, None)
+
+                if isinstance(synced, dict) and stale_obj_ids:
+                    for mid, v in list(synced.items()):
+                        if v is None or id(v) in stale_obj_ids:
+                            synced.pop(mid, None)
+        except Exception as e:
+            print(f"⚠️ [ViewStore 리로드 정리 예외] {e}", flush=True)
+
+        try:
+            from cogs.dday import PostedBirthdayBoardView
+            self.add_view(PostedBirthdayBoardView())
+        except Exception as e:
+            print(f"ℹ️ 생일 전광판 지속 View 재등록 건너뜀: {e}", flush=True)
+
+        return purged
+
     async def on_interaction(self, interaction: discord.Interaction):
         """
         컴포넌트(버튼, 드롭다운 메뉴) 상호작용 발생 시
@@ -1159,7 +1253,22 @@ class NorosiBot(commands.Bot):
             if interaction.response.is_done():
                 return
 
-            # 1-2. 점검 모드 및 실시간 핫리로드 가드 (봇 주인은 항상 통과)
+            if interaction.type == discord.InteractionType.component:
+                # 1-1. 어떤 await 보다 먼저 동기 검사: ViewStore.dispatch_view()가 이미 이번 클릭의 태스크를 예약했으면 중복 처리 차단
+                if self.is_component_handled_by_view_store(interaction):
+                    return
+
+                # 1-2. 동일한 인터랙션 중복 실행 방지 (Snowflake id 기반)
+                i_id = getattr(interaction, "id", None)
+                if i_id:
+                    if i_id in self._handled_interaction_ids:
+                        return
+                    self._handled_interaction_ids[i_id] = time.time()
+                    if len(self._handled_interaction_ids) > 1000:
+                        for _ in range(200):
+                            self._handled_interaction_ids.popitem(last=False)
+
+            # 2. 점검 모드 및 실시간 핫리로드 가드 (봇 주인은 항상 통과)
             try:
                 is_owner = await self.is_bot_owner_user(interaction.user)
                 if not is_owner:
@@ -1184,18 +1293,7 @@ class NorosiBot(commands.Bot):
             if interaction.type != discord.InteractionType.component:
                 return
 
-            # 2. 동일한 인터랙션 중복 실행 방지 (Snowflake id 기반)
-            i_id = getattr(interaction, "id", None)
-            if i_id:
-                if i_id in self._handled_interaction_ids:
-                    return
-                self._handled_interaction_ids[i_id] = time.time()
-                if len(self._handled_interaction_ids) > 1000:
-                    for _ in range(200):
-                        self._handled_interaction_ids.popitem(last=False)
-
-            # 3. 현재 메모리의 ViewStore가 이미 추적 중인 활성 뷰인 경우 discord.py 내부 디스패처가 처리하도록 위임
-            if self.is_component_handled_by_view_store(interaction):
+            if interaction.response.is_done():
                 return
 
             await self.handle_persistent_button_fallback(interaction)
@@ -1215,6 +1313,8 @@ class NorosiBot(commands.Bot):
         모든 이전 버튼 및 UI 상호작용을 지능적으로 복구·실행하여 '먹통 현상'을 영구 차단합니다.
         (단, 수정/삭제된 명령어의 버튼은 정중한 안내 메시지로 전환)
         """
+        if interaction.response.is_done():
+            return
         custom_id = str(interaction.data.get("custom_id", "") or "").strip()
         msg = interaction.message
 
@@ -1224,6 +1324,8 @@ class NorosiBot(commands.Bot):
                 from cogs.roles import PersistentRoleButton
                 role_id = int(custom_id.replace("rr_btn_", "").strip())
                 btn = PersistentRoleButton(role_id=role_id, label="역할")
+                if interaction.response.is_done():
+                    return
                 await btn.callback(interaction)
                 return
             except Exception as e:
@@ -1353,7 +1455,7 @@ class NorosiBot(commands.Bot):
                                         core.record_runtime_error(f"{view_name}.interaction_check:page", chk_err)
                                         print(f"⚠️ [권한 확인 예외] {view_name}: {chk_err}", flush=True)
                                         allowed = True
-                                    if not allowed:
+                                    if not allowed or interaction.response.is_done():
                                         return
                                     await view._page_num_on_select(interaction, int(m_page.group(1)))
                                     if msg and not view.is_finished():
@@ -1366,12 +1468,17 @@ class NorosiBot(commands.Bot):
                                     core.record_runtime_error(f"{view_name}.interaction_check", chk_err)
                                     print(f"⚠️ [권한 확인 예외] {view_name}: {chk_err}", flush=True)
                                     allowed = True
-                                if not allowed:
+                                if not allowed or interaction.response.is_done():
                                     return
                                 self._safe_refresh_component_state(target_item, interaction, f"{view_name}.{item_name}")
+                                if interaction.response.is_done():
+                                    return
                                 try:
                                     await target_item.callback(interaction)
                                 except Exception as cb_err:
+                                    if isinstance(cb_err, discord.HTTPException) and getattr(cb_err, "code", None) == 40060:
+                                        print(f"ℹ️ [중복 응답 무시(40060)] {view_name}.{item_name}: 이미 처리된 인터랙션입니다.", flush=True)
+                                        return
                                     core.record_runtime_error(f"{view_name}.{item_name}", cb_err)
                                     print(f"⚠️ [norosi 버튼 콜백 실행 예외] {view_name}.{item_name}: {type(cb_err).__name__}: {cb_err}", flush=True)
                                     traceback.print_exc()
@@ -3365,6 +3472,7 @@ class NorosiBot(commands.Bot):
                 return
             try:
                 await self.reload_extension(cand)
+                self.refresh_views_after_reload()
                 await _send_reply(f"♻️ `{cand}` 모듈을 성공적으로 리로드했습니다.")
             except Exception as e:
                 await _send_reply(f"⚠️ `{cand}` 리로드 실패: `{e}`")
@@ -3785,6 +3893,7 @@ class SyncControlView(core.SafeView):
             except Exception as e:
                 failed.append(f"{ext}: {e}")
 
+        bot.refresh_views_after_reload()
         bot.prune_slash_tree_to_core()
         try:
             if self.guild:
@@ -4159,23 +4268,8 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
     finally:
         bot._hot_reload_in_progress = False
 
-    # 핫리로드 후 기존에 열려 있던 구버전 View 인스턴스를 ViewStore에서 정리하여
-    # 기존 패널의 버튼/드롭다운을 눌러도 즉시 최신 코드의 View 클래스로 자동 업그레이드되도록 보장
-    try:
-        vs = getattr(getattr(bot, "_connection", None), "_view_store", None)
-        if vs is not None:
-            synced = getattr(vs, "_synced_message_views", None)
-            if isinstance(synced, dict):
-                for old_v in list(synced.values()):
-                    cls_n = old_v.__class__.__name__
-                    latest_c = core.SAFE_VIEW_REGISTRY.get(cls_n)
-                    if latest_c is not None and old_v.__class__ is not latest_c:
-                        try:
-                            old_v.stop()
-                        except Exception:
-                            pass
-    except Exception:
-        pass
+    # 핫리로드 후 기존 ViewStore(_views 및 _synced_message_views)에 남은 구버전 View를 정리하고 전역 지속 View를 최신 클래스로 재등록
+    bot.refresh_views_after_reload()
 
     bot.prune_slash_tree_to_core()
 
@@ -6369,6 +6463,7 @@ async def sync_guild_command(ctx: commands.Context, *args):
                 await bot.reload_extension(ext)
             except Exception as e:
                 print(f"⚠️ [{ext}] 리로드 실패: {e}", flush=True)
+        bot.refresh_views_after_reload()
 
     bot.prune_slash_tree_to_core()
 

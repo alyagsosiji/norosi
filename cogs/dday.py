@@ -5604,6 +5604,8 @@ class PostedBirthdayBoardView(core.SafeView):
         existing = core.get_user_birthday_in_guild(
             cached_data, guild.id, interaction.user.id, guild_name=guild.name
         )
+        if interaction.response.is_done():
+            return
         await interaction.response.send_modal(
             BirthdayRegisterModal(
                 board_view=None,

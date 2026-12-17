@@ -5848,6 +5848,183 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_persistent_view_hot_reload_refresh_and_no_double_ack_40060(self):
+        """Verify ViewStore refresh on reload, stale eviction returning True, sync check order, 40060 suppression, and register modal."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import discord
+        import bot as bot_mod
+        import core
+        from cogs import dday as dday_cog
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            try:
+                b = bot_mod.NorosiBot()
+                vs = b._connection._view_store
+
+                # Fake stale class copies (simulating pre-reload classes while SAFE_VIEW_REGISTRY holds latest)
+                class _StalePosted(core.SafeView):
+                    def __init__(self):
+                        super().__init__(timeout=None)
+
+                    @discord.ui.button(
+                        label="🎂 내 생일 등록",
+                        style=discord.ButtonStyle.success,
+                        custom_id="norosi:PostedBirthdayBoardView:register_my_bday_btn",
+                        row=0,
+                    )
+                    async def register_my_bday_btn(self, interaction, button):
+                        pass
+
+                _StalePosted.__name__ = "PostedBirthdayBoardView"
+                stale_global = _StalePosted()
+                vs.add_view(stale_global, None)
+
+                class _StaleMsgView(core.SafeView):
+                    def __init__(self):
+                        super().__init__(timeout=300)
+
+                    @discord.ui.button(
+                        label="🔄 새로고침",
+                        style=discord.ButtonStyle.secondary,
+                        custom_id="norosi:BirthdayBoardView:refresh_btn",
+                        row=0,
+                    )
+                    async def refresh_btn(self, interaction, button):
+                        pass
+
+                _StaleMsgView.__name__ = "BirthdayBoardView"
+                stale_msg_v = _StaleMsgView()
+                msg_id = 777701
+                vs.add_view(stale_msg_v, msg_id)
+
+                # Temporarily ensure SAFE_VIEW_REGISTRY points to real latest classes
+                prev_pbb = core.SAFE_VIEW_REGISTRY.get("PostedBirthdayBoardView")
+                prev_bbv = core.SAFE_VIEW_REGISTRY.get("BirthdayBoardView")
+                core.SAFE_VIEW_REGISTRY["PostedBirthdayBoardView"] = dday_cog.PostedBirthdayBoardView
+                core.SAFE_VIEW_REGISTRY["BirthdayBoardView"] = dday_cog.BirthdayBoardView
+                try:
+                    # 1. refresh_views_after_reload purges stale global + msg views and re-registers fresh PostedBirthdayBoardView
+                    purged = b.refresh_views_after_reload()
+                    self.assertGreaterEqual(purged, 2)
+                    self.assertTrue(stale_global.is_finished())
+                    self.assertTrue(getattr(stale_global, "_norosi_superseded", False))
+                    self.assertTrue(stale_msg_v.is_finished())
+                    self.assertNotIn(msg_id, vs._synced_message_views)
+                    self.assertNotIn(msg_id, vs._views)
+
+                    reg_key = (2, "norosi:PostedBirthdayBoardView:register_my_bday_btn")
+                    fresh_item = vs._views.get(None, {}).get(reg_key)
+                    self.assertIsNotNone(fresh_item)
+                    self.assertIs(fresh_item.view.__class__, dday_cog.PostedBirthdayBoardView)
+
+                    # 2. Un-purged stale view in _views[None]: returns True on first click (already scheduled) & False next click
+                    stale_unpurged = _StalePosted()
+                    vs.add_view(stale_unpurged, None)
+                    inter_click = types.SimpleNamespace(
+                        id=888001,
+                        type=discord.InteractionType.component,
+                        data={"custom_id": "norosi:PostedBirthdayBoardView:register_my_bday_btn", "component_type": 2},
+                        message=types.SimpleNamespace(id=msg_id, embeds=[], components=[]),
+                        user=types.SimpleNamespace(id=501, display_name="테스터", mention="<@501>"),
+                        guild=types.SimpleNamespace(id=100, name="테스트서버"),
+                        guild_id=100,
+                        response=MagicMock(is_done=MagicMock(return_value=False)),
+                    )
+                    self.assertTrue(b.is_component_handled_by_view_store(inter_click))
+                    self.assertTrue(stale_unpurged.is_finished())
+                    self.assertTrue(getattr(stale_unpurged, "_norosi_superseded", False))
+                    self.assertFalse(b.is_component_handled_by_view_store(inter_click))
+
+                    # 3. Live ViewStore view: on_interaction returns before awaiting is_bot_owner_user or fallback
+                    b.refresh_views_after_reload()
+                    b.is_bot_owner_user = AsyncMock(return_value=False)
+                    b.handle_persistent_button_fallback = AsyncMock()
+                    inter_live = types.SimpleNamespace(
+                        id=888002,
+                        type=discord.InteractionType.component,
+                        data={"custom_id": "norosi:PostedBirthdayBoardView:register_my_bday_btn", "component_type": 2},
+                        message=types.SimpleNamespace(id=msg_id, embeds=[], components=[]),
+                        user=types.SimpleNamespace(id=502, display_name="라이브유저", mention="<@502>"),
+                        guild=types.SimpleNamespace(id=100, name="테스트서버"),
+                        guild_id=100,
+                        response=MagicMock(is_done=MagicMock(return_value=False)),
+                    )
+                    await b.on_interaction(inter_live)
+                    b.handle_persistent_button_fallback.assert_not_called()
+                    b.is_bot_owner_user.assert_not_called()
+
+                    # Restore real handle_persistent_button_fallback for direct fallback tests
+                    del b.handle_persistent_button_fallback
+
+                    # 4a. handle_persistent_button_fallback exits early when interaction.response.is_done() is True
+                    inter_done = types.SimpleNamespace(
+                        id=888003,
+                        type=discord.InteractionType.component,
+                        data={"custom_id": "norosi:PostedBirthdayBoardView:register_my_bday_btn", "component_type": 2},
+                        message=types.SimpleNamespace(id=msg_id, embeds=[], components=[]),
+                        user=types.SimpleNamespace(id=503, display_name="중복유저", mention="<@503>"),
+                        guild=types.SimpleNamespace(id=100, name="테스트서버"),
+                        guild_id=100,
+                        response=MagicMock(is_done=MagicMock(return_value=True), send_modal=AsyncMock()),
+                    )
+                    await b.handle_persistent_button_fallback(inter_done)
+                    inter_done.response.send_modal.assert_not_called()
+
+                    # 4b. handle_persistent_button_fallback suppresses HTTPException 40060 cleanly without recording runtime error
+                    err_40060 = discord.HTTPException(
+                        MagicMock(status=400, reason="Bad Request"),
+                        {"code": 40060, "message": "Interaction has already been acknowledged."},
+                    )
+                    inter_race = types.SimpleNamespace(
+                        id=888004,
+                        type=discord.InteractionType.component,
+                        data={"custom_id": "norosi:PostedBirthdayBoardView:register_my_bday_btn", "component_type": 2},
+                        message=types.SimpleNamespace(id=msg_id, embeds=[], components=[]),
+                        user=types.SimpleNamespace(id=504, display_name="경합유저", mention="<@504>"),
+                        guild=types.SimpleNamespace(id=100, name="테스트서버"),
+                        guild_id=100,
+                        channel=None,
+                        response=MagicMock(
+                            is_done=MagicMock(return_value=False),
+                            send_modal=AsyncMock(side_effect=err_40060),
+                        ),
+                    )
+                    with patch.object(core, "record_runtime_error") as rec_err, patch.object(
+                        core, "safe_send_response", new=AsyncMock()
+                    ) as safe_resp:
+                        await b.handle_persistent_button_fallback(inter_race)
+                    rec_err.assert_not_called()
+                    safe_resp.assert_not_called()
+
+                    # 5. Fresh PostedBirthdayBoardView.register_my_bday_btn opens BirthdayRegisterModal cleanly once
+                    fresh_view = vs._views[None][reg_key].view
+                    modal_inter = types.SimpleNamespace(
+                        guild=types.SimpleNamespace(id=100, name="테스트서버"),
+                        guild_id=100,
+                        user=types.SimpleNamespace(id=505, display_name="생일유저", mention="<@505>"),
+                        message=types.SimpleNamespace(id=msg_id),
+                        response=MagicMock(
+                            is_done=MagicMock(return_value=False),
+                            send_modal=AsyncMock(),
+                        ),
+                    )
+                    await fresh_view.register_my_bday_btn.callback(modal_inter)
+                    modal_inter.response.send_modal.assert_awaited_once()
+                    sent_modal = modal_inter.response.send_modal.call_args.args[0]
+                    self.assertIsInstance(sent_modal, dday_cog.BirthdayRegisterModal)
+                finally:
+                    if prev_pbb is not None:
+                        core.SAFE_VIEW_REGISTRY["PostedBirthdayBoardView"] = prev_pbb
+                    if prev_bbv is not None:
+                        core.SAFE_VIEW_REGISTRY["BirthdayBoardView"] = prev_bbv
+            finally:
+                cleanup()
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

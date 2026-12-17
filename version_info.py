@@ -12,6 +12,25 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-17",
+        "title": "게시 생일 전광판·지속 버튼 핫리로드 중복 응답(40060) 오류 해결",
+        "user_notes": {
+            "fixed": [
+                "`!업데이트` 실시간 반영 이후 게시된 **생일 전광판**에서 **`내 생일 등록`** 버튼을 누를 때 모달 응답이 두 번 전송되며 `40060 (Interaction has already been acknowledged)` 오류가 나던 현상을 해결했어요.",
+                "모듈 리로드 후 전역 지속 뷰(`PostedBirthdayBoardView`)와 메시지별 뷰를 최신 버전으로 즉시 교체하고, 이미 응답이 시작된 버튼 클릭에 대한 이중 콜백 실행 차단 가드를 보강했어요.",
+            ],
+        },
+        "added": [
+            "bot.py: NorosiBot.refresh_views_after_reload() 추가 및 모든 reload_extension 경로(!업데이트·콘솔 reload·리로드 버튼·!sync 리로드) 연동",
+            "tests/test_core_invariants.py: test_persistent_view_hot_reload_refresh_and_no_double_ack_40060 회귀 테스트 추가",
+        ],
+        "fixed": [
+            "bot.py: is_component_handled_by_view_store() 구버전 View 정리 시 이중 디스패치(40060) 차단을 위해 True 반환, on_interaction() 동기 검사 우선 실행, handle_persistent_button_fallback() is_done() 가드 및 40060 무음 처리",
+            "cogs/dday.py: PostedBirthdayBoardView.register_my_bday_btn 모달 전송 직전 interaction.response.is_done() 방어 가드 추가",
+        ],
+    },
+    {
+        "commit": "8204f03",
+        "date": "2026-12-17",
         "title": "서버 감사 로그 음성 강제 조치 실행 관리자 추적 및 정확도 강화",
         "user_notes": {
             "improved": [
