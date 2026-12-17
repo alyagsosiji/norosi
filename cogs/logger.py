@@ -2,9 +2,10 @@ import os
 import io
 import re
 import copy
+import time
 import asyncio
 import datetime
-from typing import Optional
+from typing import Any, Optional
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -1397,7 +1398,7 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
             diff_lines.append(f"• **서버 음소거:** `{'설정' if val else '해제'}`")
         elif attr == "deaf":
             diff_lines.append(f"• **서버 헤드셋 음소거:** `{'설정' if val else '해제'}`")
-        elif attr == "communication_disabled_until":
+        elif attr in ("timed_out_until", "communication_disabled_until"):
             if val:
                 ts_str = val.astimezone(core.KST).strftime('%Y-%m-%d %H:%M:%S KST') if hasattr(val, 'astimezone') else str(val)
                 diff_lines.append(f"• **타임아웃(활동 제한):** `{ts_str}`까지")
@@ -1597,6 +1598,9 @@ class LoggerCog(commands.Cog):
         self._handled_bulk_msg_ids: set[int] = set()
         self._bot_message_ids: set[int] = set()
         self._recent_messages: dict[int, dict] = {}
+        self._recent_audit_entries: dict[tuple[int, str], list[discord.AuditLogEntry]] = {}
+        self._consumed_audit_entry_ids: dict[int, float] = {}
+        self._audit_entry_events: dict[tuple[int, str], asyncio.Event] = {}
 
     def _record_bot_message_id(self, message_id: int | None) -> None:
         if not message_id:
@@ -1720,6 +1724,176 @@ class LoggerCog(commands.Cog):
             category_key=category_key,
         )
 
+    @staticmethod
+    def _extract_audit_after_map(entry: discord.AuditLogEntry) -> dict[str, Any]:
+        after_map: dict[str, Any] = {}
+        after_obj = getattr(entry, "after", None)
+        if after_obj is None:
+            changes_obj = getattr(entry, "changes", None)
+            after_obj = getattr(changes_obj, "after", None) if changes_obj is not None else None
+        if isinstance(after_obj, dict):
+            after_map.update(after_obj)
+        elif isinstance(after_obj, discord.AuditLogDiff):
+            after_map.update(dict(after_obj))
+        elif after_obj is not None:
+            try:
+                for k, v in vars(after_obj).items():
+                    if not str(k).startswith("_") and not callable(v):
+                        after_map[k] = v
+            except TypeError:
+                pass
+        if not after_map:
+            raw_changes = getattr(entry, "_changes", None)
+            if isinstance(raw_changes, list):
+                for ch_item in raw_changes:
+                    if isinstance(ch_item, dict) and "key" in ch_item:
+                        k = str(ch_item["key"])
+                        val = ch_item.get("new_value")
+                        after_map[k] = val
+                        if k == "communication_disabled_until" and "timed_out_until" not in after_map:
+                            after_map["timed_out_until"] = val
+        return after_map
+
+    def _record_recent_audit_entry(self, entry: discord.AuditLogEntry) -> None:
+        guild = getattr(entry, "guild", None)
+        gid = getattr(guild, "id", None)
+        if not gid:
+            return
+        raw_action = str(getattr(entry, "action", "")).replace("AuditLogAction.", "")
+        if not raw_action:
+            return
+        key = (int(gid), raw_action)
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        bucket = self._recent_audit_entries.get(key)
+        if bucket is None:
+            if len(self._recent_audit_entries) >= 500:
+                oldest_key = next(iter(self._recent_audit_entries), None)
+                if oldest_key is not None:
+                    self._recent_audit_entries.pop(oldest_key, None)
+            bucket = []
+            self._recent_audit_entries[key] = bucket
+        else:
+            fresh = []
+            for old_e in bucket:
+                c_at = getattr(old_e, "created_at", None)
+                if c_at is not None:
+                    if getattr(c_at, "tzinfo", None) is None:
+                        c_at = c_at.replace(tzinfo=datetime.timezone.utc)
+                    if (now_utc - c_at).total_seconds() > 30.0:
+                        continue
+                fresh.append(old_e)
+            bucket[:] = fresh
+
+        entry_id = getattr(entry, "id", None)
+        if entry_id is None or all(getattr(e, "id", None) != entry_id for e in bucket):
+            bucket.append(entry)
+            if len(bucket) > 30:
+                del bucket[:-30]
+
+        ev = self._audit_entry_events.get(key)
+        if ev is not None:
+            ev.set()
+
+    def _consume_audit_entry(self, entry: discord.AuditLogEntry | None) -> None:
+        entry_id = getattr(entry, "id", None)
+        if entry_id is None:
+            return
+        now_m = time.monotonic()
+        if len(self._consumed_audit_entry_ids) >= 500:
+            cutoff = now_m - 120.0
+            stale = [eid for eid, ts in self._consumed_audit_entry_ids.items() if ts < cutoff]
+            for eid in stale:
+                self._consumed_audit_entry_ids.pop(eid, None)
+            while len(self._consumed_audit_entry_ids) >= 500:
+                oldest_eid = next(iter(self._consumed_audit_entry_ids), None)
+                if oldest_eid is None:
+                    break
+                self._consumed_audit_entry_ids.pop(oldest_eid, None)
+        self._consumed_audit_entry_ids[entry_id] = now_m
+
+    def _format_audit_actor(
+        self,
+        guild: discord.Guild | None,
+        entry: discord.AuditLogEntry | None,
+    ) -> tuple[str | None, int | None]:
+        if entry is None:
+            return None, None
+        actor = getattr(entry, "user", None)
+        actor_id = getattr(actor, "id", None) or getattr(entry, "user_id", None)
+        try:
+            actor_id_int = int(actor_id) if actor_id is not None else None
+        except (ValueError, TypeError):
+            actor_id_int = None
+        if actor is None and actor_id_int is not None:
+            if guild is not None and hasattr(guild, "get_member"):
+                actor = guild.get_member(actor_id_int)
+            if actor is None and self.bot is not None and hasattr(self.bot, "get_user"):
+                actor = self.bot.get_user(actor_id_int)
+        if actor is not None and getattr(actor, "id", None) is not None:
+            mention = getattr(actor, "mention", None) or f"<@{actor.id}>"
+            return f"{mention} (`{actor}` / **ID: `{actor.id}`**)", int(actor.id)
+        if actor_id_int is not None:
+            return f"<@{actor_id_int}> (**ID: `{actor_id_int}`**)", actor_id_int
+        return None, None
+
+    def _audit_entry_matches(
+        self,
+        entry: discord.AuditLogEntry,
+        *,
+        now_utc: datetime.datetime,
+        max_age_sec: float,
+        target_id: int | None,
+        extra_channel_id: int | None,
+        changed_attrs: tuple[str, ...] | None,
+        expected_after: dict[str, Any] | None,
+        exclude_consumed: bool,
+    ) -> bool:
+        if exclude_consumed:
+            entry_id = getattr(entry, "id", None)
+            if entry_id is not None and entry_id in self._consumed_audit_entry_ids:
+                return False
+
+        created_at = getattr(entry, "created_at", None)
+        if created_at is not None:
+            if getattr(created_at, "tzinfo", None) is None:
+                created_at = created_at.replace(tzinfo=datetime.timezone.utc)
+            if (now_utc - created_at).total_seconds() > max_age_sec:
+                return False
+
+        if target_id is not None:
+            t_id = getattr(getattr(entry, "target", None), "id", None)
+            if t_id is None:
+                t_id = getattr(entry, "_target_id", None)
+            try:
+                if t_id is None or int(t_id) != int(target_id):
+                    return False
+            except (ValueError, TypeError):
+                return False
+
+        if extra_channel_id is not None:
+            ex_ch = getattr(getattr(entry, "extra", None), "channel", None)
+            ex_ch_id = getattr(ex_ch, "id", None)
+            if ex_ch_id is not None:
+                try:
+                    if int(ex_ch_id) != int(extra_channel_id):
+                        return False
+                except (ValueError, TypeError):
+                    return False
+
+        if changed_attrs or expected_after:
+            after_map = self._extract_audit_after_map(entry)
+            if changed_attrs and not any(a in after_map for a in changed_attrs):
+                return False
+            if expected_after:
+                matched_keys = [k for k in expected_after if k in after_map]
+                if not matched_keys:
+                    return False
+                for k in matched_keys:
+                    if bool(after_map[k]) != bool(expected_after[k]):
+                        return False
+
+        return True
+
     async def _fetch_recent_audit_entry(
         self,
         guild: discord.Guild,
@@ -1727,29 +1901,85 @@ class LoggerCog(commands.Cog):
         target_id: int | None = None,
         max_age_sec: float = 12.0,
         extra_channel_id: int | None = None,
+        changed_attrs: tuple[str, ...] | None = None,
+        expected_after: dict[str, Any] | None = None,
+        retry_delays: tuple[float, ...] = (),
+        consume: bool = False,
     ) -> discord.AuditLogEntry | None:
         """권한이 있을 때 최근 감사 로그에서 실행자(Mod/Admin)와 사유를 안전하게 조회합니다."""
-        if not guild or not guild.me or not guild.me.guild_permissions.view_audit_log:
+        if not guild:
             return None
-        now_utc = datetime.datetime.now(datetime.timezone.utc)
-        try:
-            async for entry in guild.audit_logs(limit=5, action=action):
-                age = (now_utc - entry.created_at).total_seconds()
-                if age > max_age_sec:
-                    continue
-                if target_id is not None:
-                    t_id = getattr(entry.target, "id", None)
-                    if t_id != target_id:
-                        continue
-                if extra_channel_id is not None:
-                    ex_ch = getattr(getattr(entry, "extra", None), "channel", None)
-                    ex_ch_id = getattr(ex_ch, "id", None)
-                    if ex_ch_id is not None and ex_ch_id != extra_channel_id:
-                        continue
-                return entry
-        except Exception:
-            pass
-        return None
+        me = getattr(guild, "me", None)
+        perms = getattr(me, "guild_permissions", None)
+        has_perm = bool(perms and getattr(perms, "view_audit_log", False))
+        raw_action = str(action).replace("AuditLogAction.", "")
+        gid = getattr(guild, "id", None)
+        key = (int(gid), raw_action) if gid else None
+
+        async def _search_once() -> discord.AuditLogEntry | None:
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+            if key is not None:
+                cached = self._recent_audit_entries.get(key) or ()
+                for entry in reversed(cached):
+                    if self._audit_entry_matches(
+                        entry,
+                        now_utc=now_utc,
+                        max_age_sec=max_age_sec,
+                        target_id=target_id,
+                        extra_channel_id=extra_channel_id,
+                        changed_attrs=changed_attrs,
+                        expected_after=expected_after,
+                        exclude_consumed=consume,
+                    ):
+                        return entry
+            if not has_perm:
+                return None
+            try:
+                async for entry in guild.audit_logs(limit=10, action=action):
+                    if self._audit_entry_matches(
+                        entry,
+                        now_utc=now_utc,
+                        max_age_sec=max_age_sec,
+                        target_id=target_id,
+                        extra_channel_id=extra_channel_id,
+                        changed_attrs=changed_attrs,
+                        expected_after=expected_after,
+                        exclude_consumed=consume,
+                    ):
+                        return entry
+            except Exception:
+                pass
+            return None
+
+        matched = await _search_once()
+        if matched is None and retry_delays and has_perm:
+            for delay in retry_delays:
+                ev = None
+                if key is not None:
+                    while len(self._audit_entry_events) > 200:
+                        oldest_k = next(iter(self._audit_entry_events), None)
+                        if oldest_k is None:
+                            break
+                        self._audit_entry_events.pop(oldest_k, None)
+                    ev = self._audit_entry_events.setdefault(key, asyncio.Event())
+                    ev.clear()
+                matched = await _search_once()
+                if matched is not None:
+                    break
+                if ev is not None:
+                    try:
+                        await asyncio.wait_for(ev.wait(), timeout=delay)
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(delay)
+                matched = await _search_once()
+                if matched is not None:
+                    break
+
+        if matched is not None and consume:
+            self._consume_audit_entry(matched)
+        return matched
 
     @staticmethod
     def _format_duration_kr(seconds: float) -> str:
@@ -2235,48 +2465,72 @@ class LoggerCog(commands.Cog):
                 except Exception:
                     pass
 
-        # 1-D. 같은 채널 내 상태 변경 (화면공유/카메라/서버 강제 음소거/개인 마이크)
-        if before.channel is not None and after.channel is not None and before.channel.id == after.channel.id:
-            # 화면 공유(Go Live) & 카메라 비디오 -> voice.voice_stream
-            stream_changes = []
-            if bool(before.self_stream) != bool(after.self_stream):
-                stream_changes.append(
-                    "📺 **화면 공유(Go Live):** `🟢 방송 시작`" if after.self_stream else "📺 **화면 공유(Go Live):** `🔴 방송 종료`"
-                )
-            if bool(before.self_video) != bool(after.self_video):
-                stream_changes.append(
-                    "📷 **카메라 비디오:** `🟢 카메라 켬`" if after.self_video else "📷 **카메라 비디오:** `🔴 카메라 끔`"
-                )
-            if getattr(before, "suppress", False) != getattr(after, "suppress", False):
-                stream_changes.append(
-                    "🎤 **스테이지 발언권:** `🟢 발언자 승격`" if not after.suppress else "🎤 **스테이지 발언권:** `⚪ 청중 전환`"
-                )
-            if stream_changes:
-                ch_stream = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_stream")
-                if ch_stream:
-                    embed = discord.Embed(
-                        title="📺 음성 채널 미디어/발언 상태 변경",
-                        description=(
-                            f"{user_info}\n"
-                            f"📢 **음성 채널:** {after.channel.mention} (`#{after.channel.name}`)\n"
-                            + "\n".join(stream_changes)
-                        ),
-                        color=discord.Color.teal(),
-                        timestamp=now_kst,
-                    )
-                    embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
-                    try:
-                        await ch_stream.send(embed=embed)
-                    except Exception:
-                        pass
+        # 1-D. 음성 채널 내 상태 변경 (미디어/발언/서버 강제 음소거/개인 마이크)
+        if before.channel is not None and after.channel is not None:
+            same_channel = before.channel.id == after.channel.id
 
-            # 서버 관리자 강제 마이크/헤드셋 음소거 -> mod_admin.voice_mod
+            # 화면 공유(Go Live) & 카메라 비디오 & 스테이지 발언권 -> voice.voice_stream
+            if same_channel:
+                stream_changes = []
+                if bool(before.self_stream) != bool(after.self_stream):
+                    stream_changes.append(
+                        "📺 **화면 공유(Go Live):** `🟢 방송 시작`" if after.self_stream else "📺 **화면 공유(Go Live):** `🔴 방송 종료`"
+                    )
+                if bool(before.self_video) != bool(after.self_video):
+                    stream_changes.append(
+                        "📷 **카메라 비디오:** `🟢 카메라 켬`" if after.self_video else "📷 **카메라 비디오:** `🔴 카메라 끔`"
+                    )
+                suppress_changed = getattr(before, "suppress", False) != getattr(after, "suppress", False)
+                if suppress_changed:
+                    stream_changes.append(
+                        "🎤 **스테이지 발언권:** `🟢 발언자 승격`" if not after.suppress else "🎤 **스테이지 발언권:** `⚪ 청중 전환`"
+                    )
+                if stream_changes:
+                    ch_stream = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_stream")
+                    if ch_stream:
+                        sup_mod_line = ""
+                        if suppress_changed:
+                            sup_entry = await self._fetch_recent_audit_entry(
+                                member.guild,
+                                discord.AuditLogAction.member_update,
+                                target_id=member.id,
+                                max_age_sec=12.0,
+                                expected_after={"suppress": bool(getattr(after, "suppress", False))},
+                                retry_delays=(0.35,),
+                                consume=True,
+                            )
+                            sup_actor_str, sup_actor_id = self._format_audit_actor(member.guild, sup_entry)
+                            if sup_actor_str and sup_actor_id != member.id:
+                                sup_mod_line = f"\n👮 **조치 관리자:** {sup_actor_str}"
+                                if getattr(sup_entry, "reason", None):
+                                    sup_mod_line += f"\n💬 **상세 사유:** `{sup_entry.reason}`"
+                        embed = discord.Embed(
+                            title="📺 음성 채널 미디어/발언 상태 변경",
+                            description=(
+                                f"{user_info}\n"
+                                f"📢 **음성 채널:** {after.channel.mention} (`#{after.channel.name}`)"
+                                f"{sup_mod_line}\n"
+                                + "\n".join(stream_changes)
+                            ),
+                            color=discord.Color.teal(),
+                            timestamp=now_kst,
+                        )
+                        embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
+                        try:
+                            await ch_stream.send(embed=embed)
+                        except Exception:
+                            pass
+
+            # 서버 관리자 강제 마이크/헤드셋 음소거 -> mod_admin.voice_mod (채널 이동과 동시에 발생한 경우도 포함)
             mod_voice_changes = []
+            expected_after: dict[str, bool] = {}
             if bool(before.mute) != bool(after.mute):
+                expected_after["mute"] = bool(after.mute)
                 mod_voice_changes.append(
                     "🔇 **서버 강제 마이크 음소거:** `적용됨`" if after.mute else "🔊 **서버 강제 마이크 음소거:** `해제됨`"
                 )
             if bool(before.deaf) != bool(after.deaf):
+                expected_after["deaf"] = bool(after.deaf)
                 mod_voice_changes.append(
                     "🙉 **서버 강제 헤드셋 음소거:** `적용됨`" if after.deaf else "🎧 **서버 강제 헤드셋 음소거:** `해제됨`"
                 )
@@ -2284,11 +2538,25 @@ class LoggerCog(commands.Cog):
                 ch_vmod = self._get_log_channel(member.guild, data, category_key="mod_admin", sub_event_key="voice_mod")
                 if ch_vmod:
                     audit_entry = await self._fetch_recent_audit_entry(
-                        member.guild, discord.AuditLogAction.member_update, target_id=member.id
+                        member.guild,
+                        discord.AuditLogAction.member_update,
+                        target_id=member.id,
+                        max_age_sec=15.0,
+                        expected_after=expected_after,
+                        retry_delays=(0.4, 0.8, 1.2),
+                        consume=True,
                     )
-                    mod_line = ""
-                    if audit_entry and audit_entry.user:
-                        mod_line = f"\n👮 **조치 관리자:** {audit_entry.user.mention} (`{audit_entry.user}`)"
+                    actor_str, _ = self._format_audit_actor(member.guild, audit_entry)
+                    if actor_str:
+                        mod_line = f"\n👮 **조치 관리자:** {actor_str}"
+                        if getattr(audit_entry, "reason", None):
+                            mod_line += f"\n💬 **상세 사유:** `{audit_entry.reason}`"
+                    else:
+                        me_perms = getattr(getattr(member.guild, "me", None), "guild_permissions", None)
+                        if not (me_perms and getattr(me_perms, "view_audit_log", False)):
+                            mod_line = "\n👮 **조치 관리자:** `확인 불가` *(봇에 '감사 로그 보기' 권한 필요)*"
+                        else:
+                            mod_line = "\n👮 **조치 관리자:** `확인 불가` *(디스코드 감사 로그 미기록 또는 지연)*"
                     embed = discord.Embed(
                         title="🔇 음성 채널 서버 강제 음소거 조치",
                         description=(
@@ -2307,28 +2575,29 @@ class LoggerCog(commands.Cog):
                         pass
 
             # 개인 마이크/헤드셋 상태 변경 (기본 OFF, 유저가 상세설정에서 켰을 때만 작동) -> voice.voice_state
-            self_state_changes = []
-            if bool(before.self_mute) != bool(after.self_mute):
-                self_state_changes.append("🎙️ **개인 마이크:** `음소거 켜짐`" if after.self_mute else "🎙️ **개인 마이크:** `음소거 해제`")
-            if bool(before.self_deaf) != bool(after.self_deaf):
-                self_state_changes.append("🎧 **개인 헤드셋:** `소리 끔(Deaf)`" if after.self_deaf else "🎧 **개인 헤드셋:** `소리 켬`")
-            if self_state_changes:
-                ch_vstate = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_state")
-                if ch_vstate:
-                    embed = discord.Embed(
-                        title="🎙️ 음성 개인 마이크/헤드셋 상태 변경",
-                        description=(
-                            f"{user_info}\n"
-                            f"📢 **음성 채널:** {after.channel.mention}\n"
-                            + "\n".join(self_state_changes)
-                        ),
-                        color=discord.Color.light_grey(),
-                        timestamp=now_kst,
-                    )
-                    try:
-                        await ch_vstate.send(embed=embed)
-                    except Exception:
-                        pass
+            if same_channel:
+                self_state_changes = []
+                if bool(before.self_mute) != bool(after.self_mute):
+                    self_state_changes.append("🎙️ **개인 마이크:** `음소거 켜짐`" if after.self_mute else "🎙️ **개인 마이크:** `음소거 해제`")
+                if bool(before.self_deaf) != bool(after.self_deaf):
+                    self_state_changes.append("🎧 **개인 헤드셋:** `소리 끔(Deaf)`" if after.self_deaf else "🎧 **개인 헤드셋:** `소리 켬`")
+                if self_state_changes:
+                    ch_vstate = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_state")
+                    if ch_vstate:
+                        embed = discord.Embed(
+                            title="🎙️ 음성 개인 마이크/헤드셋 상태 변경",
+                            description=(
+                                f"{user_info}\n"
+                                f"📢 **음성 채널:** {after.channel.mention}\n"
+                                + "\n".join(self_state_changes)
+                            ),
+                            color=discord.Color.light_grey(),
+                            timestamp=now_kst,
+                        )
+                        try:
+                            await ch_vstate.send(embed=embed)
+                        except Exception:
+                            pass
 
     def _format_attachments(self, attachments: list[discord.Attachment]) -> tuple[str, str | None]:
         if not attachments:
@@ -3126,13 +3395,19 @@ class LoggerCog(commands.Cog):
                 b_nick = before.nick or f"{before.name} (기본 이름)"
                 a_nick = after.nick or f"{after.name} (기본 이름으로 초기화)"
                 nick_entry = await self._fetch_recent_audit_entry(
-                    before.guild, discord.AuditLogAction.member_update, target_id=after.id
+                    before.guild,
+                    discord.AuditLogAction.member_update,
+                    target_id=after.id,
+                    changed_attrs=("nick",),
+                    retry_delays=(0.4, 0.8),
+                    consume=True,
                 )
                 mod_line = ""
-                if nick_entry and nick_entry.user:
-                    actor_label = "본인 변경" if nick_entry.user.id == after.id else "관리자 변경"
-                    mod_line = f"\n👮 **변경 실행자:** {nick_entry.user.mention} (`{nick_entry.user}` · `{actor_label}`)"
-                    if nick_entry.reason:
+                nick_actor_str, nick_actor_id = self._format_audit_actor(before.guild, nick_entry)
+                if nick_actor_str:
+                    actor_label = "본인 변경" if nick_actor_id == after.id else "관리자 변경"
+                    mod_line = f"\n👮 **변경 실행자:** {nick_actor_str} (`{actor_label}`)"
+                    if getattr(nick_entry, "reason", None):
                         mod_line += f"\n💬 **상세 사유:** `{nick_entry.reason}`"
                 embed = discord.Embed(
                     title="🏷️ 닉네임 변경",
@@ -3192,13 +3467,19 @@ class LoggerCog(commands.Cog):
             ch_mod = self._get_log_channel(before.guild, data, category_key="mod_admin", sub_event_key="timeout")
             if ch_mod:
                 to_entry = await self._fetch_recent_audit_entry(
-                    before.guild, discord.AuditLogAction.member_update, target_id=after.id
+                    before.guild,
+                    discord.AuditLogAction.member_update,
+                    target_id=after.id,
+                    changed_attrs=("timed_out_until", "communication_disabled_until"),
+                    retry_delays=(0.4, 0.8) if a_timeout is not None else (0.4,),
+                    consume=True,
                 )
                 mod_line = ""
-                if to_entry and to_entry.user:
+                to_actor_str, _ = self._format_audit_actor(before.guild, to_entry)
+                if to_actor_str:
                     mod_line = (
-                        f"\n👮 **실행 관리자:** {to_entry.user.mention} (`{to_entry.user}` / **ID: `{to_entry.user.id}`**)"
-                        f"\n💬 **상세 사유:** `{to_entry.reason or '사유 미입력'}`"
+                        f"\n👮 **실행 관리자:** {to_actor_str}"
+                        f"\n💬 **상세 사유:** `{getattr(to_entry, 'reason', None) or '사유 미입력'}`"
                     )
                 if a_timeout:
                     ts_str = a_timeout.astimezone(core.KST).strftime("%Y-%m-%d %H:%M:%S KST")
@@ -3369,6 +3650,7 @@ class LoggerCog(commands.Cog):
     async def on_audit_log_entry_create(self, entry: discord.AuditLogEntry):
         if not entry.guild:
             return
+        self._record_recent_audit_entry(entry)
         if entry.user and self.bot.user and entry.user.id == self.bot.user.id:
             return
 
@@ -3408,7 +3690,6 @@ class LoggerCog(commands.Cog):
 
         kr_action = AUDIT_LOG_ACTION_KOREAN.get(raw_action, raw_action)
         target = entry.target
-        user = entry.user
 
         if isinstance(target, (discord.abc.User, discord.Role, discord.abc.GuildChannel, discord.Thread)):
             target_info = f"{target.mention} (`{target}` / **ID: `{target.id}`**)"
@@ -3417,10 +3698,16 @@ class LoggerCog(commands.Cog):
             if not t_name and hasattr(entry, "before") and entry.before:
                 t_name = getattr(entry.before, "name", None)
             target_info = f"`{t_name}` (**ID: `{target.id}`**)" if t_name else f"**ID: `{target.id}`**"
+        elif target is None:
+            if raw_action in ("member_move", "member_disconnect"):
+                target_info = "*(음성 채널 멤버 — 디스코드 정책상 감사 로그에 개별 대상 미기재)*"
+            else:
+                target_info = "*(없음)*"
         else:
             target_info = f"`{target}`"
 
-        mod_info = f"{user.mention} (`{user}` / **ID: `{user.id}`**)" if user else "시스템 / 오토모드"
+        actor_str, _ = self._format_audit_actor(entry.guild, entry)
+        mod_info = actor_str or "시스템 / 오토모드"
 
         extra_lines = []
         extra = getattr(entry, "extra", None)

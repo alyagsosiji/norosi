@@ -5469,6 +5469,385 @@ class TestFishingBanners(unittest.TestCase):
         )
         self.assertEqual(rendered, "환영 <@1> (유저{server}{count}) @ 서버{user} #42")
 
+    def test_logger_forced_voice_state_moderator_attribution_and_race_retry(self):
+        """Verify forced voice mute/deafen/stage suppress moderator attribution, gateway correlation, consumed IDs, and isolation."""
+        import asyncio
+        import datetime
+        import time
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+        import discord
+        from cogs import logger as logger_cog
+
+        def _make_voice_state(
+            channel=None,
+            *,
+            mute=False,
+            deaf=False,
+            suppress=False,
+            self_mute=False,
+            self_deaf=False,
+            self_stream=False,
+            self_video=False,
+        ):
+            return types.SimpleNamespace(
+                channel=channel,
+                mute=mute,
+                deaf=deaf,
+                suppress=suppress,
+                self_mute=self_mute,
+                self_deaf=self_deaf,
+                self_stream=self_stream,
+                self_video=self_video,
+            )
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            try:
+                gid = 4401
+                log_ch_id = 9901
+                vc1 = types.SimpleNamespace(id=5501, name="일반통화", mention="<#5501>", members=[])
+                vc2 = types.SimpleNamespace(id=5502, name="회의실", mention="<#5502>", members=[])
+
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    d["server_logs"] = {
+                        str(gid): {
+                            "enabled": True,
+                            "channel_id": log_ch_id,
+                            "events": {"voice": True, "mod_admin": True},
+                            "sub_events": {
+                                "voice": {"voice_move": True, "voice_stream": True, "voice_state": True},
+                                "mod_admin": {"voice_mod": True, "nickname": True, "timeout": True},
+                            },
+                        }
+                    }
+                    core.save_data(d)
+
+                log_ch = MagicMock(id=log_ch_id, name="감사로그")
+                log_ch.send = AsyncMock()
+
+                audit_rest_entries: list = []
+
+                async def _fake_audit_logs(limit=10, action=None):
+                    for e in audit_rest_entries[:limit]:
+                        if action is None or getattr(e, "action", None) == action:
+                            yield e
+
+                guild_perms = types.SimpleNamespace(view_audit_log=True)
+                guild = types.SimpleNamespace(
+                    id=gid,
+                    name="로그테스트서버",
+                    icon=None,
+                    me=types.SimpleNamespace(guild_permissions=guild_perms),
+                    get_channel=lambda cid: log_ch if cid == log_ch_id else None,
+                    get_member=lambda uid: None,
+                    audit_logs=_fake_audit_logs,
+                )
+                bot_mock = types.SimpleNamespace(
+                    user=types.SimpleNamespace(id=999999),
+                    get_user=lambda uid: None,
+                )
+                cog = logger_cog.LoggerCog(bot_mock)
+
+                target_user = types.SimpleNamespace(
+                    id=3001,
+                    name="target_u",
+                    display_name="대상유저",
+                    mention="<@3001>",
+                    bot=False,
+                    guild=guild,
+                    display_avatar=types.SimpleNamespace(url="https://example.com/t.png"),
+                )
+                wrong_mod = types.SimpleNamespace(id=1001, name="WrongMod", mention="<@1001>")
+                real_mod = types.SimpleNamespace(id=1002, name="RealMod", mention="<@1002>")
+                mod_a = types.SimpleNamespace(id=1003, name="ModA", mention="<@1003>")
+                mod_b = types.SimpleNamespace(id=1004, name="ModB", mention="<@1004>")
+
+                # 1. Delayed gateway audit entry arrives ~0.05s later while wrong_mod's nick entry is in REST
+                now_utc = datetime.datetime.now(datetime.timezone.utc)
+                audit_rest_entries[:] = [
+                    types.SimpleNamespace(
+                        id=70001,
+                        action=discord.AuditLogAction.member_update,
+                        user=wrong_mod,
+                        user_id=wrong_mod.id,
+                        target=target_user,
+                        created_at=now_utc,
+                        after=types.SimpleNamespace(nick="새별명"),
+                        reason="닉네임 변경",
+                        guild=guild,
+                    )
+                ]
+
+                async def _emit_delayed_mute():
+                    await asyncio.sleep(0.05)
+                    delayed_entry = types.SimpleNamespace(
+                        id=70002,
+                        action=discord.AuditLogAction.member_update,
+                        user=real_mod,
+                        user_id=real_mod.id,
+                        target=target_user,
+                        created_at=datetime.datetime.now(datetime.timezone.utc),
+                        after=types.SimpleNamespace(mute=True),
+                        reason="회의 중 소음",
+                        guild=guild,
+                    )
+                    await cog.on_audit_log_entry_create(delayed_entry)
+
+                emitter_task = asyncio.create_task(_emit_delayed_mute())
+                await cog.on_voice_state_update(
+                    target_user,
+                    _make_voice_state(vc1, mute=False),
+                    _make_voice_state(vc1, mute=True),
+                )
+                await emitter_task
+
+                self.assertEqual(log_ch.send.await_count, 1)
+                emb_1 = log_ch.send.call_args.kwargs["embed"]
+                self.assertIn("RealMod", emb_1.description)
+                self.assertIn(str(real_mod.id), emb_1.description)
+                self.assertIn("회의 중 소음", emb_1.description)
+                self.assertNotIn("WrongMod", emb_1.description)
+                log_ch.send.reset_mock()
+
+                # 2. Repeated toggle with REST retaining old Mod A entry -> consumed ID prevents stale attribution
+                now_utc2 = datetime.datetime.now(datetime.timezone.utc)
+                entry_mod_a_on = types.SimpleNamespace(
+                    id=70010,
+                    action=discord.AuditLogAction.member_update,
+                    user=mod_a,
+                    user_id=mod_a.id,
+                    target=target_user,
+                    created_at=now_utc2,
+                    after=types.SimpleNamespace(mute=True),
+                    reason="1차 뮤트",
+                    guild=guild,
+                )
+                entry_mod_a_off = types.SimpleNamespace(
+                    id=70011,
+                    action=discord.AuditLogAction.member_update,
+                    user=mod_a,
+                    user_id=mod_a.id,
+                    target=target_user,
+                    created_at=now_utc2,
+                    after=types.SimpleNamespace(mute=False),
+                    reason="해제",
+                    guild=guild,
+                )
+                entry_mod_b_on = types.SimpleNamespace(
+                    id=70012,
+                    action=discord.AuditLogAction.member_update,
+                    user=mod_b,
+                    user_id=mod_b.id,
+                    target=target_user,
+                    created_at=now_utc2,
+                    after=types.SimpleNamespace(mute=True),
+                    reason="2차 뮤트",
+                    guild=guild,
+                )
+                audit_rest_entries[:] = [entry_mod_a_on]
+                await cog.on_voice_state_update(
+                    target_user,
+                    _make_voice_state(vc1, mute=False),
+                    _make_voice_state(vc1, mute=True),
+                )
+                self.assertIn("ModA", log_ch.send.call_args.kwargs["embed"].description)
+                log_ch.send.reset_mock()
+
+                audit_rest_entries.insert(0, entry_mod_a_off)
+                await cog.on_voice_state_update(
+                    target_user,
+                    _make_voice_state(vc1, mute=True),
+                    _make_voice_state(vc1, mute=False),
+                )
+                log_ch.send.reset_mock()
+
+                # Now Mod B mutes again while entry_mod_a_on is still sitting in audit_rest_entries
+                # Add Mod B slightly after via gateway so Mod B is attributed without hitting consumed Mod A
+                async def _emit_mod_b():
+                    await asyncio.sleep(0.03)
+                    await cog.on_audit_log_entry_create(entry_mod_b_on)
+
+                task_b = asyncio.create_task(_emit_mod_b())
+                await cog.on_voice_state_update(
+                    target_user,
+                    _make_voice_state(vc1, mute=False),
+                    _make_voice_state(vc1, mute=True),
+                )
+                await task_b
+                emb_b = log_ch.send.call_args.kwargs["embed"]
+                self.assertIn("ModB", emb_b.description)
+                self.assertNotIn("ModA", emb_b.description)
+                log_ch.send.reset_mock()
+
+                # 3. Simultaneous move + forced deafen with uncached gateway actor (user=None, user_id=7777)
+                audit_rest_entries[:] = []
+                uncached_entry = types.SimpleNamespace(
+                    id=70020,
+                    action=discord.AuditLogAction.member_update,
+                    user=None,
+                    user_id=7777,
+                    target=None,
+                    _target_id=target_user.id,
+                    created_at=datetime.datetime.now(datetime.timezone.utc),
+                    after=types.SimpleNamespace(deaf=True),
+                    reason="이동 동시 강제 청취 차단",
+                    guild=guild,
+                )
+                await cog.on_audit_log_entry_create(uncached_entry)
+                await cog.on_voice_state_update(
+                    target_user,
+                    _make_voice_state(vc1, deaf=False),
+                    _make_voice_state(vc2, deaf=True),
+                )
+                self.assertEqual(log_ch.send.await_count, 2)
+                titles = [c.kwargs["embed"].title for c in log_ch.send.call_args_list]
+                descs = [c.kwargs["embed"].description for c in log_ch.send.call_args_list]
+                self.assertIn("🔄 음성 채널 이동", titles)
+                self.assertIn("🔇 음성 채널 서버 강제 음소거 조치", titles)
+                vmod_desc = descs[titles.index("🔇 음성 채널 서버 강제 음소거 조치")]
+                self.assertIn("<@7777>", vmod_desc)
+                self.assertIn("7777", vmod_desc)
+                self.assertIn("강제 헤드셋 음소거", vmod_desc)
+                log_ch.send.reset_mock()
+
+                # 4. Stage suppress forced by admin vs self-action
+                stage_admin = types.SimpleNamespace(id=1005, name="StageAdmin", mention="<@1005>")
+                audit_rest_entries[:] = [
+                    types.SimpleNamespace(
+                        id=70030,
+                        action=discord.AuditLogAction.member_update,
+                        user=stage_admin,
+                        user_id=stage_admin.id,
+                        target=target_user,
+                        created_at=datetime.datetime.now(datetime.timezone.utc),
+                        after=types.SimpleNamespace(suppress=True),
+                        reason="발언 종료",
+                        guild=guild,
+                    )
+                ]
+                await cog.on_voice_state_update(
+                    target_user,
+                    _make_voice_state(vc1, suppress=False),
+                    _make_voice_state(vc1, suppress=True),
+                )
+                sup_admin_desc = log_ch.send.call_args.kwargs["embed"].description
+                self.assertIn("조치 관리자:", sup_admin_desc)
+                self.assertIn("StageAdmin", sup_admin_desc)
+                log_ch.send.reset_mock()
+
+                # Self-action stage move (actor == member.id) must not claim moderator attribution
+                audit_rest_entries[:] = [
+                    types.SimpleNamespace(
+                        id=70031,
+                        action=discord.AuditLogAction.member_update,
+                        user=target_user,
+                        user_id=target_user.id,
+                        target=target_user,
+                        created_at=datetime.datetime.now(datetime.timezone.utc),
+                        after=types.SimpleNamespace(suppress=True),
+                        reason=None,
+                        guild=guild,
+                    )
+                ]
+                await cog.on_voice_state_update(
+                    target_user,
+                    _make_voice_state(vc1, suppress=False),
+                    _make_voice_state(vc1, suppress=True),
+                )
+                sup_self_desc = log_ch.send.call_args.kwargs["embed"].description
+                self.assertNotIn("조치 관리자:", sup_self_desc)
+                log_ch.send.reset_mock()
+
+                # 5. Missing view_audit_log permission -> fast-return without retry delay and explicit permission message
+                guild_perms.view_audit_log = False
+                t0 = time.monotonic()
+                await cog.on_voice_state_update(
+                    target_user,
+                    _make_voice_state(vc1, mute=False),
+                    _make_voice_state(vc1, mute=True),
+                )
+                elapsed = time.monotonic() - t0
+                self.assertLess(elapsed, 0.25)
+                no_perm_desc = log_ch.send.call_args.kwargs["embed"].description
+                self.assertIn("'감사 로그 보기' 권한 필요", no_perm_desc)
+                guild_perms.view_audit_log = True
+                log_ch.send.reset_mock()
+
+                # 6. member_disconnect audit entry with target=None & uncached actor user_id=8888
+                disc_entry = types.SimpleNamespace(
+                    id=70040,
+                    action=discord.AuditLogAction.member_disconnect,
+                    user=None,
+                    user_id=8888,
+                    target=None,
+                    reason=None,
+                    extra=types.SimpleNamespace(count=1),
+                    after=None,
+                    guild=guild,
+                )
+                await cog.on_audit_log_entry_create(disc_entry)
+                self.assertEqual(log_ch.send.await_count, 1)
+                disc_desc = log_ch.send.call_args.kwargs["embed"].description
+                self.assertIn("<@8888>", disc_desc)
+                self.assertNotIn("시스템 / 오토모드", disc_desc)
+                self.assertNotIn("`None`", disc_desc)
+                self.assertIn("개별 대상 미기재", disc_desc)
+                log_ch.send.reset_mock()
+
+                # 7. on_member_update nickname/timeout isolation + format_audit_log_diff timed_out_until
+                mute_only_entry = types.SimpleNamespace(
+                    id=70050,
+                    action=discord.AuditLogAction.member_update,
+                    user=real_mod,
+                    user_id=real_mod.id,
+                    target=target_user,
+                    created_at=datetime.datetime.now(datetime.timezone.utc),
+                    after=types.SimpleNamespace(mute=True),
+                    reason="음소거",
+                    guild=guild,
+                )
+                audit_rest_entries[:] = [mute_only_entry]
+                m_before = types.SimpleNamespace(
+                    id=target_user.id,
+                    name="target_u",
+                    mention="<@3001>",
+                    guild=guild,
+                    nick="이전별명",
+                    roles=[],
+                    timed_out_until=None,
+                    guild_avatar=None,
+                    display_avatar=target_user.display_avatar,
+                )
+                m_after = types.SimpleNamespace(
+                    id=target_user.id,
+                    name="target_u",
+                    mention="<@3001>",
+                    guild=guild,
+                    nick="새별명",
+                    roles=[],
+                    timed_out_until=None,
+                    guild_avatar=None,
+                    display_avatar=target_user.display_avatar,
+                )
+                await cog.on_member_update(m_before, m_after)
+                nick_desc = log_ch.send.call_args.kwargs["embed"].description
+                self.assertNotIn("RealMod", nick_desc)
+
+                to_dt = datetime.datetime(2026, 12, 20, 12, 0, tzinfo=datetime.timezone.utc)
+                diff_before = discord.AuditLogDiff()
+                diff_before.timed_out_until = None
+                diff_after = discord.AuditLogDiff()
+                diff_after.timed_out_until = to_dt
+                diff_entry = types.SimpleNamespace(before=diff_before, after=diff_after)
+                diff_lines = logger_cog.format_audit_log_diff(diff_entry)
+                self.assertTrue(any("타임아웃(활동 제한)" in line and "KST" in line for line in diff_lines))
+            finally:
+                cleanup()
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

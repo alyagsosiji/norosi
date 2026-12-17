@@ -11,6 +11,27 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-17",
+        "title": "서버 감사 로그 음성 강제 조치 실행 관리자 추적 및 정확도 강화",
+        "user_notes": {
+            "improved": [
+                "서버 감사 로그에서 **서버 강제 마이크 음소거**, **강제 헤드셋 음소거**, **스테이지 발언권 강제 전환**, **음성 채널 이동·연결 끊기**가 발생했을 때 조치를 실행한 **관리자 정보와 사유**를 훨씬 정확하게 함께 표시하도록 개선했어요.",
+                "채널 이동과 동시에 강제 음소거가 적용되거나 디스코드 감사 로그 전달이 잠시 지연되는 상황에서도 실행 관리자가 누락되거나 다른 관리자로 잘못 표시되지 않도록 보강했어요.",
+            ],
+            "fixed": [
+                "감사 로그에 실행자·대상 정보가 캐시되지 않았을 때 시스템으로 오표기되거나, 최근 내역을 재사용해 다른 관리자가 표시되던 문제를 해결했어요.",
+            ],
+        },
+        "added": [
+            "cogs/logger.py: _recent_audit_entries·_consumed_audit_entry_ids·_audit_entry_events 기반 게이트웨이 감사 로그 상관 캐시 및 _extract_audit_after_map·_record_recent_audit_entry·_consume_audit_entry·_format_audit_actor·_audit_entry_matches 헬퍼 추가",
+            "tests/test_core_invariants.py: test_logger_forced_voice_state_moderator_attribution_and_race_retry 회귀 테스트 추가",
+        ],
+        "fixed": [
+            "cogs/logger.py: on_voice_state_update에서 채널 이동 동시 강제 음소거, 스테이지 suppress, 권한 안내 및 지연 재시도 대기·소비를 적용하고 on_audit_log_entry_create·on_member_update·format_audit_log_diff 실행자/타임아웃 식별 정밀화",
+        ],
+    },
+    {
+        "commit": "95a4740",
         "date": "2026-12-15",
         "title": "서버별 생일 분리·전광판 테마/GIF 배너·영구 버튼 및 모바일 버튼 UX 다듬기",
         "user_notes": {
