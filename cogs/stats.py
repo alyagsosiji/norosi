@@ -454,7 +454,7 @@ def is_channel_public_for_stats(channel, guild: Optional[discord.Guild] = None) 
 
 
 def _resolve_guild_channel(guild: discord.Guild, ch_id: str):
-    """저장된 채널 ID 문자열로 길드 내 채널/스레드 객체를 안전하게 조회합니다."""
+    """저장된 채널 ID 문자열로 길드 내 채널/카테고리/스레드 객체를 안전하게 조회합니다."""
     if not guild:
         return None
     try:
@@ -472,15 +472,121 @@ def _resolve_guild_channel(guild: discord.Guild, ch_id: str):
             except Exception:
                 pass
 
-    for list_attr in ("channels", "text_channels", "voice_channels", "stage_channels", "threads"):
+    for list_attr in ("channels", "text_channels", "voice_channels", "stage_channels", "forums", "categories", "threads"):
         for ch in (getattr(guild, list_attr, None) or []):
             if getattr(ch, "id", None) == cid:
                 return ch
     return None
 
 
+def get_stats_excluded_channel_ids(data: Optional[dict], guild_id: int | str | None) -> set[str]:
+    """해당 서버에서 관리자가 서버 통계 비공개(집계 제외)로 지정한 채널 ID 집합을 반환합니다."""
+    if not isinstance(data, dict) or guild_id is None:
+        return set()
+    s_stats = core.safe_get_dict(data, "server_stats", str(guild_id))
+    raw = s_stats.get("excluded_channels")
+    if not isinstance(raw, (list, tuple, set)):
+        return set()
+    return {str(x).strip() for x in raw if str(x).strip().isdigit()}
+
+
+def set_stats_excluded_channel_ids(data: dict, guild_id: int | str, channel_ids) -> list[str]:
+    """서버 통계 비공개(집계 제외) 채널 ID 목록을 정규화해 저장하고 정렬된 리스트를 반환합니다."""
+    s_stats = core.ensure_dict_path(data, "server_stats", str(guild_id))
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in (channel_ids or []):
+        cid = str(getattr(item, "id", item) or "").strip()
+        if cid.isdigit() and cid not in seen:
+            seen.add(cid)
+            cleaned.append(cid)
+    cleaned.sort()
+    s_stats["excluded_channels"] = cleaned
+    return cleaned
+
+
+def is_channel_excluded_for_stats(
+    channel,
+    data: Optional[dict] = None,
+    guild: Optional[discord.Guild] = None,
+    *,
+    excluded_ids: Optional[set[str]] = None,
+) -> bool:
+    """
+    서버 통계 집계에서 수동으로 비공개(집계 제외) 지정된 채널인지 판별합니다.
+    기본값(지정 채널 없음)은 False이며, 서버의 모든 채널을 집계합니다.
+    카테고리 또는 부모 채널이 제외 목록에 있으면 하위 채널·스레드도 함께 제외됩니다.
+    """
+    if channel is None:
+        return False
+    g = guild or getattr(channel, "guild", None)
+    if excluded_ids is None:
+        gid = getattr(g, "id", None)
+        excluded_ids = get_stats_excluded_channel_ids(data, gid)
+    if not excluded_ids:
+        return False
+
+    ch_id = getattr(channel, "id", None)
+    if ch_id is not None and str(ch_id) in excluded_ids:
+        return True
+
+    cat_id = getattr(channel, "category_id", None)
+    if cat_id is not None and str(cat_id) in excluded_ids:
+        return True
+
+    parent_id = getattr(channel, "parent_id", None)
+    if parent_id is not None and str(parent_id) in excluded_ids:
+        return True
+
+    parent = getattr(channel, "parent", None)
+    if parent is None and parent_id is not None and g is not None:
+        parent = _resolve_guild_channel(g, str(parent_id))
+    if parent is not None:
+        p_id = getattr(parent, "id", None)
+        if p_id is not None and str(p_id) in excluded_ids:
+            return True
+        p_cat_id = getattr(parent, "category_id", None)
+        if p_cat_id is not None and str(p_cat_id) in excluded_ids:
+            return True
+
+    return False
+
+
+def _is_stats_admin(user) -> bool:
+    """서버 통계 비공개(집계 제외) 채널 설정 권한(서버 관리 권한 또는 봇 소유자)을 확인합니다."""
+    if user is None:
+        return False
+    if core.is_bot_owner_id(getattr(user, "id", None)):
+        return True
+    perms = getattr(user, "guild_permissions", None)
+    return bool(getattr(perms, "administrator", False) or getattr(perms, "manage_guild", False))
+
+
+def _build_excluded_channel_defaults(guild: Optional[discord.Guild], excluded_ids: set[str]) -> list:
+    """현재 서버에 존재하는 제외 채널 ID만 추려 ChannelSelect default_values(최대 25개)로 변환합니다."""
+    if not guild or not excluded_ids:
+        return []
+    defaults = []
+    select_default_cls = getattr(discord, "SelectDefaultValue", None)
+    select_default_type = getattr(discord, "SelectDefaultValueType", None)
+    for cid in sorted(excluded_ids):
+        if len(defaults) >= 25:
+            break
+        if _resolve_guild_channel(guild, cid) is None:
+            continue
+        try:
+            cid_int = int(cid)
+        except (TypeError, ValueError):
+            continue
+        if select_default_cls is not None and select_default_type is not None and hasattr(select_default_type, "channel"):
+            defaults.append(select_default_cls(id=cid_int, type=select_default_type.channel))
+        elif hasattr(discord, "Object"):
+            defaults.append(discord.Object(id=cid_int))
+    return defaults
+
+
 def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = "daily", mode: str = "summary") -> discord.Embed:
-    """디스코드 길드의 공개 채널 실제 데이터(실시간 멤버, 음성 채널, 출석 현황, 봇 서비스 사용량, 채널별 메시지)를 기반으로 사실 그대로 통계를 생성합니다."""
+    """디스코드 길드의 실제 데이터(실시간 멤버, 음성 채널, 출석 현황, 봇 서비스 사용량, 채널별 메시지)를 기반으로 통계를 생성합니다. 관리자가 드롭다운으로 비공개(집계 제외) 지정한 채널만 제외하고 기본적으로 전체 채널을 집계합니다."""
     if not guild:
         embed = discord.Embed(
             title="📊 서버 활성도 통계 안내",
@@ -493,6 +599,7 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
     g_name = guild.name
     now_kst = datetime.datetime.now(core.KST)
     today_str = core.get_today_str()
+    excluded_ids = get_stats_excluded_channel_ids(data, g_key)
 
     # 1. 실제 서버 기본 제원 (유저 vs 봇 비율 분리)
     g_members = getattr(guild, "members", None) or []
@@ -508,16 +615,22 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
         humans_count = member_count
         members_desc = f"`{member_count:,}명` (👤 유저 `{humans_count:,}명` · 🤖 봇 `0개`)"
 
-    public_text_chs = [ch for ch in (getattr(guild, "text_channels", None) or []) if is_channel_public_for_stats(ch, guild)]
-    public_voice_chs = [vc for vc in (getattr(guild, "voice_channels", None) or []) if is_channel_public_for_stats(vc, guild)]
+    included_text_chs = [
+        ch for ch in (getattr(guild, "text_channels", None) or [])
+        if not is_channel_excluded_for_stats(ch, guild=guild, excluded_ids=excluded_ids)
+    ]
+    included_voice_chs = [
+        vc for vc in (getattr(guild, "voice_channels", None) or [])
+        if not is_channel_excluded_for_stats(vc, guild=guild, excluded_ids=excluded_ids)
+    ]
     roles_cnt = max(0, len(getattr(guild, "roles", None) or []) - 1)
     boost_cnt = getattr(guild, "premium_subscription_count", 0) or 0
     boost_lvl = getattr(guild, "premium_tier", 0) or 0
     created_at = getattr(guild, "created_at", None)
     created_str = created_at.astimezone(core.KST).strftime("%Y-%m-%d") if created_at else "-"
 
-    # 2. 실시간 공개 음성 채널 접속 인원 (유저 vs 봇 구분 · 비공개/관리자 전용 채널 제외)
-    active_voice_chs = [vc for vc in public_voice_chs if hasattr(vc, "members") and len(vc.members) > 0]
+    # 2. 실시간 음성 채널 접속 인원 (유저 vs 봇 구분 · 비공개 지정 채널만 제외)
+    active_voice_chs = [vc for vc in included_voice_chs if hasattr(vc, "members") and len(vc.members) > 0]
     active_voice_humans = sum(sum(1 for m in vc.members if not getattr(m, "bot", False)) for vc in active_voice_chs)
     active_voice_bots = sum(sum(1 for m in vc.members if getattr(m, "bot", False)) for vc in active_voice_chs)
     active_voice_users = active_voice_humans + active_voice_bots
@@ -533,8 +646,8 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
             vc_ch_parts.append(f"`#{vc.name}` (👤{vh} · 🤖{vb})" if vb > 0 else f"`#{vc.name}` (👤{vh}명)")
         vc_ch_names = ", ".join(vc_ch_parts)
     else:
-        vc_active_str = "🔇 현재 공개 음성 채널 통화 멤버 없음 (`👤 0명` · `🤖 0개`)"
-        vc_ch_names = "통화 중인 공개 채널 없음"
+        vc_active_str = "🔇 현재 음성 채널 통화 멤버 없음 (`👤 0명` · `🤖 0개`)"
+        vc_ch_names = "통화 중인 채널 없음"
 
     # 3. 실제 서버 출석체크 참여 현황 (봇 제외한 실제 유저 수 기준 출석률)
     guild_att = core.safe_get_dict(data, "guild_attendance", g_key)
@@ -562,14 +675,14 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
     gacha_users_cnt = len(g_gacha_users)
     total_cards_cnt = sum(len(core.as_dict(u.get("cards"))) for u in g_gacha_users.values())
 
-    # 5. 실제 메시지 수량 및 공개 채널별 집계 (유저 vs 봇 메시지 분리 · 비공개/관리자 채널 제외)
+    # 5. 실제 메시지 수량 및 채널별 집계 (기본 전체 집계 · 관리자가 비공개 지정한 채널만 제외)
     s_stats = core.safe_get_dict(data, "server_stats", g_key)
     is_daily = (timeframe == "daily")
     title_time = "일간 (오늘 00:00~현재)" if is_daily else "주간 (최근 7일 누적)"
 
     channel_msgs = core.as_dict(s_stats.get("channel_msgs"))
-    public_channel_entries = []
-    hidden_channel_msgs_cnt = 0
+    included_channel_entries = []
+    excluded_channel_msgs_cnt = 0
     for ch_id, c in channel_msgs.items():
         if not isinstance(c, dict):
             continue
@@ -579,23 +692,26 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
             c_cnt = 0
         if c_cnt <= 0:
             continue
-        ch_obj = _resolve_guild_channel(guild, str(ch_id))
-        if ch_obj is not None and is_channel_public_for_stats(ch_obj, guild):
-            ch_name = f"#{ch_obj.name}" if getattr(ch_obj, "name", None) else c.get("name", "#채널")
-            public_channel_entries.append({"name": ch_name, "count": c_cnt})
+        ch_id_str = str(ch_id)
+        ch_obj = _resolve_guild_channel(guild, ch_id_str)
+        if ch_id_str in excluded_ids or (
+            ch_obj is not None and is_channel_excluded_for_stats(ch_obj, guild=guild, excluded_ids=excluded_ids)
+        ):
+            excluded_channel_msgs_cnt += c_cnt
         else:
-            hidden_channel_msgs_cnt += c_cnt
+            ch_name = f"#{ch_obj.name}" if getattr(ch_obj, "name", None) else c.get("name", "#채널")
+            included_channel_entries.append({"name": ch_name, "count": c_cnt})
 
     try:
-        today_msgs = max(0, int(s_stats.get("today_msgs", 0) or 0) - hidden_channel_msgs_cnt)
+        today_msgs = max(0, int(s_stats.get("today_msgs", 0) or 0) - excluded_channel_msgs_cnt)
     except (TypeError, ValueError):
         today_msgs = 0
     try:
-        weekly_msgs = max(0, int(s_stats.get("weekly_msgs", 0) or 0) - hidden_channel_msgs_cnt)
+        weekly_msgs = max(0, int(s_stats.get("weekly_msgs", 0) or 0) - excluded_channel_msgs_cnt)
     except (TypeError, ValueError):
         weekly_msgs = 0
     try:
-        total_msgs = max(0, int(s_stats.get("total_msgs", 0) or 0) - hidden_channel_msgs_cnt)
+        total_msgs = max(0, int(s_stats.get("total_msgs", 0) or 0) - excluded_channel_msgs_cnt)
     except (TypeError, ValueError):
         total_msgs = 0
     tot_msgs = today_msgs if is_daily else weekly_msgs
@@ -606,23 +722,22 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
     tot_bot_msgs = today_bot_msgs if is_daily else weekly_bot_msgs
 
     sorted_channels = sorted(
-        public_channel_entries,
+        included_channel_entries,
         key=lambda x: x.get("count", 0),
         reverse=True,
     )
 
     if sorted_channels:
-        sum_public_ch_cnt = sum(c["count"] for c in sorted_channels)
-        tot_denom = max(1, tot_msgs, sum_public_ch_cnt)
+        sum_ch_cnt = sum(c["count"] for c in sorted_channels)
+        tot_denom = max(1, tot_msgs, sum_ch_cnt)
         display_channels = []
         for c in sorted_channels[:3]:
             c_cnt = c["count"]
             pct = round((c_cnt / tot_denom) * 100, 1)
             display_channels.append({"name": c["name"], "count": c_cnt, "percent": pct})
     else:
-        # 메시지 수집 전이면 일반 이용자에게 공개된 텍스트 채널 목록만 안전하게 노출
         display_channels = []
-        for ch in public_text_chs[:3]:
+        for ch in included_text_chs[:3]:
             display_channels.append({"name": f"#{ch.name}", "count": 0, "percent": 0.0})
         if not display_channels:
             display_channels.append({"name": "#채널없음", "count": 0, "percent": 0.0})
@@ -665,6 +780,12 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
     else:
         msg_val_str = "`👤 0개 · 🤖 0개` *(실시간 채팅 수집 대기 중)*"
 
+    footer_text = (
+        f"🔒 비공개(집계 제외) 지정 채널 {len(excluded_ids)}개 제외 중 · 아래 드롭다운에서 변경 가능"
+        if excluded_ids
+        else "📊 전체 채널 집계 중 · 서버 관리자는 아래 드롭다운에서 비공개(집계 제외) 채널을 따로 지정할 수 있습니다."
+    )
+
     if mode == "summary":
         top_ch_desc = (
             f"`{display_channels[0]['name']}` (`{display_channels[0]['count']:,}개` / `{display_channels[0]['percent']}%`)"
@@ -675,7 +796,7 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
             title=f"📊 [{g_name}] {title_time} 서버 실제 활성도 요약 보드",
             description=(
                 f"🏠 **서버 멤버:** {members_desc}\n"
-                f"📢 **공개 채널 현황:** 텍스트 `{len(public_text_chs)}개` · 음성 `{len(public_voice_chs)}개` · 역할 `{roles_cnt}개` (부스트 `Lv.{boost_lvl} / {boost_cnt}개`)\n"
+                f"📢 **채널 현황:** 텍스트 `{len(included_text_chs)}개` · 음성 `{len(included_voice_chs)}개` · 역할 `{roles_cnt}개` (부스트 `Lv.{boost_lvl} / {boost_cnt}개`)\n"
                 f"📅 **기준 일시:** `{now_kst.strftime('%Y-%m-%d %H:%M KST')}`\n\n"
                 f"💬 **채팅 메시지량:** {msg_val_str}\n"
                 f"🔊 **음성채널 실시간 현황:** {vc_active_str}\n"
@@ -687,7 +808,7 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=now_kst
         )
-        embed.set_footer(text="🔒 일반 이용자에게 비공개(관리자 전용 등)인 채널은 집계에서 제외됩니다.")
+        embed.set_footer(text=footer_text)
         return embed
     else:
         # Detailed Mode Embed
@@ -709,7 +830,7 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
             title=f"📜 [{g_name}] {title_time} 서버 심층 활성도 상세 리포트",
             description=(
                 f"🏠 **서버 총원:** {members_desc} · **개설일:** `{created_str}`\n"
-                f"📢 **공개 채널 구성:** 텍스트 `{len(public_text_chs)}개` · 음성 `{len(public_voice_chs)}개` · 역할 `{roles_cnt}개`\n"
+                f"📢 **채널 구성:** 텍스트 `{len(included_text_chs)}개` · 음성 `{len(included_voice_chs)}개` · 역할 `{roles_cnt}개`\n"
                 f"💎 **서버 부스트:** `레벨 {boost_lvl}` (`{boost_cnt}개` 부스트 활성)\n\n"
                 f"💬 **1. 채팅량 (유저 vs 봇) & 채널별 점유율:**\n"
                 f"• 기간 채팅량: {msg_val_str}\n" + "\n".join(ch_lines) + "\n\n"
@@ -728,40 +849,115 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
             color=discord.Color.gold(),
             timestamp=now_kst
         )
-        embed.set_footer(text="🔒 일반 이용자에게 비공개(관리자 전용 등)인 채널은 집계에서 제외됩니다.")
+        embed.set_footer(text=footer_text)
         return embed
 
 
+class ServerStatsExcludedChannelsSelect(discord.ui.ChannelSelect):
+    def __init__(self, guild: Optional[discord.Guild] = None, excluded_ids: Optional[set[str]] = None):
+        excl_set = set(excluded_ids or ())
+        placeholder = (
+            f"🔒 비공개(집계 제외) 채널 설정 ({len(excl_set)}개 제외 중 · 관리자)"
+            if excl_set
+            else "🔒 비공개(집계 제외) 채널 선택 (현재 없음 · 관리자)"
+        )
+        defaults = _build_excluded_channel_defaults(guild, excl_set)
+        kwargs = {
+            "placeholder": placeholder,
+            "channel_types": [
+                discord.ChannelType.text,
+                discord.ChannelType.voice,
+                discord.ChannelType.forum,
+                discord.ChannelType.news,
+                discord.ChannelType.stage_voice,
+                discord.ChannelType.category,
+            ],
+            "min_values": 0,
+            "max_values": 25,
+            "row": 1,
+            "custom_id": "norosi:ServerStatsDashboardView:excluded_channels_select",
+        }
+        if defaults:
+            kwargs["default_values"] = defaults
+        try:
+            super().__init__(**kwargs)
+        except TypeError:
+            kwargs.pop("default_values", None)
+            super().__init__(**kwargs)
+
+    async def callback(self, interaction: discord.Interaction):
+        view = self.view
+        if not isinstance(view, ServerStatsDashboardView):
+            await core.safe_send_response(
+                interaction,
+                "❌ 통계 대시보드 상태를 불러오지 못했습니다. `/서버통계`를 다시 열어주세요.",
+                ephemeral=True,
+            )
+            return
+        await view._handle_excluded_channels_update(interaction, list(getattr(self, "values", None) or []))
+
+
 class ServerStatsDashboardView(core.SafeView):
-    def __init__(self, guild: discord.Guild, data: dict, timeframe: str = "daily", mode: str = "summary", user: Optional[discord.User] = None):
+    _ADMIN_COMPONENT_IDS = {
+        "norosi:ServerStatsDashboardView:excluded_channels_select",
+        "norosi:ServerStatsDashboardView:clear_excluded_btn",
+    }
+
+    def __init__(
+        self,
+        guild: Optional[discord.Guild] = None,
+        data: Optional[dict] = None,
+        timeframe: str = "daily",
+        mode: str = "summary",
+        user: Optional[discord.User] = None,
+    ):
         super().__init__(timeout=600)
         self.guild = guild
-        self.data = data
+        self.data = data if isinstance(data, dict) else {}
         self.timeframe = "weekly" if timeframe == "weekly" else "daily"
         self.mode = "detailed" if mode == "detailed" else "summary"
         self.user = user
+        initial_excl = get_stats_excluded_channel_ids(self.data, getattr(self.guild, "id", None))
+        self.excluded_select = ServerStatsExcludedChannelsSelect(self.guild, initial_excl)
+        self.add_item(self.excluded_select)
         self._update_button_styles()
 
     def _restore_from_message(self, interaction: discord.Interaction):
+        if self.guild is None and getattr(interaction, "guild", None) is not None:
+            self.guild = interaction.guild
+        if not self.data:
+            self.data = core.get_cached_data_ro()
         msg = getattr(interaction, "message", None)
-        if not msg:
-            return
-        for row in getattr(msg, "components", []) or []:
-            for comp in getattr(row, "children", []) or []:
-                lbl = getattr(comp, "label", "") or ""
-                if "요약 보기" in lbl:
-                    self.mode = "detailed"
-                elif "상세 리포트" in lbl:
-                    self.mode = "summary"
-                elif "일간 통계" in lbl:
-                    self.timeframe = "weekly"
-                elif "주간 통계" in lbl:
-                    self.timeframe = "daily"
+        if msg:
+            for row in getattr(msg, "components", []) or []:
+                for comp in getattr(row, "children", []) or []:
+                    lbl = getattr(comp, "label", "") or ""
+                    if "요약 보기" in lbl:
+                        self.mode = "detailed"
+                    elif "상세 리포트" in lbl:
+                        self.mode = "summary"
+                    elif "일간 통계" in lbl:
+                        self.timeframe = "weekly"
+                    elif "주간 통계" in lbl:
+                        self.timeframe = "daily"
         self._update_button_styles()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
+        if self.guild is None and getattr(interaction, "guild", None) is not None:
+            self.guild = interaction.guild
+        raw_data = getattr(interaction, "data", None)
+        cid = str(raw_data.get("custom_id") or "") if isinstance(raw_data, dict) else ""
+        if cid in self._ADMIN_COMPONENT_IDS:
+            if not _is_stats_admin(getattr(interaction, "user", None)):
+                await core.safe_send_response(
+                    interaction,
+                    "❌ 비공개(집계 제외) 채널 설정은 **서버 관리자**(`서버 관리` 권한)만 변경할 수 있습니다.",
+                    ephemeral=True,
+                )
+                return False
+            return True
         if self.user and interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 대시보드를 연 당사자만 조작할 수 있습니다.", ephemeral=True)
             return False
@@ -773,6 +969,63 @@ class ServerStatsDashboardView(core.SafeView):
     def _update_button_styles(self):
         self.toggle_mode_btn.label = "📊 요약 보기" if self.mode == "detailed" else "📜 상세 리포트"
         self.toggle_time_btn.label = "📅 주간 통계" if self.timeframe == "daily" else "📅 일간 통계"
+        excl_ids = get_stats_excluded_channel_ids(self.data, getattr(self.guild, "id", None))
+        if getattr(self, "excluded_select", None) is not None:
+            self.excluded_select.placeholder = (
+                f"🔒 비공개(집계 제외) 채널 설정 ({len(excl_ids)}개 제외 중 · 관리자)"
+                if excl_ids
+                else "🔒 비공개(집계 제외) 채널 선택 (현재 없음 · 관리자)"
+            )
+            defaults = _build_excluded_channel_defaults(self.guild, excl_ids)
+            try:
+                self.excluded_select.default_values = defaults
+            except Exception:
+                pass
+        if getattr(self, "clear_excluded_btn", None) is not None:
+            self.clear_excluded_btn.disabled = (len(excl_ids) == 0)
+
+    async def _handle_excluded_channels_update(self, interaction: discord.Interaction, selected_channels: list):
+        if not _is_stats_admin(getattr(interaction, "user", None)):
+            await core.safe_send_response(
+                interaction,
+                "❌ 비공개(집계 제외) 채널 설정은 **서버 관리자**(`서버 관리` 권한)만 변경할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        guild = self.guild or getattr(interaction, "guild", None)
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
+        self.guild = guild
+        await core.safe_defer(interaction)
+
+        stats_cog = next((c for c in getattr(getattr(interaction, "client", None), "cogs", {}).values() if hasattr(c, "_flush_msg_stats")), None)
+        if stats_cog:
+            await stats_cog._flush_msg_stats()
+
+        def _save_excluded():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                saved_ids = set_stats_excluded_channel_ids(d, guild.id, selected_channels)
+                core.save_data(d)
+                return d, saved_ids
+
+        self.data, saved_ids = await asyncio.to_thread(_save_excluded)
+        self._update_button_styles()
+        embed = build_server_stats_embed(self.guild, self.data, self.timeframe, self.mode)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+
+        if saved_ids:
+            preview = ", ".join(f"<#{cid}>" for cid in saved_ids[:10])
+            extra = f" 외 `{len(saved_ids) - 10}개`" if len(saved_ids) > 10 else ""
+            notice = (
+                f"🔒 **비공개(집계 제외) 채널 {len(saved_ids)}개**가 적용되었습니다.\n"
+                f"• 제외 대상: {preview}{extra}\n"
+                f"• 지정된 채널(카테고리 지정 시 하위 채널·스레드 포함)은 서버 통계 집계에서 제외됩니다."
+            )
+        else:
+            notice = "🔓 **비공개(집계 제외) 채널 지정이 해제**되었습니다. 이제 서버의 **모든 채널**이 통계에 집계됩니다."
+        await core.safe_send_response(interaction, notice, ephemeral=True)
 
     @discord.ui.button(label="📜 상세 리포트", style=discord.ButtonStyle.primary, row=0)
     async def toggle_mode_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -791,12 +1044,22 @@ class ServerStatsDashboardView(core.SafeView):
     @discord.ui.button(label="🔄 데이터 새로고침", style=discord.ButtonStyle.success, row=0)
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        stats_cog = next((c for c in getattr(interaction.client, "cogs", {}).values() if hasattr(c, "_flush_msg_stats")), None)
+        stats_cog = next((c for c in getattr(getattr(interaction, "client", None), "cogs", {}).values() if hasattr(c, "_flush_msg_stats")), None)
         if stats_cog:
             await stats_cog._flush_msg_stats()
         self.data = await asyncio.to_thread(core.load_data)
+        self._update_button_styles()
         embed = build_server_stats_embed(self.guild, self.data, self.timeframe, self.mode)
         await core.safe_edit_response(interaction, embed=embed, view=self)
+
+    @discord.ui.button(
+        label="🔓 제외 채널 초기화",
+        style=discord.ButtonStyle.secondary,
+        row=2,
+        custom_id="norosi:ServerStatsDashboardView:clear_excluded_btn",
+    )
+    async def clear_excluded_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._handle_excluded_channels_update(interaction, [])
 
 
 # ==========================================
@@ -2272,7 +2535,7 @@ class TermsPrivacyView(core.SafeView):
                 "**1. 수집·저장하는 데이터 항목 (최소 수집 원칙)**\n"
                 "• **필수 식별자:** 디스코드 유저 ID, 서버(Guild) ID, 채널 ID, 표시 닉네임\n"
                 "• **개인 이용 데이터:** 출석부·생일·파트너·개인 알림·애청곡, 무료 활동 포인트(크리스탈·골드), 프로세카·원신·스타레일·낚시(가방·수족관·도감)·농장·펫·타인의 삶 진행 데이터\n"
-                "• **서버 관리·공개 통계:** 서버 설정값(기능별 ON/OFF, 역할·티켓·D-Day) 및 **일반 이용자에게 공개된 채널 기준** 채팅·음성 활동 통계(관리자 전용·비공개 채널 집계 제외)\n"
+                "• **서버 관리·통계:** 서버 설정값(기능별 ON/OFF, 역할·티켓·D-Day) 및 서버 채팅·음성 활동 통계(관리자가 `/서버통계` 드롭다운에서 비공개·집계 제외 채널을 개별 지정 가능)\n"
                 "• **건의사항(`/건의`):** 익명 선택 시 유저 ID·닉네임 미수집(회신용 이메일 필수) / 계정 공개 선택 시 ID·닉네임 및 회신용 이메일(미작성 시 봇 DM 수신 허용 필요) 포함 접수 후 **6개월** 보관\n"
                 "• **민감정보 미수집:** 실명, 전화번호, 주민등록번호, 비밀번호, 금융·결제정보 및 일반 이용 시 이메일 주소는 수집하지 않습니다 (`/건의` 회신용으로 직접 입력한 이메일은 답변 처리 목적으로만 사용).\n\n"
                 "**2. 메시지 콘텐츠(Message Content Intent) 처리 원칙**\n"
@@ -2706,10 +2969,10 @@ class StatsCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        """일반 이용자 공개 채널의 실제 서버 채팅 활동량을 유저/봇으로 구분하여 백그라운드에서 실시간 집계"""
+        """서버의 실제 채팅 활동량을 유저/봇으로 구분하여 백그라운드에서 실시간 집계 (관리자가 비공개 지정한 채널만 제외)"""
         if not message.guild:
             return
-        if not is_channel_public_for_stats(message.channel, message.guild):
+        if is_channel_excluded_for_stats(message.channel, data=core.get_cached_data_ro(), guild=message.guild):
             return
 
         g_key = str(message.guild.id)
@@ -2744,7 +3007,7 @@ class StatsCog(commands.Cog):
         if self._msg_save_counter >= 25:
             await self._flush_msg_stats()
 
-    @app_commands.command(name="서버통계", description="서버의 공개 채널 기준 일일/주간 채팅량, 채널별 점유율, 음성 실시간 현황, 출석률을 분석한 대시보드를 출력합니다.")
+    @app_commands.command(name="서버통계", description="서버의 일일/주간 채팅량, 채널별 점유율, 음성 실시간 현황, 출석률 대시보드를 출력하고 비공개(집계 제외) 채널을 설정합니다.")
     @app_commands.describe(
         기간="(선택) 분석할 기간 범위 (일간/주간)",
         상세보기="(선택) 리포트 출력 모드 (요약 보드/상세 리포트)"

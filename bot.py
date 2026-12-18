@@ -1684,17 +1684,25 @@ class NorosiBot(commands.Bot):
                     print(f"⚠️ [도움말 구버전 복구 예외] {e}", flush=True)
 
             # 3-5. 서버 종합 통계
-            if "서버 종합 통계" in embed_text or "서버 통계" in embed_text:
+            if (
+                "서버 실제 활성도" in embed_text
+                or "서버 심층 활성도" in embed_text
+                or "서버 종합 통계" in embed_text
+                or "서버 통계" in embed_text
+            ):
                 try:
                     from cogs.stats import ServerStatsDashboardView
                     data = core.get_cached_data()
                     view = ServerStatsDashboardView(interaction.guild, data)
                     view.message = msg
+                    view._restore_from_message(interaction)
                     for child in view.children:
                         if (custom_id and getattr(child, "custom_id", None) == custom_id) or (
                             clicked_label and getattr(child, "label", None) == clicked_label
                         ):
                             self._safe_refresh_component_state(child, interaction, f"legacy_stats:{clicked_label or custom_id}")
+                            if not await view.interaction_check(interaction):
+                                return
                             try:
                                 await child.callback(interaction)
                             except Exception as cb_err:

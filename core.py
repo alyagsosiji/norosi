@@ -5994,6 +5994,12 @@ def normalize_data(data):
             gs["channel_msgs"] = coerce_dict_like(gs.get("channel_msgs"))
             gs["hourly_msgs"] = coerce_dict_like(gs.get("hourly_msgs"))
             gs["active_users"] = coerce_dict_like(gs.get("active_users"))
+            if "excluded_channels" in gs:
+                raw_excl = gs.get("excluded_channels")
+                if isinstance(raw_excl, (list, tuple, set)):
+                    gs["excluded_channels"] = sorted({str(x).strip() for x in raw_excl if str(x).strip().isdigit()})
+                else:
+                    gs["excluded_channels"] = []
         else:
             del raw_stats[gk]
     data["server_stats"] = raw_stats
@@ -6306,6 +6312,19 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
                             if sk not in r_sub_dict:
                                 r_sub_dict[sk] = bool(sv)
                 merged["server_logs"][g_key] = normalize_server_log_config(rem_g_log)
+
+    merged_stats = ensure_dict_path(merged, "server_stats")
+    for g_key, local_g_stat in as_dict(local_norm.get("server_stats")).items():
+        if not isinstance(local_g_stat, dict):
+            continue
+        rem_g_stat = merged_stats.get(str(g_key))
+        if not isinstance(rem_g_stat, dict):
+            merged_stats[str(g_key)] = copy.deepcopy(local_g_stat)
+        else:
+            local_excl = local_g_stat.get("excluded_channels")
+            rem_excl = rem_g_stat.get("excluded_channels")
+            if isinstance(local_excl, list) and local_excl and not (isinstance(rem_excl, list) and rem_excl):
+                rem_g_stat["excluded_channels"] = list(local_excl)
 
     merged_gb = ensure_dict_path(merged, "guild_birthdays")
     for g_key, g_map in as_dict(local_norm.get("guild_birthdays")).items():
