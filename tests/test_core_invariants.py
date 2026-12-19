@@ -6486,29 +6486,67 @@ class TestFishingBanners(unittest.TestCase):
 
                 class _FakeMember(discord.Member):
                     def __init__(self, uid: int, name: str, member_roles: list, *, bot: bool = False, top_role=None, perms=None, guild=None):
-                        self.id = uid
-                        self.name = name
-                        self.display_name = name
-                        self.mention = f"<@{uid}>"
-                        self.bot = bot
-                        self.roles = list(member_roles)
-                        self.top_role = top_role or (member_roles[-1] if member_roles else role_everyone)
-                        self.guild_permissions = perms or types.SimpleNamespace(administrator=False, manage_roles=False, manage_guild=False)
+                        self._id = uid
+                        self._name = name
+                        self._display_name = name
+                        self._mention = f"<@{uid}>"
+                        self._bot = bot
+                        self._fake_roles = list(member_roles)
+                        self._top_role = top_role or (member_roles[-1] if member_roles else role_everyone)
+                        self._guild_permissions = perms or types.SimpleNamespace(administrator=False, manage_roles=False, manage_guild=False)
                         self.guild = guild
                         self.add_calls = []
                         self.remove_calls = []
 
+                    @property
+                    def id(self):
+                        return self._id
+
+                    @property
+                    def name(self):
+                        return self._name
+
+                    @property
+                    def display_name(self):
+                        return self._display_name
+
+                    @property
+                    def mention(self):
+                        return self._mention
+
+                    @property
+                    def bot(self):
+                        return self._bot
+
+                    @property
+                    def roles(self):
+                        return self._fake_roles
+
+                    @property
+                    def top_role(self):
+                        return self._top_role
+
+                    @property
+                    def guild_permissions(self):
+                        return self._guild_permissions
+
+                    def __eq__(self, other):
+                        return isinstance(other, _FakeMember) and self._id == other._id
+
+                    def __hash__(self):
+                        return hash(self._id)
+
                     async def add_roles(self, *r_objs, reason=None):
                         self.add_calls.append(([r.id for r in r_objs], reason))
                         for r in r_objs:
-                            if r not in self.roles:
-                                self.roles.append(r)
+                            if r not in self._fake_roles:
+                                self._fake_roles.append(r)
 
                     async def remove_roles(self, *r_objs, reason=None):
                         self.remove_calls.append(([r.id for r in r_objs], reason))
                         for r in r_objs:
-                            if r in self.roles:
-                                self.roles.remove(r)
+                            if r in self._fake_roles:
+                                self._fake_roles.remove(r)
 
                 role_map = {r.id: r for r in (role_everyone, role_member, role_event, role_high, role_bot_top, role_admin_top)}
                 guild = types.SimpleNamespace(

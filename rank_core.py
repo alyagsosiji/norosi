@@ -1168,7 +1168,6 @@ def render_activity_rank_card_png(
 
         # 폰트 준비
         f_name = _card_font(33, bold=True)
-        f_stat = _card_font(26, bold=True)
         f_body = _card_font(15, bold=False)
         f_sm_b = _card_font(14, bold=True)
         f_sm = _card_font(13, bold=False)
