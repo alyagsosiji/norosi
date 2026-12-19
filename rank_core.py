@@ -4,9 +4,24 @@ rank_core.py - norosi 채팅·음성 랭크 핵심 계산, 도배 방지, 음성
 
 from __future__ import annotations
 
+import asyncio
+import datetime
+import io
 import re
 import time
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:
+    Image = None  # type: ignore[assignment]
+    ImageDraw = None  # type: ignore[assignment]
+    ImageFont = None  # type: ignore[assignment]
+
+try:
+    import aiohttp
+except ImportError:
+    aiohttp = None  # type: ignore[assignment]
 
 # ==========================================
 # 랭크 밸런스 & 도배 방지 상수
@@ -37,6 +52,17 @@ RANK_TIERS: Tuple[Tuple[int, str, str], ...] = (
     (1, "🌱", "새싹"),
 )
 
+# 티어별 시그니처 RGB 컬러 (임베드 및 PNG 랭크 카드 공용)
+RANK_TIER_COLORS: Dict[str, Tuple[int, int, int]] = {
+    "마스터": (244, 114, 182),
+    "다이아": (168, 85, 247),
+    "플래티넘": (56, 189, 248),
+    "골드": (250, 204, 21),
+    "실버": (148, 163, 184),
+    "브론즈": (217, 119, 6),
+    "새싹": (74, 222, 128),
+}
+
 
 # ==========================================
 # 레벨 · 티어 · 포맷 순수 계산
@@ -60,6 +86,12 @@ def get_rank_tier(level: int) -> Tuple[str, str]:
         if lv >= min_lv:
             return emoji, name
     return "🌱", "새싹"
+
+
+def get_rank_tier_color(level: int) -> Tuple[int, int, int]:
+    """레벨에 대응하는 티어 시그니처 RGB 튜플을 반환합니다."""
+    _, name = get_rank_tier(level)
+    return RANK_TIER_COLORS.get(name, (74, 222, 128))
 
 
 def build_progress_bar(cur: int, total: int, length: int = 10) -> str:
@@ -706,3 +738,492 @@ def get_user_rank_summary(
     result["chat_ranked_users"] = chat_ranked_count
     result["voice_ranked_users"] = voice_ranked_count
     return result
+
+
+# ==========================================
+# 🪪 고화질 PNG 활동 랭크 카드 생성기 (960 × 380)
+# ==========================================
+_KST_TZ = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def _card_font(size: int, bold: bool = False):
+    try:
+        import core as _core_mod  # 지연 임포트로 순수 유닛테스트 결합 최소화
+
+        fn = getattr(_core_mod, "_get_grid_font", None)
+        if callable(fn):
+            f = fn(size, bold=bold)
+            if f is not None:
+                return f
+    except Exception:
+        pass
+    if ImageFont is not None:
+        try:
+            return ImageFont.load_default()
+        except Exception:
+            return None
+    return None
+
+
+def _card_sanitize(text: Any) -> str:
+    raw = str(text or "")
+    try:
+        import core as _core_mod
+
+        fn = getattr(_core_mod, "_sanitize_grid_text", None)
+        if callable(fn):
+            return str(fn(raw))
+    except Exception:
+        pass
+    return _WHITESPACE_RE.sub(" ", _ZERO_WIDTH_RE.sub("", raw)).strip()
+
+
+def _card_fit_text(draw: Any, text: Any, font: Any, max_width: int) -> str:
+    clean = _card_sanitize(text)
+    if not clean or font is None:
+        return clean
+    try:
+        box = draw.textbbox((0, 0), clean, font=font)
+        if (box[2] - box[0]) <= max_width:
+            return clean
+        ell = "..."
+        lo, hi = 0, len(clean)
+        best = ell
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            cand = clean[:mid].rstrip() + ell
+            cbox = draw.textbbox((0, 0), cand, font=font)
+            if (cbox[2] - cbox[0]) <= max_width:
+                best = cand
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return best
+    except Exception:
+        return clean[:24]
+
+
+def _card_contrast_fg(rgb: Tuple[int, int, int]) -> Tuple[int, int, int, int]:
+    r, g, b = rgb
+    luminance = (0.299 * r) + (0.587 * g) + (0.114 * b)
+    return (15, 23, 42, 255) if luminance >= 150 else (248, 250, 252, 255)
+
+
+def _draw_rounded_progress_bar(
+    draw: Any,
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    ratio: float,
+    accent_rgb: Tuple[int, int, int],
+) -> None:
+    radius = max(3, height // 2)
+    r, g, b = accent_rgb
+    draw.rounded_rectangle(
+        [x, y, x + width, y + height],
+        radius=radius,
+        fill=(22, 31, 54, 245),
+        outline=(255, 255, 255, 28),
+        width=1,
+    )
+    clamped = max(0.0, min(1.0, float(ratio)))
+    if clamped <= 0.0:
+        return
+    fill_w = max(height, int(round(width * clamped)))
+    fill_w = min(width, fill_w)
+    draw.rounded_rectangle(
+        [x, y, x + fill_w, y + height],
+        radius=radius,
+        fill=(r, g, b, 255),
+    )
+    # 상단 은은한 하이라이트 라인으로 입체감 연출
+    hi_r = min(255, r + 48)
+    hi_g = min(255, g + 48)
+    hi_b = min(255, b + 48)
+    if fill_w > radius * 2 and height >= 10:
+        draw.rounded_rectangle(
+            [x + 2, y + 2, x + fill_w - 2, y + max(4, height // 2)],
+            radius=max(2, radius // 2),
+            fill=(hi_r, hi_g, hi_b, 110),
+        )
+
+
+def render_activity_rank_card_png(
+    summary: Dict[str, Any],
+    *,
+    guild_name: str = "",
+    avatar_bytes: Optional[bytes] = None,
+) -> Optional[io.BytesIO]:
+    """
+    서버 활동 랭크 카드 960×380 고화질 PNG 합성기:
+    - 상단: 원형 아바타(티어 글로우 링 + LIVE 배지) · 닉네임 · 티어/서버 배지 · 서버 종합 순위(#N) & 레벨 카드
+    - 중단: 풀폭 레벨 XP 프로그레스 바 + 다음 레벨 잔여 XP
+    - 하단: 💬 CHAT RANK / 🔊 VOICE RANK 2열 글래스 스탯 카드 (횟수/시간 · 순위 · 레벨 · 미니 바)
+    """
+    if Image is None or ImageDraw is None:
+        return None
+    if not isinstance(summary, dict):
+        return None
+
+    img = None
+    glow_layer = None
+    try:
+        w, h = 960, 380
+        total_info = summary.get("total_info") or compute_level_info(int(summary.get("total_xp", 0) or 0))
+        chat_info = summary.get("chat_info") or compute_level_info(int(summary.get("chat_xp", 0) or 0))
+        voice_info = summary.get("voice_info") or compute_level_info(int(summary.get("voice_xp", 0) or 0))
+
+        level = int(total_info.get("level", 1) or 1)
+        tier_name = str(total_info.get("tier_name") or "새싹")
+        accent = get_rank_tier_color(level)
+        ar, ag, ab = accent
+        pill_fg = _card_contrast_fg(accent)
+
+        img = Image.new("RGBA", (w, h), (10, 15, 28, 255))
+        draw = ImageDraw.Draw(img)
+
+        # 1) 미드나잇 슬레이트 그라데이션 배경 (티어 컬러 은은히 틴트)
+        for y in range(h):
+            ratio = y / float(h)
+            r = int(11 + ar * 0.10 * (1.0 - ratio) + 12 * ratio)
+            g = int(16 + ag * 0.11 * (1.0 - ratio) + 15 * ratio)
+            b = int(31 + ab * 0.16 * (1.0 - ratio) + 27 * ratio)
+            draw.line([(0, y), (w, y)], fill=(min(255, r), min(255, g), min(255, b), 255))
+
+        # 2) 배경 앰비언트 글로우 (좌상단·우하단 은은한 빛 번짐)
+        glow_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        gdraw = ImageDraw.Draw(glow_layer)
+        gdraw.ellipse([-90, -110, 340, 260], fill=(ar, ag, ab, 32))
+        gdraw.ellipse([660, 170, 1080, 480], fill=(56, 189, 248, 24))
+        gdraw.ellipse([360, -140, 820, 180], fill=(168, 85, 247, 18))
+        img = Image.alpha_composite(img, glow_layer)
+        draw = ImageDraw.Draw(img)
+
+        # 3) 외곽 글래스 프레임
+        draw.rounded_rectangle([10, 10, w - 10, h - 10], radius=22, outline=(ar, ag, ab, 210), width=3)
+        draw.rounded_rectangle([18, 18, w - 18, h - 18], radius=16, outline=(255, 255, 255, 34), width=1)
+
+        # 폰트 로드
+        f_name = _card_font(32, bold=True)
+        f_rank = _card_font(34, bold=True)
+        f_stat = _card_font(25, bold=True)
+        f_sub = _card_font(17, bold=True)
+        f_body = _card_font(15, bold=False)
+        f_sm_b = _card_font(14, bold=True)
+        f_xs = _card_font(12, bold=True)
+
+        # 4) 좌측 원형 아바타 (116 × 116)
+        av_x, av_y, av_size = 36, 34, 114
+        # 티어 외곽 글로우 링
+        draw.ellipse(
+            [av_x - 5, av_y - 5, av_x + av_size + 5, av_y + av_size + 5],
+            fill=(15, 23, 42, 255),
+            outline=(ar, ag, ab, 245),
+            width=4,
+        )
+        av_pasted = False
+        if avatar_bytes:
+            try:
+                with Image.open(io.BytesIO(avatar_bytes)) as raw_av:
+                    av_rgba = raw_av.convert("RGBA")
+                    aw, ah = av_rgba.size
+                    side = min(aw, ah)
+                    left = (aw - side) // 2
+                    top = (ah - side) // 2
+                    av_crop = av_rgba.crop((left, top, left + side, top + side))
+                    resampler = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
+                    av_resized = av_crop.resize((av_size, av_size), resampler)
+                mask = Image.new("L", (av_size, av_size), 0)
+                ImageDraw.Draw(mask).ellipse([0, 0, av_size - 1, av_size - 1], fill=255)
+                img.paste(av_resized, (av_x, av_y), mask)
+                av_resized.close()
+                mask.close()
+                av_pasted = True
+            except Exception:
+                av_pasted = False
+
+        if not av_pasted:
+            draw.ellipse([av_x, av_y, av_x + av_size, av_y + av_size], fill=(24, 35, 64, 255))
+            initial = _card_sanitize(summary.get("name") or "U")[:1].upper() or "U"
+            f_init = _card_font(44, bold=True)
+            if f_init:
+                ib = draw.textbbox((0, 0), initial, font=f_init)
+                ix = av_x + (av_size - (ib[2] - ib[0])) // 2
+                iy = av_y + (av_size - (ib[3] - ib[1])) // 2 - 4
+                draw.text((ix, iy), initial, font=f_init, fill=(ar, ag, ab, 255))
+
+        live_voice_sec = int(summary.get("live_voice_seconds", 0) or 0)
+        if live_voice_sec > 0:
+            dx = av_x + av_size - 22
+            dy = av_y + av_size - 22
+            draw.ellipse([dx - 3, dy - 3, dx + 23, dy + 23], fill=(12, 18, 34, 255))
+            draw.ellipse([dx, dy, dx + 20, dy + 20], fill=(34, 197, 94, 255))
+
+        # 5) 중앙 유저 아이덴티티 영역 (x=172..634)
+        cx = 172
+        pill_x = cx
+        tier_pill_txt = _card_sanitize(f"{tier_name} TIER")
+        tb = draw.textbbox((0, 0), tier_pill_txt, font=f_xs) if f_xs else (0, 0, 74, 14)
+        tp_w = (tb[2] - tb[0]) + 20
+        draw.rounded_rectangle([pill_x, 36, pill_x + tp_w, 60], radius=12, fill=(ar, ag, ab, 245))
+        draw.text((pill_x + 10, 41), tier_pill_txt, font=f_xs, fill=pill_fg)
+        pill_x += tp_w + 8
+
+        if guild_name:
+            g_pill = _card_fit_text(draw, guild_name, f_xs, 200)
+            gb = draw.textbbox((0, 0), g_pill, font=f_xs) if f_xs else (0, 0, 80, 14)
+            gp_w = (gb[2] - gb[0]) + 20
+            draw.rounded_rectangle(
+                [pill_x, 36, pill_x + gp_w, 60],
+                radius=12,
+                fill=(24, 34, 60, 235),
+                outline=(148, 163, 184, 95),
+                width=1,
+            )
+            draw.text((pill_x + 10, 41), g_pill, font=f_xs, fill=(203, 213, 225, 255))
+            pill_x += gp_w + 8
+
+        if live_voice_sec > 0 and pill_x < 540:
+            live_txt = "LIVE VOICE"
+            lb = draw.textbbox((0, 0), live_txt, font=f_xs) if f_xs else (0, 0, 72, 14)
+            lp_w = (lb[2] - lb[0]) + 24
+            draw.rounded_rectangle(
+                [pill_x, 36, pill_x + lp_w, 60],
+                radius=12,
+                fill=(20, 62, 46, 240),
+                outline=(52, 211, 153, 210),
+                width=1,
+            )
+            draw.ellipse([pill_x + 8, 44, pill_x + 15, 51], fill=(52, 211, 153, 255))
+            draw.text((pill_x + 19, 41), live_txt, font=f_xs, fill=(167, 243, 208, 255))
+
+        uname = _card_fit_text(draw, summary.get("name") or "멤버", f_name, 456)
+        draw.text((cx, 69), uname, font=f_name, fill=(248, 250, 252, 255))
+
+        total_xp = int(summary.get("total_xp", 0) or 0)
+        total_users = int(summary.get("total_ranked_users", 0) or 0)
+        sub_txt = (
+            f"누적 총 경험치 {total_xp:,} XP  ·  서버 활동자 {total_users:,}명 집계"
+            if total_users > 0
+            else "첫 채팅 또는 음성 채널 참여로 랭크를 시작해 보세요"
+        )
+        draw.text((cx, 117), _card_fit_text(draw, sub_txt, f_body, 456), font=f_body, fill=(148, 163, 184, 240))
+
+        # 6) 우상단 히어로 순위 & 레벨 박스 (x=646..924, y=34..148)
+        rx, ry, rw, rh = 646, 34, 278, 114
+        draw.rounded_rectangle(
+            [rx, ry, rx + rw, ry + rh],
+            radius=16,
+            fill=(15, 23, 42, 235),
+            outline=(ar, ag, ab, 175),
+            width=2,
+        )
+        # 세로 분할선
+        mid_x = rx + 148
+        draw.line([(mid_x, ry + 18), (mid_x, ry + rh - 18)], fill=(255, 255, 255, 36), width=1)
+
+        draw.text((rx + 18, ry + 16), "SERVER RANK", font=f_xs, fill=(148, 163, 184, 230))
+        t_rank = summary.get("total_rank")
+        rank_val = f"#{int(t_rank):,}" if t_rank else "-"
+        draw.text((rx + 18, ry + 38), _card_fit_text(draw, rank_val, f_rank, 120), font=f_rank, fill=(ar, ag, ab, 255))
+        rank_sub = f"/ {total_users:,}명" if (t_rank and total_users > 0) else "순위권 외"
+        draw.text((rx + 18, ry + 84), rank_sub, font=f_xs, fill=(148, 163, 184, 225))
+
+        draw.text((mid_x + 18, ry + 16), "LEVEL", font=f_xs, fill=(148, 163, 184, 230))
+        lv_val = f"Lv.{level}"
+        draw.text((mid_x + 18, ry + 38), _card_fit_text(draw, lv_val, f_rank, 108), font=f_rank, fill=(248, 250, 252, 255))
+        draw.text((mid_x + 18, ry + 84), _card_sanitize(tier_name), font=f_xs, fill=(ar, ag, ab, 235))
+
+        # 7) 중단 풀폭 종합 XP 프로그레스 바 (x=36..924, y=166..210)
+        cur_xp = int(total_info.get("cur_xp", 0) or 0)
+        next_xp = max(1, int(total_info.get("next_xp", 100) or 100))
+        pct = float(total_info.get("pct", 0.0) or 0.0)
+        rem_xp = max(0, next_xp - cur_xp)
+
+        xp_left = _card_sanitize(f"LV.{level} -> LV.{level + 1}  ·  다음 레벨까지 {rem_xp:,} XP")
+        xp_right = _card_sanitize(f"{cur_xp:,} / {next_xp:,} XP  ({pct:.1f}%)")
+        draw.text((38, 164), xp_left, font=f_sm_b, fill=(203, 213, 225, 245))
+        if f_sm_b:
+            xrb = draw.textbbox((0, 0), xp_right, font=f_sm_b)
+            draw.text((w - 38 - (xrb[2] - xrb[0]), 164), xp_right, font=f_sm_b, fill=(ar, ag, ab, 255))
+        else:
+            draw.text((680, 164), xp_right, font=f_sm_b, fill=(ar, ag, ab, 255))
+
+        _draw_rounded_progress_bar(draw, 36, 189, w - 72, 18, cur_xp / float(next_xp), accent)
+
+        # 8) 하단 2열 글래스 스탯 패널 (CHAT RANK & VOICE RANK)
+        panel_y, panel_h = 224, 118
+        panel_w = 434
+        chat_rgb = (56, 189, 248)
+        voice_rgb = (52, 211, 153)
+
+        # --- 좌측: CHAT RANK 패널 ---
+        lx = 36
+        draw.rounded_rectangle(
+            [lx, panel_y, lx + panel_w, panel_y + panel_h],
+            radius=16,
+            fill=(15, 23, 42, 232),
+            outline=(chat_rgb[0], chat_rgb[1], chat_rgb[2], 140),
+            width=1,
+        )
+        draw.rounded_rectangle([lx + 12, panel_y + 16, lx + 18, panel_y + panel_h - 16], radius=3, fill=(*chat_rgb, 255))
+
+        # 미니 벡터 채팅 말풍선 아이콘
+        ix, iy = lx + 30, panel_y + 18
+        draw.rounded_rectangle([ix, iy, ix + 20, iy + 14], radius=4, fill=(*chat_rgb, 235))
+        draw.polygon([(ix + 4, iy + 14), (ix + 10, iy + 14), (ix + 4, iy + 19)], fill=(*chat_rgb, 235))
+        draw.text((ix + 28, panel_y + 17), "CHAT RANK", font=f_sm_b, fill=(186, 230, 253, 255))
+
+        c_rank = summary.get("chat_rank")
+        c_users = int(summary.get("chat_ranked_users", 0) or 0)
+        c_lv = int(chat_info.get("level", 1) or 1)
+        c_badge = f"#{int(c_rank):,}위 · Lv.{c_lv}" if c_rank else f"미집계 · Lv.{c_lv}"
+        cb = draw.textbbox((0, 0), c_badge, font=f_xs) if f_xs else (0, 0, 96, 14)
+        cb_w = (cb[2] - cb[0]) + 18
+        draw.rounded_rectangle(
+            [lx + panel_w - cb_w - 16, panel_y + 14, lx + panel_w - 16, panel_y + 36],
+            radius=10,
+            fill=(19, 43, 66, 240),
+            outline=(*chat_rgb, 175),
+            width=1,
+        )
+        draw.text((lx + panel_w - cb_w - 7, panel_y + 18), c_badge, font=f_xs, fill=(125, 211, 252, 255))
+
+        chat_cnt = int(summary.get("chat_count", 0) or 0)
+        chat_xp = int(summary.get("chat_xp", 0) or 0)
+        c_main = f"{chat_cnt:,}회"
+        draw.text((lx + 30, panel_y + 46), _card_fit_text(draw, c_main, f_stat, 210), font=f_stat, fill=(248, 250, 252, 255))
+
+        c_xp_txt = f"{chat_xp:,} XP" + (f" · {c_users:,}명 중" if c_rank and c_users > 0 else "")
+        cxb = draw.textbbox((0, 0), c_xp_txt, font=f_sm_b) if f_sm_b else (0, 0, 100, 16)
+        draw.text((lx + panel_w - 18 - (cxb[2] - cxb[0]), panel_y + 56), c_xp_txt, font=f_sm_b, fill=(125, 211, 252, 245))
+
+        c_cur = int(chat_info.get("cur_xp", 0) or 0)
+        c_nxt = max(1, int(chat_info.get("next_xp", 100) or 100))
+        _draw_rounded_progress_bar(draw, lx + 30, panel_y + 92, panel_w - 48, 10, c_cur / float(c_nxt), chat_rgb)
+
+        # --- 우측: VOICE RANK 패널 ---
+        vx = lx + panel_w + 20
+        draw.rounded_rectangle(
+            [vx, panel_y, vx + panel_w, panel_y + panel_h],
+            radius=16,
+            fill=(15, 23, 42, 232),
+            outline=(voice_rgb[0], voice_rgb[1], voice_rgb[2], 140),
+            width=1,
+        )
+        draw.rounded_rectangle([vx + 12, panel_y + 16, vx + 18, panel_y + panel_h - 16], radius=3, fill=(*voice_rgb, 255))
+
+        # 미니 벡터 오디오 파형 아이콘
+        wx, wy = vx + 30, panel_y + 17
+        for bar_i, bar_h in enumerate((8, 16, 12, 18, 9)):
+            bx = wx + bar_i * 5
+            by = wy + (18 - bar_h) // 2
+            draw.rounded_rectangle([bx, by, bx + 3, by + bar_h], radius=1, fill=(*voice_rgb, 240))
+        draw.text((wx + 31, panel_y + 17), "VOICE RANK", font=f_sm_b, fill=(167, 243, 208, 255))
+
+        v_rank = summary.get("voice_rank")
+        v_users = int(summary.get("voice_ranked_users", 0) or 0)
+        v_lv = int(voice_info.get("level", 1) or 1)
+        v_badge = f"#{int(v_rank):,}위 · Lv.{v_lv}" if v_rank else f"미집계 · Lv.{v_lv}"
+        vb = draw.textbbox((0, 0), v_badge, font=f_xs) if f_xs else (0, 0, 96, 14)
+        vb_w = (vb[2] - vb[0]) + 18
+        draw.rounded_rectangle(
+            [vx + panel_w - vb_w - 16, panel_y + 14, vx + panel_w - 16, panel_y + 36],
+            radius=10,
+            fill=(16, 54, 46, 240),
+            outline=(*voice_rgb, 175),
+            width=1,
+        )
+        draw.text((vx + panel_w - vb_w - 7, panel_y + 18), v_badge, font=f_xs, fill=(110, 231, 183, 255))
+
+        v_dur = format_voice_duration(int(summary.get("voice_seconds", 0) or 0))
+        v_xp = int(summary.get("voice_xp", 0) or 0)
+        draw.text((vx + 30, panel_y + 46), _card_fit_text(draw, v_dur, f_stat, 220), font=f_stat, fill=(248, 250, 252, 255))
+
+        v_xp_txt = f"{v_xp:,} XP" + (f" · {v_users:,}명 중" if v_rank and v_users > 0 else "")
+        vxb = draw.textbbox((0, 0), v_xp_txt, font=f_sm_b) if f_sm_b else (0, 0, 100, 16)
+        draw.text((vx + panel_w - 18 - (vxb[2] - vxb[0]), panel_y + 56), v_xp_txt, font=f_sm_b, fill=(110, 231, 183, 245))
+
+        v_cur = int(voice_info.get("cur_xp", 0) or 0)
+        v_nxt = max(1, int(voice_info.get("next_xp", 100) or 100))
+        _draw_rounded_progress_bar(draw, vx + 30, panel_y + 92, panel_w - 48, 10, v_cur / float(v_nxt), voice_rgb)
+
+        # 9) 하단 푸터 스트립 (y=351)
+        now_str = datetime.datetime.now(_KST_TZ).strftime("%Y-%m-%d %H:%M KST")
+        footer_left = _card_sanitize("norosi ACTIVITY RANK CARD  ·  도배 방지 자동 적용")
+        draw.text((38, 349), footer_left, font=f_xs, fill=(148, 163, 184, 210))
+        if f_xs:
+            frb = draw.textbbox((0, 0), now_str, font=f_xs)
+            draw.text((w - 38 - (frb[2] - frb[0]), 349), now_str, font=f_xs, fill=(148, 163, 184, 195))
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", compress_level=1)
+        buf.seek(0)
+        return buf
+    except Exception as e:
+        print(f"⚠️ [rank_core] 랭크 카드 PNG 생성 예외: {e}", flush=True)
+        return None
+    finally:
+        for obj in (glow_layer, img):
+            if obj is not None:
+                try:
+                    obj.close()
+                except Exception:
+                    pass
+
+
+async def build_activity_rank_card_bytes(
+    guild: Any,
+    data: Optional[dict],
+    target: Any,
+    *,
+    live_chat_map: Optional[Dict[str, Tuple[str, int, int]]] = None,
+    live_voice_map: Optional[Dict[str, Tuple[str, int]]] = None,
+    avatar_bytes: Optional[bytes] = None,
+) -> Tuple[Dict[str, Any], Optional[io.BytesIO]]:
+    """유저 아바타를 비동기 로드한 뒤 활동 랭크 요약 dict와 PNG 버퍼를 반환합니다."""
+    guild_id = getattr(guild, "id", 0) or 0
+    guild_name = str(getattr(guild, "name", "") or "")
+    t_id = getattr(target, "id", 0) or 0
+    t_name = str(getattr(target, "display_name", None) or getattr(target, "name", None) or "멤버")
+
+    summary = get_user_rank_summary(
+        data,
+        guild_id,
+        t_id,
+        display_name=t_name,
+        live_chat_map=live_chat_map,
+        live_voice_map=live_voice_map,
+    )
+
+    if Image is None:
+        return summary, None
+
+    if avatar_bytes is None and target is not None:
+        disp_av = getattr(target, "display_avatar", None)
+        if disp_av is not None and hasattr(disp_av, "read"):
+            try:
+                avatar_bytes = await asyncio.wait_for(disp_av.read(), timeout=2.5)
+            except Exception:
+                avatar_bytes = None
+        if avatar_bytes is None and disp_av is not None:
+            av_url = str(getattr(disp_av, "url", "") or "")
+            if aiohttp is not None and av_url.startswith(("http://", "https://")) and "example.com" not in av_url:
+                try:
+                    timeout = aiohttp.ClientTimeout(total=2.5)
+                    async with aiohttp.ClientSession(timeout=timeout) as session:
+                        async with session.get(av_url) as resp:
+                            if resp.status == 200:
+                                avatar_bytes = await resp.read()
+                except Exception:
+                    avatar_bytes = None
+
+    png_buf = await asyncio.to_thread(
+        render_activity_rank_card_png,
+        summary,
+        guild_name=guild_name,
+        avatar_bytes=avatar_bytes,
+    )
+    return summary, png_buf
+

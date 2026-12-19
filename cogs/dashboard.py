@@ -6539,8 +6539,8 @@ class MasterDashboardView(core.SafeView):
             if stats_cog:
                 await stats_cog._flush_msg_stats()
             data = await asyncio.to_thread(core.load_data)
-            embed = stats.build_server_stats_embed(interaction.guild, data)
             view = stats.ServerStatsDashboardView(interaction.guild, data, user=interaction.user)
+            embed = view.build_embed()
             await interaction.followup.send(embed=embed, view=view, wait=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 서버 통계 생성 중 오류: {e}", ephemeral=True)
@@ -6569,9 +6569,12 @@ class MasterDashboardView(core.SafeView):
                 live_chat_map=live_chat,
                 live_voice_map=live_voice,
             )
-            embed = view.build_embed()
+            embed, files = await view.build_embed_and_files()
             view._rebuild_items()
-            await interaction.followup.send(embed=embed, view=view, wait=True)
+            if files:
+                await interaction.followup.send(embed=embed, files=files, view=view, wait=True)
+            else:
+                await interaction.followup.send(embed=embed, view=view, wait=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 활동 랭크 조회 중 오류: {e}", ephemeral=True)
 

@@ -586,7 +586,14 @@ def _build_excluded_channel_defaults(guild: Optional[discord.Guild], excluded_id
     return defaults
 
 
-def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = "daily", mode: str = "summary") -> discord.Embed:
+def build_server_stats_embed(
+    guild: discord.Guild,
+    data: dict,
+    timeframe: str = "daily",
+    mode: str = "summary",
+    *,
+    is_admin: bool = True,
+) -> discord.Embed:
     """디스코드 길드의 실제 데이터(실시간 멤버, 음성 채널, 출석 현황, 봇 서비스 사용량, 채널별 메시지)를 기반으로 통계를 생성합니다. 관리자가 드롭다운으로 비공개(집계 제외) 지정한 채널만 제외하고 기본적으로 전체 채널을 집계합니다."""
     if not guild:
         embed = discord.Embed(
@@ -781,11 +788,18 @@ def build_server_stats_embed(guild: discord.Guild, data: dict, timeframe: str = 
     else:
         msg_val_str = "`👤 0개 · 🤖 0개` *(실시간 채팅 수집 대기 중)*"
 
-    footer_text = (
-        f"🔒 비공개(집계 제외) 지정 채널 {len(excluded_ids)}개 제외 중 · 아래 드롭다운에서 변경 가능"
-        if excluded_ids
-        else "📊 전체 채널 집계 중 · 서버 관리자는 아래 드롭다운에서 비공개(집계 제외) 채널을 따로 지정할 수 있습니다."
-    )
+    if is_admin:
+        footer_text = (
+            f"🔒 비공개(집계 제외) 지정 채널 {len(excluded_ids)}개 제외 중 · 아래 드롭다운에서 변경 가능"
+            if excluded_ids
+            else "📊 전체 채널 집계 중 · 아래 드롭다운에서 비공개(집계 제외) 채널을 따로 지정할 수 있습니다."
+        )
+    else:
+        footer_text = (
+            f"🔒 비공개(집계 제외) 채널 {len(excluded_ids)}개 제외 중 · 실시간 서버 통계"
+            if excluded_ids
+            else "📊 서버 전체 채널 실시간 통계 집계 중"
+        )
 
     if mode == "summary":
         top_ch_desc = (
@@ -918,10 +932,22 @@ class ServerStatsDashboardView(core.SafeView):
         self.timeframe = "weekly" if timeframe == "weekly" else "daily"
         self.mode = "detailed" if mode == "detailed" else "summary"
         self.user = user
-        initial_excl = get_stats_excluded_channel_ids(self.data, getattr(self.guild, "id", None))
-        self.excluded_select = ServerStatsExcludedChannelsSelect(self.guild, initial_excl)
-        self.add_item(self.excluded_select)
+        self.excluded_select: Optional[ServerStatsExcludedChannelsSelect] = None
+        if self._can_manage_exclusions():
+            initial_excl = get_stats_excluded_channel_ids(self.data, getattr(self.guild, "id", None))
+            self.excluded_select = ServerStatsExcludedChannelsSelect(self.guild, initial_excl)
+            self.add_item(self.excluded_select)
+        else:
+            # 일반 유저에게는 제외채널 드롭다운 및 초기화 버튼을 아예 노출하지 않음
+            if getattr(self, "clear_excluded_btn", None) in self.children:
+                self.remove_item(self.clear_excluded_btn)
         self._update_button_styles()
+
+    def _can_manage_exclusions(self) -> bool:
+        """서버 관리자(또는 재기동 복원용 user=None 상태)에게만 제외채널 대시보드 컨트롤을 노출합니다."""
+        if self.user is None:
+            return True
+        return _is_stats_admin(self.user)
 
     def _restore_from_message(self, interaction: discord.Interaction):
         if self.guild is None and getattr(interaction, "guild", None) is not None:
@@ -954,7 +980,7 @@ class ServerStatsDashboardView(core.SafeView):
             if not _is_stats_admin(getattr(interaction, "user", None)):
                 await core.safe_send_response(
                     interaction,
-                    "❌ 비공개(집계 제외) 채널 설정은 **서버 관리자**(`서버 관리` 권한)만 변경할 수 있습니다.",
+                    "❌ 비공개(집계 제외) 채널 설정은 **서버 관리자** (`서버 관리` 권한)만 변경할 수 있습니다.",
                     ephemeral=True,
                 )
                 return False
@@ -965,7 +991,13 @@ class ServerStatsDashboardView(core.SafeView):
         return True
 
     def build_embed(self) -> discord.Embed:
-        return build_server_stats_embed(self.guild, self.data, self.timeframe, self.mode)
+        return build_server_stats_embed(
+            self.guild,
+            self.data,
+            self.timeframe,
+            self.mode,
+            is_admin=self._can_manage_exclusions(),
+        )
 
     def _update_button_styles(self):
         self.toggle_mode_btn.label = "📊 요약 보기" if self.mode == "detailed" else "📜 상세 리포트"
@@ -982,14 +1014,14 @@ class ServerStatsDashboardView(core.SafeView):
                 self.excluded_select.default_values = defaults
             except Exception:
                 pass
-        if getattr(self, "clear_excluded_btn", None) is not None:
+        if getattr(self, "clear_excluded_btn", None) is not None and self.clear_excluded_btn in self.children:
             self.clear_excluded_btn.disabled = (len(excl_ids) == 0)
 
     async def _handle_excluded_channels_update(self, interaction: discord.Interaction, selected_channels: list):
         if not _is_stats_admin(getattr(interaction, "user", None)):
             await core.safe_send_response(
                 interaction,
-                "❌ 비공개(집계 제외) 채널 설정은 **서버 관리자**(`서버 관리` 권한)만 변경할 수 있습니다.",
+                "❌ 비공개(집계 제외) 채널 설정은 **서버 관리자** (`서버 관리` 권한)만 변경할 수 있습니다.",
                 ephemeral=True,
             )
             return
@@ -1013,7 +1045,7 @@ class ServerStatsDashboardView(core.SafeView):
 
         self.data, saved_ids = await asyncio.to_thread(_save_excluded)
         self._update_button_styles()
-        embed = build_server_stats_embed(self.guild, self.data, self.timeframe, self.mode)
+        embed = self.build_embed()
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
         if saved_ids:
@@ -1032,14 +1064,14 @@ class ServerStatsDashboardView(core.SafeView):
     async def toggle_mode_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.mode = "summary" if self.mode == "detailed" else "detailed"
         self._update_button_styles()
-        embed = build_server_stats_embed(self.guild, self.data, self.timeframe, self.mode)
+        embed = self.build_embed()
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
     @discord.ui.button(label="📅 주간 통계", style=discord.ButtonStyle.secondary, row=0)
     async def toggle_time_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.timeframe = "weekly" if self.timeframe == "daily" else "daily"
         self._update_button_styles()
-        embed = build_server_stats_embed(self.guild, self.data, self.timeframe, self.mode)
+        embed = self.build_embed()
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
     @discord.ui.button(label="🔄 데이터 새로고침", style=discord.ButtonStyle.success, row=0)
@@ -1050,7 +1082,7 @@ class ServerStatsDashboardView(core.SafeView):
             await stats_cog._flush_msg_stats()
         self.data = await asyncio.to_thread(core.load_data)
         self._update_button_styles()
-        embed = build_server_stats_embed(self.guild, self.data, self.timeframe, self.mode)
+        embed = self.build_embed()
         await core.safe_edit_response(interaction, embed=embed, view=self)
 
     @discord.ui.button(
@@ -1100,8 +1132,10 @@ def build_user_rank_embed(
     *,
     live_chat_map: Optional[dict] = None,
     live_voice_map: Optional[dict] = None,
+    has_card_image: bool = False,
+    is_admin: bool = False,
 ) -> discord.Embed:
-    """특정 멤버의 종합·채팅·음성 랭크, 채팅 횟수, 음성 시간, 순위 카드를 생성합니다."""
+    """특정 멤버의 종합·채팅·음성 활동 랭크 대시보드 임베드(랭크 카드 포함)를 생성합니다."""
     guild_name = getattr(guild, "name", None) or "현재 서버"
     guild_id = getattr(guild, "id", 0) or 0
     t_id = getattr(target, "id", 0) or 0
@@ -1126,63 +1160,85 @@ def build_user_rank_embed(
     c_users = summary.get("chat_ranked_users", 0)
     v_users = summary.get("voice_ranked_users", 0)
 
-    total_rank_txt = f"`#{t_rank:,}위` / `{t_users:,}명`" if t_rank else "순위권 외 (활동 기록 없음)"
-    chat_rank_txt = f"`#{c_rank:,}위` / `{c_users:,}명`" if c_rank else "미집계"
-    voice_rank_txt = f"`#{v_rank:,}위` / `{v_users:,}명`" if v_rank else "미집계"
+    total_rank_txt = f"`#{t_rank:,}위` / `{t_users:,}명`" if t_rank else "순위권 외"
+    chat_rank_txt = f"`#{c_rank:,}위`" if c_rank else "미집계"
+    voice_rank_txt = f"`#{v_rank:,}위`" if v_rank else "미집계"
 
     voice_dur_txt = rank_core.format_voice_duration(summary["voice_seconds"])
     live_v = int(summary.get("live_voice_seconds", 0) or 0)
     live_badge = " · 🟢 통화 중" if live_v > 0 else ""
 
-    embed = discord.Embed(
-        title=f"🏆 {t_name} 님의 활동 랭크",
-        description=(
-            f"🏷️ **서버:** `{guild_name}` · **고유 ID:** `{t_id}`\n"
-            f"🎖️ **종합 등급:** {total_info['tier_label']} · **Lv.{total_info['level']}**\n"
-            f"🥇 **서버 종합 순위:** {total_rank_txt}\n"
-            f"`{total_info['progress_bar']}` `{total_info['cur_xp']:,} / {total_info['next_xp']:,} XP` (`{total_info['pct']:.1f}%`)\n"
-            f"✨ **누적 총 경험치:** `{summary['total_xp']:,} XP`"
-        ),
-        color=discord.Color.from_rgb(88, 101, 242),
-        timestamp=datetime.datetime.now(core.KST),
-    )
-    avatar = getattr(target, "display_avatar", None)
-    if avatar is not None and getattr(avatar, "url", None):
-        embed.set_thumbnail(url=avatar.url)
-
-    embed.add_field(
-        name="💬 채팅 랭크",
-        value=(
-            f"• **유효 채팅 횟수:** `{summary['chat_count']:,}회`\n"
-            f"• **채팅 순위:** {chat_rank_txt}\n"
-            f"• **채팅 레벨:** {chat_info['tier_emoji']} **Lv.{chat_info['level']}** (`{summary['chat_xp']:,} XP`)\n"
-            f"• `{chat_info['progress_bar']}` `{chat_info['pct']:.1f}%`"
-        ),
-        inline=True,
-    )
-    embed.add_field(
-        name=f"🔊 음성 랭크{live_badge}",
-        value=(
-            f"• **누적 음성 시간:** `{voice_dur_txt}`\n"
-            f"• **음성 순위:** {voice_rank_txt}\n"
-            f"• **음성 레벨:** {voice_info['tier_emoji']} **Lv.{voice_info['level']}** (`{summary['voice_xp']:,} XP`)\n"
-            f"• `{voice_info['progress_bar']}` `{voice_info['pct']:.1f}%`"
-        ),
-        inline=True,
-    )
-
+    tier_rgb = rank_core.get_rank_tier_color(total_info["level"])
     excl_ids = rank_core.get_rank_excluded_channel_ids(data, guild_id)
-    excl_summary = _format_rank_excluded_summary(guild, excl_ids, max_show=6)
-    embed.add_field(
-        name="🛡️ 집계 기준 · 도배 방지 안내",
-        value=(
-            f"• **채팅 도배 방지:** `{int(rank_core.CHAT_COOLDOWN_SEC)}초` 쿨다운 · `{int(rank_core.CHAT_DUPLICATE_WINDOW_SEC)}초` 내 중복 문구 및 단문자·반복 문자 차단\n"
-            f"• **음성 집계:** 음성·스테이지 채널 참여 분당 `{rank_core.VOICE_XP_PER_MINUTE} XP` (AFK 채널·봇·5초 미만 제외)\n"
-            f"• **집계 제외 대상 ({len(excl_ids)}개):** {excl_summary}"
-        ),
-        inline=False,
-    )
-    embed.set_footer(text="하단 버튼으로 종합·채팅·음성 순위표 전환 · 관리자는 제외 채널/카테고리 설정 가능")
+    excl_chip = f" · 🔒 제외 `{len(excl_ids)}개`" if excl_ids else ""
+
+    if has_card_image:
+        embed = discord.Embed(
+            title=f"🪪 {t_name} 님의 활동 랭크",
+            description=(
+                f"🎖️ {total_info['tier_label']} · **Lv.{total_info['level']}** · 🏆 종합 {total_rank_txt}\n"
+                f"💬 채팅 `{summary['chat_count']:,}회` ({chat_rank_txt}) · "
+                f"🔊 음성 `{voice_dur_txt}` ({voice_rank_txt}){live_badge}\n"
+                f"🛡️ 도배 방지 적용 (`{int(rank_core.CHAT_COOLDOWN_SEC)}초` 쿨다운 · 중복 차단){excl_chip}"
+            ),
+            color=discord.Color.from_rgb(*tier_rgb),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        embed.set_image(url="attachment://rank_card.png")
+    else:
+        rem_xp = max(0, int(total_info["next_xp"]) - int(total_info["cur_xp"]))
+        embed = discord.Embed(
+            title=f"🪪 {t_name} 님의 활동 랭크",
+            description=(
+                f"🎖️ **종합 등급:** {total_info['tier_label']} · **Lv.{total_info['level']}** · 🏆 {total_rank_txt}\n"
+                f"`{total_info['progress_bar']}` `{total_info['cur_xp']:,} / {total_info['next_xp']:,} XP` (`{total_info['pct']:.1f}%`)\n"
+                f"✨ **누적 총 경험치:** `{summary['total_xp']:,} XP` · 다음 레벨까지 `{rem_xp:,} XP`"
+            ),
+            color=discord.Color.from_rgb(*tier_rgb),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        avatar = getattr(target, "display_avatar", None)
+        if avatar is not None and getattr(avatar, "url", None):
+            embed.set_thumbnail(url=avatar.url)
+
+        chat_rank_full = f"`#{c_rank:,}위` / `{c_users:,}명`" if c_rank else "미집계"
+        voice_rank_full = f"`#{v_rank:,}위` / `{v_users:,}명`" if v_rank else "미집계"
+        embed.add_field(
+            name="💬 채팅 랭크",
+            value=(
+                f"• **유효 채팅:** `{summary['chat_count']:,}회` ({chat_rank_full})\n"
+                f"• **레벨:** {chat_info['tier_emoji']} **Lv.{chat_info['level']}** · `{summary['chat_xp']:,} XP`\n"
+                f"• `{chat_info['progress_bar']}` `{chat_info['pct']:.1f}%`"
+            ),
+            inline=True,
+        )
+        embed.add_field(
+            name=f"🔊 음성 랭크{live_badge}",
+            value=(
+                f"• **음성 시간:** `{voice_dur_txt}` ({voice_rank_full})\n"
+                f"• **레벨:** {voice_info['tier_emoji']} **Lv.{voice_info['level']}** · `{summary['voice_xp']:,} XP`\n"
+                f"• `{voice_info['progress_bar']}` `{voice_info['pct']:.1f}%`"
+            ),
+            inline=True,
+        )
+        excl_summary = _format_rank_excluded_summary(guild, excl_ids, max_show=5)
+        embed.add_field(
+            name="🛡️ 집계 기준 · 도배 방지",
+            value=(
+                f"• **채팅:** `{int(rank_core.CHAT_COOLDOWN_SEC)}초` 쿨다운 · `{int(rank_core.CHAT_DUPLICATE_WINDOW_SEC)}초` 중복·단문자·반복 차단\n"
+                f"• **음성:** 분당 `{rank_core.VOICE_XP_PER_MINUTE} XP` (AFK·봇·5초 미만 제외) · 제외 `{len(excl_ids)}개`: {excl_summary}"
+            ),
+            inline=False,
+        )
+
+    guild_icon = getattr(getattr(guild, "icon", None), "url", None)
+    if guild_icon:
+        embed.set_author(name=f"{guild_name} · 활동 랭크 대시보드", icon_url=guild_icon)
+    else:
+        embed.set_author(name=f"{guild_name} · 활동 랭크 대시보드")
+
+    footer_tail = " · ⚙️ 제외채널 설정 (관리자)" if is_admin else ""
+    embed.set_footer(text=f"ID {t_id} · 하단 버튼으로 종합·채팅·음성 순위표 전환{footer_tail}")
     return embed
 
 
@@ -1195,6 +1251,7 @@ def build_rank_leaderboard_embed(
     viewer_id: int = 0,
     live_chat_map: Optional[dict] = None,
     live_voice_map: Optional[dict] = None,
+    is_admin: bool = False,
 ) -> tuple[discord.Embed, int, int]:
     """서버 종합/채팅/음성 순위표 임베드를 생성하고 (embed, safe_page, total_pages)를 반환합니다."""
     guild_name = getattr(guild, "name", None) or "현재 서버"
@@ -1215,13 +1272,14 @@ def build_rank_leaderboard_embed(
     chunk = ranked[start_idx : start_idx + RANK_LEADERBOARD_PER_PAGE]
 
     meta = {
-        "total": ("🏆 종합 활동 랭크 순위", discord.Color.from_rgb(245, 176, 65), "채팅 XP + 음성 XP 합산 기준"),
-        "chat": ("💬 채팅 활동 랭크 순위", discord.Color.from_rgb(52, 152, 219), "도배 방지 통과 채팅 기준"),
-        "voice": ("🔊 음성 활동 랭크 순위", discord.Color.from_rgb(46, 204, 113), "음성·스테이지 누적 시간 기준"),
+        "total": ("🏆 종합 활동 랭크 순위", discord.Color.from_rgb(250, 204, 21), "채팅 XP + 음성 XP 합산 기준"),
+        "chat": ("💬 채팅 활동 랭크 순위", discord.Color.from_rgb(56, 189, 248), "도배 방지 통과 유효 채팅 기준"),
+        "voice": ("🔊 음성 활동 랭크 순위", discord.Color.from_rgb(52, 211, 153), "음성·스테이지 누적 시간 기준"),
     }[sort_key]
 
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
-    lines: list[str] = []
+    podium_lines: list[str] = []
+    rest_lines: list[str] = []
     for i, entry in enumerate(chunk, start=start_idx + 1):
         uid = entry["user_id"]
         display = entry["name"]
@@ -1229,53 +1287,89 @@ def build_rank_leaderboard_embed(
             mem = guild.get_member(int(uid))
             if mem is not None:
                 display = mem.display_name
-        badge = medals.get(i, f"`#{i}`")
-        me_mark = " ◀ 나" if viewer_id and uid == str(viewer_id) else ""
+        safe_name = core.truncate_text(display, 18)
+        badge = medals.get(i, f"`#{i:02d}`")
+        me_mark = " `나`" if viewer_id and uid == str(viewer_id) else ""
+
         if sort_key == "chat":
             c_lv = entry["chat_info"]
-            lines.append(
-                f"{badge} **{core.truncate_text(display, 20)}**{me_mark}\n"
-                f"┗ {c_lv['tier_emoji']} **Lv.{c_lv['level']}** · 채팅 `{entry['chat_count']:,}회` · `{entry['chat_xp']:,} XP`"
+            mini = rank_core.build_progress_bar(c_lv["cur_xp"], c_lv["next_xp"], length=6)
+            line = (
+                f"{badge} **{safe_name}**{me_mark} · {c_lv['tier_emoji']} **Lv.{c_lv['level']}**\n"
+                f"　`{mini}` 💬 `{entry['chat_count']:,}회` · `{entry['chat_xp']:,} XP`"
             )
         elif sort_key == "voice":
             v_lv = entry["voice_info"]
+            mini = rank_core.build_progress_bar(v_lv["cur_xp"], v_lv["next_xp"], length=6)
             live_dot = " 🟢" if entry.get("live_voice_seconds", 0) > 0 else ""
-            lines.append(
-                f"{badge} **{core.truncate_text(display, 20)}**{live_dot}{me_mark}\n"
-                f"┗ {v_lv['tier_emoji']} **Lv.{v_lv['level']}** · 음성 `{rank_core.format_voice_duration(entry['voice_seconds'])}` · `{entry['voice_xp']:,} XP`"
+            line = (
+                f"{badge} **{safe_name}**{live_dot}{me_mark} · {v_lv['tier_emoji']} **Lv.{v_lv['level']}**\n"
+                f"　`{mini}` 🔊 `{rank_core.format_voice_duration(entry['voice_seconds'])}` · `{entry['voice_xp']:,} XP`"
             )
         else:
             t_lv = entry["total_info"]
-            lines.append(
-                f"{badge} **{core.truncate_text(display, 20)}**{me_mark}\n"
-                f"┗ {t_lv['tier_emoji']} **Lv.{t_lv['level']}** (`{entry['total_xp']:,} XP`) · 💬 `{entry['chat_count']:,}회` · 🔊 `{rank_core.format_voice_duration(entry['voice_seconds'])}`"
+            mini = rank_core.build_progress_bar(t_lv["cur_xp"], t_lv["next_xp"], length=6)
+            line = (
+                f"{badge} **{safe_name}**{me_mark} · {t_lv['tier_emoji']} **Lv.{t_lv['level']}** (`{entry['total_xp']:,} XP`)\n"
+                f"　`{mini}` 💬 `{entry['chat_count']:,}회` · 🔊 `{rank_core.format_voice_duration(entry['voice_seconds'])}`"
             )
 
-    body = "\n".join(lines) if lines else "아직 집계된 활동 기록이 없습니다. 채팅을 나누거나 음성 채널에 참여해 보세요!"
+        if i <= 3:
+            podium_lines.append(line)
+        else:
+            rest_lines.append(line)
+
+    if podium_lines and rest_lines:
+        body = "\n".join(podium_lines) + "\n───────────────\n" + "\n".join(rest_lines)
+    elif podium_lines:
+        body = "\n".join(podium_lines)
+    elif rest_lines:
+        body = "\n".join(rest_lines)
+    else:
+        body = "✨ 아직 집계된 활동 기록이 없습니다. 채팅을 나누거나 음성 채널에 참여해 첫 랭커가 되어 보세요!"
+
     embed = discord.Embed(
-        title=f"{meta[0]} — {guild_name}",
-        description=f"📌 **정렬 기준:** {meta[2]} · **총 참여자:** `{len(ranked):,}명`\n\n{body}",
+        title=f"{meta[0]}",
+        description=f"📌 **기준:** {meta[2]} · 👥 **참여:** `{len(ranked):,}명`\n\n{body}",
         color=meta[1],
         timestamp=datetime.datetime.now(core.KST),
     )
+    guild_icon = getattr(getattr(guild, "icon", None), "url", None)
+    if guild_icon:
+        embed.set_author(name=f"{guild_name} · 활동 랭크 순위표", icon_url=guild_icon)
+    else:
+        embed.set_author(name=f"{guild_name} · 활동 랭크 순위표")
 
     if viewer_id:
-        my_row = next((e for e in ranked if e["user_id"] == str(viewer_id)), None)
-        if my_row is not None:
+        my_idx = next((idx for idx, e in enumerate(ranked) if e["user_id"] == str(viewer_id)), None)
+        if my_idx is not None:
+            my_row = ranked[my_idx]
             r_num = my_row["total_rank"] if sort_key == "total" else (my_row["chat_rank"] if sort_key == "chat" else my_row["voice_rank"])
+            gap_txt = ""
+            if my_idx > 0:
+                prev_row = ranked[my_idx - 1]
+                if sort_key == "chat":
+                    gap = max(1, int(prev_row["chat_xp"]) - int(my_row["chat_xp"]))
+                    gap_txt = f" · ⬆️ 앞 순위까지 `{gap:,} XP`"
+                elif sort_key == "voice":
+                    gap_s = max(1, int(prev_row["voice_seconds"]) - int(my_row["voice_seconds"]))
+                    gap_txt = f" · ⬆️ 앞 순위까지 `{rank_core.format_voice_duration(gap_s)}`"
+                else:
+                    gap = max(1, int(prev_row["total_xp"]) - int(my_row["total_xp"]))
+                    gap_txt = f" · ⬆️ 앞 순위까지 `{gap:,} XP`"
             embed.add_field(
                 name="📍 내 현재 순위",
                 value=(
-                    f"현재 탭 순위 **`#{r_num:,}위`** / `{len(ranked):,}명` · "
-                    f"💬 `{my_row['chat_count']:,}회` · 🔊 `{rank_core.format_voice_duration(my_row['voice_seconds'])}` · "
-                    f"✨ `{my_row['total_xp']:,} XP`"
+                    f"현재 탭 **`#{r_num:,}위`** / `{len(ranked):,}명`{gap_txt}\n"
+                    f"💬 `{my_row['chat_count']:,}회` · 🔊 `{rank_core.format_voice_duration(my_row['voice_seconds'])}` · ✨ `{my_row['total_xp']:,} XP`"
                 ),
                 inline=False,
             )
 
     excl_ids = rank_core.get_rank_excluded_channel_ids(data, guild_id)
+    excl_note = f" · 제외 {len(excl_ids)}개" if (excl_ids or is_admin) else ""
     embed.set_footer(
-        text=f"페이지 {safe_page + 1} / {total_pages} · 도배 방지 적용 · 제외 채널/카테고리 {len(excl_ids)}개"
+        text=f"ID {viewer_id} · 페이지 {safe_page + 1} / {total_pages} · 도배 방지 적용{excl_note}"
     )
     return embed, safe_page, total_pages
 
@@ -1285,33 +1379,54 @@ def build_rank_settings_embed(guild: Optional[discord.Guild], data: dict) -> dis
     guild_name = getattr(guild, "name", None) or "현재 서버"
     guild_id = getattr(guild, "id", 0) or 0
     excl_ids = rank_core.get_rank_excluded_channel_ids(data, guild_id)
+
+    cat_count = 0
+    ch_count = 0
+    for cid in excl_ids:
+        ch_obj = None
+        if guild is not None and str(cid).isdigit():
+            try:
+                ch_obj = guild.get_channel(int(cid))
+            except Exception:
+                ch_obj = None
+        if ch_obj is not None and getattr(ch_obj, "type", None) == discord.ChannelType.category:
+            cat_count += 1
+        else:
+            ch_count += 1
+
     excl_summary = _format_rank_excluded_summary(guild, excl_ids, max_show=15)
 
     embed = discord.Embed(
-        title=f"⚙️ 채팅·음성 랭크 제외 채널 설정 — {guild_name}",
+        title="⚙️ 채팅·음성 랭크 제외 채널 설정",
         description=(
-            "🛡️ **서버 관리자 전용 설정**\n"
-            "아래 드롭다운에서 **채팅·음성 랭크 집계에서 제외할 채널 또는 카테고리**를 최대 25개까지 선택할 수 있습니다.\n"
-            "• **카테고리**를 선택하면 해당 카테고리 안의 모든 텍스트·음성·포럼 채널과 스레드가 자동으로 집계에서 제외됩니다.\n"
-            "• **도배 방지 정책**은 제외 설정과 무관하게 모든 집계 채널에 자동 적용됩니다."
+            "🛡️ **서버 관리자 전용 대시보드**\n"
+            "아래 드롭다운에서 **랭크 집계에서 제외할 채널 또는 카테고리**를 최대 25개까지 선택하세요.\n"
+            "• 📁 **카테고리 선택 시** 하위 텍스트·음성·포럼·스레드가 모두 자동 제외됩니다.\n"
+            "• 🔓 드롭다운에서 해제하거나 **제외 초기화**를 누르면 전체 채널이 다시 집계됩니다."
         ),
-        color=discord.Color.from_rgb(120, 130, 150),
+        color=discord.Color.from_rgb(99, 102, 241),
         timestamp=datetime.datetime.now(core.KST),
     )
+    guild_icon = getattr(getattr(guild, "icon", None), "url", None)
+    if guild_icon:
+        embed.set_author(name=f"{guild_name} · 관리자 제외 설정", icon_url=guild_icon)
+    else:
+        embed.set_author(name=f"{guild_name} · 관리자 제외 설정")
+
     embed.add_field(
-        name=f"🔒 현재 집계 제외 대상 ({len(excl_ids)}개)",
+        name=f"🔒 현재 집계 제외 대상 (총 {len(excl_ids)}개 · 카테고리 {cat_count} · 채널 {ch_count})",
         value=excl_summary,
         inline=False,
     )
     embed.add_field(
-        name="🛡️ 채팅 도배 방지 · 음성 집계 기준",
+        name="🛡️ 자동 적용 중인 도배 방지 · 음성 기준",
         value=(
-            f"• **채팅:** `{int(rank_core.CHAT_COOLDOWN_SEC)}초` 쿨다운 · `{int(rank_core.CHAT_DUPLICATE_WINDOW_SEC)}초` 중복 문구 차단 · 1글자/기호/단일 문자 반복 차단 (`15~25 XP`)\n"
-            f"• **음성:** 음성·스테이지 참여 분당 `{rank_core.VOICE_XP_PER_MINUTE} XP` (봇·AFK 채널·5초 미만 입장 제외)"
+            f"• **채팅:** `{int(rank_core.CHAT_COOLDOWN_SEC)}초` 쿨다운 · `{int(rank_core.CHAT_DUPLICATE_WINDOW_SEC)}초` 중복 문구·단문자·반복 차단 (`15~25 XP`)\n"
+            f"• **음성:** 음성·스테이지 참여 분당 `{rank_core.VOICE_XP_PER_MINUTE} XP` (봇·AFK·5초 미만 입장 제외)"
         ),
         inline=False,
     )
-    embed.set_footer(text="드롭다운 선택 즉시 저장 · 🔓 제외 초기화로 전체 해제 가능")
+    embed.set_footer(text="드롭다운 선택 즉시 저장 · 이 설정 메뉴는 서버 관리자에게만 표시됩니다")
     return embed
 
 
@@ -1411,13 +1526,21 @@ class ActivityRankView(core.SafeView):
         self.guild = guild
         self.data = data if isinstance(data, dict) else {}
         self.target_user = target_user or user
+        self.user = user
         self.mode = mode if mode in ("profile", "total", "chat", "voice", "settings") else "profile"
+        if self.mode == "settings" and not self._is_admin_viewer():
+            self.mode = "profile"
         self.page = max(0, int(page or 0))
         self.total_pages = 1
-        self.user = user
         self.live_chat_map = dict(live_chat_map or {})
         self.live_voice_map = dict(live_voice_map or {})
         self._rebuild_items()
+
+    def _is_admin_viewer(self) -> bool:
+        """서버 관리자(또는 재기동 복원용 user=None 상태)에게만 제외채널 설정 UI를 노출합니다."""
+        if self.user is None:
+            return True
+        return _is_stats_admin(self.user)
 
     def _restore_from_message(self, interaction: discord.Interaction):
         if self.guild is None and getattr(interaction, "guild", None) is not None:
@@ -1443,7 +1566,7 @@ class ActivityRankView(core.SafeView):
                 self.mode = "settings"
             else:
                 self.mode = "profile"
-            m_id = re.search(r"고유 ID:\*\*\s*`(\d+)`", desc)
+            m_id = re.search(r"(?:^|\s)ID\s+(\d+)", footer) or re.search(r"고유 ID:\*\*\s*`(\d+)`", desc)
             if m_id and self.guild is not None:
                 uid = int(m_id.group(1))
                 found = self.guild.get_member(uid)
@@ -1464,7 +1587,8 @@ class ActivityRankView(core.SafeView):
             self.live_chat_map = lc
             self.live_voice_map = lv
 
-    def build_embed(self) -> discord.Embed:
+    def build_embed(self, *, has_card_image: bool = False) -> discord.Embed:
+        is_admin = self._is_admin_viewer()
         if self.mode == "settings":
             self.total_pages = 1
             return build_rank_settings_embed(self.guild, self.data)
@@ -1478,6 +1602,7 @@ class ActivityRankView(core.SafeView):
                 viewer_id=viewer_id,
                 live_chat_map=self.live_chat_map,
                 live_voice_map=self.live_voice_map,
+                is_admin=is_admin,
             )
             self.page = safe_pg
             self.total_pages = total_pgs
@@ -1489,15 +1614,43 @@ class ActivityRankView(core.SafeView):
             self.target_user or self.user,
             live_chat_map=self.live_chat_map,
             live_voice_map=self.live_voice_map,
+            has_card_image=has_card_image,
+            is_admin=is_admin,
         )
+
+    async def build_embed_and_files(self) -> tuple[discord.Embed, list[discord.File]]:
+        """현재 모드에 맞는 임베드와 첨부 파일(profile 모드 시 PNG 랭크 카드)을 생성합니다."""
+        if self.mode != "profile":
+            return self.build_embed(has_card_image=False), []
+
+        png_buf = None
+        try:
+            _, png_buf = await rank_core.build_activity_rank_card_bytes(
+                self.guild,
+                self.data,
+                self.target_user or self.user,
+                live_chat_map=self.live_chat_map,
+                live_voice_map=self.live_voice_map,
+            )
+        except Exception as e:
+            print(f"⚠️ [stats] 랭크 카드 이미지 생성 실패 (임베드 폴백): {e}", flush=True)
+            png_buf = None
+
+        has_card = png_buf is not None
+        embed = self.build_embed(has_card_image=has_card)
+        files = [discord.File(fp=png_buf, filename="rank_card.png")] if has_card else []
+        return embed, files
 
     def _rebuild_items(self):
         self.clear_items()
+        is_admin = self._is_admin_viewer()
+        if self.mode == "settings" and not is_admin:
+            self.mode = "profile"
         excl_ids = rank_core.get_rank_excluded_channel_ids(self.data, getattr(self.guild, "id", None))
 
-        # Row 0: 핵심 보기 탭 4종 (모바일 1줄 323px <= 350px)
+        # Row 0: 핵심 보기 탭 4종 (모바일 1줄 333.5px <= 350px)
         tab_specs = [
-            ("profile", "🪪 내 랭크", "norosi:ActivityRankView:mode_profile"),
+            ("profile", "🪪 랭크카드", "norosi:ActivityRankView:mode_profile"),
             ("total", "🏆 종합", "norosi:ActivityRankView:mode_total"),
             ("chat", "💬 채팅", "norosi:ActivityRankView:mode_chat"),
             ("voice", "🔊 음성", "norosi:ActivityRankView:mode_voice"),
@@ -1516,8 +1669,8 @@ class ActivityRankView(core.SafeView):
             btn.callback = _tab_cb
             self.add_item(btn)
 
-        if self.mode == "settings":
-            # Row 1: 제외 채널/카테고리 드롭다운
+        if self.mode == "settings" and is_admin:
+            # Row 1: 제외 채널/카테고리 드롭다운 (관리자 전용)
             self.add_item(ActivityRankExcludedChannelsSelect(self.guild, excl_ids))
             # Row 2: 초기화 + 새로고침
             btn_clear = discord.ui.Button(
@@ -1539,7 +1692,7 @@ class ActivityRankView(core.SafeView):
             btn_ref.callback = self._on_refresh
             self.add_item(btn_ref)
         elif self.mode in ("total", "chat", "voice"):
-            # Row 1: 페이지네이션 + 갱신 + 관리자 제외설정 (333px <= 350px)
+            # Row 1: 페이지네이션 + 갱신 (+ 관리자 전용 제외채널 버튼)
             btn_prev = discord.ui.Button(
                 label="◀ 이전",
                 style=discord.ButtonStyle.secondary,
@@ -1569,16 +1722,17 @@ class ActivityRankView(core.SafeView):
             btn_ref.callback = self._on_refresh
             self.add_item(btn_ref)
 
-            btn_cfg = discord.ui.Button(
-                label="⚙️ 제외채널",
-                style=discord.ButtonStyle.secondary,
-                row=1,
-                custom_id="norosi:ActivityRankView:mode_settings",
-            )
-            btn_cfg.callback = self._on_open_settings
-            self.add_item(btn_cfg)
+            if is_admin:
+                btn_cfg = discord.ui.Button(
+                    label="⚙️ 제외채널",
+                    style=discord.ButtonStyle.secondary,
+                    row=1,
+                    custom_id="norosi:ActivityRankView:mode_settings",
+                )
+                btn_cfg.callback = self._on_open_settings
+                self.add_item(btn_cfg)
         else:
-            # profile 모드 Row 1: 새로고침 + 관리자 제외채널 설정
+            # profile 모드 Row 1: 새로고침 (+ 관리자 전용 제외채널 설정 버튼)
             btn_ref = discord.ui.Button(
                 label="🔄 새로고침",
                 style=discord.ButtonStyle.success,
@@ -1588,14 +1742,15 @@ class ActivityRankView(core.SafeView):
             btn_ref.callback = self._on_refresh
             self.add_item(btn_ref)
 
-            btn_cfg = discord.ui.Button(
-                label="⚙️ 제외채널 설정",
-                style=discord.ButtonStyle.secondary,
-                row=1,
-                custom_id="norosi:ActivityRankView:mode_settings",
-            )
-            btn_cfg.callback = self._on_open_settings
-            self.add_item(btn_cfg)
+            if is_admin:
+                btn_cfg = discord.ui.Button(
+                    label="⚙️ 제외채널 설정",
+                    style=discord.ButtonStyle.secondary,
+                    row=1,
+                    custom_id="norosi:ActivityRankView:mode_settings",
+                )
+                btn_cfg.callback = self._on_open_settings
+                self.add_item(btn_cfg)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -1623,6 +1778,8 @@ class ActivityRankView(core.SafeView):
         return True
 
     async def _sync_and_render(self, interaction: discord.Interaction, *, flush: bool = False) -> None:
+        if flush or self.mode == "profile":
+            await core.safe_defer(interaction)
         if flush:
             stats_cog = next(
                 (c for c in getattr(getattr(interaction, "client", None), "cogs", {}).values() if hasattr(c, "_flush_rank_stats")),
@@ -1632,9 +1789,9 @@ class ActivityRankView(core.SafeView):
                 await stats_cog._flush_rank_stats(settle_live=True, guild_id=getattr(self.guild, "id", None))
             self.data = await asyncio.to_thread(core.load_data)
         self._refresh_live_maps_from_client(getattr(interaction, "client", None))
-        embed = self.build_embed()
+        embed, files = await self.build_embed_and_files()
         self._rebuild_items()
-        await core.safe_edit_response(interaction, embed=embed, view=self)
+        await core.safe_edit_response(interaction, embed=embed, attachments=files, view=self)
 
     async def _switch_mode(self, interaction: discord.Interaction, new_mode: str) -> None:
         self.mode = new_mode
@@ -1702,9 +1859,9 @@ class ActivityRankView(core.SafeView):
             self.data = await asyncio.to_thread(core.load_data)
 
         self._refresh_live_maps_from_client(getattr(interaction, "client", None))
-        embed = self.build_embed()
+        embed, files = await self.build_embed_and_files()
         self._rebuild_items()
-        await core.safe_edit_response(interaction, embed=embed, view=self)
+        await core.safe_edit_response(interaction, embed=embed, attachments=files, view=self)
 
         if saved_ids:
             excl_preview = _format_rank_excluded_summary(guild, set(saved_ids), max_show=10)
@@ -3929,9 +4086,12 @@ class StatsCog(commands.Cog):
             live_chat_map=live_chat,
             live_voice_map=live_voice,
         )
-        embed = view.build_embed()
+        embed, files = await view.build_embed_and_files()
         view._rebuild_items()
-        await interaction.followup.send(embed=embed, view=view, wait=True)
+        if files:
+            await interaction.followup.send(embed=embed, files=files, view=view, wait=True)
+        else:
+            await interaction.followup.send(embed=embed, view=view, wait=True)
 
     @app_commands.command(name="서버통계", description="서버의 일일/주간 채팅량, 채널별 점유율, 음성 실시간 현황, 출석률 대시보드를 출력하고 비공개(집계 제외) 채널을 설정합니다.")
     @app_commands.describe(
@@ -3961,8 +4121,8 @@ class StatsCog(commands.Cog):
         tf = 기간.value if 기간 else "daily"
         mode = 상세보기.value if 상세보기 else "summary"
 
-        embed = build_server_stats_embed(interaction.guild, data, tf, mode)
         view = ServerStatsDashboardView(interaction.guild, data, tf, mode, user=interaction.user)
+        embed = view.build_embed()
         await interaction.followup.send(embed=embed, view=view, wait=True)
 
     @staticmethod

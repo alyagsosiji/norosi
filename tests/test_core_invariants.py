@@ -2444,11 +2444,24 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                     self.assertIn(str(th_priv_in_pub.id), st["channel_msgs"])
                     self.assertIn(str(ch_pub.id), st["channel_msgs"])
 
-                    # (B) 드롭다운 UI: 무인자 SafeView 복구 + 관리자 권한 검사 + 선택 저장 + 초기화
+                    # (B) 드롭다운 UI: 무인자 SafeView 복구 + 비관리자 완전 숨김 + 관리자 노출/저장 + 초기화
                     zero_view = stats_cog.ServerStatsDashboardView()
                     self.assertIsNotNone(zero_view.excluded_select)
 
-                    view = stats_cog.ServerStatsDashboardView(g_norm, saved, user=u_human1)
+                    # 일반 유저가 연 대시보드에는 제외채널 드롭다운 및 초기화 버튼이 아예 표시되지 않음
+                    non_admin_view = stats_cog.ServerStatsDashboardView(g_norm, saved, user=u_human1)
+                    self.assertIsNone(non_admin_view.excluded_select)
+                    non_admin_cids = {getattr(c, "custom_id", None) for c in non_admin_view.children}
+                    self.assertNotIn("norosi:ServerStatsDashboardView:excluded_channels_select", non_admin_cids)
+                    self.assertNotIn("norosi:ServerStatsDashboardView:clear_excluded_btn", non_admin_cids)
+                    non_admin_emb = non_admin_view.build_embed()
+                    self.assertNotIn("드롭다운", str(getattr(non_admin_emb.footer, "text", "") or ""))
+
+                    # 서버 관리자가 연 대시보드에는 제외채널 드롭다운 및 초기화 버튼이 표시됨
+                    view = stats_cog.ServerStatsDashboardView(g_norm, saved, user=u_admin)
+                    self.assertIsNotNone(view.excluded_select)
+                    self.assertIn(view.excluded_select, view.children)
+                    self.assertIn(view.clear_excluded_btn, view.children)
                     self.assertTrue(view.clear_excluded_btn.disabled)
 
                     def _make_interaction(user, custom_id):
@@ -2470,12 +2483,12 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                             message=types.SimpleNamespace(edit=AsyncMock(), components=[]),
                         )
 
-                    # 일반 유저는 비공개 채널 드롭다운/초기화 버튼 변경 불가
+                    # 관리자가 공개 채널에 연 대시보드라도 일반 유저는 드롭다운/초기화 버튼 조작 불가
                     non_admin_inter = _make_interaction(u_human1, "norosi:ServerStatsDashboardView:excluded_channels_select")
                     self.assertFalse(await view.interaction_check(non_admin_inter))
                     self.assertTrue(non_admin_inter.response.send_message.await_count >= 1)
 
-                    # 서버 관리자는 다른 사람이 연 대시보드에서도 비공개 채널 드롭다운 변경 가능
+                    # 서버 관리자는 비공개 채널 드롭다운 변경 가능
                     admin_inter = _make_interaction(u_admin, "norosi:ServerStatsDashboardView:excluded_channels_select")
                     self.assertTrue(await view.interaction_check(admin_inter))
                     view.excluded_select._values = [ch_admin, vc_admin, cat_secret]
@@ -6268,7 +6281,7 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertEqual(users_saved[str(m_bob.id)]["voice_seconds"], 360)
                 self.assertEqual(users_saved[str(m_bob.id)]["voice_xp"], 60)
 
-                # /랭크 command for Alice
+                # /랭크 command for Alice (non-admin): no admin exclusion button visible!
                 fake_client = types.SimpleNamespace(cogs={"StatsCog": cog})
                 inter_a = types.SimpleNamespace(
                     guild=guild,
@@ -6286,13 +6299,51 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertIn("앨리스", sent_emb.title or "")
                 self.assertIn("1회", str(sent_emb.fields[0].value))
 
+                # 일반 유저 뷰에서는 profile / leaderboard 모드 모두 제외채널 설정 버튼이 숨겨짐
+                alice_cids = {getattr(c, "custom_id", None) for c in sent_view.children}
+                self.assertNotIn("norosi:ActivityRankView:mode_settings", alice_cids)
+                alice_lb_view = stats.ActivityRankView(guild=guild, data=saved, target_user=m_alice, mode="total", user=m_alice)
+                alice_lb_cids = {getattr(c, "custom_id", None) for c in alice_lb_view.children}
+                self.assertNotIn("norosi:ActivityRankView:mode_settings", alice_lb_cids)
+                # 일반 유저가 settings 모드로 뷰를 생성해도 안전하게 profile 모드로 폴백
+                alice_forced_cfg = stats.ActivityRankView(guild=guild, data=saved, target_user=m_alice, mode="settings", user=m_alice)
+                self.assertEqual(alice_forced_cfg.mode, "profile")
+                self.assertNotIn("norosi:ActivityRankView:excluded_channels_select", {getattr(c, "custom_id", None) for c in alice_forced_cfg.children})
+
+                # 티어 색상 매핑 & PNG 랭크 카드 첨부 동작 검증 (모의 PNG 버퍼로 attachment://rank_card.png 연동 확인)
+                self.assertEqual(rank_core.get_rank_tier_color(1), (74, 222, 128))
+                self.assertEqual(rank_core.get_rank_tier_color(60), (244, 114, 182))
+                import io as _io
+                orig_card_builder = rank_core.build_activity_rank_card_bytes
+                async def _fake_card_builder(*args, **kwargs):
+                    return {}, _io.BytesIO(b"\x89PNG\r\n\x1a\nFAKE")
+                try:
+                    rank_core.build_activity_rank_card_bytes = _fake_card_builder
+                    card_emb, card_files = await sent_view.build_embed_and_files()
+                    self.assertEqual(len(card_files), 1)
+                    self.assertEqual(card_files[0].filename, "rank_card.png")
+                    self.assertEqual(getattr(card_emb.image, "url", None), "attachment://rank_card.png")
+                    # 리더보드 탭 전환 시 첨부파일이 비워짐 (attachments=[])
+                    lb_view_card = stats.ActivityRankView(guild=guild, data=saved, target_user=m_alice, mode="total", user=m_alice)
+                    _, lb_files = await lb_view_card.build_embed_and_files()
+                    self.assertEqual(lb_files, [])
+                finally:
+                    rank_core.build_activity_rank_card_bytes = orig_card_builder
+
                 # Switch to voice leaderboard -> Bob is #1
                 lb_emb, _, _ = stats.build_rank_leaderboard_embed(guild, saved, board_type="voice", viewer_id=m_bob.id)
                 self.assertIn("음성 활동 랭크 순위", lb_emb.title or "")
                 self.assertIn("밥", lb_emb.description or "")
                 self.assertIn("6분", lb_emb.description or "")
 
-                # Non-admin blocked from admin settings mode & exclusion update
+                # 서버 관리자 뷰에서는 제외채널 버튼과 settings 드롭다운이 정상 노출됨
+                admin_view = stats.ActivityRankView(guild=guild, data=saved, target_user=m_admin, mode="profile", user=m_admin)
+                self.assertIn("norosi:ActivityRankView:mode_settings", {getattr(c, "custom_id", None) for c in admin_view.children})
+                admin_cfg_view = stats.ActivityRankView(guild=guild, data=saved, target_user=m_admin, mode="settings", user=m_admin)
+                self.assertEqual(admin_cfg_view.mode, "settings")
+                self.assertIn("norosi:ActivityRankView:excluded_channels_select", {getattr(c, "custom_id", None) for c in admin_cfg_view.children})
+
+                # Non-admin blocked from admin settings mode & exclusion update (even on admin-opened view)
                 inter_non_admin = types.SimpleNamespace(
                     guild=guild,
                     guild_id=guild.id,
@@ -6302,7 +6353,7 @@ class TestFishingBanners(unittest.TestCase):
                     response=MagicMock(is_done=MagicMock(return_value=False), send_message=AsyncMock(), defer=AsyncMock()),
                     followup=types.SimpleNamespace(send=AsyncMock()),
                 )
-                allowed = await sent_view.interaction_check(inter_non_admin)
+                allowed = await admin_view.interaction_check(inter_non_admin)
                 self.assertFalse(allowed)
 
                 # Admin can open settings and update excluded channels/categories & clear them
@@ -6316,11 +6367,11 @@ class TestFishingBanners(unittest.TestCase):
                     followup=types.SimpleNamespace(send=AsyncMock()),
                     edit_original_response=AsyncMock(),
                 )
-                self.assertTrue(await sent_view.interaction_check(inter_admin))
-                await sent_view._handle_excluded_channels_update(inter_admin, [txt_ok, cat_excl])
+                self.assertTrue(await admin_cfg_view.interaction_check(inter_admin))
+                await admin_cfg_view._handle_excluded_channels_update(inter_admin, [txt_ok, cat_excl])
                 after_upd = core.load_data()
                 self.assertEqual(rank_core.get_rank_excluded_channel_ids(after_upd, guild.id), {"201", "900"})
-                await sent_view._handle_excluded_channels_update(inter_admin, [])
+                await admin_cfg_view._handle_excluded_channels_update(inter_admin, [])
                 after_clr = core.load_data()
                 self.assertEqual(rank_core.get_rank_excluded_channel_ids(after_clr, guild.id), set())
 
