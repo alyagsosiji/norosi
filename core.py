@@ -4454,6 +4454,7 @@ DEFAULT_CONFIG = {
     "proseka_accounts": {},
     "server_logs": {},
     "server_stats": {},
+    "activity_ranks": {},
     "birthdays": {},
     "guild_birthdays": {},
     "birthday_board_posts": {},
@@ -6004,6 +6005,48 @@ def normalize_data(data):
             del raw_stats[gk]
     data["server_stats"] = raw_stats
 
+    raw_ranks = coerce_dict_like(data.get("activity_ranks"))
+    clean_ranks = {}
+    for gk, g_rank in raw_ranks.items():
+        if not isinstance(g_rank, dict):
+            continue
+        raw_excl = g_rank.get("excluded_channels")
+        if isinstance(raw_excl, (list, tuple, set)):
+            excl_list = sorted({str(x).strip() for x in raw_excl if str(x).strip().isdigit()})
+        else:
+            excl_list = []
+        raw_users = coerce_dict_like(g_rank.get("users"))
+        clean_users = {}
+        for uk, u_row in raw_users.items():
+            if not isinstance(u_row, dict):
+                continue
+            try:
+                c_cnt = max(0, int(u_row.get("chat_count", 0) or 0))
+            except (TypeError, ValueError):
+                c_cnt = 0
+            try:
+                c_xp = max(0, int(u_row.get("chat_xp", 0) or 0))
+            except (TypeError, ValueError):
+                c_xp = 0
+            try:
+                v_sec = max(0, int(u_row.get("voice_seconds", 0) or 0))
+            except (TypeError, ValueError):
+                v_sec = 0
+            clean_users[str(uk)] = {
+                "name": str(u_row.get("name") or f"User-{uk}"),
+                "chat_count": c_cnt,
+                "chat_xp": c_xp,
+                "voice_seconds": v_sec,
+                "voice_xp": v_sec // 6,
+                "last_chat_at": str(u_row.get("last_chat_at") or ""),
+                "last_voice_at": str(u_row.get("last_voice_at") or ""),
+            }
+        clean_ranks[str(gk)] = {
+            "excluded_channels": excl_list,
+            "users": clean_users,
+        }
+    data["activity_ranks"] = clean_ranks
+
     data["birthdays"] = coerce_dict_like(data.get("birthdays"))
     data["guild_birthdays"] = _normalize_guild_user_map(data.get("guild_birthdays"))
     raw_bday_posts = coerce_dict_like(data.get("birthday_board_posts"))
@@ -6325,6 +6368,33 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
             rem_excl = rem_g_stat.get("excluded_channels")
             if isinstance(local_excl, list) and local_excl and not (isinstance(rem_excl, list) and rem_excl):
                 rem_g_stat["excluded_channels"] = list(local_excl)
+
+    merged_ranks = ensure_dict_path(merged, "activity_ranks")
+    for g_key, local_g_rank in as_dict(local_norm.get("activity_ranks")).items():
+        if not isinstance(local_g_rank, dict):
+            continue
+        rem_g_rank = merged_ranks.get(str(g_key))
+        if not isinstance(rem_g_rank, dict):
+            merged_ranks[str(g_key)] = copy.deepcopy(local_g_rank)
+        else:
+            local_excl = local_g_rank.get("excluded_channels")
+            rem_excl = rem_g_rank.get("excluded_channels")
+            if isinstance(local_excl, list) and local_excl and not (isinstance(rem_excl, list) and rem_excl):
+                rem_g_rank["excluded_channels"] = list(local_excl)
+            rem_users = ensure_dict_path(rem_g_rank, "users")
+            for u_key, lu in as_dict(local_g_rank.get("users")).items():
+                if not isinstance(lu, dict):
+                    continue
+                ru = rem_users.get(str(u_key))
+                if not isinstance(ru, dict):
+                    rem_users[str(u_key)] = copy.deepcopy(lu)
+                else:
+                    ru["chat_count"] = max(int(ru.get("chat_count", 0) or 0), int(lu.get("chat_count", 0) or 0))
+                    ru["chat_xp"] = max(int(ru.get("chat_xp", 0) or 0), int(lu.get("chat_xp", 0) or 0))
+                    ru["voice_seconds"] = max(int(ru.get("voice_seconds", 0) or 0), int(lu.get("voice_seconds", 0) or 0))
+                    ru["voice_xp"] = int(ru["voice_seconds"]) // 6
+                    if not ru.get("name") and lu.get("name"):
+                        ru["name"] = str(lu["name"])
 
     merged_gb = ensure_dict_path(merged, "guild_birthdays")
     for g_key, g_map in as_dict(local_norm.get("guild_birthdays")).items():
@@ -12256,6 +12326,14 @@ GUILD_FEATURE_CATALOG: list[dict] = [
         "callbacks": ["_act_server_stats"],
     },
     {
+        "key": "feat_activity_rank",
+        "module": "mod_community",
+        "label": "채팅·음성 랭크",
+        "emoji": "🏆",
+        "default_on": True,
+        "callbacks": ["_act_activity_rank"],
+    },
+    {
         "key": "feat_recruit",
         "module": "mod_community",
         "label": "게임 파티모집",
@@ -13793,6 +13871,17 @@ def delete_all_user_data(user_id: int | str) -> dict:
                     if isinstance(lcd, dict):
                         lcd.pop(uid_str, None)
 
+        a_ranks = data.get("activity_ranks")
+        if isinstance(a_ranks, dict):
+            removed_rank_user = False
+            for g_rank in a_ranks.values():
+                if isinstance(g_rank, dict) and isinstance(g_rank.get("users"), dict):
+                    if uid_str in g_rank["users"]:
+                        g_rank["users"].pop(uid_str, None)
+                        removed_rank_user = True
+            if removed_rank_user:
+                removed_sections.append("채팅·음성 활동 랭크")
+
         g_farms = data.get("guild_farms")
         if isinstance(g_farms, dict):
             for gf in g_farms.values():
@@ -13870,6 +13959,7 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
             ("guild_music_prefs", "서버 음악 추천 설정"),
             ("server_logs", "감사 로그 채널·필터 설정"),
             ("server_stats", "서버 채팅·음성 통계"),
+            ("activity_ranks", "서버 채팅·음성 랭크 기록"),
             ("guild_attendance", "서버 출석부 기록"),
             ("guild_farms", "서버 공동 농장"),
             ("fishing_users", "서버 낚시 보관함·도감"),

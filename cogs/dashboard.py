@@ -1748,6 +1748,7 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "배속·헤드셋·음성방": "배속제어",
     "내 임시음성방 리모컨": "내음성방",
     "실시간 서버통계": "서버통계",
+    "채팅·음성 랭크": "활동랭크",
     "게임 파티모집": "파티모집",
     "예약 이벤트 RSVP": "예약일정",
     "실시간 날씨": "날씨예보",
@@ -4298,8 +4299,16 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📊",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_USER,
-                            "desc": "서버 공개 채널 기준 일간/주간 채팅량, 활성 채널 Top3, 음성 통화 현황 분석",
+                            "desc": "서버 전체 채널 기준 일간/주간 채팅량, 활성 채널 Top3, 음성 통화 현황 분석 (관리자 제외 채널 설정)",
                             "cb": self._act_server_stats,
+                        },
+                        {
+                            "label": "채팅·음성 랭크",
+                            "emoji": "🏆",
+                            "style": discord.ButtonStyle.primary,
+                            "perm": PERM_USER,
+                            "desc": "내 채팅 횟수(도배 방지)·음성 시간·종합/채팅/음성 순위표 조회 및 관리자 제외 채널·카테고리 설정 (/랭크)",
+                            "cb": self._act_activity_rank,
                         },
                         {
                             "label": "게임 파티모집",
@@ -6535,6 +6544,36 @@ class MasterDashboardView(core.SafeView):
             await interaction.followup.send(embed=embed, view=view, wait=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 서버 통계 생성 중 오류: {e}", ephemeral=True)
+
+    async def _act_activity_rank(self, interaction: discord.Interaction):
+        try:
+            if not interaction.guild:
+                await core.safe_send_response(interaction, "❌ 서버 채널에서만 조회할 수 있습니다.", ephemeral=True)
+                return
+            await core.safe_defer(interaction)
+            stats_cog = next((c for c in getattr(interaction.client, "cogs", {}).values() if hasattr(c, "_flush_rank_stats")), None)
+            if stats_cog:
+                stats_cog._ensure_guild_voice_seeded(interaction.guild)
+                await stats_cog._flush_rank_stats(settle_live=True, guild_id=interaction.guild.id)
+                live_chat, live_voice = stats_cog._get_live_rank_maps(interaction.guild.id)
+            else:
+                live_chat, live_voice = {}, {}
+            data = await asyncio.to_thread(core.load_data)
+            view = stats.ActivityRankView(
+                guild=interaction.guild,
+                data=data,
+                target_user=interaction.user,
+                mode="profile",
+                page=0,
+                user=interaction.user,
+                live_chat_map=live_chat,
+                live_voice_map=live_voice,
+            )
+            embed = view.build_embed()
+            view._rebuild_items()
+            await interaction.followup.send(embed=embed, view=view, wait=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 활동 랭크 조회 중 오류: {e}", ephemeral=True)
 
     async def _act_recruit(self, interaction: discord.Interaction):
         try:

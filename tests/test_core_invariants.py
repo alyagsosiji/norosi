@@ -3590,8 +3590,8 @@ class TestFishingBanners(unittest.TestCase):
         import core
         from cogs import stats
 
-        # 1) Both bot.py and deploy/force_resync.py keep '/건의' and '/출석체크' among the 9 core slash commands
-        expected_core = {"설정", "도움말", "출석체크", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
+        # 1) Both bot.py and deploy/force_resync.py keep '/건의', '/출석체크', '/랭크' among the 10 core slash commands
+        expected_core = {"설정", "도움말", "출석체크", "랭크", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
         b = bot_mod.NorosiBot()
 
         @app_commands.command(name="건의", description="test")
@@ -3600,6 +3600,10 @@ class TestFishingBanners(unittest.TestCase):
 
         @app_commands.command(name="출석체크", description="test")
         async def _dummy_att(inter):
+            pass
+
+        @app_commands.command(name="랭크", description="test")
+        async def _dummy_act_rank(inter):
             pass
 
         @app_commands.command(name="출석달력", description="test")
@@ -3620,6 +3624,7 @@ class TestFishingBanners(unittest.TestCase):
 
         b.tree.add_command(_dummy_sugg)
         b.tree.add_command(_dummy_att)
+        b.tree.add_command(_dummy_act_rank)
         b.tree.add_command(_dummy_cal)
         b.tree.add_command(_dummy_rank)
         b.tree.add_command(_dummy_cfg)
@@ -3627,6 +3632,7 @@ class TestFishingBanners(unittest.TestCase):
         kept = set(b.prune_slash_tree_to_core())
         self.assertIn("건의", kept)
         self.assertIn("출석체크", kept)
+        self.assertIn("랭크", kept)
         self.assertIn("설정", kept)
         self.assertNotIn("출석달력", kept)
         self.assertNotIn("출석랭킹", kept)
@@ -3799,10 +3805,11 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertIn("출석체크 완료", fw_kw["embed"].title or "")
                 self.assertIsInstance(fw_kw["view"], dday.AttendanceQuickActionView)
 
-                # 3) Help embed displays 9 core commands including /출석체크
+                # 3) Help embed displays 10 core commands including /출석체크 and /랭크
                 home_emb = help_mod.build_help_embed(category="all", page=0)
-                self.assertIn("핵심 명령어 9종", home_emb.description or "")
+                self.assertIn("핵심 명령어 10종", home_emb.description or "")
                 self.assertIn("`/출석체크`", home_emb.description or "")
+                self.assertIn("`/랭크`", home_emb.description or "")
 
             asyncio.run(_run())
         finally:
@@ -6108,6 +6115,254 @@ class TestFishingBanners(unittest.TestCase):
                 cleanup()
 
         asyncio.run(_run())
+
+    def test_activity_rank_chat_antispam_voice_leaderboard_and_exclusions(self):
+        """Verify chat/voice rank anti-spam, voice tracking, excluded channels/categories, /랭크 command, leaderboard, admin gating, and persistence."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+        import discord
+        import core
+        import rank_core
+        from cogs import stats
+
+        # 1. Pure Anti-Spam filter checks
+        spam = rank_core.ChatAntiSpamTracker(cooldown_sec=10.0, duplicate_window_sec=60.0)
+        ok, reason, xp = spam.check_and_record(100, 1, "   ", now=100.0)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "empty")
+        ok, reason, xp = spam.check_and_record(100, 1, "!", now=101.0)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "too_short")
+        ok, reason, xp = spam.check_and_record(100, 1, "ㅋㅋㅋㅋㅋㅋㅋㅋ", now=102.0)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "repeated_char")
+        ok, reason, xp = spam.check_and_record(100, 1, "안녕하세요 반갑습니다!", now=105.0)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "ok")
+        self.assertGreaterEqual(xp, rank_core.CHAT_BASE_XP)
+        # Within 10s cooldown -> blocked
+        ok, reason, _ = spam.check_and_record(100, 1, "두 번째 메시지입니다", now=110.0)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "cooldown")
+        # After 10s cooldown, identical duplicate within 60s -> blocked
+        ok, reason, _ = spam.check_and_record(100, 1, "  안녕하세요   반갑습니다! ", now=120.0)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "duplicate")
+        # Distinct message after cooldown -> passes
+        ok, reason, xp2 = spam.check_and_record(100, 1, "오늘 음성방 같이 하실 분 계신가요?", now=121.0)
+        self.assertTrue(ok)
+        self.assertGreaterEqual(xp2, rank_core.CHAT_BASE_XP)
+        # Attachment with empty text passes after cooldown, but still obeys cooldown
+        ok, reason, _ = spam.check_and_record(100, 1, "", has_attachment=True, now=125.0)
+        self.assertFalse(ok)
+        self.assertEqual(reason, "cooldown")
+        ok, reason, _ = spam.check_and_record(100, 1, "", has_attachment=True, now=135.0)
+        self.assertTrue(ok)
+
+        # 2. Pure Voice session tracker + AFK & excluded category/channel checks
+        cat_excl = types.SimpleNamespace(id=900, name="잡담제외카테고리", type=discord.ChannelType.category)
+        vc_ok1 = types.SimpleNamespace(id=301, name="수다방1", category_id=800, type=discord.ChannelType.voice, members=[])
+        vc_ok2 = types.SimpleNamespace(id=302, name="수다방2", category_id=800, type=discord.ChannelType.voice, members=[])
+        vc_excl = types.SimpleNamespace(id=303, name="제외음성방", category_id=900, type=discord.ChannelType.voice, members=[])
+        vc_afk = types.SimpleNamespace(id=399, name="잠수방", category_id=800, type=discord.ChannelType.voice, members=[])
+        txt_ok = types.SimpleNamespace(id=201, name="자유채팅", category_id=800, type=discord.ChannelType.text)
+        txt_in_excl_cat = types.SimpleNamespace(id=202, name="봇명령어", category_id=900, type=discord.ChannelType.text)
+        thread_in_excl = types.SimpleNamespace(id=203, name="제외스레드", parent_id=202, parent=txt_in_excl_cat, type=discord.ChannelType.public_thread)
+        ch_map = {c.id: c for c in (cat_excl, vc_ok1, vc_ok2, vc_excl, vc_afk, txt_ok, txt_in_excl_cat, thread_in_excl)}
+
+        m_alice = types.SimpleNamespace(
+            id=1001, name="Alice", display_name="앨리스", bot=False,
+            guild_permissions=types.SimpleNamespace(administrator=False, manage_guild=False),
+            display_avatar=types.SimpleNamespace(url="https://example.com/a.png"),
+        )
+        m_bob = types.SimpleNamespace(
+            id=1002, name="Bob", display_name="밥", bot=False,
+            guild_permissions=types.SimpleNamespace(administrator=False, manage_guild=False),
+            display_avatar=types.SimpleNamespace(url="https://example.com/b.png"),
+        )
+        m_admin = types.SimpleNamespace(
+            id=1003, name="Admin", display_name="관리자", bot=False,
+            guild_permissions=types.SimpleNamespace(administrator=False, manage_guild=True),
+            display_avatar=types.SimpleNamespace(url="https://example.com/c.png"),
+        )
+        m_bot = types.SimpleNamespace(id=1099, name="BotUser", display_name="봇", bot=True)
+        member_map = {m.id: m for m in (m_alice, m_bob, m_admin, m_bot)}
+        guild = types.SimpleNamespace(
+            id=777,
+            name="랭크테스트서버",
+            owner_id=9999,
+            afk_channel=vc_afk,
+            voice_channels=[vc_ok1, vc_ok2, vc_excl, vc_afk],
+            stage_channels=[],
+            get_channel=lambda cid: ch_map.get(int(cid)),
+            get_member=lambda uid: member_map.get(int(uid)),
+        )
+        for m in (m_alice, m_bob, m_admin, m_bot):
+            m.guild = guild
+        for ch in ch_map.values():
+            ch.guild = guild
+
+        excl_set = {"900"}
+        self.assertFalse(rank_core.is_channel_excluded_for_rank(txt_ok, guild=guild, excluded_ids=excl_set))
+        self.assertTrue(rank_core.is_channel_excluded_for_rank(txt_in_excl_cat, guild=guild, excluded_ids=excl_set))
+        self.assertTrue(rank_core.is_channel_excluded_for_rank(thread_in_excl, guild=guild, excluded_ids=excl_set))
+        self.assertTrue(rank_core.is_channel_excluded_for_rank(vc_excl, guild=guild, excluded_ids=excl_set))
+
+        vt = rank_core.VoiceSessionTracker(min_session_sec=5)
+        # Bot ignored
+        self.assertEqual(vt.handle_voice_state_update(guild, m_bot, None, vc_ok1, excluded_ids=excl_set, now=1000.0), 0)
+        # Alice joins vc_ok1, switches to vc_ok2 (continuous), then moves into excluded vc_excl -> settles 180s
+        self.assertEqual(vt.handle_voice_state_update(guild, m_alice, None, vc_ok1, excluded_ids=excl_set, now=1000.0), 0)
+        self.assertEqual(vt.handle_voice_state_update(guild, m_alice, vc_ok1, vc_ok2, excluded_ids=excl_set, now=1060.0), 0)
+        self.assertEqual(vt.get_live_voice_seconds(777, 1001, now=1100.0), 100)
+        settled = vt.handle_voice_state_update(guild, m_alice, vc_ok2, vc_excl, excluded_ids=excl_set, now=1180.0)
+        self.assertEqual(settled, 180)
+        # Moving from excluded vc_excl to AFK settles 0
+        self.assertEqual(vt.handle_voice_state_update(guild, m_alice, vc_excl, vc_afk, excluded_ids=excl_set, now=1300.0), 0)
+        # Ping-pong < 5s settles 0
+        self.assertEqual(vt.handle_voice_state_update(guild, m_bob, None, vc_ok1, excluded_ids=excl_set, now=2000.0), 0)
+        self.assertEqual(vt.handle_voice_state_update(guild, m_bob, vc_ok1, None, excluded_ids=excl_set, now=2003.0), 0)
+
+        # 3. End-to-end StatsCog + /랭크 + ActivityRankView + Admin exclusions + Data persistence & deletion
+        cleanup = self._setup_temp_env()
+        try:
+            async def _run():
+                cog = stats.StatsCog(types.SimpleNamespace(guilds=[guild]))
+                # Pre-exclude category 900 in DB
+                d0 = core.load_data()
+                rank_core.set_rank_excluded_channel_ids(d0, guild.id, [900])
+                core.save_data(d0)
+
+                # Message in excluded category -> ignored by rank
+                msg_excl = types.SimpleNamespace(
+                    guild=guild, channel=txt_in_excl_cat, author=m_alice, webhook_id=None,
+                    content="제외 카테고리 메시지입니다", attachments=[], stickers=[],
+                )
+                await cog.on_message(msg_excl)
+                # Valid chat from Alice + immediate spam (cooldown) + valid chat from Bob
+                msg_a1 = types.SimpleNamespace(
+                    guild=guild, channel=txt_ok, author=m_alice, webhook_id=None,
+                    content="안녕하세요 랭크 테스트 중입니다!", attachments=[], stickers=[],
+                )
+                msg_a2_spam = types.SimpleNamespace(
+                    guild=guild, channel=txt_ok, author=m_alice, webhook_id=None,
+                    content="바로 연속 도배 테스트 메시지입니다!", attachments=[], stickers=[],
+                )
+                msg_b1 = types.SimpleNamespace(
+                    guild=guild, channel=txt_ok, author=m_bob, webhook_id=None,
+                    content="반가워요 오늘 음성방 들어가요", attachments=[], stickers=[],
+                )
+                await cog.on_message(msg_a1)
+                await cog.on_message(msg_a2_spam)
+                await cog.on_message(msg_b1)
+
+                # Add settled voice for Bob (360s = 6m = 60 XP) so Bob leads voice & total
+                cog._queue_rank_delta(guild.id, m_bob.id, name="밥", voice_seconds=360)
+                await cog._flush_rank_stats(settle_live=False)
+
+                saved = core.load_data()
+                users_saved = saved["activity_ranks"][str(guild.id)]["users"]
+                self.assertEqual(users_saved[str(m_alice.id)]["chat_count"], 1)  # excluded + cooldown spam filtered!
+                self.assertEqual(users_saved[str(m_bob.id)]["chat_count"], 1)
+                self.assertEqual(users_saved[str(m_bob.id)]["voice_seconds"], 360)
+                self.assertEqual(users_saved[str(m_bob.id)]["voice_xp"], 60)
+
+                # /랭크 command for Alice
+                fake_client = types.SimpleNamespace(cogs={"StatsCog": cog})
+                inter_a = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=guild.id,
+                    user=m_alice,
+                    client=fake_client,
+                    response=MagicMock(is_done=MagicMock(return_value=False), defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await cog.activity_rank_cmd.callback(cog, inter_a, 멤버=None, 보기=None)
+                self.assertTrue(inter_a.followup.send.called)
+                sent_emb = inter_a.followup.send.call_args.kwargs["embed"]
+                sent_view = inter_a.followup.send.call_args.kwargs["view"]
+                self.assertIsInstance(sent_view, stats.ActivityRankView)
+                self.assertIn("앨리스", sent_emb.title or "")
+                self.assertIn("1회", str(sent_emb.fields[0].value))
+
+                # Switch to voice leaderboard -> Bob is #1
+                lb_emb, _, _ = stats.build_rank_leaderboard_embed(guild, saved, board_type="voice", viewer_id=m_bob.id)
+                self.assertIn("음성 활동 랭크 순위", lb_emb.title or "")
+                self.assertIn("밥", lb_emb.description or "")
+                self.assertIn("6분", lb_emb.description or "")
+
+                # Non-admin blocked from admin settings mode & exclusion update
+                inter_non_admin = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=guild.id,
+                    user=m_alice,
+                    client=fake_client,
+                    data={"custom_id": "norosi:ActivityRankView:mode_settings"},
+                    response=MagicMock(is_done=MagicMock(return_value=False), send_message=AsyncMock(), defer=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                allowed = await sent_view.interaction_check(inter_non_admin)
+                self.assertFalse(allowed)
+
+                # Admin can open settings and update excluded channels/categories & clear them
+                inter_admin = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=guild.id,
+                    user=m_admin,
+                    client=fake_client,
+                    data={"custom_id": "norosi:ActivityRankView:excluded_channels_select"},
+                    response=MagicMock(is_done=MagicMock(return_value=False), defer=AsyncMock(), send_message=AsyncMock(), edit_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                    edit_original_response=AsyncMock(),
+                )
+                self.assertTrue(await sent_view.interaction_check(inter_admin))
+                await sent_view._handle_excluded_channels_update(inter_admin, [txt_ok, cat_excl])
+                after_upd = core.load_data()
+                self.assertEqual(rank_core.get_rank_excluded_channel_ids(after_upd, guild.id), {"201", "900"})
+                await sent_view._handle_excluded_channels_update(inter_admin, [])
+                after_clr = core.load_data()
+                self.assertEqual(rank_core.get_rank_excluded_channel_ids(after_clr, guild.id), set())
+
+                # Zero-arg SafeView reconstruction succeeds cleanly (restoring target & mode from message)
+                inter_restore = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=guild.id,
+                    user=m_alice,
+                    client=fake_client,
+                    message=types.SimpleNamespace(embeds=[sent_emb], components=[]),
+                )
+                rebuilt = core.reconstruct_safe_view(stats.ActivityRankView, inter_restore)
+                self.assertIsNotNone(rebuilt)
+                self.assertEqual(rebuilt.mode, "profile")
+                self.assertEqual(rebuilt.target_user.id, m_alice.id)
+                self.assertTrue(rebuilt.to_components())
+
+                # Normalization + Cloud merge + /데이터삭제 + /서버데이터삭제
+                norm_d = core.normalize_data({"activity_ranks": {"777": {"excluded_channels": ["900", "bad"], "users": {"1001": {"chat_count": 3, "chat_xp": 50, "voice_seconds": 120}}}}})
+                self.assertEqual(norm_d["activity_ranks"]["777"]["excluded_channels"], ["900"])
+                self.assertEqual(norm_d["activity_ranks"]["777"]["users"]["1001"]["voice_xp"], 20)
+
+                merged = core._merge_local_and_remote(
+                    {"activity_ranks": {"777": {"excluded_channels": ["900"], "users": {"1001": {"name": "앨리스", "chat_count": 5, "chat_xp": 90, "voice_seconds": 240}}}}},
+                    {"activity_ranks": {"777": {"excluded_channels": [], "users": {"1001": {"name": "앨리스", "chat_count": 2, "chat_xp": 30, "voice_seconds": 60}}}}},
+                )
+                self.assertEqual(merged["activity_ranks"]["777"]["excluded_channels"], ["900"])
+                self.assertEqual(merged["activity_ranks"]["777"]["users"]["1001"]["chat_count"], 5)
+                self.assertEqual(merged["activity_ranks"]["777"]["users"]["1001"]["voice_seconds"], 240)
+
+                core.delete_all_user_data(m_alice.id)
+                d_after_u = core.load_data()
+                self.assertNotIn(str(m_alice.id), d_after_u["activity_ranks"][str(guild.id)]["users"])
+                self.assertIn(str(m_bob.id), d_after_u["activity_ranks"][str(guild.id)]["users"])
+
+                core.delete_all_guild_data(guild.id)
+                d_after_g = core.load_data()
+                self.assertNotIn(str(guild.id), d_after_g.get("activity_ranks", {}))
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
 
 
 if __name__ == "__main__":
