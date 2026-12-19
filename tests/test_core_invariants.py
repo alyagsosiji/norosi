@@ -6323,6 +6323,12 @@ class TestFishingBanners(unittest.TestCase):
                     self.assertEqual(len(card_files), 1)
                     self.assertEqual(card_files[0].filename, "rank_card.png")
                     self.assertEqual(getattr(card_emb.image, "url", None), "attachment://rank_card.png")
+                    # 새로고침/탭 전환 시(cache_bust=True) 고유 파일명으로 캐시 무효화
+                    cb_emb, cb_files = await sent_view.build_embed_and_files(cache_bust=True)
+                    self.assertEqual(len(cb_files), 1)
+                    self.assertTrue(cb_files[0].filename.startswith(f"rank_card_{m_alice.id}_"))
+                    self.assertTrue(cb_files[0].filename.endswith(".png"))
+                    self.assertEqual(getattr(cb_emb.image, "url", None), f"attachment://{cb_files[0].filename}")
                     # 리더보드 탭 전환 시 첨부파일이 비워짐 (attachments=[])
                     lb_view_card = stats.ActivityRankView(guild=guild, data=saved, target_user=m_alice, mode="total", user=m_alice)
                     _, lb_files = await lb_view_card.build_embed_and_files()
@@ -6335,6 +6341,10 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertIn("음성 활동 랭크 순위", lb_emb.title or "")
                 self.assertIn("밥", lb_emb.description or "")
                 self.assertIn("6분", lb_emb.description or "")
+                # 타인 프로필 조회 후 순위표 전환 시 '내 현재 순위' 대신 대상 이름 표시
+                other_lb_view = stats.ActivityRankView(guild=guild, data=saved, target_user=m_bob, mode="voice", user=m_alice)
+                other_lb_emb = other_lb_view.build_embed()
+                self.assertTrue(any("밥 님의 현재 순위" in (f.name or "") for f in other_lb_emb.fields))
 
                 # 서버 관리자 뷰에서는 제외채널 버튼과 settings 드롭다운이 정상 노출됨
                 admin_view = stats.ActivityRankView(guild=guild, data=saved, target_user=m_admin, mode="profile", user=m_admin)
@@ -6375,7 +6385,7 @@ class TestFishingBanners(unittest.TestCase):
                 after_clr = core.load_data()
                 self.assertEqual(rank_core.get_rank_excluded_channel_ids(after_clr, guild.id), set())
 
-                # Zero-arg SafeView reconstruction succeeds cleanly (restoring target & mode from message)
+                # Zero-arg SafeView reconstruction succeeds cleanly (restoring target & mode & hiding admin controls for non-admin)
                 inter_restore = types.SimpleNamespace(
                     guild=guild,
                     guild_id=guild.id,
@@ -6387,7 +6397,19 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertIsNotNone(rebuilt)
                 self.assertEqual(rebuilt.mode, "profile")
                 self.assertEqual(rebuilt.target_user.id, m_alice.id)
+                self.assertNotIn("norosi:ActivityRankView:mode_settings", {getattr(c, "custom_id", None) for c in rebuilt.children})
                 self.assertTrue(rebuilt.to_components())
+
+                # user=None으로 초기화된 뷰도 비관리자 복원 시 관리자 컨트롤을 즉시 숨김
+                bare_rank_view = stats.ActivityRankView()
+                bare_rank_view._restore_from_message(inter_restore)
+                self.assertNotIn("norosi:ActivityRankView:mode_settings", {getattr(c, "custom_id", None) for c in bare_rank_view.children})
+
+                bare_stats_view = stats.ServerStatsDashboardView()
+                bare_stats_view._restore_from_message(inter_restore)
+                bare_stats_cids = {getattr(c, "custom_id", None) for c in bare_stats_view.children}
+                self.assertNotIn("norosi:ServerStatsDashboardView:excluded_channels_select", bare_stats_cids)
+                self.assertNotIn("norosi:ServerStatsDashboardView:clear_excluded_btn", bare_stats_cids)
 
                 # Normalization + Cloud merge + /데이터삭제 + /서버데이터삭제
                 norm_d = core.normalize_data({"activity_ranks": {"777": {"excluded_channels": ["900", "bad"], "users": {"1001": {"chat_count": 3, "chat_xp": 50, "voice_seconds": 120}}}}})
@@ -6410,6 +6432,240 @@ class TestFishingBanners(unittest.TestCase):
                 core.delete_all_guild_data(guild.id)
                 d_after_g = core.load_data()
                 self.assertNotIn(str(guild.id), d_after_g.get("activity_ranks", {}))
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
+    def test_bulk_role_assign_remove_and_auto_role_settings(self):
+        """Verify bulk role assign/remove all, AutoRoleConfigView, on_member_join sync, hierarchy safety, and /설정 exposure."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+        import discord
+        import community_core
+        import core
+        from cogs import community as community_cog
+        from cogs import dashboard as dashboard_cog
+        from cogs import roles as roles_cog
+
+        cleanup = self._setup_temp_env()
+        try:
+            async def _run():
+                class _FakeRole:
+                    def __init__(self, rid: int, name: str, position: int, *, default: bool = False, managed: bool = False, admin: bool = False):
+                        self.id = rid
+                        self.name = name
+                        self.position = position
+                        self._default = default
+                        self.managed = managed
+                        self.mention = f"<@&{rid}>"
+                        self.permissions = types.SimpleNamespace(administrator=admin)
+
+                    def is_default(self):
+                        return self._default
+
+                    def __lt__(self, other):
+                        return self.position < other.position
+
+                    def __ge__(self, other):
+                        return self.position >= other.position
+
+                    def __eq__(self, other):
+                        return isinstance(other, _FakeRole) and self.id == other.id
+
+                    def __hash__(self):
+                        return hash(self.id)
+
+                role_everyone = _FakeRole(1, "@everyone", 0, default=True)
+                role_member = _FakeRole(101, "멤버", 5)
+                role_event = _FakeRole(102, "이벤트", 6)
+                role_high = _FakeRole(103, "상위관리", 50, admin=True)
+                role_bot_top = _FakeRole(104, "봇역할", 20)
+                role_admin_top = _FakeRole(105, "관리자역할", 30, admin=True)
+
+                class _FakeMember(discord.Member):
+                    def __init__(self, uid: int, name: str, member_roles: list, *, bot: bool = False, top_role=None, perms=None, guild=None):
+                        self.id = uid
+                        self.name = name
+                        self.display_name = name
+                        self.mention = f"<@{uid}>"
+                        self.bot = bot
+                        self.roles = list(member_roles)
+                        self.top_role = top_role or (member_roles[-1] if member_roles else role_everyone)
+                        self.guild_permissions = perms or types.SimpleNamespace(administrator=False, manage_roles=False, manage_guild=False)
+                        self.guild = guild
+                        self.add_calls = []
+                        self.remove_calls = []
+
+                    async def add_roles(self, *r_objs, reason=None):
+                        self.add_calls.append(([r.id for r in r_objs], reason))
+                        for r in r_objs:
+                            if r not in self.roles:
+                                self.roles.append(r)
+
+                    async def remove_roles(self, *r_objs, reason=None):
+                        self.remove_calls.append(([r.id for r in r_objs], reason))
+                        for r in r_objs:
+                            if r in self.roles:
+                                self.roles.remove(r)
+
+                role_map = {r.id: r for r in (role_everyone, role_member, role_event, role_high, role_bot_top, role_admin_top)}
+                guild = types.SimpleNamespace(
+                    id=99001,
+                    name="역할테스트서버",
+                    owner=None,
+                    me=None,
+                    members=[],
+                    chunked=True,
+                    get_role=lambda rid: role_map.get(int(rid)),
+                    get_channel=lambda cid: None,
+                )
+
+                bot_me = _FakeMember(
+                    999, "norosi", [role_everyone, role_bot_top], bot=True, top_role=role_bot_top,
+                    perms=types.SimpleNamespace(administrator=False, manage_roles=True, manage_guild=True), guild=guild,
+                )
+                admin_user = _FakeMember(
+                    10, "서버관리자", [role_everyone, role_admin_top], bot=False, top_role=role_admin_top,
+                    perms=types.SimpleNamespace(administrator=True, manage_roles=True, manage_guild=True), guild=guild,
+                )
+                mod_low = _FakeMember(
+                    11, "하위역할관리자", [role_everyone, role_member], bot=False, top_role=role_member,
+                    perms=types.SimpleNamespace(administrator=False, manage_roles=True, manage_guild=False), guild=guild,
+                )
+                m1 = _FakeMember(1001, "유저1", [role_everyone], bot=False, guild=guild)
+                m2 = _FakeMember(1002, "유저2", [role_everyone, role_member], bot=False, guild=guild)
+                m3_bot = _FakeMember(1003, "서브봇", [role_everyone], bot=True, guild=guild)
+
+                guild.me = bot_me
+                guild.owner = admin_user
+                guild.members = [admin_user, m1, m2, m3_bot, bot_me]
+
+                # 1) Pure filter_bulk_role_targets: add/remove across humans, all, bots
+                t_add_h, skip_a_h, skip_s_h = roles_cog.filter_bulk_role_targets(guild.members, role_member, "add", "humans")
+                self.assertEqual([m.id for m in t_add_h], [10, 1001])
+                self.assertEqual(skip_a_h, 1)  # m2 already has role_member
+                self.assertEqual(skip_s_h, 2)  # m3_bot + bot_me skipped
+
+                t_add_all, skip_a_all, skip_s_all = roles_cog.filter_bulk_role_targets(guild.members, role_member, "add", "all")
+                self.assertEqual([m.id for m in t_add_all], [10, 1001, 1003, 999])
+                self.assertEqual(skip_a_all, 1)
+                self.assertEqual(skip_s_all, 0)
+
+                t_add_bots, skip_a_b, skip_s_b = roles_cog.filter_bulk_role_targets(guild.members, role_member, "add", "bots")
+                self.assertEqual([m.id for m in t_add_bots], [1003, 999])
+                self.assertEqual(skip_s_b, 3)
+
+                t_rem_h, skip_r_h, _ = roles_cog.filter_bulk_role_targets(guild.members, role_member, "remove", "humans")
+                self.assertEqual([m.id for m in t_rem_h], [1002])
+                self.assertEqual(skip_r_h, 2)  # admin_user + m1 don't have it
+
+                # 2) Hierarchy enforcement: mod_low cannot bulk-manage role_high or role_event (>= top_role)
+                ok_h, _ = await roles_cog._validate_bulk_role_permission(guild, mod_low, bot_me, role_high)
+                self.assertFalse(ok_h)
+                ok_bot_h, _ = await roles_cog._validate_bulk_role_permission(guild, admin_user, bot_me, role_high)
+                self.assertFalse(ok_bot_h)  # higher than bot top_role
+                ok_valid, _ = await roles_cog._validate_bulk_role_permission(guild, admin_user, bot_me, role_member)
+                self.assertTrue(ok_valid)
+
+                # 3) Execute bulk role ADD (humans only) & REMOVE (humans only)
+                fake_client = types.SimpleNamespace(user=bot_me, is_bot_owner_user=AsyncMock(return_value=False))
+                inter = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=guild.id,
+                    user=admin_user,
+                    client=fake_client,
+                    response=MagicMock(is_done=MagicMock(return_value=True), send_message=AsyncMock(), defer=AsyncMock(), edit_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                    edit_original_response=AsyncMock(),
+                )
+                res_add = await roles_cog._execute_bulk_role_job(
+                    inter, guild=guild, actor=admin_user, roles_list=[role_member], action="add", target_scope="humans", delay_sec=0.0, edit_original=True
+                )
+                self.assertTrue(res_add["ok"])
+                self.assertEqual(res_add["success"], 2)  # admin_user + m1
+                self.assertEqual(res_add["skipped"], 1)  # m2
+                self.assertIn(role_member, m1.roles)
+                self.assertNotIn(role_member, m3_bot.roles)
+                self.assertNotIn(guild.id, roles_cog._ACTIVE_BULK_ROLE_JOBS)
+
+                res_rem = await roles_cog._execute_bulk_role_job(
+                    inter, guild=guild, actor=admin_user, roles_list=[role_member], action="remove", target_scope="humans", delay_sec=0.0, edit_original=True
+                )
+                self.assertTrue(res_rem["ok"])
+                self.assertEqual(res_rem["success"], 3)  # admin_user, m1, m2 all removed
+                self.assertNotIn(role_member, m1.roles)
+                self.assertNotIn(role_member, m2.roles)
+
+                # 4) Auto-role config persistence + on_member_join delivery (even with welcome_enabled=False)
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    cfg = community_core.get_welcome_config(d, guild.id)
+                    self.assertTrue(cfg["auto_role_enabled"])
+                    self.assertFalse(cfg["auto_role_include_bots"])
+                    community_core.update_welcome_auto_roles(cfg, [role_member.id, role_event.id])
+                    cfg["welcome_enabled"] = False
+                    community_core.save_welcome_config(d, guild.id, cfg)
+                    core.save_data(d)
+
+                comm = community_cog.CommunityCog(fake_client)
+                new_human = _FakeMember(2001, "신규유저", [role_everyone], bot=False, guild=guild)
+                new_bot = _FakeMember(2002, "신규봇", [role_everyone], bot=True, guild=guild)
+                await comm.on_member_join(new_human)
+                await comm.on_member_join(new_bot)
+                self.assertIn(role_member, new_human.roles)
+                self.assertIn(role_event, new_human.roles)
+                self.assertNotIn(role_member, new_bot.roles)
+
+                # Disable auto_role_enabled -> human join receives nothing
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    cfg = community_core.get_welcome_config(d, guild.id)
+                    cfg["auto_role_enabled"] = False
+                    community_core.save_welcome_config(d, guild.id, cfg)
+                    core.save_data(d)
+                new_human_off = _FakeMember(2003, "비활성유저", [role_everyone], bot=False, guild=guild)
+                await comm.on_member_join(new_human_off)
+                self.assertNotIn(role_member, new_human_off.roles)
+
+                # Re-enable with auto_role_include_bots=True -> bot join also receives auto-roles
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    cfg = community_core.get_welcome_config(d, guild.id)
+                    cfg["auto_role_enabled"] = True
+                    cfg["auto_role_include_bots"] = True
+                    community_core.save_welcome_config(d, guild.id, cfg)
+                    core.save_data(d)
+                new_bot_on = _FakeMember(2004, "허용봇", [role_everyone], bot=True, guild=guild)
+                await comm.on_member_join(new_bot_on)
+                self.assertIn(role_member, new_bot_on.roles)
+
+                # 5) Zero-arg SafeView instantiation & embed generation for all new role views
+                for cls in (
+                    roles_cog.AutoRoleConfigView,
+                    roles_cog.BulkRoleManageView,
+                    roles_cog.BulkRoleConfirmView,
+                    roles_cog.BulkRoleProgressView,
+                    roles_cog.ReactionRoleStudioView,
+                ):
+                    inst = cls()
+                    self.assertTrue(inst.to_components())
+
+                ar_view = roles_cog.AutoRoleConfigView(admin_user.id, guild, community_core.get_welcome_config(core.load_data(), guild.id))
+                self.assertIn("신규 멤버 자동 역할 지급 설정", ar_view.build_embed().title)
+                bm_view = roles_cog.BulkRoleManageView(guild=guild, author=admin_user, selected_role_id=role_member.id)
+                self.assertIn("역할 전체 지급 / 전체 제거", bm_view.build_embed().title)
+
+                # 6) /설정 dashboard exposes Auto-Role & Role Management hub directly on ⚙️ 고급 1p
+                dash = dashboard_cog.MasterDashboardView(bot=fake_client, user=admin_user, guild=guild, data=core.load_data())
+                adv1_labels = [it["label"] for it in dash._pages_cache["advanced"][0]["items"]]
+                self.assertIn("자동 역할 지급", adv1_labels)
+                self.assertIn("역할 관리·전체지급", adv1_labels)
+                self.assertEqual(len(adv1_labels), 6)
+                self.assertEqual(dashboard_cog.SUB_MODE_PARENT_MAP.get("admin_roles"), ("advanced", 0))
+                self.assertEqual(core.CALLBACK_TO_FEATURE_KEY.get("_act_admin_auto_role"), "feat_admin_roles")
+                self.assertEqual(core.CALLBACK_TO_FEATURE_KEY.get("_sub_role_bulk_manage"), "feat_admin_roles")
 
             asyncio.run(_run())
         finally:

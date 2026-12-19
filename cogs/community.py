@@ -3539,7 +3539,7 @@ class WelcomeConfigView(core.SafeView):
                 f"• **입장 환영 알림:** {'🟢 **ON**' if c.get('welcome_enabled') else '🔴 **OFF**'} (채널: {w_ch})\n"
                 f"• **퇴장 작별 알림:** {'🟢 **ON**' if c.get('goodbye_enabled') else '🔴 **OFF**'} (채널: {g_ch})\n"
                 f"• **고해상도 PNG 배너 카드:** {'🖼️ **사용함 (ON)**' if c.get('banner_enabled', True) else '📝 **텍스트 임베드만 (OFF)**'}\n"
-                f"• **입장 시 자동 부여 역할:** {r_str}\n"
+                f"• **입장 시 자동 부여 역할:** {'🟢 **ON**' if (c.get('auto_role_enabled', True) and role_ids) else ('🔴 **OFF**' if role_ids else '⚪ **미설정**')} ({r_str})\n"
                 f"• **배너 포인트 색상:** `{c.get('accent_color', '#5865F2')}` *(프리셋: 블루·그린·골드·핑크·퍼플·레드·민트·하늘·주황)*\n\n"
                 f"📌 **[임베드 제목 설정]** *(비우거나 `없음` 입력 시 제목 제거)*\n"
                 f"• **환영 임베드 제목:** {w_title_disp} · **작별 임베드 제목:** {g_title_disp}\n\n"
@@ -5935,34 +5935,56 @@ class CommunityCog(commands.Cog):
     # ------------------------------------------
     # 리스너 2: on_member_join (#42 동시 입장 Raid 방어 + 👋 환영 배너 카드 & 자동 역할)
     # ------------------------------------------
+    async def _apply_member_auto_roles(self, member: discord.Member, w_cfg: Optional[dict] = None) -> list[discord.Role]:
+        """신규 멤버 입장 시 설정된 자동 역할을 부여합니다 (auto_role_enabled · auto_role_include_bots 준수)."""
+        if not member.guild:
+            return []
+        guild = member.guild
+        if w_cfg is None:
+            cached = core.get_cached_data_ro()
+            w_cfg = community_core.get_welcome_config(cached, guild.id)
+        if not w_cfg.get("auto_role_enabled", True):
+            return []
+        if member.bot and not w_cfg.get("auto_role_include_bots", False):
+            return []
+
+        role_ids = w_cfg.get("auto_role_ids") or ([w_cfg["auto_role_id"]] if w_cfg.get("auto_role_id") else [])
+        if not role_ids or not guild.me or not guild.me.guild_permissions.manage_roles:
+            return []
+
+        roles_to_add: list[discord.Role] = []
+        for rid in role_ids:
+            if not str(rid or "").isdigit():
+                continue
+            role_obj = guild.get_role(int(rid))
+            if (
+                role_obj
+                and not role_obj.is_default()
+                and not role_obj.managed
+                and role_obj < guild.me.top_role
+                and role_obj not in roles_to_add
+            ):
+                roles_to_add.append(role_obj)
+        if roles_to_add:
+            try:
+                await member.add_roles(*roles_to_add, reason="신규 멤버 입장 자동 역할 부여")
+                return roles_to_add
+            except Exception:
+                return []
+        return []
+
     async def _handle_member_welcome(self, member: discord.Member):
-        if not member.guild or member.bot:
+        if not member.guild:
             return
         guild = member.guild
         cached = core.get_cached_data_ro()
         w_cfg = community_core.get_welcome_config(cached, guild.id)
 
-        # 1) 입장 시 자동 역할 부여 (다중 역할 지원)
-        role_ids = w_cfg.get("auto_role_ids") or ([w_cfg["auto_role_id"]] if w_cfg.get("auto_role_id") else [])
-        if role_ids and guild.me and guild.me.guild_permissions.manage_roles:
-            roles_to_add: list[discord.Role] = []
-            for rid in role_ids:
-                if not str(rid or "").isdigit():
-                    continue
-                role_obj = guild.get_role(int(rid))
-                if (
-                    role_obj
-                    and not role_obj.is_default()
-                    and not role_obj.managed
-                    and role_obj < guild.me.top_role
-                    and role_obj not in roles_to_add
-                ):
-                    roles_to_add.append(role_obj)
-            if roles_to_add:
-                try:
-                    await member.add_roles(*roles_to_add, reason="신규 멤버 입장 자동 역할 부여")
-                except Exception:
-                    pass
+        # 1) 입장 시 자동 역할 부여 (다중 역할 지원 · auto_role_enabled/include_bots 준수)
+        await self._apply_member_auto_roles(member, w_cfg)
+
+        if member.bot:
+            return
 
         # 2) 환영 메시지 & PNG 배너 카드 발송
         if not w_cfg.get("welcome_enabled"):
@@ -6070,7 +6092,10 @@ class CommunityCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
-        if not member.guild or member.bot:
+        if not member.guild:
+            return
+        if member.bot:
+            await self._apply_member_auto_roles(member)
             return
 
         guild_id = member.guild.id

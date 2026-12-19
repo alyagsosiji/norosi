@@ -932,6 +932,7 @@ class ServerStatsDashboardView(core.SafeView):
         self.timeframe = "weekly" if timeframe == "weekly" else "daily"
         self.mode = "detailed" if mode == "detailed" else "summary"
         self.user = user
+        self._viewer_is_admin: Optional[bool] = None
         self.excluded_select: Optional[ServerStatsExcludedChannelsSelect] = None
         if self._can_manage_exclusions():
             initial_excl = get_stats_excluded_channel_ids(self.data, getattr(self.guild, "id", None))
@@ -944,7 +945,9 @@ class ServerStatsDashboardView(core.SafeView):
         self._update_button_styles()
 
     def _can_manage_exclusions(self) -> bool:
-        """서버 관리자(또는 재기동 복원용 user=None 상태)에게만 제외채널 대시보드 컨트롤을 노출합니다."""
+        """서버 관리자(또는 재기동 복원용 user=None 초기 상태)에게만 제외채널 대시보드 컨트롤을 노출합니다."""
+        if self._viewer_is_admin is not None:
+            return self._viewer_is_admin
         if self.user is None:
             return True
         return _is_stats_admin(self.user)
@@ -954,6 +957,15 @@ class ServerStatsDashboardView(core.SafeView):
             self.guild = interaction.guild
         if not self.data:
             self.data = core.get_cached_data_ro()
+        inter_user = getattr(interaction, "user", None)
+        if inter_user is not None:
+            self._viewer_is_admin = _is_stats_admin(inter_user)
+        if not self._can_manage_exclusions():
+            if getattr(self, "excluded_select", None) is not None and self.excluded_select in self.children:
+                self.remove_item(self.excluded_select)
+            self.excluded_select = None
+            if getattr(self, "clear_excluded_btn", None) in self.children:
+                self.remove_item(self.clear_excluded_btn)
         msg = getattr(interaction, "message", None)
         if msg:
             for row in getattr(msg, "components", []) or []:
@@ -1134,6 +1146,8 @@ def build_user_rank_embed(
     live_voice_map: Optional[dict] = None,
     has_card_image: bool = False,
     is_admin: bool = False,
+    summary: Optional[dict] = None,
+    card_filename: str = "rank_card.png",
 ) -> discord.Embed:
     """특정 멤버의 종합·채팅·음성 활동 랭크 대시보드 임베드(랭크 카드 포함)를 생성합니다."""
     guild_name = getattr(guild, "name", None) or "현재 서버"
@@ -1141,14 +1155,15 @@ def build_user_rank_embed(
     t_id = getattr(target, "id", 0) or 0
     t_name = getattr(target, "display_name", None) or getattr(target, "name", None) or "멤버"
 
-    summary = rank_core.get_user_rank_summary(
-        data,
-        guild_id,
-        t_id,
-        display_name=t_name,
-        live_chat_map=live_chat_map,
-        live_voice_map=live_voice_map,
-    )
+    if not (isinstance(summary, dict) and "total_info" in summary and "chat_info" in summary and "voice_info" in summary):
+        summary = rank_core.get_user_rank_summary(
+            data,
+            guild_id,
+            t_id,
+            display_name=t_name,
+            live_chat_map=live_chat_map,
+            live_voice_map=live_voice_map,
+        )
     total_info = summary["total_info"]
     chat_info = summary["chat_info"]
     voice_info = summary["voice_info"]
@@ -1161,8 +1176,6 @@ def build_user_rank_embed(
     v_users = summary.get("voice_ranked_users", 0)
 
     total_rank_txt = f"`#{t_rank:,}위` / `{t_users:,}명`" if t_rank else "순위권 외"
-    chat_rank_txt = f"`#{c_rank:,}위`" if c_rank else "미집계"
-    voice_rank_txt = f"`#{v_rank:,}위`" if v_rank else "미집계"
 
     voice_dur_txt = rank_core.format_voice_duration(summary["voice_seconds"])
     live_v = int(summary.get("live_voice_seconds", 0) or 0)
@@ -1176,15 +1189,13 @@ def build_user_rank_embed(
         embed = discord.Embed(
             title=f"🪪 {t_name} 님의 활동 랭크",
             description=(
-                f"🎖️ {total_info['tier_label']} · **Lv.{total_info['level']}** · 🏆 종합 {total_rank_txt}\n"
-                f"💬 채팅 `{summary['chat_count']:,}회` ({chat_rank_txt}) · "
-                f"🔊 음성 `{voice_dur_txt}` ({voice_rank_txt}){live_badge}\n"
-                f"🛡️ 도배 방지 적용 (`{int(rank_core.CHAT_COOLDOWN_SEC)}초` 쿨다운 · 중복 차단){excl_chip}"
+                f"{total_info['tier_label']} · **Lv.{total_info['level']}** · 🏆 종합 {total_rank_txt}"
+                f"{live_badge}{excl_chip}"
             ),
             color=discord.Color.from_rgb(*tier_rgb),
             timestamp=datetime.datetime.now(core.KST),
         )
-        embed.set_image(url="attachment://rank_card.png")
+        embed.set_image(url=f"attachment://{card_filename}")
     else:
         rem_xp = max(0, int(total_info["next_xp"]) - int(total_info["cur_xp"]))
         embed = discord.Embed(
@@ -1249,6 +1260,8 @@ def build_rank_leaderboard_embed(
     board_type: str = "total",
     page: int = 0,
     viewer_id: int = 0,
+    viewer_is_self: bool = True,
+    viewer_name: Optional[str] = None,
     live_chat_map: Optional[dict] = None,
     live_voice_map: Optional[dict] = None,
     is_admin: bool = False,
@@ -1280,6 +1293,7 @@ def build_rank_leaderboard_embed(
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
     podium_lines: list[str] = []
     rest_lines: list[str] = []
+    self_tag = " `나`" if viewer_is_self else " `조회`"
     for i, entry in enumerate(chunk, start=start_idx + 1):
         uid = entry["user_id"]
         display = entry["name"]
@@ -1289,7 +1303,7 @@ def build_rank_leaderboard_embed(
                 display = mem.display_name
         safe_name = core.truncate_text(display, 18)
         badge = medals.get(i, f"`#{i:02d}`")
-        me_mark = " `나`" if viewer_id and uid == str(viewer_id) else ""
+        me_mark = self_tag if viewer_id and uid == str(viewer_id) else ""
 
         if sort_key == "chat":
             c_lv = entry["chat_info"]
@@ -1357,8 +1371,13 @@ def build_rank_leaderboard_embed(
                 else:
                     gap = max(1, int(prev_row["total_xp"]) - int(my_row["total_xp"]))
                     gap_txt = f" · ⬆️ 앞 순위까지 `{gap:,} XP`"
+            rank_field_title = (
+                "📍 내 현재 순위"
+                if viewer_is_self
+                else f"📍 {core.truncate_text(viewer_name or my_row['name'], 18)} 님의 현재 순위"
+            )
             embed.add_field(
-                name="📍 내 현재 순위",
+                name=rank_field_title,
                 value=(
                     f"현재 탭 **`#{r_num:,}위`** / `{len(ranked):,}명`{gap_txt}\n"
                     f"💬 `{my_row['chat_count']:,}회` · 🔊 `{rank_core.format_voice_duration(my_row['voice_seconds'])}` · ✨ `{my_row['total_xp']:,} XP`"
@@ -1527,6 +1546,7 @@ class ActivityRankView(core.SafeView):
         self.data = data if isinstance(data, dict) else {}
         self.target_user = target_user or user
         self.user = user
+        self._viewer_is_admin: Optional[bool] = None
         self.mode = mode if mode in ("profile", "total", "chat", "voice", "settings") else "profile"
         if self.mode == "settings" and not self._is_admin_viewer():
             self.mode = "profile"
@@ -1537,7 +1557,9 @@ class ActivityRankView(core.SafeView):
         self._rebuild_items()
 
     def _is_admin_viewer(self) -> bool:
-        """서버 관리자(또는 재기동 복원용 user=None 상태)에게만 제외채널 설정 UI를 노출합니다."""
+        """서버 관리자(또는 재기동 복원용 user=None 초기 상태)에게만 제외채널 설정 UI를 노출합니다."""
+        if self._viewer_is_admin is not None:
+            return self._viewer_is_admin
         if self.user is None:
             return True
         return _is_stats_admin(self.user)
@@ -1547,8 +1569,11 @@ class ActivityRankView(core.SafeView):
             self.guild = interaction.guild
         if not self.data:
             self.data = core.get_cached_data_ro()
+        inter_user = getattr(interaction, "user", None)
+        if inter_user is not None:
+            self._viewer_is_admin = _is_stats_admin(inter_user)
         if self.target_user is None:
-            self.target_user = getattr(interaction, "user", None)
+            self.target_user = inter_user
         msg = getattr(interaction, "message", None)
         embeds = getattr(msg, "embeds", None) or []
         if embeds:
@@ -1587,19 +1612,31 @@ class ActivityRankView(core.SafeView):
             self.live_chat_map = lc
             self.live_voice_map = lv
 
-    def build_embed(self, *, has_card_image: bool = False) -> discord.Embed:
+    def build_embed(
+        self,
+        *,
+        has_card_image: bool = False,
+        summary: Optional[dict] = None,
+        card_filename: str = "rank_card.png",
+    ) -> discord.Embed:
         is_admin = self._is_admin_viewer()
         if self.mode == "settings":
             self.total_pages = 1
             return build_rank_settings_embed(self.guild, self.data)
         if self.mode in ("total", "chat", "voice"):
-            viewer_id = getattr(self.target_user or self.user, "id", 0) or 0
+            target_obj = self.target_user or self.user
+            viewer_id = getattr(target_obj, "id", 0) or 0
+            cmd_uid = getattr(self.user, "id", 0) or 0
+            viewer_is_self = (not cmd_uid) or (viewer_id == cmd_uid)
+            viewer_name = getattr(target_obj, "display_name", None) or getattr(target_obj, "name", None)
             emb, safe_pg, total_pgs = build_rank_leaderboard_embed(
                 self.guild,
                 self.data,
                 board_type=self.mode,
                 page=self.page,
                 viewer_id=viewer_id,
+                viewer_is_self=viewer_is_self,
+                viewer_name=viewer_name,
                 live_chat_map=self.live_chat_map,
                 live_voice_map=self.live_voice_map,
                 is_admin=is_admin,
@@ -1616,16 +1653,19 @@ class ActivityRankView(core.SafeView):
             live_voice_map=self.live_voice_map,
             has_card_image=has_card_image,
             is_admin=is_admin,
+            summary=summary,
+            card_filename=card_filename,
         )
 
-    async def build_embed_and_files(self) -> tuple[discord.Embed, list[discord.File]]:
+    async def build_embed_and_files(self, *, cache_bust: bool = False) -> tuple[discord.Embed, list[discord.File]]:
         """현재 모드에 맞는 임베드와 첨부 파일(profile 모드 시 PNG 랭크 카드)을 생성합니다."""
         if self.mode != "profile":
             return self.build_embed(has_card_image=False), []
 
+        card_summary = None
         png_buf = None
         try:
-            _, png_buf = await rank_core.build_activity_rank_card_bytes(
+            card_summary, png_buf = await rank_core.build_activity_rank_card_bytes(
                 self.guild,
                 self.data,
                 self.target_user or self.user,
@@ -1634,11 +1674,28 @@ class ActivityRankView(core.SafeView):
             )
         except Exception as e:
             print(f"⚠️ [stats] 랭크 카드 이미지 생성 실패 (임베드 폴백): {e}", flush=True)
+            card_summary = None
             png_buf = None
 
         has_card = png_buf is not None
-        embed = self.build_embed(has_card_image=has_card)
-        files = [discord.File(fp=png_buf, filename="rank_card.png")] if has_card else []
+        if has_card and cache_bust:
+            t_uid = getattr(self.target_user or self.user, "id", 0) or 0
+            nonce = int(datetime.datetime.now(core.KST).timestamp() * 1000) % 1_000_000
+            card_filename = f"rank_card_{t_uid}_{nonce}.png"
+        else:
+            card_filename = "rank_card.png"
+
+        valid_summary = (
+            card_summary
+            if isinstance(card_summary, dict) and "total_info" in card_summary
+            else None
+        )
+        embed = self.build_embed(
+            has_card_image=has_card,
+            summary=valid_summary,
+            card_filename=card_filename,
+        )
+        files = [discord.File(fp=png_buf, filename=card_filename)] if has_card else []
         return embed, files
 
     def _rebuild_items(self):
@@ -1789,9 +1846,23 @@ class ActivityRankView(core.SafeView):
                 await stats_cog._flush_rank_stats(settle_live=True, guild_id=getattr(self.guild, "id", None))
             self.data = await asyncio.to_thread(core.load_data)
         self._refresh_live_maps_from_client(getattr(interaction, "client", None))
-        embed, files = await self.build_embed_and_files()
+        embed, files = await self.build_embed_and_files(cache_bust=True)
         self._rebuild_items()
-        await core.safe_edit_response(interaction, embed=embed, attachments=files, view=self)
+        if files:
+            try:
+                await core.safe_edit_response(
+                    interaction,
+                    embed=embed,
+                    attachments=files,
+                    view=self,
+                    raise_on_error=True,
+                )
+            except Exception as edit_err:
+                print(f"⚠️ [stats] 랭크 카드 첨부 편집 실패 (임베드 폴백): {edit_err}", flush=True)
+                fallback_embed = self.build_embed(has_card_image=False)
+                await core.safe_edit_response(interaction, embed=fallback_embed, attachments=[], view=self)
+        else:
+            await core.safe_edit_response(interaction, embed=embed, attachments=[], view=self)
 
     async def _switch_mode(self, interaction: discord.Interaction, new_mode: str) -> None:
         self.mode = new_mode
@@ -1859,7 +1930,7 @@ class ActivityRankView(core.SafeView):
             self.data = await asyncio.to_thread(core.load_data)
 
         self._refresh_live_maps_from_client(getattr(interaction, "client", None))
-        embed, files = await self.build_embed_and_files()
+        embed, files = await self.build_embed_and_files(cache_bust=True)
         self._rebuild_items()
         await core.safe_edit_response(interaction, embed=embed, attachments=files, view=self)
 
@@ -4088,10 +4159,18 @@ class StatsCog(commands.Cog):
         )
         embed, files = await view.build_embed_and_files()
         view._rebuild_items()
+        sent_msg = None
         if files:
-            await interaction.followup.send(embed=embed, files=files, view=view, wait=True)
+            try:
+                sent_msg = await interaction.followup.send(embed=embed, files=files, view=view, wait=True)
+            except Exception as send_err:
+                print(f"⚠️ [stats] 랭크 카드 첨부 전송 실패 (임베드 폴백): {send_err}", flush=True)
+                fallback_embed = view.build_embed(has_card_image=False)
+                sent_msg = await interaction.followup.send(embed=fallback_embed, view=view, wait=True)
         else:
-            await interaction.followup.send(embed=embed, view=view, wait=True)
+            sent_msg = await interaction.followup.send(embed=embed, view=view, wait=True)
+        if sent_msg is not None:
+            view.message = sent_msg
 
     @app_commands.command(name="서버통계", description="서버의 일일/주간 채팅량, 채널별 점유율, 음성 실시간 현황, 출석률 대시보드를 출력하고 비공개(집계 제외) 채널을 설정합니다.")
     @app_commands.describe(

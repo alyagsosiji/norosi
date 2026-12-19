@@ -12,12 +12,14 @@ norosi Bot - 이모지 반응 역할 (Reaction Roles) 종합 관리 Cog
 import asyncio
 import datetime
 import re
-from typing import Optional
+import time
+from typing import Literal, Optional
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+import community_core
 import core
 
 
@@ -58,8 +60,9 @@ def _check_caller_role_hierarchy(
     user: discord.abc.User,
     target_role: discord.Role,
     is_bot_owner: bool = False,
+    context: str = "반응역할",
 ) -> tuple[bool, str]:
-    """호출자가 본인보다 높거나 같은 서열의 역할 또는 관리자 권한 역할을 반응역할로 지정하여 권한 상승하는 것을 차단"""
+    """호출자가 본인보다 높거나 같은 서열의 역할 또는 관리자 권한 역할을 지정하여 권한 상승하는 것을 차단"""
     if not isinstance(user, discord.Member):
         return False, "❌ 서버 멤버만 역할을 설정할 수 있습니다."
     if is_bot_owner or user == user.guild.owner:
@@ -67,12 +70,12 @@ def _check_caller_role_hierarchy(
     if target_role.permissions.administrator and not user.guild_permissions.administrator:
         return (
             False,
-            f"❌ 관리자(Administrator) 권한이 포함된 역할(`{target_role.name}`)은 서버 관리자만 반응역할로 지정할 수 있습니다.",
+            f"❌ 관리자(Administrator) 권한이 포함된 역할(`{target_role.name}`)은 서버 관리자만 {context}로 지정할 수 있습니다.",
         )
     if target_role >= user.top_role:
         return (
             False,
-            f"❌ 본인의 최고 역할(`{user.top_role.name}`)보다 높거나 같은 서열의 역할(`{target_role.name}`)은 반응역할로 설정할 수 없습니다.",
+            f"❌ 본인의 최고 역할(`{user.top_role.name}`)보다 높거나 같은 서열의 역할(`{target_role.name}`)은 {context}로 설정할 수 없습니다.",
         )
     return True, "OK"
 
@@ -1172,7 +1175,7 @@ class ReactionRoleListView(core.SafeView):
 
 class ReactionRoleStudioView(core.SafeView):
     """서버 관리자용 반응역할 종합 메인 스튜디오 뷰"""
-    def __init__(self, guild: discord.Guild, author: discord.Member):
+    def __init__(self, guild: Optional[discord.Guild] = None, author: Optional[discord.Member] = None):
         super().__init__(timeout=600)
         self.guild = guild
         self.author = author
@@ -1194,15 +1197,22 @@ class ReactionRoleStudioView(core.SafeView):
 
     def build_dashboard_embed(self) -> discord.Embed:
         data = core.get_cached_data_ro()
-        guild_rr = core.get_guild_reaction_roles(data, self.guild.id)
+        gid = self.guild.id if self.guild else 0
+        gname = self.guild.name if self.guild else "서버"
+        guild_rr = core.get_guild_reaction_roles(data, gid) if gid else {}
         total_panels = len(guild_rr)
         total_roles = sum(len(c.get("roles", [])) for c in guild_rr.values())
+        w_cfg = community_core.get_welcome_config(data, gid) if gid else {}
+        ar_ids = w_cfg.get("auto_role_ids") or []
+        ar_state = "🟢 ON" if (w_cfg.get("auto_role_enabled", True) and ar_ids) else ("🔴 OFF" if ar_ids else "⚪ 미설정")
 
         return discord.Embed(
-            title="🎭 반응 역할 설정",
+            title="🎭 역할 관리 & 반응 역할 스튜디오",
             description=(
-                f"📊 **{self.guild.name}** 현황\n"
-                f"• 활성 반응역할 패널: **`{total_panels}개`** · 배정 역할: **`{total_roles}개`**"
+                f"📊 **{gname}** 현황\n"
+                f"• 활성 반응역할 패널: **`{total_panels}개`** · 배정 역할: **`{total_roles}개`**\n"
+                f"• 신규 입장 자동 역할: **{ar_state}** (`{len(ar_ids)}개`)\n"
+                f"• 아래 버튼으로 반응역할, 신규 입장 자동 역할, 역할 전체 지급/제거를 바로 설정할 수 있습니다."
             ),
             color=discord.Color.from_rgb(114, 137, 218),
             timestamp=datetime.datetime.now(core.KST)
@@ -1223,16 +1233,24 @@ class ReactionRoleStudioView(core.SafeView):
     @discord.ui.button(label="📋 등록 목록 & 관리", style=discord.ButtonStyle.secondary, row=1)
     async def list_panels_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
         data = await asyncio.to_thread(core.load_data)
-        guild_rr = core.get_guild_reaction_roles(data, self.guild.id)
+        guild_rr = core.get_guild_reaction_roles(data, guild.id)
         entries = list(guild_rr.items())
-        list_view = ReactionRoleListView(self.guild.id, entries)
+        list_view = ReactionRoleListView(guild.id, entries)
         await core.safe_send_response(interaction, embed=list_view.build_embed(), view=list_view, ephemeral=True)
 
     @discord.ui.button(label="🛡️ 봇 권한 상태 점검", style=discord.ButtonStyle.secondary, row=1)
     async def check_perms_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        bot_member = await _safe_get_bot_member(self.guild, interaction.client.user)
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
+        bot_member = await _safe_get_bot_member(guild, interaction.client.user)
         if not bot_member:
             await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
             return
@@ -1260,7 +1278,1010 @@ class ReactionRoleStudioView(core.SafeView):
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.guild and interaction.guild:
+            self.guild = interaction.guild
         await core.safe_edit_response(interaction, embed=self.build_dashboard_embed(), view=self)
+
+    @discord.ui.button(label="✨ 자동 역할 설정", style=discord.ButtonStyle.success, row=2)
+    async def open_auto_role_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        cfg = community_core.get_welcome_config(data, guild.id)
+        ar_view = AutoRoleConfigView(interaction.user.id, guild, cfg)
+        await core.safe_send_response(interaction, embed=ar_view.build_embed(), view=ar_view, ephemeral=True)
+
+    @discord.ui.button(label="👥 역할 전체 지급·제거", style=discord.ButtonStyle.primary, row=2)
+    async def open_bulk_role_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        await _ensure_guild_members(guild)
+        bulk_view = BulkRoleManageView(guild=guild, author=interaction.user)
+        await core.safe_send_response(interaction, embed=bulk_view.build_embed(), view=bulk_view, ephemeral=True)
+
+
+# ==========================================
+# 👥 역할 전체 지급 / 전체 제거 엔진 & 자동 역할 지급 패널
+# ==========================================
+BULK_ROLE_SCOPE_ORDER: tuple[str, ...] = ("humans", "all", "bots")
+BULK_ROLE_SCOPE_META: dict[str, tuple[str, str]] = {
+    "humans": ("👤 일반 멤버만 (봇 제외)", "일반 멤버"),
+    "all": ("🌐 전체 멤버 (봇 포함)", "전체 멤버"),
+    "bots": ("🤖 봇만", "봇"),
+}
+BULK_ROLE_CHOICE_TO_SCOPE: dict[str, str] = {
+    "일반 멤버만 (봇 제외)": "humans",
+    "전체 (봇 포함)": "all",
+    "봇만": "bots",
+}
+_ACTIVE_BULK_ROLE_JOBS: dict[int, dict] = {}
+
+
+def format_bulk_role_scope_label(target_scope: str) -> str:
+    return BULK_ROLE_SCOPE_META.get(target_scope, BULK_ROLE_SCOPE_META["humans"])[0]
+
+
+def filter_bulk_role_targets(
+    members: list,
+    role: discord.Role,
+    action: str,
+    target_scope: str = "humans",
+) -> tuple[list, int, int]:
+    """
+    서버 멤버 목록에서 일괄 역할 지급/제거 대상 멤버를 선별합니다.
+    반환값: (실제_작업_대상_멤버_목록, 이미_보유_또는_미보유_건너뜀_수, 대상_범위_제외_수)
+    """
+    scope = target_scope if target_scope in BULK_ROLE_SCOPE_META else "humans"
+    act = "remove" if str(action).lower() == "remove" else "add"
+    target_rid = int(getattr(role, "id", 0) or 0)
+
+    targets: list = []
+    skipped_already = 0
+    skipped_scope = 0
+
+    for member in members or []:
+        is_bot = bool(getattr(member, "bot", False))
+        if scope == "humans" and is_bot:
+            skipped_scope += 1
+            continue
+        if scope == "bots" and not is_bot:
+            skipped_scope += 1
+            continue
+
+        m_roles = getattr(member, "roles", None) or []
+        has_role = any(int(getattr(r, "id", 0) or 0) == target_rid for r in m_roles)
+        if act == "add":
+            if has_role:
+                skipped_already += 1
+            else:
+                targets.append(member)
+        else:
+            if has_role:
+                targets.append(member)
+            else:
+                skipped_already += 1
+
+    return targets, skipped_already, skipped_scope
+
+
+def cancel_bulk_role_job(guild_id: int) -> bool:
+    job = _ACTIVE_BULK_ROLE_JOBS.get(int(guild_id))
+    if not job:
+        return False
+    job["cancelled"] = True
+    return True
+
+
+def _make_bulk_progress_bar(done: int, total: int, width: int = 12) -> str:
+    if total <= 0:
+        return "█" * width + " `100%`"
+    ratio = max(0.0, min(1.0, done / total))
+    filled = int(round(ratio * width))
+    pct = int(round(ratio * 100))
+    return f"{'█' * filled}{'░' * (width - filled)} `{pct}%`"
+
+
+async def _ensure_guild_members(guild: Optional[discord.Guild]) -> list:
+    if not guild:
+        return []
+    try:
+        if not getattr(guild, "chunked", True) and hasattr(guild, "chunk"):
+            await guild.chunk(cache=True)
+    except Exception:
+        pass
+    return list(getattr(guild, "members", None) or [])
+
+
+async def _validate_bulk_role_permission(
+    guild: Optional[discord.Guild],
+    actor: discord.abc.User,
+    bot_user: Optional[discord.abc.User],
+    role: discord.Role,
+    *,
+    context: str = "역할 일괄 관리",
+) -> tuple[bool, str]:
+    if not guild:
+        return False, "❌ 서버 채널에서만 사용할 수 있습니다."
+    is_owner = bool(core.BOT_OWNER_ID and getattr(actor, "id", 0) == core.BOT_OWNER_ID)
+    ok_hier, hier_msg = _check_caller_role_hierarchy(actor, role, is_bot_owner=is_owner, context=context)
+    if not ok_hier:
+        return False, hier_msg
+    bot_member = await _safe_get_bot_member(guild, bot_user)
+    if not bot_member:
+        return False, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요."
+    can_assign, bot_reason = core.check_role_assignable(bot_member, role)
+    if not can_assign:
+        return False, f"⚠️ `{role.name}` 검증 실패: {bot_reason}"
+    return True, "OK"
+
+
+class BulkRoleProgressView(core.SafeView):
+    """진행 중인 역할 전체 지급/제거 작업을 중지할 수 있는 컨트롤 뷰"""
+
+    def __init__(self, guild_id: int = 0, author_id: int = 0):
+        super().__init__(timeout=900)
+        self.guild_id = int(guild_id or 0)
+        self.author_id = int(author_id or 0)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if interaction.user.id == self.author_id:
+            return True
+        if interaction.guild and isinstance(interaction.user, discord.Member):
+            if interaction.user.guild_permissions.administrator or interaction.user.guild_permissions.manage_roles:
+                return True
+        if core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID:
+            return True
+        await core.safe_send_response(interaction, "❌ 작업을 시작한 관리자 또는 역할 관리 권한자만 중지할 수 있습니다.", ephemeral=True)
+        return False
+
+    @discord.ui.button(label="🛑 작업 중지", style=discord.ButtonStyle.danger, row=0)
+    async def stop_job_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        if cancel_bulk_role_job(gid):
+            button.disabled = True
+            button.label = "🛑 중지 요청됨..."
+            await core.safe_edit_response(interaction, view=self)
+            await core.safe_send_response(interaction, "🛑 진행 중인 역할 일괄 작업에 중지 요청을 보냈습니다.", ephemeral=True)
+        else:
+            button.disabled = True
+            await core.safe_edit_response(interaction, view=self)
+            await core.safe_send_response(interaction, "ℹ️ 이미 완료되었거나 진행 중인 작업이 없습니다.", ephemeral=True)
+
+
+async def _execute_bulk_role_job(
+    interaction: discord.Interaction,
+    *,
+    guild: discord.Guild,
+    actor: discord.abc.User,
+    roles_list: list[discord.Role],
+    action: str,
+    target_scope: str = "humans",
+    delay_sec: float = 0.35,
+    edit_original: bool = True,
+) -> dict:
+    """서버 멤버 전체를 대상으로 역할을 일괄 지급하거나 일괄 제거합니다."""
+    act = "remove" if str(action).lower() == "remove" else "add"
+    act_title = "역할 전체 제거" if act == "remove" else "역할 전체 지급"
+    act_emoji = "🗑️" if act == "remove" else "✅"
+    scope_label = format_bulk_role_scope_label(target_scope)
+
+    valid_roles: list[discord.Role] = []
+    seen_rids: set[int] = set()
+    for r in roles_list or []:
+        if not r or r.id in seen_rids:
+            continue
+        ok, err_msg = await _validate_bulk_role_permission(
+            guild, actor, getattr(interaction.client, "user", None), r, context=act_title
+        )
+        if not ok:
+            if edit_original:
+                await core.safe_edit_response(interaction, content=err_msg, embed=None, view=None)
+            else:
+                await core.safe_send_response(interaction, err_msg, ephemeral=True)
+            return {"ok": False, "error": err_msg, "success": 0, "skipped": 0, "failed": 0, "cancelled": False}
+        seen_rids.add(r.id)
+        valid_roles.append(r)
+
+    if not valid_roles:
+        msg = "❌ 처리할 유효한 역할이 없습니다."
+        if edit_original:
+            await core.safe_edit_response(interaction, content=msg, embed=None, view=None)
+        else:
+            await core.safe_send_response(interaction, msg, ephemeral=True)
+        return {"ok": False, "error": msg, "success": 0, "skipped": 0, "failed": 0, "cancelled": False}
+
+    if guild.id in _ACTIVE_BULK_ROLE_JOBS:
+        msg = "⏳ 이 서버에서 이미 역할 일괄 작업이 진행 중입니다. 완료되거나 중지된 후 다시 시도해 주세요."
+        if edit_original:
+            await core.safe_edit_response(interaction, content=msg, embed=None, view=None)
+        else:
+            await core.safe_send_response(interaction, msg, ephemeral=True)
+        return {"ok": False, "error": msg, "success": 0, "skipped": 0, "failed": 0, "cancelled": False}
+
+    members = await _ensure_guild_members(guild)
+    work_items: list[tuple[discord.Member, list[discord.Role]]] = []
+    skipped_already = 0
+    skipped_scope = 0
+
+    if len(valid_roles) == 1:
+        single_role = valid_roles[0]
+        targets, skipped_already, skipped_scope = filter_bulk_role_targets(
+            members, single_role, act, target_scope=target_scope
+        )
+        work_items = [(m, [single_role]) for m in targets]
+    else:
+        scope = target_scope if target_scope in BULK_ROLE_SCOPE_META else "humans"
+        for m in members:
+            is_bot = bool(getattr(m, "bot", False))
+            if scope == "humans" and is_bot:
+                skipped_scope += 1
+                continue
+            if scope == "bots" and not is_bot:
+                skipped_scope += 1
+                continue
+            m_rids = {int(getattr(r, "id", 0) or 0) for r in (getattr(m, "roles", None) or [])}
+            delta = [r for r in valid_roles if (r.id in m_rids if act == "remove" else r.id not in m_rids)]
+            if delta:
+                work_items.append((m, delta))
+            else:
+                skipped_already += 1
+
+    roles_disp = ", ".join(r.mention for r in valid_roles)
+    skip_label = "미보유(건너뜀)" if act == "remove" else "이미 보유(건너뜀)"
+
+    if not work_items:
+        empty_embed = discord.Embed(
+            title=f"ℹ️ {act_title} — 처리할 대상이 없습니다",
+            description=(
+                f"• **대상 역할:** {roles_disp}\n"
+                f"• **적용 범위:** {scope_label}\n"
+                f"• **{skip_label}:** `{skipped_already:,}명`\n"
+                f"• **범위 외 제외:** `{skipped_scope:,}명`"
+            ),
+            color=discord.Color.light_grey(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        if edit_original:
+            await core.safe_edit_response(interaction, content=None, embed=empty_embed, view=None)
+        else:
+            await core.safe_send_response(interaction, embed=empty_embed, ephemeral=True)
+        return {
+            "ok": True,
+            "success": 0,
+            "skipped": skipped_already,
+            "skipped_scope": skipped_scope,
+            "failed": 0,
+            "cancelled": False,
+        }
+
+    job_state = {
+        "guild_id": guild.id,
+        "author_id": getattr(actor, "id", 0),
+        "action": act,
+        "cancelled": False,
+        "started_at": time.monotonic(),
+    }
+    _ACTIVE_BULK_ROLE_JOBS[guild.id] = job_state
+
+    total_targets = len(work_items)
+    success_cnt = 0
+    failed_cnt = 0
+    failed_samples: list[str] = []
+    progress_view = BulkRoleProgressView(guild_id=guild.id, author_id=getattr(actor, "id", 0))
+
+    def _build_progress_embed(done_cnt: int, finished: bool = False) -> discord.Embed:
+        elapsed = max(0.0, time.monotonic() - job_state["started_at"])
+        is_cancelled = bool(job_state.get("cancelled"))
+        if finished:
+            if is_cancelled:
+                title = f"🛑 {act_title} 중지됨"
+                color = discord.Color.orange()
+            elif failed_cnt > 0 and success_cnt == 0:
+                title = f"⚠️ {act_title} 완료 (일부 실패)"
+                color = discord.Color.red()
+            else:
+                title = f"{act_emoji} {act_title} 완료"
+                color = discord.Color.green() if act == "add" else discord.Color.from_rgb(237, 66, 69)
+        else:
+            title = f"⏳ {act_title} 진행 중..."
+            color = discord.Color.blurple()
+
+        lines = [
+            f"• **대상 역할:** {roles_disp}",
+            f"• **적용 범위:** {scope_label}",
+            f"• **진행률:** {_make_bulk_progress_bar(done_cnt, total_targets)} (`{done_cnt:,} / {total_targets:,}명`)",
+            f"• **성공:** `{success_cnt:,}명` · **{skip_label}:** `{skipped_already:,}명` · **실패:** `{failed_cnt:,}명`",
+        ]
+        if skipped_scope > 0:
+            lines.append(f"• **범위 외 제외:** `{skipped_scope:,}명`")
+        if finished:
+            lines.append(f"• **소요 시간:** `{elapsed:.1f}초` · **실행자:** {getattr(actor, 'mention', str(actor))}")
+        if failed_samples:
+            lines.append(f"• **실패 예시:** {', '.join(failed_samples[:5])}")
+        return discord.Embed(
+            title=title,
+            description="\n".join(lines),
+            color=color,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
+    try:
+        if edit_original:
+            await core.safe_edit_response(interaction, content=None, embed=_build_progress_embed(0, finished=False), view=progress_view)
+        else:
+            await core.safe_send_response(interaction, embed=_build_progress_embed(0, finished=False), view=progress_view, ephemeral=True)
+
+        last_update_ts = time.monotonic()
+        reason_txt = f"{act_title} (실행자: {getattr(actor, 'display_name', getattr(actor, 'name', '관리자'))})"
+
+        for idx, (member, delta_roles) in enumerate(work_items, start=1):
+            if job_state.get("cancelled"):
+                break
+            try:
+                if act == "remove":
+                    await member.remove_roles(*delta_roles, reason=reason_txt)
+                else:
+                    await member.add_roles(*delta_roles, reason=reason_txt)
+                success_cnt += 1
+            except Exception:
+                failed_cnt += 1
+                if len(failed_samples) < 5:
+                    failed_samples.append(f"`{getattr(member, 'display_name', getattr(member, 'name', member.id))}`")
+
+            now_ts = time.monotonic()
+            if idx < total_targets and (idx % 10 == 0 or (now_ts - last_update_ts) >= 2.5):
+                last_update_ts = now_ts
+                try:
+                    await core.safe_edit_response(interaction, embed=_build_progress_embed(idx, finished=False), view=progress_view)
+                except Exception:
+                    pass
+
+            if delay_sec > 0 and idx < total_targets and not job_state.get("cancelled"):
+                await asyncio.sleep(delay_sec)
+
+        done_final = success_cnt + failed_cnt
+        final_embed = _build_progress_embed(done_final, finished=True)
+        await core.safe_edit_response(interaction, content=None, embed=final_embed, view=None)
+        return {
+            "ok": True,
+            "success": success_cnt,
+            "skipped": skipped_already,
+            "skipped_scope": skipped_scope,
+            "failed": failed_cnt,
+            "cancelled": bool(job_state.get("cancelled")),
+        }
+    finally:
+        _ACTIVE_BULK_ROLE_JOBS.pop(guild.id, None)
+
+
+class BulkRoleConfirmView(core.SafeView):
+    """/역할전체지급 · /역할전체제거 실행 전 인원 미리보기 및 확인 뷰"""
+
+    def __init__(
+        self,
+        guild: Optional[discord.Guild] = None,
+        author: Optional[discord.abc.User] = None,
+        role: Optional[discord.Role] = None,
+        action: str = "add",
+        target_scope: str = "humans",
+    ):
+        super().__init__(timeout=300)
+        self.guild = guild
+        self.author = author
+        self.role = role
+        self.action = "remove" if str(action).lower() == "remove" else "add"
+        self.target_scope = target_scope if target_scope in BULK_ROLE_SCOPE_META else "humans"
+        self._sync_buttons()
+
+    def _sync_buttons(self):
+        if self.action == "remove":
+            self.confirm_btn.label = "🗑️ 역할 전체 제거 실행"
+            self.confirm_btn.style = discord.ButtonStyle.danger
+        else:
+            self.confirm_btn.label = "✅ 역할 전체 지급 실행"
+            self.confirm_btn.style = discord.ButtonStyle.success
+        scope_short = BULK_ROLE_SCOPE_META[self.target_scope][1]
+        self.scope_btn.label = f"🎯 대상: {scope_short}"
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if self.author and interaction.user.id != self.author.id:
+            await core.safe_send_response(interaction, "❌ 명령어를 실행한 관리자만 조작할 수 있습니다.", ephemeral=True)
+            return False
+        return True
+
+    def build_embed(self) -> discord.Embed:
+        act_title = "역할 전체 제거" if self.action == "remove" else "역할 전체 지급"
+        scope_label = format_bulk_role_scope_label(self.target_scope)
+        role_disp = self.role.mention if self.role else "`미선택`"
+        members = list(getattr(self.guild, "members", None) or []) if self.guild else []
+        if self.role and members:
+            targets, skipped_already, skipped_scope = filter_bulk_role_targets(
+                members, self.role, self.action, target_scope=self.target_scope
+            )
+        else:
+            targets, skipped_already, skipped_scope = [], 0, 0
+
+        skip_label = "미보유로 건너뜀" if self.action == "remove" else "이미 보유로 건너뜀"
+        action_verb = "제거될" if self.action == "remove" else "지급될"
+        color = discord.Color.from_rgb(237, 66, 69) if self.action == "remove" else discord.Color.from_rgb(87, 242, 135)
+
+        return discord.Embed(
+            title=f"{'🗑️' if self.action == 'remove' else '👥'} {act_title} 실행 전 확인",
+            description=(
+                f"• **선택 역할:** {role_disp}\n"
+                f"• **적용 대상:** {scope_label}\n"
+                f"• **실제 {action_verb} 인원:** **`{len(targets):,}명`**\n"
+                f"• **{skip_label}:** `{skipped_already:,}명` · **범위 외 제외:** `{skipped_scope:,}명`\n\n"
+                f"⚠️ 실행 버튼을 누르면 대상 멤버에게 즉시 **{act_title}**이 시작됩니다. (진행 중 언제든 중지 가능)"
+            ),
+            color=color,
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
+    @discord.ui.button(label="✅ 역할 전체 지급 실행", style=discord.ButtonStyle.success, row=0)
+    async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild or not self.role:
+            await core.safe_send_response(interaction, "❌ 대상 서버 또는 역할 정보가 없습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        await _execute_bulk_role_job(
+            interaction,
+            guild=guild,
+            actor=interaction.user,
+            roles_list=[self.role],
+            action=self.action,
+            target_scope=self.target_scope,
+            edit_original=True,
+        )
+
+    @discord.ui.button(label="🎯 대상: 일반 멤버", style=discord.ButtonStyle.secondary, row=0)
+    async def scope_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        idx = BULK_ROLE_SCOPE_ORDER.index(self.target_scope)
+        self.target_scope = BULK_ROLE_SCOPE_ORDER[(idx + 1) % len(BULK_ROLE_SCOPE_ORDER)]
+        self._sync_buttons()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="❌ 취소", style=discord.ButtonStyle.secondary, row=0)
+    async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_edit_response(
+            interaction,
+            content="❌ 역할 일괄 작업을 취소했습니다.",
+            embed=None,
+            view=None,
+        )
+
+
+class BulkRoleRoleSelect(discord.ui.RoleSelect):
+    def __init__(self):
+        super().__init__(
+            placeholder="🎯 전체 지급 또는 전체 제거할 역할을 선택하세요...",
+            min_values=1,
+            max_values=1,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        view: BulkRoleManageView = self.view  # type: ignore
+        guild = view.guild or interaction.guild
+        if not guild or not self.values:
+            await core.safe_send_response(interaction, "❌ 역할을 확인할 수 없습니다.", ephemeral=True)
+            return
+        role = self.values[0]
+        ok, err_msg = await _validate_bulk_role_permission(
+            guild, interaction.user, getattr(interaction.client, "user", None), role, context="역할 일괄 관리"
+        )
+        if not ok:
+            await core.safe_send_response(interaction, err_msg, ephemeral=True)
+            return
+        view.guild = guild
+        view.selected_role_id = role.id
+        view._sync_components()
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
+
+
+class BulkRoleManageView(core.SafeView):
+    """서버 관리자용 역할 전체 지급 & 전체 제거 대화형 관리 패널"""
+
+    def __init__(
+        self,
+        guild: Optional[discord.Guild] = None,
+        author: Optional[discord.abc.User] = None,
+        selected_role_id: Optional[int] = None,
+        target_scope: str = "humans",
+    ):
+        super().__init__(timeout=600)
+        self.guild = guild
+        self.author = author
+        self.selected_role_id = int(selected_role_id) if selected_role_id else None
+        self.target_scope = target_scope if target_scope in BULK_ROLE_SCOPE_META else "humans"
+        self.add_item(BulkRoleRoleSelect())
+        self._sync_components()
+
+    def _get_selected_role(self) -> Optional[discord.Role]:
+        if not self.guild or not self.selected_role_id:
+            return None
+        return self.guild.get_role(self.selected_role_id)
+
+    def _sync_components(self):
+        has_role = self._get_selected_role() is not None
+        gid = self.guild.id if self.guild else 0
+        is_running = gid in _ACTIVE_BULK_ROLE_JOBS
+        self.bulk_add_btn.disabled = (not has_role) or is_running
+        self.bulk_remove_btn.disabled = (not has_role) or is_running
+        scope_short = BULK_ROLE_SCOPE_META[self.target_scope][1]
+        self.scope_toggle_btn.label = f"🎯 대상: {scope_short}"
+        self.stop_active_btn.disabled = not is_running
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if self.author and interaction.user.id != self.author.id:
+            await core.safe_send_response(interaction, "❌ 패널을 연 관리자만 조작할 수 있습니다.", ephemeral=True)
+            return False
+        if interaction.guild and isinstance(interaction.user, discord.Member):
+            if (
+                interaction.user.guild_permissions.administrator
+                or interaction.user.guild_permissions.manage_roles
+                or (core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
+            ):
+                return True
+        if core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID:
+            return True
+        await core.safe_send_response(interaction, "❌ 서버 관리자 또는 '역할 관리' 권한이 필요합니다.", ephemeral=True)
+        return False
+
+    def build_embed(self) -> discord.Embed:
+        gname = self.guild.name if self.guild else "서버"
+        gid = self.guild.id if self.guild else 0
+        role = self._get_selected_role()
+        scope_label = format_bulk_role_scope_label(self.target_scope)
+        members = list(getattr(self.guild, "members", None) or []) if self.guild else []
+        humans_cnt = sum(1 for m in members if not getattr(m, "bot", False))
+        bots_cnt = len(members) - humans_cnt
+
+        lines = [
+            f"• **서버 인원 현황:** 전체 `{len(members):,}명` *(일반 `{humans_cnt:,}명` · 봇 `{bots_cnt:,}명`)*",
+            f"• **적용 대상 범위:** **{scope_label}**",
+        ]
+
+        if gid in _ACTIVE_BULK_ROLE_JOBS:
+            lines.append("• **상태:** ⏳ 현재 역할 일괄 작업이 진행 중입니다. 아래 `🛑 작업 중지`로 중단할 수 있습니다.")
+
+        if role:
+            add_targets, add_skip, _ = filter_bulk_role_targets(members, role, "add", target_scope=self.target_scope)
+            rem_targets, rem_skip, _ = filter_bulk_role_targets(members, role, "remove", target_scope=self.target_scope)
+            lines.extend([
+                "",
+                f"🎯 **선택된 역할:** {role.mention} (`{role.name}`)",
+                f"• **✅ 전체 지급 시:** `{len(add_targets):,}명`에게 새로 지급 *(이미 보유 `{add_skip:,}명` 건너뜀)*",
+                f"• **🗑️ 전체 제거 시:** `{len(rem_targets):,}명`에게서 역할 제거 *(미보유 `{rem_skip:,}명` 건너뜀)*",
+            ])
+        else:
+            lines.extend([
+                "",
+                "👇 **아래 드롭다운에서 역할을 선택하면 지급/제거 대상 인원이 자동으로 계산됩니다.**",
+            ])
+
+        btn_guide = core.build_button_guide(
+            ("역할 전체 지급", "미보유 멤버 전원에게 일괄 지급 (2회 확인)"),
+            ("역할 전체 제거", "보유 멤버 전원에서 일괄 제거 (2회 확인)"),
+            ("대상 전환", "일반 멤버만 ➔ 전체(봇 포함) ➔ 봇만 순환"),
+        )
+        lines.append(f"\n{btn_guide}")
+
+        return discord.Embed(
+            title=f"👥 [{gname}] 역할 전체 지급 / 전체 제거",
+            description="\n".join(lines),
+            color=discord.Color.from_rgb(88, 101, 242),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
+    @discord.ui.button(label="✅ 역할 전체 지급", style=discord.ButtonStyle.success, row=1)
+    async def bulk_add_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        role = self._get_selected_role()
+        if not guild or not role:
+            await core.safe_send_response(interaction, "⚠️ 먼저 위 드롭다운에서 역할을 선택해 주세요!", ephemeral=True)
+            return
+        if not await core.confirm_destructive_action(
+            interaction,
+            f"bulk_role_add:{guild.id}:{role.id}:{self.target_scope}",
+            f"`@{role.name}` 역할을 **{format_bulk_role_scope_label(self.target_scope)}** 전원에게 일괄 지급합니다.",
+        ):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        await _execute_bulk_role_job(
+            interaction,
+            guild=guild,
+            actor=interaction.user,
+            roles_list=[role],
+            action="add",
+            target_scope=self.target_scope,
+            edit_original=False,
+        )
+
+    @discord.ui.button(label="🗑️ 역할 전체 제거", style=discord.ButtonStyle.danger, row=1)
+    async def bulk_remove_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        role = self._get_selected_role()
+        if not guild or not role:
+            await core.safe_send_response(interaction, "⚠️ 먼저 위 드롭다운에서 역할을 선택해 주세요!", ephemeral=True)
+            return
+        if not await core.confirm_destructive_action(
+            interaction,
+            f"bulk_role_remove:{guild.id}:{role.id}:{self.target_scope}",
+            f"`@{role.name}` 역할을 **{format_bulk_role_scope_label(self.target_scope)}** 전원에서 일괄 제거합니다.",
+        ):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        await _execute_bulk_role_job(
+            interaction,
+            guild=guild,
+            actor=interaction.user,
+            roles_list=[role],
+            action="remove",
+            target_scope=self.target_scope,
+            edit_original=False,
+        )
+
+    @discord.ui.button(label="🎯 대상: 일반 멤버", style=discord.ButtonStyle.secondary, row=1)
+    async def scope_toggle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        idx = BULK_ROLE_SCOPE_ORDER.index(self.target_scope)
+        self.target_scope = BULK_ROLE_SCOPE_ORDER[(idx + 1) % len(BULK_ROLE_SCOPE_ORDER)]
+        self._sync_components()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2)
+    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.guild:
+            await _ensure_guild_members(self.guild)
+        self._sync_components()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🛑 진행 중 작업 중지", style=discord.ButtonStyle.danger, row=2)
+    async def stop_active_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        gid = self.guild.id if self.guild else (interaction.guild.id if interaction.guild else 0)
+        if cancel_bulk_role_job(gid):
+            self._sync_components()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await core.safe_send_response(interaction, "🛑 진행 중인 역할 일괄 작업 중지를 요청했습니다.", ephemeral=True)
+        else:
+            self._sync_components()
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            await core.safe_send_response(interaction, "ℹ️ 현재 진행 중인 작업이 없습니다.", ephemeral=True)
+
+
+class AutoRoleMultiSelect(discord.ui.RoleSelect):
+    def __init__(self):
+        super().__init__(
+            placeholder="✨ 신규 입장 시 자동 지급할 역할 선택 (최대 10개 · 재선택 시 해제)",
+            min_values=1,
+            max_values=10,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        view: AutoRoleConfigView = self.view  # type: ignore
+        guild = view.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        bot_member = await _safe_get_bot_member(guild, getattr(interaction.client, "user", None))
+        is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
+
+        valid_ids: list[int] = []
+        blocked_msgs: list[str] = []
+        for role in self.values:
+            ok_hier, hier_msg = _check_caller_role_hierarchy(
+                interaction.user, role, is_bot_owner=is_owner, context="자동 역할"
+            )
+            if not ok_hier:
+                blocked_msgs.append(f"`@{role.name}` (본인 권한 초과)")
+                continue
+            if bot_member:
+                can_assign, bot_reason = core.check_role_assignable(bot_member, role)
+                if not can_assign:
+                    blocked_msgs.append(f"`@{role.name}` ({bot_reason})")
+                    continue
+            elif role.is_default() or role.managed:
+                blocked_msgs.append(f"`@{role.name}` (부여 불가 역할)")
+                continue
+            valid_ids.append(role.id)
+
+        if not valid_ids:
+            detail = "\n• ".join(blocked_msgs[:5]) if blocked_msgs else "선택한 역할을 부여할 수 없습니다."
+            await core.safe_send_response(
+                interaction,
+                f"❌ 자동 역할로 등록할 수 없는 역할입니다.\n• {detail}",
+                ephemeral=True,
+            )
+            return
+
+        await core.safe_defer(interaction)
+        gid = guild.id
+
+        def _save():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                cfg = community_core.get_welcome_config(d, gid)
+                all_ids, added, removed = community_core.update_welcome_auto_roles(cfg, valid_ids)
+                if added and not cfg.get("auto_role_enabled", True):
+                    cfg["auto_role_enabled"] = True
+                saved = community_core.save_welcome_config(d, gid, cfg)
+                core.save_data(d)
+                return saved, all_ids, added, removed
+
+        saved, _all_ids, added, removed = await asyncio.to_thread(_save)
+        view.guild = guild
+        view.cfg = saved
+        view._sync_components()
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
+
+        notices: list[str] = []
+        if added:
+            notices.append(f"✅ 자동 역할 추가: {', '.join(f'<@&{rid}>' for rid in added)}")
+        if removed:
+            notices.append(f"🗑️ 자동 역할 해제: {', '.join(f'<@&{rid}>' for rid in removed)}")
+        if blocked_msgs:
+            notices.append(f"⚠️ 제외된 역할: {', '.join(blocked_msgs[:4])}")
+        if notices:
+            await interaction.followup.send("\n".join(notices), ephemeral=True)
+
+
+class AutoRoleConfigView(core.SafeView):
+    """서버 관리자용 신규 멤버 입장 자동 역할 지급 전용 설정 뷰"""
+
+    def __init__(
+        self,
+        author_id: int = 0,
+        guild: Optional[discord.Guild] = None,
+        cfg: Optional[dict] = None,
+    ):
+        super().__init__(timeout=600)
+        self.author_id = int(author_id or 0)
+        self.guild = guild
+        self.cfg = dict(cfg) if isinstance(cfg, dict) else {}
+        self.add_item(AutoRoleMultiSelect())
+        self._sync_components()
+
+    def _get_role_ids(self) -> list[int]:
+        raw_ids = self.cfg.get("auto_role_ids")
+        if isinstance(raw_ids, list) and raw_ids:
+            return [int(r) for r in raw_ids if str(r or "").isdigit()]
+        single = self.cfg.get("auto_role_id")
+        return [int(single)] if str(single or "").isdigit() else []
+
+    def _sync_components(self):
+        enabled = bool(self.cfg.get("auto_role_enabled", True))
+        include_bots = bool(self.cfg.get("auto_role_include_bots", False))
+        has_roles = bool(self._get_role_ids())
+
+        self.toggle_enabled_btn.label = "🟢 자동 지급: ON" if enabled else "🔴 자동 지급: OFF"
+        self.toggle_enabled_btn.style = discord.ButtonStyle.success if enabled else discord.ButtonStyle.secondary
+        self.toggle_bots_btn.label = "🤖 봇도 지급: ON" if include_bots else "👤 일반 멤버만"
+        self.toggle_bots_btn.style = discord.ButtonStyle.primary if include_bots else discord.ButtonStyle.secondary
+        self.backfill_all_btn.disabled = not has_roles
+        self.clear_all_btn.disabled = not has_roles
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if self.author_id and interaction.user.id != self.author_id:
+            await core.safe_send_response(interaction, "❌ 설정 패널을 연 관리자만 조작할 수 있습니다.", ephemeral=True)
+            return False
+        if interaction.guild and isinstance(interaction.user, discord.Member):
+            if (
+                interaction.user.guild_permissions.administrator
+                or interaction.user.guild_permissions.manage_roles
+                or (core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
+            ):
+                return True
+        if core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID:
+            return True
+        await core.safe_send_response(interaction, "❌ 서버 관리자 또는 '역할 관리' 권한이 필요합니다.", ephemeral=True)
+        return False
+
+    def build_embed(self) -> discord.Embed:
+        gname = self.guild.name if self.guild else "서버"
+        enabled = bool(self.cfg.get("auto_role_enabled", True))
+        include_bots = bool(self.cfg.get("auto_role_include_bots", False))
+        role_ids = self._get_role_ids()
+
+        bot_me = getattr(self.guild, "me", None) if self.guild else None
+        bot_top = getattr(bot_me, "top_role", None) if bot_me else None
+        bot_can_manage = bool(getattr(getattr(bot_me, "guild_permissions", None), "manage_roles", False)) if bot_me else True
+
+        role_lines: list[str] = []
+        warnings: list[str] = []
+        for rid in role_ids:
+            r_obj = self.guild.get_role(rid) if self.guild else None
+            if r_obj is None:
+                role_lines.append(f"• 🔴 삭제된 역할 (`{rid}`)")
+                warnings.append(f"역할 ID `{rid}`가 서버에서 삭제되었습니다.")
+            elif bot_top and int(getattr(r_obj, "position", 0) or 0) >= int(getattr(bot_top, "position", 0) or 0):
+                role_lines.append(f"• ⚠️ {r_obj.mention} *(봇 역할보다 서열이 높아 지급 불가)*")
+                warnings.append(f"`@{r_obj.name}` 역할이 봇의 최고 역할보다 높습니다.")
+            else:
+                role_lines.append(f"• ✅ {r_obj.mention}")
+
+        roles_block = "\n".join(role_lines) if role_lines else "• *(등록된 자동 역할이 없습니다 — 아래 드롭다운에서 역할을 선택하세요)*"
+        status_str = "🟢 **활성 (ON)**" if (enabled and role_ids) else ("🔴 **일시 중지 (OFF)**" if role_ids else "⚪ **역할 미지정**")
+        perm_str = "✅ 정상 (`역할 관리` 권한 보유)" if bot_can_manage else "🚨 **봇에 `역할 관리` 권한이 없어 지급할 수 없습니다!**"
+
+        desc_parts = [
+            f"• **자동 역할 지급 상태:** {status_str}",
+            f"• **입장 적용 대상:** {'🤖 **전체 (봇 포함)**' if include_bots else '👤 **일반 멤버만 (봇 제외)**'}",
+            f"• **봇 권한 상태:** {perm_str}",
+            "",
+            f"✨ **등록된 자동 지급 역할 (`{len(role_ids)} / 10개`)**",
+            roles_block,
+        ]
+        if warnings:
+            desc_parts.append("\n⚠️ **주의:** " + " / ".join(warnings[:3]))
+
+        btn_guide = core.build_button_guide(
+            ("역할 선택", "추가 등록 (이미 등록된 1개 재선택 시 해제)"),
+            ("자동 지급 ON/OFF", "설정을 유지한 채 자동 지급만 켜기/끄기"),
+            ("기존 멤버 전체 지급", "이미 서버에 있는 멤버에게도 지금 바로 지급"),
+        )
+        desc_parts.append(f"\n{btn_guide}")
+
+        return discord.Embed(
+            title=f"✨ [{gname}] 신규 멤버 자동 역할 지급 설정",
+            description="\n".join(desc_parts),
+            color=discord.Color.from_rgb(87, 242, 135) if (enabled and role_ids) else discord.Color.from_rgb(114, 137, 218),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
+    @discord.ui.button(label="🟢 자동 지급: ON", style=discord.ButtonStyle.success, row=1)
+    async def toggle_enabled_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        gid = guild.id
+
+        def _toggle():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                cfg = community_core.get_welcome_config(d, gid)
+                cfg["auto_role_enabled"] = not bool(cfg.get("auto_role_enabled", True))
+                saved = community_core.save_welcome_config(d, gid, cfg)
+                core.save_data(d)
+                return saved
+
+        self.cfg = await asyncio.to_thread(_toggle)
+        self._sync_components()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="👤 일반 멤버만", style=discord.ButtonStyle.secondary, row=1)
+    async def toggle_bots_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        gid = guild.id
+
+        def _toggle():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                cfg = community_core.get_welcome_config(d, gid)
+                cfg["auto_role_include_bots"] = not bool(cfg.get("auto_role_include_bots", False))
+                saved = community_core.save_welcome_config(d, gid, cfg)
+                core.save_data(d)
+                return saved
+
+        self.cfg = await asyncio.to_thread(_toggle)
+        self._sync_components()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="👥 기존 멤버 전체 지급", style=discord.ButtonStyle.primary, row=1)
+    async def backfill_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        role_ids = self._get_role_ids()
+        roles_objs = [guild.get_role(rid) for rid in role_ids]
+        roles_objs = [r for r in roles_objs if r is not None]
+        if not roles_objs:
+            await core.safe_send_response(interaction, "⚠️ 먼저 자동 지급할 역할을 1개 이상 선택해 주세요!", ephemeral=True)
+            return
+        scope = "all" if self.cfg.get("auto_role_include_bots") else "humans"
+        role_names = ", ".join(f"`@{r.name}`" for r in roles_objs[:5])
+        if len(roles_objs) > 5:
+            role_names += f" 외 {len(roles_objs) - 5}개"
+        if not await core.confirm_destructive_action(
+            interaction,
+            f"auto_role_backfill:{guild.id}",
+            f"등록된 자동 역할({role_names})을 기존 **{format_bulk_role_scope_label(scope)}** 전원에게 일괄 지급합니다.",
+        ):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        await _execute_bulk_role_job(
+            interaction,
+            guild=guild,
+            actor=interaction.user,
+            roles_list=roles_objs,
+            action="add",
+            target_scope=scope,
+            edit_original=False,
+        )
+
+    @discord.ui.button(label="🗑️ 역할 전체 해제", style=discord.ButtonStyle.danger, row=1)
+    async def clear_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        if not await core.confirm_destructive_action(
+            interaction,
+            f"auto_role_clear:{guild.id}",
+            "등록된 입장 자동 지급 역할을 모두 해제합니다.",
+        ):
+            return
+        await core.safe_defer(interaction)
+        gid = guild.id
+
+        def _clear():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                cfg = community_core.get_welcome_config(d, gid)
+                community_core.clear_welcome_auto_roles(cfg)
+                saved = community_core.save_welcome_config(d, gid, cfg)
+                core.save_data(d)
+                return saved
+
+        self.cfg = await asyncio.to_thread(_clear)
+        self._sync_components()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2)
+    async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if guild:
+            data = await asyncio.to_thread(core.load_data)
+            self.cfg = community_core.get_welcome_config(data, guild.id)
+        self._sync_components()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="👥 역할 전체 지급·제거", style=discord.ButtonStyle.secondary, row=2)
+    async def open_bulk_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        await _ensure_guild_members(guild)
+        b_view = BulkRoleManageView(guild=guild, author=interaction.user)
+        await core.safe_send_response(interaction, embed=b_view.build_embed(), view=b_view, ephemeral=True)
+
+    @discord.ui.button(label="👋 환영 배너 설정", style=discord.ButtonStyle.secondary, row=2)
+    async def open_welcome_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        from cogs import community as community_cog
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        cfg = community_core.get_welcome_config(data, guild.id)
+        w_view = community_cog.WelcomeConfigView(interaction.user.id, guild, cfg)
+        await core.safe_send_response(interaction, embed=w_view.build_embed(), view=w_view, ephemeral=True)
+
 
 
 # ==========================================
@@ -1291,6 +2312,122 @@ class Roles(commands.Cog, name="역할"):
 
         studio = ReactionRoleStudioView(interaction.guild, interaction.user)
         await core.safe_send_response(interaction, embed=studio.build_dashboard_embed(), view=studio, ephemeral=True)
+
+    # ----------------------------------------------------
+    # 자동 역할 지급 & 역할 전체 지급/제거 명령어
+    # ----------------------------------------------------
+    @app_commands.command(name="자동역할", description="[관리자 전용] 신규 멤버 입장 시 자동으로 지급할 역할을 설정합니다.")
+    async def slash_auto_role_config(self, interaction: discord.Interaction):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        if not _is_admin_user(interaction.user, interaction.guild, self.bot):
+            await core.safe_send_response(
+                interaction,
+                "❌ 이 명령어는 **서버 관리자** 또는 **'역할 관리' 권한**을 보유한 멤버만 실행할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        cfg = community_core.get_welcome_config(data, interaction.guild.id)
+        ar_view = AutoRoleConfigView(interaction.user.id, interaction.guild, cfg)
+        await core.safe_send_response(interaction, embed=ar_view.build_embed(), view=ar_view, ephemeral=True)
+
+    @app_commands.command(name="역할일괄관리", description="[관리자 전용] 역할 전체 지급 및 전체 제거 대시보드를 엽니다.")
+    async def slash_bulk_role_manage(self, interaction: discord.Interaction):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        if not _is_admin_user(interaction.user, interaction.guild, self.bot):
+            await core.safe_send_response(
+                interaction,
+                "❌ 이 명령어는 **서버 관리자** 또는 **'역할 관리' 권한**을 보유한 멤버만 실행할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        await _ensure_guild_members(interaction.guild)
+        bulk_view = BulkRoleManageView(guild=interaction.guild, author=interaction.user)
+        await core.safe_send_response(interaction, embed=bulk_view.build_embed(), view=bulk_view, ephemeral=True)
+
+    @app_commands.command(name="역할전체지급", description="[관리자 전용] 서버 전체 멤버에게 지정한 역할을 일괄 지급합니다.")
+    @app_commands.describe(
+        역할="전체 멤버에게 지급할 역할",
+        대상="역할을 지급할 멤버 범위 (기본: 일반 멤버만)",
+    )
+    async def slash_bulk_role_add(
+        self,
+        interaction: discord.Interaction,
+        역할: discord.Role,
+        대상: Literal["일반 멤버만 (봇 제외)", "전체 (봇 포함)", "봇만"] = "일반 멤버만 (봇 제외)",
+    ):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        if not _is_admin_user(interaction.user, interaction.guild, self.bot):
+            await core.safe_send_response(
+                interaction,
+                "❌ 이 명령어는 **서버 관리자** 또는 **'역할 관리' 권한**을 보유한 멤버만 실행할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        ok, err_msg = await _validate_bulk_role_permission(
+            interaction.guild, interaction.user, getattr(self.bot, "user", None), 역할, context="역할 전체 지급"
+        )
+        if not ok:
+            await core.safe_edit_response(interaction, content=err_msg)
+            return
+        await _ensure_guild_members(interaction.guild)
+        scope = BULK_ROLE_CHOICE_TO_SCOPE.get(대상, "humans")
+        confirm_view = BulkRoleConfirmView(
+            guild=interaction.guild,
+            author=interaction.user,
+            role=역할,
+            action="add",
+            target_scope=scope,
+        )
+        await core.safe_edit_response(interaction, embed=confirm_view.build_embed(), view=confirm_view)
+
+    @app_commands.command(name="역할전체제거", description="[관리자 전용] 서버 전체 멤버에게서 지정한 역할을 일괄 제거합니다.")
+    @app_commands.describe(
+        역할="전체 멤버에게서 제거할 역할",
+        대상="역할을 제거할 멤버 범위 (기본: 일반 멤버만)",
+    )
+    async def slash_bulk_role_remove(
+        self,
+        interaction: discord.Interaction,
+        역할: discord.Role,
+        대상: Literal["일반 멤버만 (봇 제외)", "전체 (봇 포함)", "봇만"] = "일반 멤버만 (봇 제외)",
+    ):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        if not _is_admin_user(interaction.user, interaction.guild, self.bot):
+            await core.safe_send_response(
+                interaction,
+                "❌ 이 명령어는 **서버 관리자** 또는 **'역할 관리' 권한**을 보유한 멤버만 실행할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        ok, err_msg = await _validate_bulk_role_permission(
+            interaction.guild, interaction.user, getattr(self.bot, "user", None), 역할, context="역할 전체 제거"
+        )
+        if not ok:
+            await core.safe_edit_response(interaction, content=err_msg)
+            return
+        await _ensure_guild_members(interaction.guild)
+        scope = BULK_ROLE_CHOICE_TO_SCOPE.get(대상, "humans")
+        confirm_view = BulkRoleConfirmView(
+            guild=interaction.guild,
+            author=interaction.user,
+            role=역할,
+            action="remove",
+            target_scope=scope,
+        )
+        await core.safe_edit_response(interaction, embed=confirm_view.build_embed(), view=confirm_view)
 
     # ----------------------------------------------------
     # 간편 역할 버튼 패널 생성 (/역할버튼제작, /역할버튼생성)

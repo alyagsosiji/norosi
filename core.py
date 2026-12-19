@@ -12790,10 +12790,16 @@ GUILD_FEATURE_CATALOG: list[dict] = [
     {
         "key": "feat_admin_roles",
         "module": "mod_admin_tools",
-        "label": "역할버튼 빠른제작 & 반응역할",
+        "label": "역할 관리 · 자동/전체 지급",
         "emoji": "🎭",
         "default_on": True,
-        "callbacks": ["_act_admin_quick_role", "_act_admin_role_studio"],
+        "callbacks": [
+            "_act_admin_auto_role",
+            "_act_admin_role_hub",
+            "_sub_role_bulk_manage",
+            "_act_admin_quick_role",
+            "_act_admin_role_studio",
+        ],
     },
     {
         "key": "feat_admin_announce",

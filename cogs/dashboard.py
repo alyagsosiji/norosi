@@ -83,7 +83,7 @@ CATEGORY_INFO = {
         "emoji": "⚙️",
         "perm_summary": "🛡️ 서버 관리자 (1~3p)  ·  👑 봇 주인 (4p)",
         "color": (237, 66, 69),
-        "short_desc": "기능ON/OFF · 역할버튼 · 반응역할 · 공지 · 1:1티켓 · 카운트다운 · 임시음성방 · 고정글 · 링크보정 · 레이드방어 · 업스케일 · 감사로그 · 환영배너 · 청소 · 잠수감사 · D-Day/음악스케줄 · 초기화 · 백업 · 픽업",
+        "short_desc": "기능ON/OFF · 자동역할 · 역할전체지급/반응역할 · 공지 · 1:1티켓 · 카운트다운 · 임시음성방 · 고정글 · 링크보정 · 레이드방어 · 업스케일 · 감사로그 · 환영배너 · 청소 · 잠수감사 · D-Day/음악스케줄 · 초기화 · 백업 · 픽업",
     },
     "minigame": {
         "label": "🎮 미니게임",
@@ -109,6 +109,7 @@ SUB_MODE_PARENT_MAP: Dict[str, Tuple[str, int]] = {
     "admin_dday": ("advanced", 2),
     "admin_music_sched": ("advanced", 2),
     "admin_reset": ("advanced", 2),
+    "admin_roles": ("advanced", 0),
     "admin_sticky": ("advanced", 1),
     "admin_ticket": ("advanced", 0),
     "bday_partner": ("personal", 2),
@@ -1756,6 +1757,8 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "봇 건의 & 피드백": "봇건의함",
     # ⚙️ 고급 1~3p (4글자) & 4p (3글자 · 4열 정렬)
     "서버 기능 ON/OFF": "기능관리",
+    "자동 역할 지급": "자동역할",
+    "역할 관리·전체지급": "역할관리",
     "역할버튼 빠른제작": "역할버튼",
     "반응역할 스튜디오": "반응역할",
     "스마트 공지발송": "공지발송",
@@ -2028,6 +2031,7 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "전 분야 통합 랭킹 보드": "통합 랭킹",
     "프로세카 내 프로필 & 오시 설정": "프세카 정보",
     "내 생일 & 파트너 스튜디오": "생일·파트너",
+    "역할 관리 · 자동/전체 지급": "역할·자동",
     "역할버튼 빠른제작 & 반응역할": "역할·반응",
     "1:1 문의티켓 시스템": "1:1 티켓",
     "자동 고정메시지 (Sticky)": "고정메시지",
@@ -3577,21 +3581,33 @@ def build_guild_health_check_embed(
         feat_lines.append("• 🎫 **1:1 문의 티켓:** ⚪ 미설정")
 
     # ④ 환영/작별 배너 & 자동 역할
-    w_cfg = core.as_dict(core.as_dict(d.get("welcome_configs")).get(gid_str))
-    if w_cfg.get("welcome_enabled") or w_cfg.get("goodbye_enabled") or w_cfg.get("auto_role_id"):
+    w_cfg = community_core.get_welcome_config(d, guild.id)
+    ar_ids = w_cfg.get("auto_role_ids") or []
+    ar_on = bool(w_cfg.get("auto_role_enabled", True))
+    if w_cfg.get("welcome_enabled") or w_cfg.get("goodbye_enabled") or ar_ids:
         w_st = _check_channel(w_cfg.get("welcome_channel_id"), "환영 배너", need_attach=True) if w_cfg.get("welcome_enabled") else "환영OFF"
-        ar_id = w_cfg.get("auto_role_id")
         ar_st = ""
-        if ar_id and str(ar_id).isdigit():
-            ar_obj = guild.get_role(int(ar_id))
-            if ar_obj is None:
-                issues.append(f"**환영 자동 역할**(`{ar_id}`)이 서버에서 삭제되었습니다.")
-                ar_st = " · 🔴 자동역할 유실"
-            elif top_role and int(getattr(ar_obj, "position", 0) or 0) >= top_pos:
-                issues.append(f"**환영 자동 역할**(`@{ar_obj.name}`)이 봇의 최상위 역할보다 위에 있어 역할을 부여할 수 없습니다.")
-                ar_st = f" · 🔴 역할계층 역전(`@{ar_obj.name}`)"
+        if ar_ids:
+            ok_names: list[str] = []
+            has_err = False
+            for ar_id in ar_ids:
+                ar_obj = guild.get_role(int(ar_id))
+                if ar_obj is None:
+                    issues.append(f"**자동 역할**(`{ar_id}`)이 서버에서 삭제되었습니다.")
+                    has_err = True
+                elif top_role and int(getattr(ar_obj, "position", 0) or 0) >= top_pos:
+                    issues.append(f"**자동 역할**(`@{ar_obj.name}`)이 봇의 최상위 역할보다 위에 있어 역할을 부여할 수 없습니다.")
+                    has_err = True
+                else:
+                    ok_names.append(f"@{ar_obj.name}")
+            if not ar_on:
+                ar_st = f" · ⚪ 자동역할 OFF(`{len(ar_ids)}개`)"
+            elif has_err:
+                ar_st = f" · 🔴 자동역할 점검필요(`{len(ar_ids)}개`)"
+            elif len(ok_names) == 1:
+                ar_st = f" · 🟢 자동역할(`{ok_names[0]}`)"
             else:
-                ar_st = f" · 🟢 자동역할(`@{ar_obj.name}`)"
+                ar_st = f" · 🟢 자동역할(`{len(ok_names)}개`)"
         feat_lines.append(f"• 🎨 **환영 배너 & 자동역할:** {w_st}{ar_st}")
     else:
         feat_lines.append("• 🎨 **환영 배너 & 자동역할:** ⚪ OFF")
@@ -4361,7 +4377,7 @@ class MasterDashboardView(core.SafeView):
             # ==========================================
             "advanced": [
                 {
-                    "page_title": "🛡️ [서버 관리자] 기능 ON/OFF · 역할 · 공지 · 1:1 티켓 · 카운트다운",
+                    "page_title": "🛡️ [서버 관리자] 기능 ON/OFF · 자동역할 · 역할관리 · 공지 · 티켓 · 카운트다운",
                     "perm": PERM_ADMIN,
                     "items": [
                         {
@@ -4373,20 +4389,20 @@ class MasterDashboardView(core.SafeView):
                             "cb": self._act_admin_feature_toggle,
                         },
                         {
-                            "label": "역할버튼 빠른제작",
-                            "emoji": "🚀",
-                            "style": discord.ButtonStyle.primary,
+                            "label": "자동 역할 지급",
+                            "emoji": "✨",
+                            "style": discord.ButtonStyle.success,
                             "perm": PERM_ADMIN,
-                            "desc": "팝업 모달로 사진 스타일 역할 부여 버튼 즉시 발행",
-                            "cb": self._act_admin_quick_role,
+                            "desc": "신규 멤버 입장 시 자동 역할 부여(최대 10개) ON/OFF · 봇 포함 여부 · 기존 멤버 일괄 지급 (/자동역할)",
+                            "cb": self._act_admin_auto_role,
                         },
                         {
-                            "label": "반응역할 스튜디오",
+                            "label": "역할 관리·전체지급",
                             "emoji": "🎭",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "이모지/버튼 반응역할 생성, 기존 메시지 바인딩 및 전체목록 조회·해제",
-                            "cb": self._act_admin_role_studio,
+                            "desc": "역할 전체 지급·전체 제거(/역할전체지급·/역할전체제거), 역할버튼 제작, 반응역할 스튜디오 통합 관리",
+                            "cb": self._act_admin_role_hub,
                         },
                         {
                             "label": "스마트 공지발송",
@@ -5583,6 +5599,17 @@ class MasterDashboardView(core.SafeView):
                     ("진행 중 소설 중단", "🛑", discord.ButtonStyle.danger, self._sub_relay_cancel),
                 ],
             },
+            "admin_roles": {
+                "title": "🎭 [서버 관리자] 역할 통합 관리 (전체 지급·제거 · 자동 역할 · 반응역할)",
+                "desc": "서버 멤버 전체에게 역할을 일괄 지급하거나 일괄 제거하고, 신규 입장 자동 역할 및 역할 버튼·반응역할 패널을 관리합니다.",
+                "perm": PERM_ADMIN,
+                "buttons": [
+                    ("역할 전체 지급·제거", "👥", discord.ButtonStyle.success, self._sub_role_bulk_manage),
+                    ("신규 입장 자동 역할 설정", "✨", discord.ButtonStyle.primary, self._act_admin_auto_role),
+                    ("역할버튼 빠른제작", "🚀", discord.ButtonStyle.primary, self._act_admin_quick_role),
+                    ("반응역할 종합 스튜디오", "🎭", discord.ButtonStyle.secondary, self._act_admin_role_studio),
+                ],
+            },
             "admin_ticket": {
                 "title": "🎫 [서버 관리자 · 담당자] 1:1 비공개 문의 티켓 제어판",
                 "desc": "서버의 1:1 문의 티켓 패널을 생성하거나 담당자 역할·카테고리·로그채널·방식을 설정합니다. (상담자는 [닫기]까지 가능 · 삭제/멤버관리는 담당자 전용)",
@@ -6058,7 +6085,7 @@ class MasterDashboardView(core.SafeView):
         embed.add_field(
             name="⚙️ 고급 (4p · 관리자/봇주)",
             value=(
-                "• **`1p`** 기능 ON/OFF · 역할버튼 · 반응역할 · 공지 · 1:1 티켓 · 카운트다운\n"
+                "• **`1p`** 기능 ON/OFF · 자동역할 · 역할전체지급/반응역할 · 공지 · 1:1 티켓 · 카운트다운\n"
                 "• **`2p`** 임시음성방 · 고정메시지 · 링크보정 · 레이드방어 · 업스케일 · 감사로그\n"
                 "• **`3p`** 환영배너 · 메시지청소 · 잠수감사 · D-Day 설정 · 음악스케줄 · 데이터초기화\n"
                 "• **`4p`** 👑 프세카/원신/스타레일/낚시 배너·픽업 · 터미널/GitHub · DB백업/동기화 · 봇 상태"
@@ -6120,7 +6147,7 @@ class MasterDashboardView(core.SafeView):
             tier_label = PERM_BADGES.get(tier, "👤 일반")
             if page == 0:
                 access_ok = "✅ 조작 가능" if tier in (PERM_ADMIN, PERM_OWNER) else "🔒 관리자 전용"
-                return f"🛡️ 서버 관리자 영역 (기능ON/OFF·역할·공지·티켓·카운트다운) · 내 권한: {tier_label} ({access_ok})"
+                return f"🛡️ 서버 관리자 영역 (기능ON/OFF·자동역할·역할전체지급/반응역할·공지·티켓·카운트다운) · 내 권한: {tier_label} ({access_ok})"
             if page == 1:
                 access_ok = "✅ 조작 가능" if tier in (PERM_ADMIN, PERM_OWNER) else "🔒 관리자 전용"
                 return f"🛡️ 서버 관리자 영역 (임시음성방·고정글·링크보정·레이드방어·업스케일·감사로그) · 내 권한: {tier_label} ({access_ok})"
@@ -6571,10 +6598,18 @@ class MasterDashboardView(core.SafeView):
             )
             embed, files = await view.build_embed_and_files()
             view._rebuild_items()
+            sent_msg = None
             if files:
-                await interaction.followup.send(embed=embed, files=files, view=view, wait=True)
+                try:
+                    sent_msg = await interaction.followup.send(embed=embed, files=files, view=view, wait=True)
+                except Exception as send_err:
+                    print(f"⚠️ [dashboard] 랭크 카드 첨부 전송 실패 (임베드 폴백): {send_err}", flush=True)
+                    fallback_embed = view.build_embed(has_card_image=False)
+                    sent_msg = await interaction.followup.send(embed=fallback_embed, view=view, wait=True)
             else:
-                await interaction.followup.send(embed=embed, view=view, wait=True)
+                sent_msg = await interaction.followup.send(embed=embed, view=view, wait=True)
+            if sent_msg is not None:
+                view.message = sent_msg
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 활동 랭크 조회 중 오류: {e}", ephemeral=True)
 
@@ -6731,6 +6766,28 @@ class MasterDashboardView(core.SafeView):
             initial_module_key=init_mod,
         )
         await core.safe_edit_response(interaction, embed=t_view.build_embed(), view=t_view)
+
+    async def _act_admin_auto_role(self, interaction: discord.Interaction):
+        if not await self.check_admin_permission(interaction, action_name="자동 역할 지급 설정", require_roles_perm=True):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        cfg = community_core.get_welcome_config(data, interaction.guild.id)
+        ar_view = roles.AutoRoleConfigView(interaction.user.id, interaction.guild, cfg)
+        await interaction.followup.send(embed=ar_view.build_embed(), view=ar_view, ephemeral=True, wait=True)
+
+    async def _act_admin_role_hub(self, interaction: discord.Interaction):
+        if not await self.check_admin_permission(interaction, action_name="역할 통합 관리", require_roles_perm=True):
+            return
+        await self._enter_sub_mode(interaction, "admin_roles")
+
+    async def _sub_role_bulk_manage(self, interaction: discord.Interaction):
+        if not await self.check_admin_permission(interaction, action_name="역할 전체 지급·제거", require_roles_perm=True):
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        await roles._ensure_guild_members(interaction.guild)
+        bulk_view = roles.BulkRoleManageView(guild=interaction.guild, author=interaction.user)
+        await interaction.followup.send(embed=bulk_view.build_embed(), view=bulk_view, ephemeral=True, wait=True)
 
     async def _act_admin_quick_role(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="사진 스타일 역할버튼 제작", require_roles_perm=True):
