@@ -6297,7 +6297,14 @@ class TestFishingBanners(unittest.TestCase):
                 sent_view = inter_a.followup.send.call_args.kwargs["view"]
                 self.assertIsInstance(sent_view, stats.ActivityRankView)
                 self.assertIn("앨리스", sent_emb.title or "")
-                self.assertIn("1회", str(sent_emb.fields[0].value))
+                sent_files = inter_a.followup.send.call_args.kwargs.get("files") or []
+                if sent_files:
+                    self.assertEqual(getattr(sent_emb.image, "url", None), "attachment://rank_card.png")
+                    self.assertIn("Lv.", sent_emb.description or "")
+                    fallback_emb = sent_view.build_embed(has_card_image=False)
+                    self.assertIn("1회", str(fallback_emb.fields[0].value))
+                else:
+                    self.assertIn("1회", str(sent_emb.fields[0].value))
 
                 # 일반 유저 뷰에서는 profile / leaderboard 모드 모두 제외채널 설정 버튼이 숨겨짐
                 alice_cids = {getattr(c, "custom_id", None) for c in sent_view.children}
@@ -6529,6 +6536,9 @@ class TestFishingBanners(unittest.TestCase):
                     @property
                     def guild_permissions(self):
                         return self._guild_permissions
+
+                    def __str__(self):
+                        return self._name
 
                     def __eq__(self, other):
                         return isinstance(other, _FakeMember) and self._id == other._id

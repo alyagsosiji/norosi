@@ -1603,7 +1603,8 @@ async def _execute_bulk_role_job(
         if skipped_scope > 0:
             lines.append(f"• **범위 외 제외:** `{skipped_scope:,}명`")
         if finished:
-            lines.append(f"• **소요 시간:** `{elapsed:.1f}초` · **실행자:** {getattr(actor, 'mention', str(actor))}")
+            actor_disp = getattr(actor, "mention", None) or str(actor)
+            lines.append(f"• **소요 시간:** `{elapsed:.1f}초` · **실행자:** {actor_disp}")
         if failed_samples:
             lines.append(f"• **실패 예시:** {', '.join(failed_samples[:5])}")
         return discord.Embed(
@@ -2188,7 +2189,7 @@ class AutoRoleConfigView(core.SafeView):
         self._sync_components()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="👥 기존 멤버 전체 지급", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="👥 기존 멤버 전체 지급", style=discord.ButtonStyle.primary, row=2)
     async def backfill_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = self.guild or interaction.guild
         if not guild:
@@ -2221,7 +2222,7 @@ class AutoRoleConfigView(core.SafeView):
             edit_original=False,
         )
 
-    @discord.ui.button(label="🗑️ 역할 전체 해제", style=discord.ButtonStyle.danger, row=1)
+    @discord.ui.button(label="🗑️ 역할 전체 해제", style=discord.ButtonStyle.danger, row=2)
     async def clear_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = self.guild or interaction.guild
         if not guild:
@@ -2249,7 +2250,7 @@ class AutoRoleConfigView(core.SafeView):
         self._sync_components()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=3)
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = self.guild or interaction.guild
         if guild:
@@ -2258,7 +2259,7 @@ class AutoRoleConfigView(core.SafeView):
         self._sync_components()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="👥 역할 전체 지급·제거", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="👥 역할 전체 지급·제거", style=discord.ButtonStyle.secondary, row=3)
     async def open_bulk_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = self.guild or interaction.guild
         if not guild:
@@ -2269,7 +2270,7 @@ class AutoRoleConfigView(core.SafeView):
         b_view = BulkRoleManageView(guild=guild, author=interaction.user)
         await core.safe_send_response(interaction, embed=b_view.build_embed(), view=b_view, ephemeral=True)
 
-    @discord.ui.button(label="👋 환영 배너 설정", style=discord.ButtonStyle.secondary, row=2)
+    @discord.ui.button(label="👋 환영 배너 설정", style=discord.ButtonStyle.secondary, row=3)
     async def open_welcome_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = self.guild or interaction.guild
         if not guild:
