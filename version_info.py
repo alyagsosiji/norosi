@@ -11,6 +11,19 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-19",
+        "title": "채널 메시지 청소 최대 개수 1,000개로 확장",
+        "user_notes": {
+            "improved": [
+                "`/메시지삭제` 및 `/설정` 메시지 청소에서 한 번에 검사·삭제할 수 있는 메시지 수를 **최대 100개에서 1,000개**로 늘렸어요.",
+            ],
+        },
+        "fixed": [
+            "cogs/logger.py: purge_messages_cmd 개수 Range 1~1000, cogs/dashboard.py: DashboardMessagePurgeModal 1~1000 검증, cogs/help.py 안내 문구 갱신",
+        ],
+    },
+    {
+        "commit": "8c0f955",
         "date": "2026-12-17",
         "title": "게시 생일 전광판·지속 버튼 핫리로드 중복 응답(40060) 오류 해결",
         "user_notes": {

@@ -2076,7 +2076,7 @@ class LoggerCog(commands.Cog):
 
     @app_commands.command(name="메시지삭제", description="[서버 관리자 전용] 채널 메시지를 조건별(유저, 봇, 미디어, 키워드)로 선택하여 일괄 삭제합니다.")
     @app_commands.describe(
-        개수="검사 및 삭제할 메시지 수 (1~100개)",
+        개수="검사 및 삭제할 메시지 수 (1~1000개)",
         유저="(선택) 특정 유저가 작성한 메시지만 삭제",
         봇만="(선택) 봇이 작성한 메시지만 삭제",
         미디어만="(선택) 사진/영상/파일 등 첨부파일이 포함된 메시지만 삭제",
@@ -2086,7 +2086,7 @@ class LoggerCog(commands.Cog):
     async def purge_messages_cmd(
         self,
         interaction: discord.Interaction,
-        개수: app_commands.Range[int, 1, 100],
+        개수: app_commands.Range[int, 1, 1000],
         유저: discord.User = None,
         봇만: bool = False,
         미디어만: bool = False,

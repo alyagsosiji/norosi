@@ -457,11 +457,11 @@ class DashboardInactiveAuditModal(core.SafeModal, title="👻 비활성(잠수) 
 
 class DashboardMessagePurgeModal(core.SafeModal, title="🧹 채널 메시지 조건부 일괄 청소"):
     count_input = discord.ui.TextInput(
-        label="검사 및 삭제할 메시지 개수 (1~100)",
+        label="검사 및 삭제할 메시지 개수 (1~1000)",
         placeholder="예: 30",
         default="20",
         required=True,
-        max_length=3,
+        max_length=4,
     )
     keyword_input = discord.ui.TextInput(
         label="포함 키워드 필터 (선택, 비워두면 전체 대상)",
@@ -491,9 +491,9 @@ class DashboardMessagePurgeModal(core.SafeModal, title="🧹 채널 메시지 �
             return
 
         try:
-            limit_cnt = max(1, min(100, int(self.count_input.value.strip())))
+            limit_cnt = max(1, min(1000, int(self.count_input.value.strip())))
         except ValueError:
-            await core.safe_send_response(interaction, "❌ 삭제할 메시지 개수는 1~100 사이의 숫자로 입력해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 삭제할 메시지 개수는 1~1000 사이의 숫자로 입력해 주세요.", ephemeral=True)
             return
 
         kw = (self.keyword_input.value or "").strip() or None
