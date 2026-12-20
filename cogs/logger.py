@@ -1579,6 +1579,7 @@ _LOG_WEBHOOK_CACHE: dict[int, discord.Webhook] = {}
 _LOG_WEBHOOK_LOCKS: dict[int, asyncio.Lock] = {}
 _LOG_WEBHOOK_PERM_NOTICED_CHANNELS: set[int] = set()
 _LOG_WEBHOOK_AVATAR_BYTES_CACHE: dict[str, bytes] = {}
+_LOG_WEBHOOK_HAS_UPLOADED_AVATAR: set[int] = set()
 _WEBHOOK_FORBIDDEN_WORDS = ("discord", "clyde", "everyone", "here")
 
 
@@ -1643,7 +1644,13 @@ async def _fetch_bot_avatar_bytes(bot: Any = None, guild: discord.Guild | None =
     cache_key = _clean_log_webhook_avatar_url(asset) or ""
     if cache_key and cache_key in _LOG_WEBHOOK_AVATAR_BYTES_CACHE:
         return _LOG_WEBHOOK_AVATAR_BYTES_CACHE[cache_key]
-    read_fn = getattr(asset, "read", None)
+    target_asset = asset
+    if hasattr(asset, "replace") and "/embed/avatars/" not in str(getattr(asset, "url", "")):
+        try:
+            target_asset = asset.replace(format="png", size=256)
+        except Exception:
+            target_asset = asset
+    read_fn = getattr(target_asset, "read", None)
     if not callable(read_fn):
         return None
     try:
@@ -1747,11 +1754,20 @@ async def _get_or_create_log_webhook(
                 None,
             )
             if existing is not None:
-                if getattr(existing, "avatar", None) is None and callable(getattr(existing, "edit", None)):
+                if getattr(existing, "avatar", None) is not None:
+                    ex_id = getattr(existing, "id", None)
+                    if ex_id is not None:
+                        _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.add(ex_id)
+                elif callable(getattr(existing, "edit", None)):
                     avatar_bytes = await _fetch_bot_avatar_bytes(bot=bot, guild=guild)
                     if avatar_bytes is not None:
                         try:
-                            await existing.edit(avatar=avatar_bytes)
+                            edited = await existing.edit(avatar=avatar_bytes)
+                            if edited is not None:
+                                existing = edited
+                            ex_id = getattr(existing, "id", None)
+                            if ex_id is not None:
+                                _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.add(ex_id)
                         except Exception:
                             pass
             else:
@@ -1760,15 +1776,26 @@ async def _get_or_create_log_webhook(
                     None,
                 )
                 if legacy is not None:
+                    avatar_bytes: Optional[bytes] = None
                     if callable(getattr(legacy, "edit", None)):
                         avatar_bytes = await _fetch_bot_avatar_bytes(bot=bot, guild=guild)
                         edit_kw: dict[str, Any] = {"name": SERVER_LOG_WEBHOOK_NAME}
                         if avatar_bytes is not None:
                             edit_kw["avatar"] = avatar_bytes
                         try:
-                            await legacy.edit(**edit_kw)
+                            edited = await legacy.edit(**edit_kw)
+                            if edited is not None:
+                                legacy = edited
+                            if avatar_bytes is not None or getattr(legacy, "avatar", None) is not None:
+                                leg_id = getattr(legacy, "id", None)
+                                if leg_id is not None:
+                                    _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.add(leg_id)
                         except Exception:
                             pass
+                    elif getattr(legacy, "avatar", None) is not None:
+                        leg_id = getattr(legacy, "id", None)
+                        if leg_id is not None:
+                            _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.add(leg_id)
                     existing = legacy
             if not existing:
                 avatar_bytes = await _fetch_bot_avatar_bytes(bot=bot, guild=guild)
@@ -1780,6 +1807,10 @@ async def _get_or_create_log_webhook(
                     create_kw["avatar"] = avatar_bytes
                 try:
                     existing = await base_channel.create_webhook(**create_kw)
+                    if existing is not None and (avatar_bytes is not None or getattr(existing, "avatar", None) is not None):
+                        ex_id = getattr(existing, "id", None)
+                        if ex_id is not None:
+                            _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.add(ex_id)
                 except discord.HTTPException:
                     if bot_user_id:
                         existing = next(
@@ -1789,6 +1820,10 @@ async def _get_or_create_log_webhook(
                             ),
                             None,
                         )
+                    if existing is not None and getattr(existing, "avatar", None) is not None:
+                        ex_id = getattr(existing, "id", None)
+                        if ex_id is not None:
+                            _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.add(ex_id)
                     if not existing:
                         return None
             if existing is not None:
@@ -1864,7 +1899,11 @@ class _ServerLogChannelDispatcher:
                 if k not in ("reference", "mention_author", "delete_after", "nonce") and v is not None
             }
             wh_kwargs["username"] = wh_name
-            if wh_avatar:
+            has_native_avatar = (
+                getattr(wh, "avatar", None) is not None
+                or getattr(wh, "id", None) in _LOG_WEBHOOK_HAS_UPLOADED_AVATAR
+            )
+            if not has_native_avatar and wh_avatar:
                 wh_kwargs["avatar_url"] = wh_avatar
             if content is not None:
                 wh_kwargs["content"] = content
@@ -1883,9 +1922,18 @@ class _ServerLogChannelDispatcher:
                 return sent
             except discord.NotFound:
                 _LOG_WEBHOOK_CACHE.pop(getattr(base_channel, "id", 0), None)
+                _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.discard(getattr(wh, "id", None))
                 _reset_send_files(wh_kwargs)
                 fresh_wh = await _get_or_create_log_webhook(base_channel, self.guild, bot=self.bot, bot_user_id=bot_uid)
                 if fresh_wh is not None:
+                    fresh_has_native = (
+                        getattr(fresh_wh, "avatar", None) is not None
+                        or getattr(fresh_wh, "id", None) in _LOG_WEBHOOK_HAS_UPLOADED_AVATAR
+                    )
+                    if fresh_has_native:
+                        wh_kwargs.pop("avatar_url", None)
+                    elif wh_avatar:
+                        wh_kwargs["avatar_url"] = wh_avatar
                     try:
                         sent = await fresh_wh.send(**wh_kwargs)
                         self.last_delivery_mode = "webhook"
@@ -1939,6 +1987,7 @@ class LoggerCog(commands.Cog):
         _LOG_WEBHOOK_LOCKS.clear()
         _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
         _LOG_WEBHOOK_AVATAR_BYTES_CACHE.clear()
+        _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
 
     def _record_bot_message_id(self, message_id: int | None) -> None:
         if not message_id:
@@ -4130,14 +4179,18 @@ class LoggerCog(commands.Cog):
     async def on_webhooks_update(self, channel: discord.abc.GuildChannel):
         ch_id = getattr(channel, "id", None)
         if ch_id:
-            _LOG_WEBHOOK_CACHE.pop(ch_id, None)
+            old_wh = _LOG_WEBHOOK_CACHE.pop(ch_id, None)
+            if old_wh is not None:
+                _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.discard(getattr(old_wh, "id", None))
             _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(ch_id)
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
         ch_id = getattr(channel, "id", None)
         if ch_id:
-            _LOG_WEBHOOK_CACHE.pop(ch_id, None)
+            old_wh = _LOG_WEBHOOK_CACHE.pop(ch_id, None)
+            if old_wh is not None:
+                _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.discard(getattr(old_wh, "id", None))
             _LOG_WEBHOOK_LOCKS.pop(ch_id, None)
             _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(ch_id)
         if not channel.guild:

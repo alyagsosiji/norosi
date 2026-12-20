@@ -12,6 +12,24 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-20",
+        "title": "감사 로그 웹훅 '무로시' 프로필 사진 채팅 목록 미표시 수정",
+        "user_notes": {
+            "fixed": [
+                "감사 로그 웹훅 **무로시**를 클릭했을 때만 프로필 사진이 보이고 채팅 목록에서는 안 보이던 문제를 해결했어요.",
+                "웹훅 자체에 **무로시** PNG 프로필 사진을 업로드한 경우 메시지 전송 시 중복 `avatar_url` 덮어쓰기를 생략해 채팅 목록과 프로필 창 모두에서 동일하게 표시되도록 수정했어요.",
+            ],
+        },
+        "added": [
+            "cogs/logger.py: _LOG_WEBHOOK_HAS_UPLOADED_AVATAR 추적 집합 추가 및 _fetch_bot_avatar_bytes() 256px PNG 변환(Asset.replace) 적용",
+        ],
+        "fixed": [
+            "cogs/logger.py: _get_or_create_log_webhook()에서 업로드/기존 아바타 보유 웹훅 ID 기록, _ServerLogChannelDispatcher.send()에서 네이티브 아바타 보유 시 avatar_url 생략(NotFound 재시도 포함) 및 캐시 무효화 정리",
+            "tests/test_core_invariants.py: test_logger_webhook_app_delivery_retry_and_fallback PNG replace·avatar_url 생략·업로드 불가 URL 폴백·캐시 해제 검증 보강",
+        ],
+    },
+    {
+        "commit": "d4db894",
+        "date": "2026-12-20",
         "title": "감사 로그 웹훅 '무로시' 고정·프로필 연동 및 1회 권한 안내 전환",
         "user_notes": {
             "improved": [

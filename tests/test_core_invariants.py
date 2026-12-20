@@ -2970,9 +2970,19 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
         self.assertLessEqual(len(sanitized), 80)
         self.assertEqual(logger_cog._sanitize_log_webhook_username("a"), "무로시")
 
+        replace_calls: list[tuple[str | None, int | None]] = []
+
+        def _fake_replace(*, format=None, size=None):
+            replace_calls.append((format, size))
+            return types.SimpleNamespace(
+                url="https://cdn.discordapp.com/avatars/999111/murosi_pfp.png?size=256",
+                read=AsyncMock(return_value=b"PNG_MUROSI_AVATAR"),
+            )
+
         bot_av_asset = types.SimpleNamespace(
             url="https://cdn.discordapp.com/avatars/999111/murosi_pfp.webp?size=1024",
-            read=AsyncMock(return_value=b"PNG_MUROSI_AVATAR"),
+            read=AsyncMock(return_value=b"WEBP_MUROSI_AVATAR"),
+            replace=_fake_replace,
         )
         me_av_asset = types.SimpleNamespace(
             url="https://cdn.discordapp.com/guilds/8801/users/999111/avatars/me_pfp.gif?size=512",
@@ -3002,6 +3012,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
             logger_cog._LOG_WEBHOOK_LOCKS.clear()
             logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
             logger_cog._LOG_WEBHOOK_AVATAR_BYTES_CACHE.clear()
+            logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
             try:
                 def _make_guild_and_channel(ch_id: int, *, manage_webhooks: bool):
                     wh_holder = {"list": [], "created": []}
@@ -3018,7 +3029,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
 
                     async def _create_webhook(*, name, reason=None, avatar=None):
                         wh = types.SimpleNamespace(
-                            id=5000 + len(wh_holder["created"]) + 1,
+                            id=ch_id * 10 + len(wh_holder["created"]) + 1,
                             name=name,
                             token=f"tok-{len(wh_holder['created']) + 1}",
                             avatar="set" if avatar else None,
@@ -3026,6 +3037,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                             edit=AsyncMock(),
                             send=AsyncMock(return_value=types.SimpleNamespace(id=7001)),
                         )
+                        wh.edit.return_value = wh
                         wh_holder["created"].append(wh)
                         wh_holder["list"].append(wh)
                         return wh
@@ -3043,12 +3055,13 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                     guild.get_channel = lambda cid: ch if cid == ch_id else None
                     return guild, ch, perms, wh_holder
 
-                # 2) Webhook creation passes name="무로시" and avatar bytes, caches webhook, never passes content=None
+                # 2) Webhook creation requests 256px PNG, passes name="무로시" and avatar bytes, omits avatar_url override
                 guild_ok, ch_ok, perms_ok, wh_holder = _make_guild_and_channel(9101, manage_webhooks=True)
                 disp = logger_cog._ServerLogChannelDispatcher(ch_ok, guild=guild_ok, category_key="messages", bot=bot_with_av)
                 await disp.send(embed=discord.Embed(title="삭제 로그"))
                 await disp.send(embed=discord.Embed(title="수정 로그"))
 
+                self.assertEqual(replace_calls, [("png", 256)])
                 self.assertEqual(disp.last_delivery_mode, "webhook")
                 self.assertEqual(ch_ok.send.await_count, 0)
                 self.assertEqual(ch_ok.webhooks.await_count, 1)
@@ -3059,11 +3072,26 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 self.assertEqual(wh1.send.await_count, 2)
                 first_kw = wh1.send.call_args_list[0].kwargs
                 self.assertNotIn("content", first_kw)
+                self.assertNotIn("avatar_url", first_kw)
                 self.assertEqual(first_kw["username"], "무로시")
-                self.assertEqual(first_kw["avatar_url"], "https://cdn.discordapp.com/avatars/999111/murosi_pfp.png")
                 self.assertTrue(first_kw["wait"])
                 self.assertIsInstance(first_kw["allowed_mentions"], discord.AllowedMentions)
                 self.assertIsInstance(first_kw["embed"], discord.Embed)
+
+                # 2-b) When avatar upload is unavailable (no read & wh.avatar is None), pass cleaned .png avatar_url
+                no_read_asset = types.SimpleNamespace(
+                    url="https://cdn.discordapp.com/avatars/999222/fallback_pfp.webp?size=1024",
+                )
+                bot_no_read = types.SimpleNamespace(
+                    user=types.SimpleNamespace(id=999222, display_avatar=no_read_asset, avatar=None),
+                )
+                guild_nr, ch_nr, _, nr_holder = _make_guild_and_channel(9106, manage_webhooks=True)
+                guild_nr.me = types.SimpleNamespace(id=999222, display_avatar=no_read_asset, avatar=None)
+                disp_nr = logger_cog._ServerLogChannelDispatcher(ch_nr, guild=guild_nr, category_key="messages", bot=bot_no_read)
+                await disp_nr.send(embed=discord.Embed(title="URL 폴백 로그"))
+                self.assertEqual(disp_nr.last_delivery_mode, "webhook")
+                nr_wh = nr_holder["created"][0]
+                self.assertEqual(nr_wh.send.call_args.kwargs["avatar_url"], "https://cdn.discordapp.com/avatars/999222/fallback_pfp.png")
 
                 # 3) Legacy "서버 감사 로그" webhook is upgraded to "무로시" with avatar bytes
                 guild_leg, ch_leg, _, leg_holder = _make_guild_and_channel(9104, manage_webhooks=True)
@@ -3076,6 +3104,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                     edit=AsyncMock(),
                     send=AsyncMock(return_value=types.SimpleNamespace(id=7999)),
                 )
+                legacy_wh.edit.return_value = legacy_wh
                 leg_holder["list"].append(legacy_wh)
                 disp_leg = logger_cog._ServerLogChannelDispatcher(ch_leg, guild=guild_leg, category_key="messages", bot=bot_with_av)
                 await disp_leg.send(embed=discord.Embed(title="업그레이드 로그"))
@@ -3084,6 +3113,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 self.assertEqual(legacy_wh.edit.await_count, 1)
                 self.assertEqual(legacy_wh.edit.call_args.kwargs["name"], "무로시")
                 self.assertEqual(legacy_wh.edit.call_args.kwargs["avatar"], b"PNG_MUROSI_AVATAR")
+                self.assertNotIn("avatar_url", legacy_wh.send.call_args.kwargs)
 
                 # 4) NotFound retry recreates webhook and resets discord.File
                 captured_bytes = []
@@ -3166,6 +3196,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                         edit=AsyncMock(),
                         send=AsyncMock(side_effect=RuntimeError("boom")),
                     )
+                    wh.edit.return_value = wh
                     err_holder["created"].append(wh)
                     err_holder["list"].append(wh)
                     return wh
@@ -3180,16 +3211,20 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 # 7) Cache eviction listeners on LoggerCog
                 cog = logger_cog.LoggerCog(bot_with_av)
                 logger_cog._LOG_WEBHOOK_CACHE[9101] = wh1
+                logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR.add(wh1.id)
                 logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.add(9101)
                 await cog.on_webhooks_update(ch_ok)
                 self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_CACHE)
+                self.assertNotIn(wh1.id, logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR)
                 self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS)
 
                 logger_cog._LOG_WEBHOOK_CACHE[9101] = wh1
+                logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR.add(wh1.id)
                 logger_cog._LOG_WEBHOOK_LOCKS[9101] = asyncio.Lock()
                 logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.add(9101)
                 await cog.on_guild_channel_delete(ch_ok)
                 self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_CACHE)
+                self.assertNotIn(wh1.id, logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR)
                 self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_LOCKS)
                 self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS)
 
@@ -3216,6 +3251,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 logger_cog._LOG_WEBHOOK_LOCKS.clear()
                 logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
                 logger_cog._LOG_WEBHOOK_AVATAR_BYTES_CACHE.clear()
+                logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
 
         asyncio.run(_run())
 
@@ -5901,6 +5937,7 @@ class TestFishingBanners(unittest.TestCase):
                 logger_cog._LOG_WEBHOOK_LOCKS.clear()
                 logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
                 logger_cog._LOG_WEBHOOK_AVATAR_BYTES_CACHE.clear()
+                logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
 
                 log_wh = types.SimpleNamespace(
                     id=88001,
@@ -6243,6 +6280,7 @@ class TestFishingBanners(unittest.TestCase):
                 logger_cog._LOG_WEBHOOK_LOCKS.clear()
                 logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
                 logger_cog._LOG_WEBHOOK_AVATAR_BYTES_CACHE.clear()
+                logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
                 cleanup()
 
         asyncio.run(_run())
