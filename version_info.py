@@ -11,6 +11,25 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-20",
+        "title": "서버 감사 로그 전용 웹훅 앱 분리 전송 지원",
+        "user_notes": {
+            "improved": [
+                "이모지 업스케일과 동일하게 모든 **서버 감사 로그**가 봇 본계정 대신 채널별 **전용 웹훅 앱** (`서버 감사 로그`) 명의로 분리 전송되도록 개선했어요.",
+                "로그 전송 시 봇 이름·아바타 대신 **서버 이름·아이콘**을 사용하며, `/설정` 감사 로그 패널과 테스트 발송 결과에서 웹훅 분리 전송 여부와 권한 안내를 바로 확인할 수 있어요.",
+                "웹훅이 삭제되거나 권한이 없는 경우에도 자동으로 재생성·폴백하여 감사 로그 누락을 방지해요.",
+            ],
+        },
+        "added": [
+            "cogs/logger.py: SERVER_LOG_WEBHOOK_NAME, _sanitize_log_webhook_username(), build_server_log_webhook_identity(), _resolve_webhook_target_channel(), _can_use_log_webhook(), _reset_send_files(), _get_or_create_log_webhook() 및 on_webhooks_update·cog_unload 캐시 정리 추가",
+            "tests/test_core_invariants.py: test_logger_webhook_app_delivery_retry_and_fallback 회귀 테스트 추가",
+        ],
+        "fixed": [
+            "cogs/logger.py: _ServerLogChannelDispatcher 웹훅 우선 전송(content=None 미전달, NotFound 시 재생성·파일 rewind 재시도, 실패·권한부족 시 채널 폴백) 및 ServerLogHubView 전송 방식 표시·테스트 결과 분기 연동",
+        ],
+    },
+    {
+        "commit": "5c65fea",
         "date": "2026-12-19",
         "title": "채널 메시지 청소 최대 개수 1,000개로 확장",
         "user_notes": {

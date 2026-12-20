@@ -827,11 +827,21 @@ class ServerLogHubView(core.SafeView):
                     f"• **{label}:** `{st_badge}` · 세부 `{on_cnt}/{total_cnt}개` ➡️ {ch_part}"
                 )
 
+            base_ch_obj = self.guild.get_channel(base_ch_id) if (self.guild and base_ch_id) else None
+            if base_ch_obj is not None:
+                if _can_use_log_webhook(base_ch_obj, self.guild):
+                    delivery_str = "🪝 **전용 웹훅 앱 (자동 분리 전송)**"
+                else:
+                    delivery_str = "⚠️ **봇 기본 전송** *(웹훅 관리 권한 부여 시 전용 웹훅 앱으로 자동 분리)*"
+            else:
+                delivery_str = "🪝 **전용 웹훅 앱 (채널 지정 시 자동 생성)**"
+
             embed = discord.Embed(
                 title=f"🛡️ {guild_name} 7대 카테고리 통합 감사 로그 설정",
                 description=(
                     f"📢 **기본 통합 로그 채널:** {base_ch_str}\n"
-                    f"⚙️ **전체 감사 로그 상태:** {status_str}\n\n"
+                    f"⚙️ **전체 감사 로그 상태:** {status_str}\n"
+                    f"📨 **전송 방식:** {delivery_str}\n\n"
                     "### 📋 카테고리별 채널 · ON/OFF · 상세 설정 현황\n"
                     + "\n".join(cat_lines)
                     + "\n\n💡 카테고리를 선택하면 **전용 수신 채널 분리 · 카테고리 ON/OFF · 세부 감지 이벤트**를 설정할 수 있습니다."
@@ -856,6 +866,15 @@ class ServerLogHubView(core.SafeView):
         else:
             route_str = "⚠️ **수신 채널 미지정**"
 
+        eff_ch_obj = self.guild.get_channel(eff_ch_id) if (self.guild and eff_ch_id) else None
+        if eff_ch_obj is not None:
+            if _can_use_log_webhook(eff_ch_obj, self.guild):
+                cat_delivery_str = "🪝 **전용 웹훅 앱 (자동 분리 전송)**"
+            else:
+                cat_delivery_str = "⚠️ **봇 기본 전송** *(웹훅 관리 권한 부여 시 전용 웹훅 앱으로 자동 분리)*"
+        else:
+            cat_delivery_str = "🪝 **전용 웹훅 앱 (채널 지정 시 자동 생성)**"
+
         sub_meta = LOG_SUB_EVENTS_META.get(cat_key, [])
         cat_subs = core.as_dict(core.as_dict(self.guild_cfg.get("sub_events")).get(cat_key))
         sub_lines = []
@@ -869,7 +888,8 @@ class ServerLogHubView(core.SafeView):
             description=(
                 f"📌 **카테고리 설명:** {cat_desc}\n"
                 f"⚙️ **카테고리 감지 상태:** {'🟢 **ON (감지 활성)**' if cat_on else '🔴 **OFF (감지 비활성)**'}\n"
-                f"📡 **로그 수신 채널:** {route_str}\n\n"
+                f"📡 **로그 수신 채널:** {route_str}\n"
+                f"📨 **전송 방식:** {cat_delivery_str}\n\n"
                 f"### 🔍 [{cat_label}] 세부 감지 항목 설정\n"
                 + "\n".join(sub_lines)
             ),
@@ -1018,6 +1038,7 @@ class ServerLogHubView(core.SafeView):
             target_ch,
             guild=self.guild,
             category_key=cat_key,
+            bot=getattr(interaction, "client", None),
         )
         sample_embed = discord.Embed(
             title=f"🧪 [{cat_label}] 서버 로그 수신 테스트",
@@ -1031,9 +1052,16 @@ class ServerLogHubView(core.SafeView):
         )
         try:
             await dispatcher.send(embed=sample_embed)
+            if dispatcher.last_delivery_mode == "webhook":
+                done_msg = f"✅ {target_ch.mention} 채널로 **[{cat_label}]** 테스트 감사 로그를 **전용 웹훅 앱**으로 정상 발송했습니다!"
+            else:
+                done_msg = (
+                    f"✅ {target_ch.mention} 채널로 **[{cat_label}]** 테스트 감사 로그를 발송했습니다!\n"
+                    "-# 💡 봇에 `웹훅 관리(Manage Webhooks)` 권한을 부여하면 전용 웹훅 앱으로 분리 전송됩니다."
+                )
             await core.safe_send_response(
                 interaction,
-                f"✅ {target_ch.mention} 채널로 **[{cat_label}]** 테스트 감사 로그를 정상 발송했습니다!",
+                done_msg,
                 ephemeral=True,
             )
         except discord.Forbidden:
@@ -1543,6 +1571,139 @@ class GithubWebhookView(core.SafeView):
 GithubWebhookGuideView = GithubWebhookView
 
 
+SERVER_LOG_WEBHOOK_NAME = "서버 감사 로그"
+_LOG_WEBHOOK_CACHE: dict[int, discord.Webhook] = {}
+_LOG_WEBHOOK_LOCKS: dict[int, asyncio.Lock] = {}
+_WEBHOOK_FORBIDDEN_WORDS = ("discord", "clyde", "everyone", "here")
+
+
+def _sanitize_log_webhook_username(raw_name: str | None) -> str:
+    """디스코드 웹훅 username 제약(2~80자, 금지어·제어문자 회피)을 준수하도록 정규화합니다."""
+    cleaned = str(raw_name or "").replace("\r", " ").replace("\n", " ").replace("```", "").strip()
+    for banned in _WEBHOOK_FORBIDDEN_WORDS:
+        pattern = re.compile(re.escape(banned), re.IGNORECASE)
+        if pattern.search(cleaned):
+            cleaned = pattern.sub(lambda m: m.group(0)[0] + "\u200b" + m.group(0)[1:], cleaned)
+    cleaned = cleaned[:80].strip()
+    if len(cleaned) < 2:
+        return SERVER_LOG_WEBHOOK_NAME
+    return cleaned
+
+
+def build_server_log_webhook_identity(
+    guild: discord.Guild | None,
+    category_key: str | None = None,
+) -> tuple[str, Optional[str]]:
+    """감사 로그 전용 웹훅 표시 이름·아바타 URL을 생성합니다 (봇 이름/아바타 미사용)."""
+    g_name = str(getattr(guild, "name", "") or "").strip() if guild is not None else ""
+    username = _sanitize_log_webhook_username(f"{g_name} 감사 로그") if g_name else SERVER_LOG_WEBHOOK_NAME
+    g_icon = getattr(guild, "icon", None) if guild is not None else None
+    raw_url = getattr(g_icon, "url", None) if g_icon is not None else None
+    avatar_url = raw_url if isinstance(raw_url, str) and raw_url.startswith(("http://", "https://")) else None
+    return username, avatar_url
+
+
+def _resolve_webhook_target_channel(channel: discord.abc.Messageable | None) -> tuple[Any, Optional[discord.Thread]]:
+    """스레드인 경우 부모 채널과 스레드 객체를 함께 반환합니다."""
+    if isinstance(channel, discord.Thread) and getattr(channel, "parent", None) is not None:
+        return channel.parent, channel
+    return channel, None
+
+
+def _can_use_log_webhook(channel: discord.abc.Messageable | None, guild: discord.Guild | None = None) -> bool:
+    """대상 채널에서 전용 감사 로그 웹훅을 생성·사용할 수 있는지 엄격하게 확인합니다."""
+    base_channel, _ = _resolve_webhook_target_channel(channel)
+    if base_channel is None:
+        return False
+    if not callable(getattr(base_channel, "webhooks", None)) or not callable(getattr(base_channel, "create_webhook", None)):
+        return False
+    g = guild if guild is not None else getattr(base_channel, "guild", None)
+    me = getattr(g, "me", None) if g is not None else None
+    if me is None or not callable(getattr(base_channel, "permissions_for", None)):
+        return False
+    try:
+        perms = base_channel.permissions_for(me)
+    except Exception:
+        return False
+    return getattr(perms, "manage_webhooks", None) is True
+
+
+def _reset_send_files(send_kwargs: dict) -> None:
+    """재시도 또는 폴백 전송 전에 discord.File 스트림 포인터를 처음으로 되돌립니다."""
+    f_obj = send_kwargs.get("file")
+    if f_obj is not None and callable(getattr(f_obj, "reset", None)):
+        try:
+            f_obj.reset()
+        except Exception:
+            pass
+    f_list = send_kwargs.get("files")
+    if f_list:
+        for item in f_list:
+            if item is not None and callable(getattr(item, "reset", None)):
+                try:
+                    item.reset()
+                except Exception:
+                    pass
+
+
+async def _get_or_create_log_webhook(
+    base_channel: Any,
+    guild: discord.Guild | None = None,
+    *,
+    bot_user_id: int | None = None,
+) -> Optional[discord.Webhook]:
+    """채널별 감사 로그 전용 웹훅을 캐시 조회하거나 생성합니다."""
+    if not _can_use_log_webhook(base_channel, guild):
+        return None
+    ch_id = getattr(base_channel, "id", None)
+    if not ch_id:
+        return None
+    cached = _LOG_WEBHOOK_CACHE.get(ch_id)
+    if cached is not None:
+        return cached
+
+    if len(_LOG_WEBHOOK_LOCKS) > 500:
+        for k in list(_LOG_WEBHOOK_LOCKS.keys())[:100]:
+            if not _LOG_WEBHOOK_LOCKS[k].locked():
+                _LOG_WEBHOOK_LOCKS.pop(k, None)
+    lock = _LOG_WEBHOOK_LOCKS.setdefault(ch_id, asyncio.Lock())
+    async with lock:
+        cached = _LOG_WEBHOOK_CACHE.get(ch_id)
+        if cached is not None:
+            return cached
+        try:
+            webhooks = await base_channel.webhooks()
+            existing = next(
+                (w for w in webhooks if getattr(w, "name", None) == SERVER_LOG_WEBHOOK_NAME and getattr(w, "token", None)),
+                None,
+            )
+            if not existing:
+                try:
+                    existing = await base_channel.create_webhook(
+                        name=SERVER_LOG_WEBHOOK_NAME,
+                        reason="서버 감사 로그 전용 웹훅 생성",
+                    )
+                except discord.HTTPException:
+                    if bot_user_id:
+                        existing = next(
+                            (
+                                w for w in webhooks
+                                if getattr(getattr(w, "user", None), "id", None) == bot_user_id and getattr(w, "token", None)
+                            ),
+                            None,
+                        )
+                    if not existing:
+                        return None
+            if existing is not None:
+                if len(_LOG_WEBHOOK_CACHE) >= 500:
+                    _LOG_WEBHOOK_CACHE.pop(next(iter(_LOG_WEBHOOK_CACHE)), None)
+                _LOG_WEBHOOK_CACHE[ch_id] = existing
+                return existing
+            return None
+        except Exception:
+            return None
+
+
 def format_standard_server_log_embed(
     embed: discord.Embed,
     guild: discord.Guild | None = None,
@@ -1566,18 +1727,21 @@ def format_standard_server_log_embed(
 
 
 class _ServerLogChannelDispatcher:
-    """깔끔한 기본 디스코드 서버 로그 스타일의 임베드를 지정된 채널로 전송합니다."""
+    """감사 로그 임베드를 전용 웹훅 앱으로 우선 전송하고, 권한 부족·실패 시 채널 전송으로 안전하게 폴백합니다."""
 
     def __init__(
         self,
         channel: discord.abc.Messageable,
         guild: discord.Guild | None = None,
         category_key: str | None = None,
+        bot: Any = None,
         **_ignored_kwargs,
     ):
         self._ch = channel
         self.guild = guild if guild is not None else getattr(channel, "guild", None)
         self.category_key = category_key
+        self.bot = bot
+        self.last_delivery_mode: str = "channel"
 
     def __getattr__(self, name: str):
         return getattr(self._ch, name)
@@ -1585,6 +1749,49 @@ class _ServerLogChannelDispatcher:
     async def send(self, content=None, *, embed: discord.Embed | None = None, **kwargs):
         if embed is not None:
             embed = format_standard_server_log_embed(embed, guild=self.guild, category_key=self.category_key)
+
+        base_channel, thread_obj = _resolve_webhook_target_channel(self._ch)
+        bot_uid = getattr(getattr(self.bot, "user", None), "id", None)
+        wh = await _get_or_create_log_webhook(base_channel, self.guild, bot_user_id=bot_uid)
+        if wh is not None:
+            wh_name, wh_avatar = build_server_log_webhook_identity(self.guild, self.category_key)
+            wh_kwargs = {
+                k: v for k, v in kwargs.items()
+                if k not in ("reference", "mention_author", "delete_after", "nonce") and v is not None
+            }
+            wh_kwargs["username"] = wh_name
+            if wh_avatar:
+                wh_kwargs["avatar_url"] = wh_avatar
+            if content is not None:
+                wh_kwargs["content"] = content
+            if embed is not None:
+                wh_kwargs["embed"] = embed
+            if thread_obj is not None:
+                wh_kwargs["thread"] = thread_obj
+            wh_kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
+            wh_kwargs.setdefault("wait", True)
+
+            try:
+                sent = await wh.send(**wh_kwargs)
+                self.last_delivery_mode = "webhook"
+                return sent
+            except discord.NotFound:
+                _LOG_WEBHOOK_CACHE.pop(getattr(base_channel, "id", 0), None)
+                _reset_send_files(wh_kwargs)
+                fresh_wh = await _get_or_create_log_webhook(base_channel, self.guild, bot_user_id=bot_uid)
+                if fresh_wh is not None:
+                    try:
+                        sent = await fresh_wh.send(**wh_kwargs)
+                        self.last_delivery_mode = "webhook"
+                        return sent
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            _reset_send_files(kwargs)
+
+        self.last_delivery_mode = "channel"
+        if embed is not None:
             return await self._ch.send(content=content, embed=embed, **kwargs)
         return await self._ch.send(content=content, **kwargs)
 
@@ -1601,6 +1808,10 @@ class LoggerCog(commands.Cog):
         self._recent_audit_entries: dict[tuple[int, str], list[discord.AuditLogEntry]] = {}
         self._consumed_audit_entry_ids: dict[int, float] = {}
         self._audit_entry_events: dict[tuple[int, str], asyncio.Event] = {}
+
+    async def cog_unload(self):
+        _LOG_WEBHOOK_CACHE.clear()
+        _LOG_WEBHOOK_LOCKS.clear()
 
     def _record_bot_message_id(self, message_id: int | None) -> None:
         if not message_id:
@@ -1722,6 +1933,7 @@ class LoggerCog(commands.Cog):
             ch,
             guild=guild,
             category_key=category_key,
+            bot=self.bot,
         )
 
     @staticmethod
@@ -3788,7 +4000,17 @@ class LoggerCog(commands.Cog):
             pass
 
     @commands.Cog.listener()
+    async def on_webhooks_update(self, channel: discord.abc.GuildChannel):
+        ch_id = getattr(channel, "id", None)
+        if ch_id:
+            _LOG_WEBHOOK_CACHE.pop(ch_id, None)
+
+    @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
+        ch_id = getattr(channel, "id", None)
+        if ch_id:
+            _LOG_WEBHOOK_CACHE.pop(ch_id, None)
+            _LOG_WEBHOOK_LOCKS.pop(ch_id, None)
         if not channel.guild:
             return
         data = core.get_cached_data_ro()
