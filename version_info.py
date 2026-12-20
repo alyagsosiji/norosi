@@ -12,6 +12,25 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-20",
+        "title": "감사 로그 웹훅 '무로시' 고정·프로필 연동 및 1회 권한 안내 전환",
+        "user_notes": {
+            "improved": [
+                "서버 감사 로그 전용 웹훅 이름과 프로필 사진을 **무로시** 이름과 **무로시(봇) 프로필 사진**으로 고정해 표시되도록 변경했어요.",
+                "웹훅 권한이 없거나 전송에 실패할 때 **봇 기본 계정으로 롤백 전송하지 않도록** 차단하고, 해당 채널에 **1회 권한 안내 임베드**만 표시하도록 바꿨어요.",
+                "`/설정` 감사 로그 설정 화면과 테스트 발송 결과에서도 **무로시** 전용 웹훅 기준 상태 및 권한 안내를 명확히 보여줘요.",
+            ],
+        },
+        "added": [
+            "cogs/logger.py: _LEGACY_LOG_WEBHOOK_NAMES, _LOG_WEBHOOK_PERM_NOTICED_CHANNELS, _LOG_WEBHOOK_AVATAR_BYTES_CACHE, _clean_log_webhook_avatar_url(), _resolve_bot_avatar_asset(), _fetch_bot_avatar_bytes() 추가 및 기존 '서버 감사 로그' 웹훅 자동 업그레이드 지원",
+        ],
+        "fixed": [
+            "cogs/logger.py: SERVER_LOG_WEBHOOK_NAME을 '무로시'로 변경, _ServerLogChannelDispatcher 봇 기본 전송 폴백 제거 및 채널당 1회 권한 안내 임베드 전송(emit_perm_notice 옵션, 성공 시 플래그 초기화), ServerLogHubView 상태·테스트 문구 갱신",
+            "tests/test_core_invariants.py: test_logger_webhook_app_delivery_retry_and_fallback 및 test_logger_forced_voice_state_moderator_attribution_and_race_retry 웹훅 전용 검증 보강",
+        ],
+    },
+    {
+        "commit": "0200e00",
+        "date": "2026-12-20",
         "title": "서버 감사 로그 전용 웹훅 앱 분리 전송 지원",
         "user_notes": {
             "improved": [

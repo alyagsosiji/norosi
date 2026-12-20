@@ -2958,7 +2958,8 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
         import discord
         from cogs import logger as logger_cog
 
-        # 1) Username sanitization & identity builder
+        # 1) Constants, username sanitization & murosi identity builder (uses bot avatar, not guild icon)
+        self.assertEqual(logger_cog.SERVER_LOG_WEBHOOK_NAME, "무로시")
         sanitized = logger_cog._sanitize_log_webhook_username("Discord Clyde @everyone here\n```test```")
         self.assertNotIn("\n", sanitized)
         self.assertNotIn("```", sanitized)
@@ -2967,52 +2968,62 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
         self.assertNotIn("everyone", sanitized.lower())
         self.assertNotIn("here", sanitized.lower())
         self.assertLessEqual(len(sanitized), 80)
-        self.assertEqual(logger_cog._sanitize_log_webhook_username("a"), logger_cog.SERVER_LOG_WEBHOOK_NAME)
+        self.assertEqual(logger_cog._sanitize_log_webhook_username("a"), "무로시")
 
-        long_name = "디스코드" * 30
-        self.assertLessEqual(len(logger_cog._sanitize_log_webhook_username(long_name)), 80)
-
+        bot_av_asset = types.SimpleNamespace(
+            url="https://cdn.discordapp.com/avatars/999111/murosi_pfp.webp?size=1024",
+            read=AsyncMock(return_value=b"PNG_MUROSI_AVATAR"),
+        )
+        me_av_asset = types.SimpleNamespace(
+            url="https://cdn.discordapp.com/guilds/8801/users/999111/avatars/me_pfp.gif?size=512",
+            read=AsyncMock(return_value=b"GIF_ME_AVATAR"),
+        )
+        bot_with_av = types.SimpleNamespace(
+            user=types.SimpleNamespace(id=999111, display_avatar=bot_av_asset, avatar=None),
+        )
         g_with_icon = types.SimpleNamespace(
             id=8801,
-            name="테스트Discord길드",
-            icon=types.SimpleNamespace(url="https://cdn.discordapp.com/icons/8801/abc.png"),
+            name="테스트길드",
+            icon=types.SimpleNamespace(url="https://cdn.discordapp.com/icons/8801/guild_icon.png"),
+            me=types.SimpleNamespace(id=999111, display_avatar=me_av_asset, avatar=None),
         )
-        u_name, u_av = logger_cog.build_server_log_webhook_identity(g_with_icon, "messages")
-        self.assertNotIn("norosi", u_name.lower())
-        self.assertNotIn("discord", u_name.lower())
-        self.assertIn("감사 로그", u_name)
-        self.assertEqual(u_av, "https://cdn.discordapp.com/icons/8801/abc.png")
 
-        g_no_icon = types.SimpleNamespace(id=8802, name="아이콘없음", icon=None)
-        u_name2, u_av2 = logger_cog.build_server_log_webhook_identity(g_no_icon)
-        self.assertNotIn("norosi", u_name2.lower())
-        self.assertIsNone(u_av2)
+        u_name, u_av = logger_cog.build_server_log_webhook_identity(g_with_icon, "messages", bot=bot_with_av)
+        self.assertEqual(u_name, "무로시")
+        self.assertEqual(u_av, "https://cdn.discordapp.com/avatars/999111/murosi_pfp.png")
+
+        # Falls back to guild.me.display_avatar when bot is None
+        u_name2, u_av2 = logger_cog.build_server_log_webhook_identity(g_with_icon, bot=None)
+        self.assertEqual(u_name2, "무로시")
+        self.assertEqual(u_av2, "https://cdn.discordapp.com/guilds/8801/users/999111/avatars/me_pfp.png")
 
         async def _run():
             logger_cog._LOG_WEBHOOK_CACHE.clear()
             logger_cog._LOG_WEBHOOK_LOCKS.clear()
+            logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+            logger_cog._LOG_WEBHOOK_AVATAR_BYTES_CACHE.clear()
             try:
-                bot_mock = types.SimpleNamespace(user=types.SimpleNamespace(id=999111))
-
                 def _make_guild_and_channel(ch_id: int, *, manage_webhooks: bool):
                     wh_holder = {"list": [], "created": []}
                     perms = types.SimpleNamespace(manage_webhooks=manage_webhooks)
                     guild = types.SimpleNamespace(
                         id=8801,
-                        name="테스트Discord길드",
-                        icon=types.SimpleNamespace(url="https://cdn.discordapp.com/icons/8801/abc.png"),
-                        me=types.SimpleNamespace(id=999111),
+                        name="테스트길드",
+                        icon=types.SimpleNamespace(url="https://cdn.discordapp.com/icons/8801/guild_icon.png"),
+                        me=types.SimpleNamespace(id=999111, display_avatar=me_av_asset, avatar=None),
                     )
 
                     async def _webhooks():
                         return list(wh_holder["list"])
 
-                    async def _create_webhook(*, name, reason=None):
+                    async def _create_webhook(*, name, reason=None, avatar=None):
                         wh = types.SimpleNamespace(
                             id=5000 + len(wh_holder["created"]) + 1,
                             name=name,
                             token=f"tok-{len(wh_holder['created']) + 1}",
-                            user=bot_mock.user,
+                            avatar="set" if avatar else None,
+                            user=bot_with_av.user,
+                            edit=AsyncMock(),
                             send=AsyncMock(return_value=types.SimpleNamespace(id=7001)),
                         )
                         wh_holder["created"].append(wh)
@@ -3030,11 +3041,11 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                         send=AsyncMock(return_value=types.SimpleNamespace(id=6001)),
                     )
                     guild.get_channel = lambda cid: ch if cid == ch_id else None
-                    return guild, ch, wh_holder
+                    return guild, ch, perms, wh_holder
 
-                # 2) Webhook delivery & caching (no content=None passed)
-                guild_ok, ch_ok, wh_holder = _make_guild_and_channel(9101, manage_webhooks=True)
-                disp = logger_cog._ServerLogChannelDispatcher(ch_ok, guild=guild_ok, category_key="messages", bot=bot_mock)
+                # 2) Webhook creation passes name="무로시" and avatar bytes, caches webhook, never passes content=None
+                guild_ok, ch_ok, perms_ok, wh_holder = _make_guild_and_channel(9101, manage_webhooks=True)
+                disp = logger_cog._ServerLogChannelDispatcher(ch_ok, guild=guild_ok, category_key="messages", bot=bot_with_av)
                 await disp.send(embed=discord.Embed(title="삭제 로그"))
                 await disp.send(embed=discord.Embed(title="수정 로그"))
 
@@ -3042,18 +3053,39 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 self.assertEqual(ch_ok.send.await_count, 0)
                 self.assertEqual(ch_ok.webhooks.await_count, 1)
                 self.assertEqual(ch_ok.create_webhook.await_count, 1)
-                self.assertEqual(ch_ok.create_webhook.call_args.kwargs["name"], logger_cog.SERVER_LOG_WEBHOOK_NAME)
+                self.assertEqual(ch_ok.create_webhook.call_args.kwargs["name"], "무로시")
+                self.assertEqual(ch_ok.create_webhook.call_args.kwargs["avatar"], b"PNG_MUROSI_AVATAR")
                 wh1 = wh_holder["created"][0]
                 self.assertEqual(wh1.send.await_count, 2)
                 first_kw = wh1.send.call_args_list[0].kwargs
                 self.assertNotIn("content", first_kw)
-                self.assertEqual(first_kw["username"], u_name)
-                self.assertEqual(first_kw["avatar_url"], u_av)
+                self.assertEqual(first_kw["username"], "무로시")
+                self.assertEqual(first_kw["avatar_url"], "https://cdn.discordapp.com/avatars/999111/murosi_pfp.png")
                 self.assertTrue(first_kw["wait"])
                 self.assertIsInstance(first_kw["allowed_mentions"], discord.AllowedMentions)
                 self.assertIsInstance(first_kw["embed"], discord.Embed)
 
-                # 3) NotFound retry recreates webhook and resets discord.File
+                # 3) Legacy "서버 감사 로그" webhook is upgraded to "무로시" with avatar bytes
+                guild_leg, ch_leg, _, leg_holder = _make_guild_and_channel(9104, manage_webhooks=True)
+                legacy_wh = types.SimpleNamespace(
+                    id=5999,
+                    name="서버 감사 로그",
+                    token="tok-leg",
+                    avatar=None,
+                    user=bot_with_av.user,
+                    edit=AsyncMock(),
+                    send=AsyncMock(return_value=types.SimpleNamespace(id=7999)),
+                )
+                leg_holder["list"].append(legacy_wh)
+                disp_leg = logger_cog._ServerLogChannelDispatcher(ch_leg, guild=guild_leg, category_key="messages", bot=bot_with_av)
+                await disp_leg.send(embed=discord.Embed(title="업그레이드 로그"))
+                self.assertEqual(disp_leg.last_delivery_mode, "webhook")
+                self.assertEqual(ch_leg.create_webhook.await_count, 0)
+                self.assertEqual(legacy_wh.edit.await_count, 1)
+                self.assertEqual(legacy_wh.edit.call_args.kwargs["name"], "무로시")
+                self.assertEqual(legacy_wh.edit.call_args.kwargs["avatar"], b"PNG_MUROSI_AVATAR")
+
+                # 4) NotFound retry recreates webhook and resets discord.File
                 captured_bytes = []
 
                 async def _wh1_not_found(**kw):
@@ -3064,16 +3096,17 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 wh1.send = AsyncMock(side_effect=_wh1_not_found)
                 orig_create = ch_ok.create_webhook.side_effect
 
-                async def _create_wh_capture(*, name, reason=None):
-                    new_wh = await orig_create(name=name, reason=reason)
+                async def _create_wh_capture(*, name, reason=None, avatar=None):
+                    new_wh = await orig_create(name=name, reason=reason, avatar=avatar)
+
                     async def _wh2_ok(**kw):
                         captured_bytes.append(kw["file"].fp.read())
                         return types.SimpleNamespace(id=7002)
+
                     new_wh.send = AsyncMock(side_effect=_wh2_ok)
                     return new_wh
 
                 ch_ok.create_webhook = AsyncMock(side_effect=_create_wh_capture)
-                # Remove deleted webhook from returned webhooks list so recreation occurs
                 wh_holder["list"].clear()
                 f_obj = discord.File(io.BytesIO(b"hello log"), filename="deleted.txt")
                 await disp.send(embed=discord.Embed(title="대량 삭제"), file=f_obj)
@@ -3082,66 +3115,107 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 self.assertEqual(ch_ok.send.await_count, 0)
                 self.assertEqual(len(wh_holder["created"]), 2)
 
-                # 4) Fallback when manage_webhooks=False preserves file bytes
-                guild_fb, ch_fb, _ = _make_guild_and_channel(9102, manage_webhooks=False)
-                disp_fb = logger_cog._ServerLogChannelDispatcher(ch_fb, guild=guild_fb, category_key="mod_admin", bot=bot_mock)
-                f_fb = discord.File(io.BytesIO(b"fallback bytes"), filename="fb.txt")
-                await disp_fb.send(embed=discord.Embed(title="폴백 테스트"), file=f_fb)
-                self.assertEqual(disp_fb.last_delivery_mode, "channel")
-                self.assertEqual(ch_fb.send.await_count, 1)
-                self.assertEqual(ch_fb.send.call_args.kwargs["file"].fp.read(), b"fallback bytes")
+                # 5) NO bot fallback when manage_webhooks=False -> 1-time permission notice per channel
+                guild_np, ch_np, perms_np, _ = _make_guild_and_channel(9102, manage_webhooks=False)
+                disp_np = logger_cog._ServerLogChannelDispatcher(ch_np, guild=guild_np, category_key="mod_admin", bot=bot_with_av)
+                res1 = await disp_np.send(embed=discord.Embed(title="절대봇으로보내면안됨1"))
+                res2 = await disp_np.send(embed=discord.Embed(title="절대봇으로보내면안됨2"))
+                self.assertIsNone(res1)
+                self.assertIsNone(res2)
+                self.assertEqual(disp_np.last_delivery_mode, "blocked_permission")
+                self.assertEqual(ch_np.send.await_count, 1)
+                notice_emb = ch_np.send.call_args.kwargs["embed"]
+                self.assertEqual(notice_emb.title, "⚠️ 감사 로그 웹훅 권한 안내")
+                self.assertIn("무로시", notice_emb.description)
+                self.assertIn("Manage Webhooks", notice_emb.description)
+                self.assertNotIn("절대봇으로보내면안됨", notice_emb.title)
 
-                # 5) Fallback when webhook send raises generic Exception resets file bytes
-                guild_err, ch_err, err_holder = _make_guild_and_channel(9103, manage_webhooks=True)
-                disp_err = logger_cog._ServerLogChannelDispatcher(ch_err, guild=guild_err, category_key="mod_admin", bot=bot_mock)
+                # emit_perm_notice=False sends 0 messages to channel
+                guild_silent, ch_silent, _, _ = _make_guild_and_channel(9105, manage_webhooks=False)
+                disp_silent = logger_cog._ServerLogChannelDispatcher(
+                    ch_silent, guild=guild_silent, category_key="mod_admin", bot=bot_with_av, emit_perm_notice=False
+                )
+                await disp_silent.send(embed=discord.Embed(title="테스트 로그"))
+                self.assertEqual(disp_silent.last_delivery_mode, "blocked_permission")
+                self.assertEqual(ch_silent.send.await_count, 0)
 
-                async def _create_err_wh(*, name, reason=None):
+                # After permission granted and webhook succeeds, notice flag clears so future revocation notifies once again
+                perms_np.manage_webhooks = True
+                await disp_np.send(embed=discord.Embed(title="복구 후 정상 로그"))
+                self.assertEqual(disp_np.last_delivery_mode, "webhook")
+                self.assertNotIn(9102, logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS)
+
+                perms_np.manage_webhooks = False
+                logger_cog._LOG_WEBHOOK_CACHE.pop(9102, None)
+                await disp_np.send(embed=discord.Embed(title="재회수 로그1"))
+                await disp_np.send(embed=discord.Embed(title="재회수 로그2"))
+                self.assertEqual(disp_np.last_delivery_mode, "blocked_permission")
+                self.assertEqual(ch_np.send.await_count, 2)
+
+                # 6) Generic Exception during webhook send -> NO bot fallback, webhook_failed, 1-time notice
+                guild_err, ch_err, _, err_holder = _make_guild_and_channel(9103, manage_webhooks=True)
+                disp_err = logger_cog._ServerLogChannelDispatcher(ch_err, guild=guild_err, category_key="mod_admin", bot=bot_with_av)
+
+                async def _create_err_wh(*, name, reason=None, avatar=None):
                     wh = types.SimpleNamespace(
                         id=6000,
                         name=name,
                         token="tok-err",
-                        user=bot_mock.user,
-                        send=AsyncMock(side_effect=lambda **kw: (_ for _ in ()).throw(RuntimeError("boom")) if kw["file"].fp.read() else None),
+                        avatar="set",
+                        user=bot_with_av.user,
+                        edit=AsyncMock(),
+                        send=AsyncMock(side_effect=RuntimeError("boom")),
                     )
                     err_holder["created"].append(wh)
                     err_holder["list"].append(wh)
                     return wh
 
                 ch_err.create_webhook = AsyncMock(side_effect=_create_err_wh)
-                f_err = discord.File(io.BytesIO(b"error fallback"), filename="err.txt")
-                await disp_err.send(embed=discord.Embed(title="예외 폴백"), file=f_err)
-                self.assertEqual(disp_err.last_delivery_mode, "channel")
+                await disp_err.send(embed=discord.Embed(title="예외 로그1"))
+                await disp_err.send(embed=discord.Embed(title="예외 로그2"))
+                self.assertEqual(disp_err.last_delivery_mode, "webhook_failed")
                 self.assertEqual(ch_err.send.await_count, 1)
-                self.assertEqual(ch_err.send.call_args.kwargs["file"].fp.read(), b"error fallback")
+                self.assertEqual(ch_err.send.call_args.kwargs["embed"].title, "⚠️ 감사 로그 웹훅 권한 안내")
 
-                # 6) Cache eviction listeners on LoggerCog
-                cog = logger_cog.LoggerCog(bot_mock)
+                # 7) Cache eviction listeners on LoggerCog
+                cog = logger_cog.LoggerCog(bot_with_av)
                 logger_cog._LOG_WEBHOOK_CACHE[9101] = wh1
+                logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.add(9101)
                 await cog.on_webhooks_update(ch_ok)
                 self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_CACHE)
+                self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS)
 
                 logger_cog._LOG_WEBHOOK_CACHE[9101] = wh1
                 logger_cog._LOG_WEBHOOK_LOCKS[9101] = asyncio.Lock()
+                logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.add(9101)
                 await cog.on_guild_channel_delete(ch_ok)
                 self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_CACHE)
                 self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_LOCKS)
+                self.assertNotIn(9101, logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS)
 
-                # 7) ServerLogHubView embed shows webhook vs fallback status
+                # 8) ServerLogHubView embed shows 무로시 webhook mode vs 권한 필요 (봇 기본 전송 미사용)
+                perms_ok.manage_webhooks = True
                 hub_ok = logger_cog.ServerLogHubView(guild_ok, {"enabled": True, "channel_id": 9101})
-                self.assertIn("전용 웹훅 앱 (자동 분리 전송)", hub_ok.build_embed().description)
+                self.assertIn("무로시", hub_ok.build_embed().description)
+                self.assertIn("전용 웹훅 앱", hub_ok.build_embed().description)
                 hub_ok_det = logger_cog.ServerLogHubView(guild_ok, {"enabled": True, "channel_id": 9101}, selected_category="messages")
-                self.assertIn("전용 웹훅 앱 (자동 분리 전송)", hub_ok_det.build_embed().description)
+                self.assertIn("무로시", hub_ok_det.build_embed().description)
 
-                hub_fb = logger_cog.ServerLogHubView(guild_fb, {"enabled": True, "channel_id": 9102})
-                self.assertIn("봇 기본 전송", hub_fb.build_embed().description)
-                hub_fb_det = logger_cog.ServerLogHubView(guild_fb, {"enabled": True, "channel_id": 9102}, selected_category="messages")
-                self.assertIn("봇 기본 전송", hub_fb_det.build_embed().description)
+                perms_np.manage_webhooks = False
+                hub_fb = logger_cog.ServerLogHubView(guild_np, {"enabled": True, "channel_id": 9102})
+                self.assertIn("웹훅 권한 필요", hub_fb.build_embed().description)
+                self.assertIn("봇 기본 전송 미사용", hub_fb.build_embed().description)
+                hub_fb_det = logger_cog.ServerLogHubView(guild_np, {"enabled": True, "channel_id": 9102}, selected_category="messages")
+                self.assertIn("웹훅 권한 필요", hub_fb_det.build_embed().description)
 
-                hub_empty = logger_cog.ServerLogHubView(guild_fb, {"enabled": False, "channel_id": None})
+                hub_empty = logger_cog.ServerLogHubView(guild_np, {"enabled": False, "channel_id": None})
                 self.assertIn("채널 지정 시 자동 생성", hub_empty.build_embed().description)
+                self.assertIn("무로시", hub_empty.build_embed().description)
             finally:
                 logger_cog._LOG_WEBHOOK_CACHE.clear()
                 logger_cog._LOG_WEBHOOK_LOCKS.clear()
+                logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+                logger_cog._LOG_WEBHOOK_AVATAR_BYTES_CACHE.clear()
 
         asyncio.run(_run())
 
@@ -5823,8 +5897,25 @@ class TestFishingBanners(unittest.TestCase):
                     }
                     core.save_data(d)
 
+                logger_cog._LOG_WEBHOOK_CACHE.clear()
+                logger_cog._LOG_WEBHOOK_LOCKS.clear()
+                logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+                logger_cog._LOG_WEBHOOK_AVATAR_BYTES_CACHE.clear()
+
+                log_wh = types.SimpleNamespace(
+                    id=88001,
+                    name=logger_cog.SERVER_LOG_WEBHOOK_NAME,
+                    token="wh-tok-test",
+                    avatar="avhash",
+                    user=types.SimpleNamespace(id=999999),
+                    send=AsyncMock(return_value=types.SimpleNamespace(id=99001)),
+                )
+                log_ch_perms = types.SimpleNamespace(manage_webhooks=True)
                 log_ch = MagicMock(id=log_ch_id, name="감사로그")
                 log_ch.send = AsyncMock()
+                log_ch.permissions_for = lambda _m: log_ch_perms
+                log_ch.webhooks = AsyncMock(return_value=[log_wh])
+                log_ch.create_webhook = AsyncMock(return_value=log_wh)
 
                 audit_rest_entries: list = []
 
@@ -5844,7 +5935,10 @@ class TestFishingBanners(unittest.TestCase):
                     audit_logs=_fake_audit_logs,
                 )
                 bot_mock = types.SimpleNamespace(
-                    user=types.SimpleNamespace(id=999999),
+                    user=types.SimpleNamespace(
+                        id=999999,
+                        display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/avatars/999999/murosi.png"),
+                    ),
                     get_user=lambda uid: None,
                 )
                 cog = logger_cog.LoggerCog(bot_mock)
@@ -5902,13 +5996,14 @@ class TestFishingBanners(unittest.TestCase):
                 )
                 await emitter_task
 
-                self.assertEqual(log_ch.send.await_count, 1)
-                emb_1 = log_ch.send.call_args.kwargs["embed"]
+                self.assertEqual(log_wh.send.await_count, 1)
+                self.assertEqual(log_ch.send.await_count, 0)
+                emb_1 = log_wh.send.call_args.kwargs["embed"]
                 self.assertIn("RealMod", emb_1.description)
                 self.assertIn(str(real_mod.id), emb_1.description)
                 self.assertIn("회의 중 소음", emb_1.description)
                 self.assertNotIn("WrongMod", emb_1.description)
-                log_ch.send.reset_mock()
+                log_wh.send.reset_mock()
 
                 # 2. Repeated toggle with REST retaining old Mod A entry -> consumed ID prevents stale attribution
                 now_utc2 = datetime.datetime.now(datetime.timezone.utc)
@@ -5951,8 +6046,8 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, mute=False),
                     _make_voice_state(vc1, mute=True),
                 )
-                self.assertIn("ModA", log_ch.send.call_args.kwargs["embed"].description)
-                log_ch.send.reset_mock()
+                self.assertIn("ModA", log_wh.send.call_args.kwargs["embed"].description)
+                log_wh.send.reset_mock()
 
                 audit_rest_entries.insert(0, entry_mod_a_off)
                 await cog.on_voice_state_update(
@@ -5960,7 +6055,7 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, mute=True),
                     _make_voice_state(vc1, mute=False),
                 )
-                log_ch.send.reset_mock()
+                log_wh.send.reset_mock()
 
                 # Now Mod B mutes again while entry_mod_a_on is still sitting in audit_rest_entries
                 # Add Mod B slightly after via gateway so Mod B is attributed without hitting consumed Mod A
@@ -5975,10 +6070,10 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, mute=True),
                 )
                 await task_b
-                emb_b = log_ch.send.call_args.kwargs["embed"]
+                emb_b = log_wh.send.call_args.kwargs["embed"]
                 self.assertIn("ModB", emb_b.description)
                 self.assertNotIn("ModA", emb_b.description)
-                log_ch.send.reset_mock()
+                log_wh.send.reset_mock()
 
                 # 3. Simultaneous move + forced deafen with uncached gateway actor (user=None, user_id=7777)
                 audit_rest_entries[:] = []
@@ -6000,16 +6095,16 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, deaf=False),
                     _make_voice_state(vc2, deaf=True),
                 )
-                self.assertEqual(log_ch.send.await_count, 2)
-                titles = [c.kwargs["embed"].title for c in log_ch.send.call_args_list]
-                descs = [c.kwargs["embed"].description for c in log_ch.send.call_args_list]
+                self.assertEqual(log_wh.send.await_count, 2)
+                titles = [c.kwargs["embed"].title for c in log_wh.send.call_args_list]
+                descs = [c.kwargs["embed"].description for c in log_wh.send.call_args_list]
                 self.assertIn("🔄 음성 채널 이동", titles)
                 self.assertIn("🔇 음성 채널 서버 강제 음소거 조치", titles)
                 vmod_desc = descs[titles.index("🔇 음성 채널 서버 강제 음소거 조치")]
                 self.assertIn("<@7777>", vmod_desc)
                 self.assertIn("7777", vmod_desc)
                 self.assertIn("강제 헤드셋 음소거", vmod_desc)
-                log_ch.send.reset_mock()
+                log_wh.send.reset_mock()
 
                 # 4. Stage suppress forced by admin vs self-action
                 stage_admin = types.SimpleNamespace(id=1005, name="StageAdmin", mention="<@1005>")
@@ -6031,10 +6126,10 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, suppress=False),
                     _make_voice_state(vc1, suppress=True),
                 )
-                sup_admin_desc = log_ch.send.call_args.kwargs["embed"].description
+                sup_admin_desc = log_wh.send.call_args.kwargs["embed"].description
                 self.assertIn("조치 관리자:", sup_admin_desc)
                 self.assertIn("StageAdmin", sup_admin_desc)
-                log_ch.send.reset_mock()
+                log_wh.send.reset_mock()
 
                 # Self-action stage move (actor == member.id) must not claim moderator attribution
                 audit_rest_entries[:] = [
@@ -6055,9 +6150,9 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, suppress=False),
                     _make_voice_state(vc1, suppress=True),
                 )
-                sup_self_desc = log_ch.send.call_args.kwargs["embed"].description
+                sup_self_desc = log_wh.send.call_args.kwargs["embed"].description
                 self.assertNotIn("조치 관리자:", sup_self_desc)
-                log_ch.send.reset_mock()
+                log_wh.send.reset_mock()
 
                 # 5. Missing view_audit_log permission -> fast-return without retry delay and explicit permission message
                 guild_perms.view_audit_log = False
@@ -6069,10 +6164,10 @@ class TestFishingBanners(unittest.TestCase):
                 )
                 elapsed = time.monotonic() - t0
                 self.assertLess(elapsed, 0.25)
-                no_perm_desc = log_ch.send.call_args.kwargs["embed"].description
+                no_perm_desc = log_wh.send.call_args.kwargs["embed"].description
                 self.assertIn("'감사 로그 보기' 권한 필요", no_perm_desc)
                 guild_perms.view_audit_log = True
-                log_ch.send.reset_mock()
+                log_wh.send.reset_mock()
 
                 # 6. member_disconnect audit entry with target=None & uncached actor user_id=8888
                 disc_entry = types.SimpleNamespace(
@@ -6087,13 +6182,13 @@ class TestFishingBanners(unittest.TestCase):
                     guild=guild,
                 )
                 await cog.on_audit_log_entry_create(disc_entry)
-                self.assertEqual(log_ch.send.await_count, 1)
-                disc_desc = log_ch.send.call_args.kwargs["embed"].description
+                self.assertEqual(log_wh.send.await_count, 1)
+                disc_desc = log_wh.send.call_args.kwargs["embed"].description
                 self.assertIn("<@8888>", disc_desc)
                 self.assertNotIn("시스템 / 오토모드", disc_desc)
                 self.assertNotIn("`None`", disc_desc)
                 self.assertIn("개별 대상 미기재", disc_desc)
-                log_ch.send.reset_mock()
+                log_wh.send.reset_mock()
 
                 # 7. on_member_update nickname/timeout isolation + format_audit_log_diff timed_out_until
                 mute_only_entry = types.SimpleNamespace(
@@ -6131,8 +6226,9 @@ class TestFishingBanners(unittest.TestCase):
                     display_avatar=target_user.display_avatar,
                 )
                 await cog.on_member_update(m_before, m_after)
-                nick_desc = log_ch.send.call_args.kwargs["embed"].description
+                nick_desc = log_wh.send.call_args.kwargs["embed"].description
                 self.assertNotIn("RealMod", nick_desc)
+                self.assertEqual(log_ch.send.await_count, 0)
 
                 to_dt = datetime.datetime(2026, 12, 20, 12, 0, tzinfo=datetime.timezone.utc)
                 diff_before = discord.AuditLogDiff()
@@ -6143,6 +6239,10 @@ class TestFishingBanners(unittest.TestCase):
                 diff_lines = logger_cog.format_audit_log_diff(diff_entry)
                 self.assertTrue(any("타임아웃(활동 제한)" in line and "KST" in line for line in diff_lines))
             finally:
+                logger_cog._LOG_WEBHOOK_CACHE.clear()
+                logger_cog._LOG_WEBHOOK_LOCKS.clear()
+                logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+                logger_cog._LOG_WEBHOOK_AVATAR_BYTES_CACHE.clear()
                 cleanup()
 
         asyncio.run(_run())
