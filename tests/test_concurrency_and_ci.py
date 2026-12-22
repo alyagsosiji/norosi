@@ -4,7 +4,9 @@ from __future__ import annotations
 import ast
 import asyncio
 import concurrent.futures
+import json
 import pathlib
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -15,13 +17,19 @@ BASE_DIR = pathlib.Path(__file__).resolve().parent.parent
 
 class TestConcurrencyAndObservability(unittest.TestCase):
     def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self._prev_data_file = core.DATA_FILE
+        core.DATA_FILE = str(pathlib.Path(self._tmpdir.name) / "ddays_data.json")
         with core._DATA_LOCK:
             self._prev_cache = core._DATA_CACHE
             core._DATA_CACHE = core.normalize_data({})
 
     def tearDown(self):
+        core.flush_and_wait_persist(timeout=3.0)
+        core.DATA_FILE = self._prev_data_file
         with core._DATA_LOCK:
             core._DATA_CACHE = self._prev_cache
+        self._tmpdir.cleanup()
 
     def test_mutate_data_multithread_atomicity(self):
         with core._DATA_LOCK:
@@ -92,6 +100,59 @@ class TestConcurrencyAndObservability(unittest.TestCase):
                 core._OPS_RECENT_ERRORS.extend(prev_errors)
 
         asyncio.run(_run())
+
+    def test_concurrent_save_data_and_flush_wait_atomic(self):
+        def _writer(i: int):
+            with core._DATA_LOCK:
+                d = core.get_cached_data()
+                d.setdefault("stress_items", {})[str(i)] = i
+                core.save_data(d)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+            list(ex.map(_writer, range(60)))
+
+        core.flush_and_wait_persist(timeout=5.0)
+        db_path = pathlib.Path(core.DATA_FILE)
+        self.assertTrue(db_path.exists())
+        loaded = json.loads(db_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(loaded.get("stress_items", {})), 60)
+        tmp_leftovers = [p for p in db_path.parent.iterdir() if ".tmp" in p.name]
+        self.assertEqual(tmp_leftovers, [], f"Stray temp files left behind: {tmp_leftovers}")
+
+    def test_requests_compat_post_and_put_payloads(self):
+        captured = []
+
+        class _FakeResp:
+            status = 200
+
+            def read(self):
+                return b'{"ok": true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+        def _fake_urlopen(req, timeout=5):
+            captured.append((req.get_method(), req.full_url, req.data, req.get_header("Content-type")))
+            return _FakeResp()
+
+        with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            r1 = core._RequestsCompat.post("https://example.com/a", json={"x": 1})
+            r2 = core._RequestsCompat.put("https://example.com/b", json={"y": 2})
+            r3 = core._RequestsCompat.put("https://example.com/c", data="raw-body", headers={"Content-Type": "text/plain"})
+
+        self.assertEqual((r1.status_code, r2.status_code, r3.status_code), (200, 200, 200))
+        self.assertEqual(captured[0][0], "POST")
+        self.assertEqual(json.loads(captured[0][2].decode("utf-8")), {"x": 1})
+        self.assertEqual(captured[0][3], "application/json")
+        self.assertEqual(captured[1][0], "PUT")
+        self.assertEqual(json.loads(captured[1][2].decode("utf-8")), {"y": 2})
+        self.assertEqual(captured[1][3], "application/json")
+        self.assertEqual(captured[2][0], "PUT")
+        self.assertEqual(captured[2][2], b"raw-body")
+        self.assertEqual(captured[2][3], "text/plain")
 
 
 class TestStaticArchitectureInvariants(unittest.TestCase):

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import datetime
 import io
 import re
@@ -471,8 +472,12 @@ async def return_to_genshin_gacha_view(
     """원신 기원 서브 화면(신의 궤도·보관함·페이몬 상점·파티 편성·도감)에서 원신 기원 화면으로 즉시 복귀"""
     target_user = user or (getattr(parent_gacha_view, "user", None) if parent_gacha_view else None) or interaction.user
     gid = guild_id or (interaction.guild_id or 0)
-    data = await asyncio.to_thread(core.load_data)
-    u_state = genshin_core.ensure_genshin_user(data, gid, target_user.id)
+    def _get_u_state():
+        with core._DATA_LOCK:
+            data = core.get_cached_data_ro()
+            return copy.deepcopy(genshin_core.ensure_genshin_user(data, gid, target_user.id))
+
+    u_state = await asyncio.to_thread(_get_u_state)
 
     if parent_gacha_view is not None and getattr(parent_gacha_view, "last_res", None):
         res = dict(parent_gacha_view.last_res)
@@ -1327,11 +1332,20 @@ class GenshinItemDetailView(core.SafeView):
         await return_to_genshin_gacha_view(interaction, self.parent_gacha_view, self.guild_id, self.user)
 
     async def build_embed_and_file(self) -> tuple[discord.Embed, discord.File | None]:
-        genshin_core.load_genshin_kr_db()
-        data = await asyncio.to_thread(core.load_data)
-        u_data = genshin_core.ensure_genshin_user(data, self.guild_id, self.user.id if self.user else 0)
-        raw_owned = core.as_dict(u_data.get("items")).get(self.item_key)
-        owned = raw_owned if isinstance(raw_owned, dict) else None
+        await asyncio.to_thread(genshin_core.load_genshin_kr_db)
+        uid_val = self.user.id if self.user else 0
+
+        def _get_owned():
+            if not uid_val:
+                return None
+            with core._DATA_LOCK:
+                data = core.get_cached_data_ro()
+                u_map = core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET)
+                u_raw = core.safe_get_dict(u_map, str(uid_val))
+                raw_it = core.as_dict(u_raw.get("items")).get(self.item_key)
+                return copy.deepcopy(raw_it) if isinstance(raw_it, dict) else None
+
+        owned = await asyncio.to_thread(_get_owned)
         master = genshin_core.GENSHIN_ALL_ITEMS.get(self.item_key) or owned or {"id": "", "kind": "char", "name": "정보 없음", "rank": 4, "rarity_label": "★★★★"}
         it = {**master, **(owned or {})}
         det = await asyncio.to_thread(genshin_core.fetch_genshin_detail_kr, it["id"], it["kind"])
@@ -2138,15 +2152,16 @@ class GenshinRankingView(core.SafeView):
         self.add_item(ref)
 
     def build_embed(self, guild: discord.Guild | None = None) -> discord.Embed:
-        data = core.get_cached_data_ro()
-        g_users = core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET)
+        with core._DATA_LOCK:
+            data = core.get_cached_data_ro()
+            g_users = copy.deepcopy(core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET))
+            hof = copy.deepcopy(genshin_core.get_genshin_hall_of_fame(data, self.guild_id)) if self.mode in ("hof", "recent") else None
 
-        if self.mode == "hof":
-            hof = genshin_core.get_genshin_hall_of_fame(data, self.guild_id)
+        if self.mode == "hof" and hof is not None:
             recs = hof["top_records"]
             lines = []
             for idx, r in enumerate(recs[:10], start=1):
-                if not isinstance(r, dict):
+                if not isinstance(r, dict) or not str(r.get("uid", "")).isdigit():
                     continue
                 uid_i = int(r["uid"])
                 mem = guild.get_member(uid_i) if guild else None
@@ -2156,12 +2171,11 @@ class GenshinRankingView(core.SafeView):
             emb = discord.Embed(title="🌟 원신 10연 기원 명예의 전당", description=desc, color=discord.Color.gold(), timestamp=datetime.datetime.now(core.KST))
             return emb
 
-        if self.mode == "recent":
-            hof = genshin_core.get_genshin_hall_of_fame(data, self.guild_id)
+        if self.mode == "recent" and hof is not None:
             logs = hof["recent_5_logs"]
             lines = []
             for r in logs[:15]:
-                if not isinstance(r, dict):
+                if not isinstance(r, dict) or not str(r.get("uid", "")).isdigit():
                     continue
                 uid_i = int(r["uid"])
                 mem = guild.get_member(uid_i) if guild else None
@@ -2174,7 +2188,7 @@ class GenshinRankingView(core.SafeView):
 
         rows = []
         for uid_s, u_data in g_users.items():
-            if not isinstance(u_data, dict):
+            if not isinstance(u_data, dict) or not str(uid_s).isdigit():
                 continue
             items = core.as_dict(u_data.get("items"))
             if not items and not u_data.get("total_pulls"):
@@ -2183,7 +2197,7 @@ class GenshinRankingView(core.SafeView):
             c6_cnt = sum(1 for v in items.values() if isinstance(v, dict) and v.get("kind") == "char" and int(v.get("constellation", 0)) >= 6)
             uniq_cnt = len(items)
             pulls = int(u_data.get("total_pulls", 0))
-            rows.append((r5_cnt, c6_cnt, uniq_cnt, pulls, uid_s))
+            rows.append((r5_cnt, c6_cnt, uniq_cnt, pulls, str(uid_s)))
         rows.sort(key=lambda x: (-x[0], -x[1], -x[2], -x[3]))
         lines = []
         for idx, (r5, c6, uq, pl, uid_s) in enumerate(rows[:15], start=1):

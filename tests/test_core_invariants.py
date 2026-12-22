@@ -178,6 +178,7 @@ class TestCoreInvariants(unittest.TestCase):
                 self.assertIsInstance(recovered, dict)
                 self.assertEqual(recovered.get("user_profiles", {}).get("7", {}).get("name") or recovered.get("users", {}).get("7", {}).get("name"), "recovered")
         finally:
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
 
     def test_sns_shared_session_and_music_player_cleanup(self):
@@ -313,6 +314,7 @@ class TestCoreInvariants(unittest.TestCase):
                 bot_mod._clear_version_custom_notice_sync("d40c851")
                 self.assertEqual(bot_mod._get_version_custom_notice_sync("d40c851", "fff9999"), "")
         finally:
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
 
@@ -500,6 +502,7 @@ class TestCoreInvariants(unittest.TestCase):
                 self.assertGreaterEqual(ops["errors_7d"], 1)
                 self.assertTrue(any(k == "/설정" for k, _ in ops["top_features"]))
         finally:
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
 
@@ -594,6 +597,7 @@ class TestCoreInvariants(unittest.TestCase):
                 self.assertEqual(_parse_settings_path_to_tab_page("🏠 홈 빠른 실행 > 📜 이용약관 · 개인정보 처리방침"), ("home", 0))
                 self.assertEqual(_parse_settings_path_to_tab_page("⚙️ 고급 3p/4p > 🐙 GitHub 연동"), ("advanced", 3))
         finally:
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
 
@@ -765,6 +769,7 @@ class TestCoreInvariants(unittest.TestCase):
                 f_emb = fishing_cog._build_fishing_profile_embed(100, fake_target)
                 self.assertIn("낚시꾼 라이선스", f_emb.title)
         finally:
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
 
@@ -877,6 +882,7 @@ class TestCoreInvariants(unittest.TestCase):
                 self.assertEqual(fishing_core.get_tank_expand_cost(4), 1000)
                 self.assertGreater(fishing_core.get_tank_expand_cost(18), 10000)
         finally:
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
 
@@ -1207,6 +1213,7 @@ class TestCoreInvariants(unittest.TestCase):
                 h_view = bot_mod.OwnerPrefixHelpView(category="ops")
                 self.assertEqual(h_view.category, "ops")
         finally:
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
             core._OPS_USAGE_BUFFER.clear()
@@ -1906,6 +1913,7 @@ class TestCoreInvariants(unittest.TestCase):
                 asyncio.run(_run_checks())
         finally:
             core.clear_recent_runtime_errors()
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
             core.BOT_OWNER_ID = orig_owner_id
@@ -2189,6 +2197,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
 
                 asyncio.run(_async_checks())
         finally:
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
             core.BOT_OWNER_ID = orig_owner_id
@@ -2578,6 +2587,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 self.assertNotIn("삭제된채널", filt_det.description)
                 self.assertIn("비공개(집계 제외) 지정 채널 4개 제외 중", filt_det.footer.text)
         finally:
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
 
@@ -2944,6 +2954,7 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
             core.build_dual_proseka_card_image_bytes = orig_dual_img
             core.build_10pull_grid_image_bytes = orig_grid_img
             core.build_character_rank_flag_image_bytes = orig_flag_img
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
             core.BOT_OWNER_ID = orig_owner_id
@@ -3270,6 +3281,7 @@ class TestFishingBanners(unittest.TestCase):
 
         def _cleanup():
             fishing_core.clear_fishing_cooldown()
+            core.flush_and_wait_persist(timeout=3.0)
             core.DATA_FILE = orig_data_file
             core._DATA_CACHE = orig_cache
             core.BOT_OWNER_ID = orig_owner_id
@@ -7047,6 +7059,364 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertEqual(dashboard_cog.SUB_MODE_PARENT_MAP.get("admin_roles"), ("advanced", 0))
                 self.assertEqual(core.CALLBACK_TO_FEATURE_KEY.get("_act_admin_auto_role"), "feat_admin_roles")
                 self.assertEqual(core.CALLBACK_TO_FEATURE_KEY.get("_sub_role_bulk_manage"), "feat_admin_roles")
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
+    def test_ticket_button_label_config_modal_and_panel_safety(self):
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+        import discord
+        import ticket_core
+        from cogs import dashboard as dashboard_cog
+        from cogs import tickets as tickets_cog
+
+        cleanup = self._setup_temp_env()
+        try:
+            # 1) Default & sanitization rules
+            self.assertTrue(ticket_core.DEFAULT_TICKET_BUTTON_LABEL)
+            self.assertEqual(ticket_core.sanitize_ticket_button_label(""), ticket_core.DEFAULT_TICKET_BUTTON_LABEL)
+            self.assertEqual(ticket_core.sanitize_ticket_button_label("   "), ticket_core.DEFAULT_TICKET_BUTTON_LABEL)
+            self.assertEqual(ticket_core.sanitize_ticket_button_label("  문의   열기\n버튼  "), "문의 열기 버튼")
+            self.assertEqual(len(ticket_core.sanitize_ticket_button_label("가" * 120)), 80)
+
+            cfg = ticket_core.update_ticket_config(
+                100,
+                button_label="커스텀 1:1 문의",
+                panel_channel_id=555,
+                panel_message_id=777,
+            )
+            self.assertEqual(cfg["button_label"], "커스텀 1:1 문의")
+            self.assertEqual(cfg["panel_message_id"], 777)
+            self.assertTrue(cfg.get("updated_at"))
+
+            # 2) TicketPanelView keeps custom label and stable custom_id
+            panel_v = tickets_cog.TicketPanelView(button_label="커스텀 1:1 문의")
+            self.assertEqual(panel_v.btn_open_ticket.label, "커스텀 1:1 문의")
+            self.assertEqual(panel_v.btn_open_ticket.custom_id, "norosi:TicketPanelView:open_ticket")
+
+            # 3) TicketConfigRoleView Row 4 fits mobile width (<= 350px)
+            def _btn_w(lbl: str) -> float:
+                w = 24.0
+                for ch in lbl:
+                    if ord(ch) > 0x2000:
+                        w += 14.0
+                    elif ch == " ":
+                        w += 4.0
+                    else:
+                        w += 8.0
+                return w
+
+            role_v = tickets_cog.TicketConfigRoleView(guild_id=100)
+            row4 = [c for c in role_v.children if getattr(c, "row", None) == 4]
+            self.assertEqual(len(row4), 4)
+            row4_width = sum(_btn_w(c.label or "") for c in row4) + 8.0 * (len(row4) - 1)
+            self.assertLessEqual(row4_width, 350.0, f"Row 4 too wide: {row4_width}")
+
+            async def _run():
+                # 4) TicketButtonLabelModal saves config and live-edits posted panel message
+                edited_panel = AsyncMock()
+                panel_msg = types.SimpleNamespace(id=777, edit=edited_panel)
+                panel_ch = types.SimpleNamespace(id=555, fetch_message=AsyncMock(return_value=panel_msg))
+                guild = types.SimpleNamespace(id=100, name="테스트서버", get_channel=lambda cid: panel_ch if cid == 555 else None)
+                cfg_msg = types.SimpleNamespace(edit=AsyncMock())
+                role_v.message = cfg_msg
+
+                modal = tickets_cog.TicketButtonLabelModal(guild_id=100, current_label="커스텀 1:1 문의", config_view=role_v)
+                modal.button_label._value = "  실시간   변경 문의  "
+
+                inter = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=100,
+                    user=types.SimpleNamespace(id=101, display_name="관리자"),
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await modal.on_submit(inter)
+                self.assertEqual(ticket_core.get_ticket_config(100)["button_label"], "실시간 변경 문의")
+                edited_panel.assert_awaited_once()
+                sent_view = edited_panel.call_args.kwargs["view"]
+                self.assertEqual(sent_view.btn_open_ticket.label, "실시간 변경 문의")
+                self.assertEqual(sent_view.btn_open_ticket.custom_id, "norosi:TicketPanelView:open_ticket")
+
+                # 5) ticket_panel_cmd handles Forbidden without persisting panel_message_id
+                ticket_core.update_ticket_config(100, panel_message_id=None)
+                cog = tickets_cog.TicketGroupCog(types.SimpleNamespace())
+                resp = types.SimpleNamespace(status=403, reason="Forbidden")
+                forbid_ch = types.SimpleNamespace(
+                    id=556,
+                    send=AsyncMock(side_effect=discord.Forbidden(resp, "missing perms")),
+                )
+                admin_user = types.SimpleNamespace(
+                    id=101,
+                    display_name="관리자",
+                    guild_permissions=discord.Permissions(administrator=True),
+                )
+                inter_panel = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=100,
+                    channel=forbid_ch,
+                    user=admin_user,
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await cog.ticket_panel_cmd.callback(cog, inter_panel, 채널=forbid_ch)
+                self.assertIsNone(ticket_core.get_ticket_config(100)["panel_message_id"])
+                self.assertIn("권한", inter_panel.followup.send.call_args.args[0])
+
+                # 6) MasterDashboardView._sub_ticket_create_panel passes interaction.channel (TextChannel)
+                fake_t_cog = types.SimpleNamespace(ticket_panel_cmd=types.SimpleNamespace(callback=AsyncMock()))
+                dash = dashboard_cog.MasterDashboardView(
+                    bot=types.SimpleNamespace(user=types.SimpleNamespace(id=999), cogs={"Tickets": fake_t_cog}),
+                    user=admin_user,
+                    guild=guild,
+                    data=core.load_data(),
+                )
+                dash.check_admin_permission = AsyncMock(return_value=True)
+                mock_text_ch = MagicMock(spec=discord.TextChannel)
+                inter_dash = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=100,
+                    channel=mock_text_ch,
+                    user=admin_user,
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await dash._sub_ticket_create_panel(inter_dash)
+                fake_t_cog.ticket_panel_cmd.callback.assert_awaited_once()
+                self.assertIs(fake_t_cog.ticket_panel_cmd.callback.call_args.kwargs["채널"], mock_text_ch)
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
+    def test_rank_leaderboard_readability_max_level_and_buffer_purge(self):
+        import types
+        import rank_core
+        from cogs import stats as stats_cog
+
+        cleanup = self._setup_temp_env()
+        try:
+            guild = types.SimpleNamespace(id=100, name="가독성서버", get_member=lambda _uid: None)
+            users_data = {
+                "1": {"name": "alice_*[test]", "chat_count": 500, "chat_xp": 5000, "voice_seconds": 3600},
+                "2": {"name": "밥", "chat_count": 300, "chat_xp": 3000, "voice_seconds": 360},
+                "3": {"name": "찰리", "chat_count": 200, "chat_xp": 2000, "voice_seconds": 180},
+                "4": {"name": "데이브", "chat_count": 100, "chat_xp": 1000, "voice_seconds": 60},
+                "5": {"name": "이브", "chat_count": 50, "chat_xp": 500, "voice_seconds": 30},
+            }
+            data = {"activity_ranks": {"100": {"users": users_data}}}
+
+            for b_type in ("total", "chat", "voice"):
+                emb, pg, total_pg = stats_cog.build_rank_leaderboard_embed(
+                    guild,
+                    data,
+                    board_type=b_type,
+                    page=0,
+                    viewer_id=2,
+                    viewer_is_self=False,
+                    viewer_name="밥",
+                )
+                self.assertEqual(pg, 0)
+                self.assertEqual(total_pg, 1)
+                desc = emb.description or ""
+                field_names = "\n".join(f.name for f in emb.fields)
+                field_vals = "\n".join(f.value for f in emb.fields)
+                self.assertIn("🏅 TOP 3", desc)
+                self.assertIn("`04`", desc)
+                self.assertIn("상위", desc + "\n" + field_vals)
+                self.assertNotIn("alice_*[test]", desc)
+                self.assertIn(r"alice\_\*[test]", desc)
+                self.assertIn("밥 님의 현재 순위", field_names)
+                self.assertIn("ID 2 · 페이지 1 / 1", emb.footer.text)
+                if b_type == "voice":
+                    self.assertIn("음성 활동 랭크 순위", emb.title)
+                    self.assertIn("6분", desc)
+
+            # Max level 999 card label renders MAX Lv.999 instead of Lv.999 -> Lv.1000
+            captured_texts = []
+            orig_fit = rank_core._card_fit_text
+
+            def _spy_fit(draw, text, font, max_w):
+                captured_texts.append(text)
+                return orig_fit(draw, text, font, max_w)
+
+            from unittest.mock import patch
+
+            with patch.object(rank_core, "_card_fit_text", side_effect=_spy_fit):
+                max_data = {
+                    "activity_ranks": {
+                        "100": {
+                            "users": {
+                                "99": {
+                                    "name": "만렙유저",
+                                    "chat_count": 9_999_999,
+                                    "chat_xp": 999_999_999,
+                                    "voice_seconds": 99_999_999,
+                                }
+                            }
+                        }
+                    }
+                }
+                max_summary = rank_core.get_user_rank_summary(max_data, 100, 99, display_name="만렙유저")
+                self.assertEqual(max_summary["total_info"]["level"], 999)
+                card_buf = rank_core.render_activity_rank_card_png(max_summary, guild_name="가독성서버", avatar_bytes=None)
+            self.assertIsNotNone(card_buf)
+            self.assertIn("MAX Lv.999  ·  최고 레벨 달성", captured_texts)
+
+            # Purge user/guild buffers cleanly
+            async def _run_purge():
+                cog = stats_cog.StatsCog(types.SimpleNamespace())
+                cog._msg_buffer[(100, "2026-12-21")] = {"users": {"1": 5, "2": 3}}
+                cog._rank_buffer["100"] = {"1": {"chat": 2}, "2": {"chat": 4}}
+                cog._rank_buffer["200"] = {"1": {"chat": 1}}
+                await cog.purge_user_buffers(1)
+                self.assertNotIn("1", cog._msg_buffer[(100, "2026-12-21")]["users"])
+                self.assertIn("2", cog._msg_buffer[(100, "2026-12-21")]["users"])
+                self.assertNotIn("1", cog._rank_buffer["100"])
+                self.assertNotIn("1", cog._rank_buffer["200"])
+                await cog.purge_guild_buffers(100)
+                self.assertNotIn((100, "2026-12-21"), cog._msg_buffer)
+                self.assertNotIn("100", cog._rank_buffer)
+
+            asyncio.run(_run_purge())
+        finally:
+            cleanup()
+
+    def test_audit_security_and_dashboard_regressions(self):
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import discord
+        import bot as bot_mod
+        import fishing_core
+        from cogs import dashboard as dashboard_cog
+        from cogs import dday as dday_cog
+        from cogs import fishing as fishing_cog
+        from cogs import roles as roles_cog
+
+        cleanup = self._setup_temp_env()
+        try:
+            async def _run():
+                # 1) handle_persistent_button_fallback fails closed on interaction_check exception
+                cb_mock = AsyncMock()
+
+                class _ExplodingCheckView(core.SafeView):
+                    def __init__(self):
+                        super().__init__(timeout=60)
+                        b = discord.ui.Button(label="위험", custom_id="norosi:_ExplodingCheckView:boom")
+                        b.callback = cb_mock
+                        self.add_item(b)
+
+                    async def interaction_check(self, interaction):
+                        raise RuntimeError("check boom")
+
+                prev_reg = core.SAFE_VIEW_REGISTRY.get("_ExplodingCheckView")
+                core.SAFE_VIEW_REGISTRY["_ExplodingCheckView"] = _ExplodingCheckView
+                try:
+                    fake_bot = object.__new__(bot_mod.NorosiBot)
+                    inter = types.SimpleNamespace(
+                        data={"custom_id": "norosi:_ExplodingCheckView:boom"},
+                        message=types.SimpleNamespace(id=1, embeds=[], components=[]),
+                        guild=None,
+                        guild_id=None,
+                        user=types.SimpleNamespace(id=222, display_name="테스터"),
+                        response=types.SimpleNamespace(is_done=lambda: False, send_message=AsyncMock(), defer=AsyncMock()),
+                        followup=types.SimpleNamespace(send=AsyncMock()),
+                    )
+                    await fake_bot.handle_persistent_button_fallback(inter)
+                    cb_mock.assert_not_awaited()
+                    self.assertTrue(inter.response.send_message.called or inter.followup.send.called)
+                finally:
+                    if prev_reg is None:
+                        core.SAFE_VIEW_REGISTRY.pop("_ExplodingCheckView", None)
+                    else:
+                        core.SAFE_VIEW_REGISTRY["_ExplodingCheckView"] = prev_reg
+
+                # 2) D-Day _has_dday_manage_perm returns False in DM
+                dm_inter = types.SimpleNamespace(guild=None, user=types.SimpleNamespace(id=101))
+                self.assertFalse(dday_cog._has_dday_manage_perm(dm_inter))
+
+                # 3) PersistentRoleButton rejects unregistered panel / invalid role_id
+                rr_btn = roles_cog.PersistentRoleButton(role_id=99999, label="테스트")
+                fake_member = MagicMock(spec=discord.Member)
+                fake_member.id = 333
+                rr_inter = types.SimpleNamespace(
+                    guild=types.SimpleNamespace(id=100),
+                    user=fake_member,
+                    message=types.SimpleNamespace(id=888888),
+                    response=types.SimpleNamespace(is_done=lambda: False, send_message=AsyncMock(), defer=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await rr_btn.callback(rr_inter)
+                self.assertIn("삭제되었거나 수정된 역할 패널", rr_inter.response.send_message.call_args.kwargs.get("content", "") or rr_inter.response.send_message.call_args.args[0])
+
+                # 4) FishingCastView.btn_pull double-pull guard + FishingAquariumView cross-user guard
+                u_owner = types.SimpleNamespace(id=501, display_name="어부", name="어부", bot=False)
+                u_other = types.SimpleNamespace(id=502, display_name="타인", name="타인", bot=False)
+                cast_v = fishing_cog.FishingCastView(u_owner, guild_id=100)
+                sess = fishing_cog._get_or_create_cast_session(100, u_owner.id)
+                sess.phase = "resolved"
+                with patch.object(fishing_core, "finalize_fish_catch") as mock_catch:
+                    p_inter = types.SimpleNamespace(
+                        guild_id=100,
+                        user=u_owner,
+                        message=types.SimpleNamespace(id=4444, embeds=[types.SimpleNamespace(title="입질 경보!!", description="")]),
+                        response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                        followup=types.SimpleNamespace(send=AsyncMock()),
+                    )
+                    await cast_v.btn_pull.callback(p_inter)
+                    mock_catch.assert_not_called()
+
+                    sess.phase = "idle"
+                    fishing_cog._mark_pull_msg_redeemed(4444)
+                    await cast_v.btn_pull.callback(p_inter)
+                    mock_catch.assert_not_called()
+
+                aq_v = fishing_cog.FishingAquariumView(caller=u_other, target_user=u_owner, guild_id=100)
+                aq_inter = types.SimpleNamespace(
+                    guild_id=100,
+                    user=u_other,
+                    message=types.SimpleNamespace(id=5555),
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                with patch.object(fishing_core, "harvest_tank_gold") as mock_harv:
+                    await aq_v.btn_harvest.callback(aq_inter)
+                    mock_harv.assert_not_called()
+                aq_v.withdraw_select._values = ["fake_uid"]
+                with patch.object(fishing_core, "remove_fish_from_tank") as mock_rm:
+                    await aq_v.withdraw_select.callback(aq_inter)
+                    mock_rm.assert_not_called()
+
+                # 5) Dashboard quick_jump_select stays <= 25 and preserves trailing 4 core options
+                core.BOT_OWNER_ID = u_owner.id
+                core.register_bot_owner_ids(u_owner.id)
+                owner_member = types.SimpleNamespace(
+                    id=u_owner.id,
+                    display_name="봇주",
+                    guild_permissions=discord.Permissions(administrator=True),
+                )
+                d_data = core.load_data()
+                d_data.setdefault("dashboard_recent", {})[str(u_owner.id)] = [
+                    "_act_attendance",
+                    "_act_profile_card_png",
+                    "_act_sekai_pull_10",
+                    "_act_fishing_cast",
+                    "_act_ranking_hub",
+                ]
+                dash = dashboard_cog.MasterDashboardView(
+                    bot=types.SimpleNamespace(user=types.SimpleNamespace(id=999), cogs={}),
+                    user=owner_member,
+                    guild=types.SimpleNamespace(id=100, name="테스트길드"),
+                    data=d_data,
+                )
+                q_sels = [c for c in dash.children if getattr(c, "custom_id", "") == "norosi:Settings:quick_jump_select"]
+                self.assertEqual(len(q_sels), 1)
+                opts = q_sels[0].options
+                self.assertLessEqual(len(opts), 25)
+                opt_vals = {o.value for o in opts}
+                self.assertTrue({"invite", "terms", "data_delete", "sponsor"}.issubset(opt_vals))
 
             asyncio.run(_run())
         finally:

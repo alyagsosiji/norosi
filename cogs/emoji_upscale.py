@@ -2110,7 +2110,7 @@ class EmoteCdnConfigModal(core.SafeModal, title="🌐 이미지 서버 & 서명 
                     settings_d["emote_cdn_base_url"] = raw_url
                 else:
                     settings_d.pop("emote_cdn_base_url", None)
-                if raw_key in ("초기화", "삭제", "reset", "clear", "none"):
+                if raw_key.lower() in ("초기화", "삭제", "reset", "clear", "none"):
                     settings_d.pop("emote_cdn_signing_key", None)
                 elif raw_key:
                     settings_d["emote_cdn_signing_key"] = raw_key
@@ -2762,15 +2762,17 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
             except Exception as send_err:
                 print(f"⚠️ [이모지 업스케일 웹훅 전송 실패] {send_err}", flush=True)
 
-            # 웹훅 일시 장애로 전송 실패 시 일반 채팅 본문 유실 방지 안전 복구
-            if sent_msg is None and chat_text and can_send:
+            # 웹훅 일시 장애로 전송 실패 시 일반 채팅 본문 및 이모지 유실 방지 안전 복구
+            if sent_msg is None and can_send:
                 try:
                     fb_text = compose_upscaled_content(
                         chat_text,
                         masked_content,
                         header=f"-# {safe_sender}",
                     )
-                    if fb_text and len(fb_text) <= 2000:
+                    if fb_text and len(fb_text) > 2000:
+                        fb_text = compose_upscaled_content(chat_text, masked_content, header="")[:2000]
+                    if fb_text:
                         fb_kw: dict = {"allowed_mentions": discord.AllowedMentions.none()}
                         if is_silent:
                             fb_kw["silent"] = True
@@ -2783,6 +2785,16 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
                                 file=discord.File(io.BytesIO(out_bytes), filename=filename),
                                 **fb_kw,
                             )
+                    elif fallback_payload is not None:
+                        fb_kw = {"allowed_mentions": discord.AllowedMentions.none()}
+                        if is_silent:
+                            fb_kw["silent"] = True
+                        out_bytes, filename = fallback_payload
+                        sent_msg = await channel.send(
+                            content=f"-# {safe_sender}"[:2000],
+                            file=discord.File(io.BytesIO(out_bytes), filename=filename),
+                            **fb_kw,
+                        )
                 except Exception as fb_err:
                     print(f"⚠️ [이모지 업스케일 채팅 복구 전송 실패] {fb_err}", flush=True)
 
@@ -2897,6 +2909,8 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
             if not (payload.user_id == author_id or is_mod or is_owner):
                 return
         else:
+            if not (is_mod or is_owner):
+                return
             if not core.is_emoji_upscale_enabled(payload.guild_id):
                 return
             try:
@@ -2906,8 +2920,6 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
             if not target_msg or target_msg.webhook_id is None:
                 return
             if not await self._is_upscale_webhook_message(base_channel, target_msg.webhook_id):
-                return
-            if not (is_mod or is_owner):
                 return
 
         self._deleting_msgs.add(payload.message_id)

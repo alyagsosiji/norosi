@@ -1486,10 +1486,16 @@ async def return_to_proseka_gacha_view(
     """가챠 서브 화면(천장·셀렉트·보관함·도감·캐랭·MR돌파·라이브·의상실 등)에서 프로세카 가챠 화면으로 즉시 복귀"""
     target_user = user or (getattr(parent_gacha_view, "user", None) if parent_gacha_view else None) or interaction.user
     gid = guild_id or (getattr(parent_gacha_view, "guild_id", 0) if parent_gacha_view else 0) or (interaction.guild_id or 0)
-    data = await asyncio.to_thread(core.load_data)
-    pickup_cfg = core.as_dict(data.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
+    def _load_snapshot():
+        with core._DATA_LOCK:
+            d = core.get_cached_data_ro()
+            pc = copy.deepcopy(core.as_dict(d.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"])
+            pi = copy.deepcopy(core.get_user_gacha_pity_state(gid, target_user.id, data=d))
+            pr = core.safe_get_dict(d, "users", str(target_user.id))
+            return pc, pi, int(pr.get("crystals", 0) or 0)
+
+    pickup_cfg, pity_info, crystals = await asyncio.to_thread(_load_snapshot)
     active_banner = core.get_active_proseka_banner(pickup_cfg)
-    pity_info = core.get_user_gacha_pity_state(gid, target_user.id, data=data)
 
     if parent_gacha_view is not None and getattr(parent_gacha_view, "drawn_cards", None):
         parent_gacha_view.pity_info = pity_info
@@ -1535,8 +1541,6 @@ async def return_to_proseka_gacha_view(
     repull_view._refresh_components()
 
     b_info = core.BANNER_CONFIGS.get(active_banner, core.BANNER_CONFIGS["normal"])
-    prof = core.ensure_user_profile(data, str(target_user.id), target_user.display_name)
-    crystals = int(prof.get("crystals", 0) or 0)
     gauge_text, badge_text = core.format_gacha_pity_display(pity_info, show_zero_tickets=True)
     ceil_cost = int(pity_info.get("ceiling_cost", core.GACHA_CEILING_BADGE_COST) or core.GACHA_CEILING_BADGE_COST)
 
@@ -2518,19 +2522,20 @@ class SimpleCardIllustToggleView(core.SafeView):
 
 def _build_proseka_profile_payload(guild_id: int, target_user: discord.abc.User) -> tuple[discord.Embed, Optional[dict]]:
     """프로세카 상세 프로필 Embed와 대표 카드 딕셔너리를 안전하게 생성 (스레드 실행 권장)"""
-    data = core.load_data()
     g_key = str(guild_id or 0)
     u_key = str(target_user.id)
 
-    profile = core.ensure_user_profile(data, u_key, target_user.display_name)
-    u_gacha = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
+    with core._DATA_LOCK:
+        data = core.get_cached_data_ro()
+        profile = copy.deepcopy(core.safe_get_dict(data, "users", u_key))
+        u_gacha = copy.deepcopy(core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key))
+        guild_att = copy.deepcopy(core.safe_get_dict(data, "guild_attendance", g_key, u_key))
     oshi_raw = profile.get("oshi")
     liked_music_count = len(profile.get("liked_music", []))
     partner_id = profile.get("partner_id")
     crystals = int(profile.get("crystals", 0) or 0)
 
     global_att = core.as_dict(profile.get("attendance"))
-    guild_att = core.safe_get_dict(data, "guild_attendance", g_key, u_key)
 
     g_total = int(guild_att.get("total_days", 0) or 0)
     g_streak = int(guild_att.get("streak", 0) or 0)
@@ -3176,13 +3181,15 @@ class GachaCeilingExchangeView(core.SafeView):
             )
             if not ok:
                 self.status_note = f"❌ {msg}"
-                await asyncio.to_thread(self._reload_state)
+                snap = await asyncio.to_thread(lambda: copy.deepcopy(core.get_cached_data_ro()))
+                self._reload_state(data=snap)
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
                 return
 
             card = info["card"]
             self.status_note = f"✅ {msg} (남은 배지: `{info['remaining_badges']:,}개`)"
-            await asyncio.to_thread(self._reload_state)
+            snap = await asyncio.to_thread(lambda: copy.deepcopy(core.get_cached_data_ro()))
+            self._reload_state(data=snap)
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
             # 축하 결과 & 고화질 공식 일러스트(특훈 전 · 특훈 후) 별도 출력
@@ -3577,15 +3584,16 @@ class SelectListGachaView(core.SafeView):
             )
             if not ok:
                 self.status_note = f"❌ {msg}"
-                await asyncio.to_thread(self._reload_state)
+                snap = await asyncio.to_thread(lambda: copy.deepcopy(core.get_cached_data_ro()))
+                self._reload_state(data=snap)
                 await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
                 return
 
             self.status_note = f"🎉 셀렉트 리스트 10연차 완료! (남은 특수 티켓: `{pity_info.get('remaining_tickets', 0)}장`)"
-            await asyncio.to_thread(self._reload_state)
+            snap = await asyncio.to_thread(lambda: copy.deepcopy(core.get_cached_data_ro()))
+            self._reload_state(data=snap)
 
-            data = await asyncio.to_thread(core.load_data)
-            pickup_cfg = core.as_dict(data.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
+            pickup_cfg = core.as_dict(snap.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
             active_banner = core.get_active_proseka_banner(pickup_cfg)
             repull_view = GachaPullAgainView(
                 interaction.user,
@@ -4373,8 +4381,9 @@ class RerollSimulatorView(core.SafeView):
         async with self._lock:
             await core.safe_defer(interaction)
             def _do_roll():
-                d = core.load_data()
-                p_cfg = core.as_dict(d.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
+                with core._DATA_LOCK:
+                    d = core.get_cached_data_ro()
+                    p_cfg = copy.deepcopy(core.as_dict(d.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"])
                 b_type = core.get_active_proseka_banner(p_cfg)
                 dr = core.draw_proseka_cards(p_cfg, count=10, banner_type=b_type)
                 core.annotate_drawn_is_new(self.guild_id, self.user.id, dr)
@@ -4411,8 +4420,9 @@ class RerollSimulatorView(core.SafeView):
             await core.safe_defer(interaction)
 
             def _run_batch():
-                d = core.load_data()
-                p_cfg = core.as_dict(d.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"]
+                with core._DATA_LOCK:
+                    d = core.get_cached_data_ro()
+                    p_cfg = copy.deepcopy(core.as_dict(d.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"])
                 b_type = core.get_active_proseka_banner(p_cfg)
                 prob_cards = core.calculate_card_probabilities(p_cfg, banner_type=b_type)
                 if not prob_cards:
@@ -9091,19 +9101,25 @@ class GachaCog(commands.Cog):
 
         if not 내카드 or not 상대카드 or 내카드 == "NONE" or 상대카드 == "NONE":
             await core.safe_defer(interaction, ephemeral=True)
-            data = await asyncio.to_thread(core.load_data)
             r_key = str(interaction.user.id)
             t_key = str(상대유저.id)
-            req_prof = core.ensure_user_profile(data, r_key, interaction.user.display_name)
-            my_crystals = req_prof.get("crystals", 0)
+
+            def _load_trade_snapshot():
+                with core._DATA_LOCK:
+                    data = core.get_cached_data_ro()
+                    req_prof = core.safe_get_dict(data, "users", r_key)
+                    crys = int(req_prof.get("crystals", 0) or 0)
+                    r_cards = copy.deepcopy(core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, r_key, "cards"))
+                    t_cards = copy.deepcopy(core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, t_key, "cards"))
+                    return crys, r_cards, t_cards
+
+            my_crystals, req_cards, tgt_cards = await asyncio.to_thread(_load_trade_snapshot)
             if my_crystals < 100:
                 await interaction.followup.send(
                     f"❌ 카드 교환에는 크리스탈 `100개`가 필요합니다. (보유: `{my_crystals:,}개`)",
                     ephemeral=True
                 )
                 return
-            req_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, r_key, "cards")
-            tgt_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, t_key, "cards")
             if not req_cards:
                 await interaction.followup.send("❌ 보유한 카드가 없습니다.", ephemeral=True)
                 return
@@ -10142,7 +10158,9 @@ class MySekaiHubView(core.SafeView):
         if self.owner:
             caller_id = self.caller.id if self.caller else self.owner.id
             is_owner = (caller_id == self.owner.id)
-            profile = core.ensure_user_profile(self.data, self.owner.id, self.owner.display_name)
+            with core._DATA_LOCK:
+                raw_prof = core.safe_get_dict(self.data, "users", str(self.owner.id))
+                profile = copy.deepcopy(raw_prof) if isinstance(raw_prof, dict) else {}
         else:
             is_owner = True
             profile = {}

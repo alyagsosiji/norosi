@@ -51,8 +51,13 @@ else
         kill $(cat "$BOT_DIR/.norosi.pid") 2>/dev/null || true
         rm -f "$BOT_DIR/.norosi.pid"
     fi
-    pkill -f "[p]ython.*bot\.py" 2>/dev/null || true
-    sleep 1
+    pkill -TERM -f "[p]ython.*bot\.py" 2>/dev/null || true
+    for _i in $(seq 1 10); do
+        if ! pgrep -f "[p]ython.*bot\.py" >/dev/null 2>&1; then
+            break
+        fi
+        sleep 1
+    done
     pkill -9 -f "[p]ython.*bot\.py" 2>/dev/null || true
 
     umask 077

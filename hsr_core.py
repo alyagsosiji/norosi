@@ -944,7 +944,7 @@ def load_hsr_kr_db(force_refresh: bool = False) -> tuple[list[dict], list[dict]]
             return HSR_CHARS, HSR_LIGHT_CONES
 
         fb_c, fb_l, fb_r = _normalize_fallback()
-        _set_db_state(fb_c, fb_l, 0.0, fb_r)
+        _set_db_state(fb_c, fb_l, now - HSR_CACHE_TTL + 300.0, fb_r)
         return HSR_CHARS, HSR_LIGHT_CONES
 
 

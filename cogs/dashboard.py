@@ -1,7 +1,7 @@
 """
 cogs/dashboard.py - norosi 통합 설정 (/설정) 컨트롤 허브 (Component V2 스타일 계층형 내비게이션 & 통합 페이지네이션)
 - 1단계 (홈): [🌐 일반] · [⚙️ 고급] · [🎮 미니게임] · [👤 개인] 4대 메인 카테고리 버튼 + 개인 커스텀 즐겨찾기 단축바 + 통합 페이지네이션
-- 2단계 (카테고리 내부): 카테고리별 세부 기능 버튼 (페이지당 6개, 총 15페이지 · 90개 기능) + [⬅️ 뒤로가기] + [◀ 이전 / 📄 현재·통합 / 다음 ▶]
+- 2단계 (카테고리 내부): 카테고리별 세부 기능 버튼 (페이지당 6~7개, 총 15페이지 · 92개 기능) + [⬅️ 뒤로가기] + [◀ 이전 / 📄 현재·통합 / 다음 ▶]
 - 3단계 (세부 제어판): 도감/랭킹/티켓/픽업/백업/초기화 등 하위 버튼 패널 + [⬅️ 뒤로가기] + [🏠 설정 홈으로]
 - 권한 3단계 완벽 분리: [👤 일반 이용자] / [🛡️ 서버 관리자] / [👑 봇 주인] 배지 표시 및 서버 측 이중 권한 검증
 """
@@ -75,7 +75,7 @@ CATEGORY_INFO = {
         "emoji": "🌐",
         "perm_summary": "👤 일반 이용자",
         "color": (0, 204, 221),
-        "short_desc": "출석체크 · 달력 · D-Day · 생일 · 프로세카 미래시 · 음악 · 날씨 · 서버통계 · 파티모집",
+        "short_desc": "출석체크 · 달력 · D-Day · 생일 · 프로세카 미래시 · 음악 · 날씨 · 서버통계 · 채팅·음성 랭크 · 파티모집",
     },
     "advanced": {
         "label": "⚙️ 고급",
@@ -581,9 +581,15 @@ class DashboardTicketCustomPanelModal(core.SafeModal, title="🎫 커스텀 1:1 
     panel_desc = discord.ui.TextInput(
         label="티켓 패널 안내 설명 문구",
         style=discord.TextStyle.paragraph,
-        placeholder="예: 아래 [📩 1:1 문의 열기] 버튼을 누르면 운영진과 본인만 볼 수 있는 비공개 티켓 채널이 열립니다.",
+        placeholder="예: 아래 버튼을 누르면 운영진과 본인만 볼 수 있는 비공개 티켓 채널이 열립니다.",
         required=False,
         max_length=800,
+    )
+    button_label = discord.ui.TextInput(
+        label="티켓 열기 버튼 이름 (선택)",
+        placeholder="비우면 설정된 버튼 이름 사용 (예: 🎫 1:1 문의하기)",
+        required=False,
+        max_length=80,
     )
 
     def __init__(self, bot: commands.Bot):
@@ -599,6 +605,7 @@ class DashboardTicketCustomPanelModal(core.SafeModal, title="🎫 커스텀 1:1 
                 채널=interaction.channel if isinstance(interaction.channel, discord.TextChannel) else None,
                 제목=self.panel_title.value.strip(),
                 설명=(self.panel_desc.value or "").strip() or None,
+                버튼이름=(self.button_label.value or "").strip() or None,
             )
         else:
             await core.safe_send_response(interaction, "❌ 티켓 모듈을 찾을 수 없습니다.", ephemeral=True)
@@ -978,7 +985,8 @@ class DashboardGenshinOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인
         preset_val = pt_raw if pt_raw in preset_keys else None
         banner_name = None if preset_val else (pt_raw or None)
 
-        chars, weapons = genshin_core.load_genshin_kr_db()
+        await core.safe_defer(interaction, ephemeral=True)
+        chars, weapons = await asyncio.to_thread(genshin_core.load_genshin_kr_db)
         def _match_gi_char(q: str) -> Optional[str]:
             if not q:
                 return None
@@ -1087,7 +1095,8 @@ class DashboardHSROwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] �
         preset_val = pt_raw if pt_raw in preset_keys else None
         banner_name = None if preset_val else (pt_raw or None)
 
-        chars, lcs = hsr_core.load_hsr_kr_db()
+        await core.safe_defer(interaction, ephemeral=True)
+        chars, lcs = await asyncio.to_thread(hsr_core.load_hsr_kr_db)
         def _match_hsr_char(q: str) -> Optional[str]:
             if not q:
                 return None
@@ -3499,6 +3508,7 @@ def build_guild_health_check_embed(
         ("manage_messages", "메시지 관리(고정메시지/청소)"),
         ("manage_roles", "역할 관리(자동역할/반응역할)"),
         ("manage_channels", "채널 관리(티켓/임시음성방/전광판)"),
+        ("manage_webhooks", "웹훅 관리(감사로그/업스케일/링크보정)"),
         ("view_audit_log", "감사 로그 보기(서버 로그 추적)"),
         ("connect", "음성 채널 연결"),
         ("speak", "음성 채널 말하기"),
@@ -3513,7 +3523,7 @@ def build_guild_health_check_embed(
             missing_perms.append(kor_lbl)
 
     if perms and getattr(perms, "administrator", False):
-        perm_summary = "🟢 **관리자(Administrator) 권한 보유** (`모든 핵심 권한 9/9 정상`)"
+        perm_summary = f"🟢 **관리자(Administrator) 권한 보유** (`모든 핵심 권한 {len(perm_checks)}/{len(perm_checks)} 정상`)"
     elif not missing_perms:
         perm_summary = f"🟢 **핵심 권한 모두 정상** (`{granted_perms_cnt}/{len(perm_checks)}`)"
     else:
@@ -3527,7 +3537,13 @@ def build_guild_health_check_embed(
         f"• **최상위 봇 역할:** `{getattr(top_role, 'name', '확인 불가')}` (계층 위치 `{top_pos}` / 전체 `{len(roles_list)}개`)"
     )
 
-    def _check_channel(ch_id: Any, label: str, need_manage_msg: bool = False, need_attach: bool = False) -> str:
+    def _check_channel(
+        ch_id: Any,
+        label: str,
+        need_manage_msg: bool = False,
+        need_attach: bool = False,
+        need_webhooks: bool = False,
+    ) -> str:
         if not ch_id or not str(ch_id).isdigit():
             return "⚪ 미설정"
         ch_obj = guild.get_channel(int(ch_id)) or (guild.get_channel_or_thread(int(ch_id)) if hasattr(guild, "get_channel_or_thread") else None)
@@ -3545,6 +3561,9 @@ def build_guild_health_check_embed(
             if need_attach and not getattr(cp, "attach_files", True):
                 issues.append(f"{ch_obj.mention} (**{label}**) 채널에 `파일 첨부` 권한이 필요합니다.")
                 return f"🟡 파일첨부 권한 부족 (<#{ch_obj.id}>)"
+            if need_webhooks and not getattr(cp, "manage_webhooks", True):
+                issues.append(f"{ch_obj.mention} (**{label}**) 채널에 **무로시** 전용 웹훅 전송을 위한 `웹훅 관리` 권한이 필요합니다.")
+                return f"🟡 웹훅관리 권한 부족 (<#{ch_obj.id}>)"
         return f"🟢 정상 (<#{ch_obj.id}>)"
 
     feat_lines: list[str] = []
@@ -3555,13 +3574,13 @@ def build_guild_health_check_embed(
         base_ch = s_log.get("channel_id")
         cat_chs = [v for v in core.as_dict(s_log.get("category_channels")).values() if v]
         target_cid = base_ch or (cat_chs[0] if cat_chs else None)
-        ch_st = _check_channel(target_cid, "실시간 감사로그")
+        ch_st = _check_channel(target_cid, "실시간 감사로그", need_webhooks=True)
         if perms and not getattr(perms, "view_audit_log", False):
             issues.append("**실시간 감사로그**가 켜져 있으나 봇에 `감사 로그 보기` 권한이 없어 실행자 추적이 제한됩니다.")
             ch_st += " · ⚠️ 감사로그권한 없음"
         feat_lines.append(f"• 📜 **실시간 감사로그:** 🟢 ON — {ch_st}")
     else:
-        feat_lines.append("• 📜 **실시간 감사로그:** ⚪ OFF (`/설정 ➔ 고급 1p ➔ 서버 로그 설정`)")
+        feat_lines.append("• 📜 **실시간 감사로그:** ⚪ OFF (`/설정 ➔ ⚙️ 고급 2p ➔ 📜 실시간 감사로그`)")
 
     # ② 자동 고정메시지
     g_stickies = core.as_dict(core.as_dict(d.get("sticky_messages")).get(gid_str))
@@ -4190,7 +4209,7 @@ class MasterDashboardView(core.SafeView):
         return _guarded
 
     # ----------------------------------------------------
-    # 🗂️ 4대 카테고리 × 15페이지 (총 90개 기능) 통합 카탈로그
+    # 🗂️ 4대 카테고리 × 15페이지 (총 92개 기능) 통합 카탈로그
     # ----------------------------------------------------
     def _build_catalog_pages(self) -> Dict[str, List[Dict[str, Any]]]:
         return {
@@ -5210,11 +5229,17 @@ class MasterDashboardView(core.SafeView):
                 discord.SelectOption(label="🗑️ 내 데이터 영구 삭제 (/데이터삭제)", value="data_delete", description="내 모든 프로필·보관함 데이터 즉시 파기"),
                 discord.SelectOption(label="💖 팀 봉화 후원하기 (/후원)", value="sponsor", description="순수 자발적 후원 · 전용 치장 칭호/배지"),
             ]
+            core_tail_values = {"invite", "terms", "data_delete", "sponsor"}
+            head_static = [o for o in static_opts if o.value not in core_tail_values]
+            tail_static = [o for o in static_opts if o.value in core_tail_values]
+            # 항상 하단 필수 4종(초대/약관/데이터삭제/후원)을 보존하면서 25개 제한 준수
+            merged_budget = max(0, 25 - len(tail_static))
+            combined_opts = (recent_opts + head_static)[:merged_budget] + tail_static
             quick_sel = discord.ui.Select(
                 placeholder="🔍 최근 사용 · 빠른 실행 · 랭킹 · 도감 · 약관/초대...",
                 custom_id="norosi:Settings:quick_jump_select",
                 row=2,
-                options=(recent_opts + static_opts)[:25],
+                options=combined_opts[:25],
             )
             quick_sel.callback = self._on_home_quick_jump_selected
             self.add_item(quick_sel)
@@ -5611,17 +5636,17 @@ class MasterDashboardView(core.SafeView):
                 ],
             },
             "admin_ticket": {
-                "title": "🎫 [서버 관리자 · 담당자] 1:1 비공개 문의 티켓 제어판",
-                "desc": "서버의 1:1 문의 티켓 패널을 생성하거나 담당자 역할·카테고리·로그채널·방식을 설정합니다. (상담자는 [닫기]까지 가능 · 삭제/멤버관리는 담당자 전용)",
+                "title": "🎫 [서버 관리자 전용] 1:1 비공개 문의 티켓 제어판",
+                "desc": "서버의 1:1 문의 티켓 패널을 생성하거나 담당자 역할·카테고리·로그채널·방식·**패널 버튼 이름**을 설정합니다. (일반 상담자/비관리자 담당자는 티켓 채널 내 버튼 또는 `/티켓` 명령어를 이용하세요.)",
                 "perm": PERM_ADMIN,
                 "buttons": [
                     ("현재 채널에 티켓패널 생성", "📌", discord.ButtonStyle.success, self._sub_ticket_create_panel),
-                    ("커스텀 제목/설명 패널 생성", "✏️", discord.ButtonStyle.primary, self._sub_ticket_custom_panel),
-                    ("담당자·채널·방식 통합 설정", "⚙️", discord.ButtonStyle.primary, self._sub_ticket_role_config),
-                    ("서버 티켓 전체 목록 (담당자)", "📋", discord.ButtonStyle.secondary, self._act_admin_ticket_list),
-                    ("현재 티켓 멤버 추가/제거 (담당자)", "👥", discord.ButtonStyle.secondary, self._sub_ticket_member_modal),
-                    ("현재 티켓 채널 닫기 (상담자/담당자)", "🔒", discord.ButtonStyle.danger, self._sub_ticket_close_current),
-                    ("현재 티켓 삭제 (담당자 전용)", "🗑️", discord.ButtonStyle.secondary, self._sub_ticket_delete_current),
+                    ("커스텀 제목/설명/버튼 패널", "✏️", discord.ButtonStyle.primary, self._sub_ticket_custom_panel),
+                    ("담당자·채널·버튼 통합 설정", "⚙️", discord.ButtonStyle.primary, self._sub_ticket_role_config),
+                    ("서버 티켓 전체 목록", "📋", discord.ButtonStyle.secondary, self._act_admin_ticket_list),
+                    ("현재 티켓 멤버 추가/제거", "👥", discord.ButtonStyle.secondary, self._sub_ticket_member_modal),
+                    ("현재 티켓 채널 닫기", "🔒", discord.ButtonStyle.danger, self._sub_ticket_close_current),
+                    ("현재 티켓 삭제", "🗑️", discord.ButtonStyle.secondary, self._sub_ticket_delete_current),
                 ],
             },
             "admin_sticky": {
@@ -6078,7 +6103,7 @@ class MasterDashboardView(core.SafeView):
             value=(
                 "• **`1p`** 출석체크 · 월간달력 · 출석랭킹 · D-Day · 생일 · 프세카 일정\n"
                 "• **`2p`** 플리 스튜디오 · 무드라디오 · 음악추천 · 애청곡 · 배속/음성방 · 임시음성방 리모컨\n"
-                "• **`3p`** 서버통계 · 파티모집 · 예약 이벤트(RSVP) · 날씨 · 릴레이소설 · 건의함"
+                "• **`3p`** 서버통계 · 채팅·음성 랭크 · 파티모집 · 예약 이벤트(RSVP) · 날씨 · 릴레이소설 · 건의함"
             ),
             inline=False,
         )
@@ -6829,7 +6854,14 @@ class MasterDashboardView(core.SafeView):
             return
         ticket_cog = self._find_cog_with_attr("ticket_panel_cmd")
         if ticket_cog:
-            await ticket_cog.ticket_panel_cmd.callback(ticket_cog, interaction, 채널=None, 제목=None, 설명=None)
+            await ticket_cog.ticket_panel_cmd.callback(
+                ticket_cog,
+                interaction,
+                채널=interaction.channel if isinstance(interaction.channel, discord.TextChannel) else None,
+                제목=None,
+                설명=None,
+                버튼이름=None,
+            )
         else:
             await core.safe_send_response(interaction, "❌ 티켓 모듈을 찾을 수 없습니다.", ephemeral=True)
 
@@ -6847,6 +6879,7 @@ class MasterDashboardView(core.SafeView):
                 로그채널=None,
                 방식=None,
                 최대티켓수=None,
+                버튼이름=None,
             )
         else:
             await core.safe_send_response(interaction, "❌ 티켓 모듈을 찾을 수 없습니다.", ephemeral=True)
@@ -7113,7 +7146,8 @@ class MasterDashboardView(core.SafeView):
     async def _sub_reset_genshin(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="전 서버 통합 원신 데이터 초기화"):
             return
-        view = genshin.GenshinGuildResetConfirmView(interaction.guild.id, interaction.user)
+        gid = interaction.guild.id if interaction.guild else (interaction.guild_id or 0)
+        view = genshin.GenshinGuildResetConfirmView(gid, interaction.user)
         await core.safe_send_response(
             interaction,
             "⚠️ **정말로 전 서버 통합 원신 기원/보관함 데이터를 초기화하시겠습니까? (복구 불가)**",
@@ -7124,7 +7158,8 @@ class MasterDashboardView(core.SafeView):
     async def _sub_reset_hsr(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="전 서버 통합 스타레일 데이터 초기화"):
             return
-        view = hsr.HSRGuildResetConfirmView(interaction.guild.id, interaction.user)
+        gid = interaction.guild.id if interaction.guild else (interaction.guild_id or 0)
+        view = hsr.HSRGuildResetConfirmView(gid, interaction.user)
         await core.safe_send_response(
             interaction,
             "⚠️ **정말로 전 서버 통합 스타레일 워프/보관함 데이터를 초기화하시겠습니까? (복구 불가)**",
@@ -8909,6 +8944,7 @@ class OwnerBlacklistModal(core.SafeModal):
         if not raw_id.isdigit():
             await core.safe_send_response(interaction, "❌ 숫자 형태의 Discord ID만 입력해 주세요.", ephemeral=True)
             return
+        await core.safe_defer(interaction, ephemeral=True)
         reason = (self.reason_input.value or "").strip() or "운영 정책 위반"
         if self.target_kind == "user":
             await asyncio.to_thread(core.set_user_blacklist, raw_id, self.block, reason)

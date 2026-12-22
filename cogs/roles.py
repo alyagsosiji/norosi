@@ -139,7 +139,7 @@ def _build_reaction_role_embed(
 
         embed.add_field(
             name=f"📋 역할 배정 목록 ({len(roles_list)}개)",
-            value="\n".join(lines),
+            value="\n".join(lines)[:1024],
             inline=False
         )
 
@@ -191,6 +191,22 @@ class PersistentRoleButton(discord.ui.Button):
                 ephemeral=True,
             )
             return
+
+        # 삭제되거나 수정된 패널의 잔류 버튼 악용 차단
+        data = core.get_cached_data_ro()
+        mid_s = str(interaction.message.id) if interaction.message else ""
+        panel_cfg = core.safe_get_dict(data, "reaction_roles", mid_s)
+        panel_roles = panel_cfg.get("roles") if isinstance(panel_cfg, dict) else None
+        if not panel_cfg or not isinstance(panel_roles, list) or not any(
+            int(r.get("role_id", 0) or 0) == self.role_id for r in panel_roles if isinstance(r, dict)
+        ):
+            await core.safe_send_response(
+                interaction,
+                "❌ 삭제되었거나 수정된 역할 패널의 버튼입니다. 최신 패널을 이용해 주세요.",
+                ephemeral=True,
+            )
+            return
+
         member = interaction.user
         role = guild.get_role(self.role_id)
         if not role:
@@ -207,11 +223,8 @@ class PersistentRoleButton(discord.ui.Button):
             await core.safe_send_response(interaction, reason, ephemeral=True)
             return
 
-        # 단일 선택 모드(unique) 체크
-        data = core.get_cached_data_ro()
-        mid_s = str(interaction.message.id) if interaction.message else ""
-        panel_cfg = core.safe_get_dict(data, "reaction_roles", mid_s)
         is_unique_mode = panel_cfg.get("mode") == "unique"
+        await core.safe_defer(interaction, ephemeral=True)
 
         # 역할 토글 (있으면 제거, 없으면 지급)
         if role in member.roles:
@@ -224,8 +237,8 @@ class PersistentRoleButton(discord.ui.Button):
             # 단일 선택 모드일 때 동일 패널 내 다른 역할들 자동 회수
             if is_unique_mode:
                 other_role_ids = [
-                    int(r["role_id"]) for r in panel_cfg.get("roles", [])
-                    if int(r.get("role_id", 0)) != self.role_id
+                    int(r["role_id"]) for r in panel_roles
+                    if isinstance(r, dict) and int(r.get("role_id", 0) or 0) != self.role_id
                 ]
                 roles_to_remove = [r for r in member.roles if r.id in other_role_ids]
                 if roles_to_remove:
@@ -1506,62 +1519,6 @@ async def _execute_bulk_role_job(
             await core.safe_send_response(interaction, msg, ephemeral=True)
         return {"ok": False, "error": msg, "success": 0, "skipped": 0, "failed": 0, "cancelled": False}
 
-    members = await _ensure_guild_members(guild)
-    work_items: list[tuple[discord.Member, list[discord.Role]]] = []
-    skipped_already = 0
-    skipped_scope = 0
-
-    if len(valid_roles) == 1:
-        single_role = valid_roles[0]
-        targets, skipped_already, skipped_scope = filter_bulk_role_targets(
-            members, single_role, act, target_scope=target_scope
-        )
-        work_items = [(m, [single_role]) for m in targets]
-    else:
-        scope = target_scope if target_scope in BULK_ROLE_SCOPE_META else "humans"
-        for m in members:
-            is_bot = bool(getattr(m, "bot", False))
-            if scope == "humans" and is_bot:
-                skipped_scope += 1
-                continue
-            if scope == "bots" and not is_bot:
-                skipped_scope += 1
-                continue
-            m_rids = {int(getattr(r, "id", 0) or 0) for r in (getattr(m, "roles", None) or [])}
-            delta = [r for r in valid_roles if (r.id in m_rids if act == "remove" else r.id not in m_rids)]
-            if delta:
-                work_items.append((m, delta))
-            else:
-                skipped_already += 1
-
-    roles_disp = ", ".join(r.mention for r in valid_roles)
-    skip_label = "미보유(건너뜀)" if act == "remove" else "이미 보유(건너뜀)"
-
-    if not work_items:
-        empty_embed = discord.Embed(
-            title=f"ℹ️ {act_title} — 처리할 대상이 없습니다",
-            description=(
-                f"• **대상 역할:** {roles_disp}\n"
-                f"• **적용 범위:** {scope_label}\n"
-                f"• **{skip_label}:** `{skipped_already:,}명`\n"
-                f"• **범위 외 제외:** `{skipped_scope:,}명`"
-            ),
-            color=discord.Color.light_grey(),
-            timestamp=datetime.datetime.now(core.KST),
-        )
-        if edit_original:
-            await core.safe_edit_response(interaction, content=None, embed=empty_embed, view=None)
-        else:
-            await core.safe_send_response(interaction, embed=empty_embed, ephemeral=True)
-        return {
-            "ok": True,
-            "success": 0,
-            "skipped": skipped_already,
-            "skipped_scope": skipped_scope,
-            "failed": 0,
-            "cancelled": False,
-        }
-
     job_state = {
         "guild_id": guild.id,
         "author_id": getattr(actor, "id", 0),
@@ -1571,50 +1528,112 @@ async def _execute_bulk_role_job(
     }
     _ACTIVE_BULK_ROLE_JOBS[guild.id] = job_state
 
-    total_targets = len(work_items)
-    success_cnt = 0
-    failed_cnt = 0
-    failed_samples: list[str] = []
-    progress_view = BulkRoleProgressView(guild_id=guild.id, author_id=getattr(actor, "id", 0))
-
-    def _build_progress_embed(done_cnt: int, finished: bool = False) -> discord.Embed:
-        elapsed = max(0.0, time.monotonic() - job_state["started_at"])
-        is_cancelled = bool(job_state.get("cancelled"))
-        if finished:
-            if is_cancelled:
-                title = f"🛑 {act_title} 중지됨"
-                color = discord.Color.orange()
-            elif failed_cnt > 0 and success_cnt == 0:
-                title = f"⚠️ {act_title} 완료 (일부 실패)"
-                color = discord.Color.red()
-            else:
-                title = f"{act_emoji} {act_title} 완료"
-                color = discord.Color.green() if act == "add" else discord.Color.from_rgb(237, 66, 69)
-        else:
-            title = f"⏳ {act_title} 진행 중..."
-            color = discord.Color.blurple()
-
-        lines = [
-            f"• **대상 역할:** {roles_disp}",
-            f"• **적용 범위:** {scope_label}",
-            f"• **진행률:** {_make_bulk_progress_bar(done_cnt, total_targets)} (`{done_cnt:,} / {total_targets:,}명`)",
-            f"• **성공:** `{success_cnt:,}명` · **{skip_label}:** `{skipped_already:,}명` · **실패:** `{failed_cnt:,}명`",
-        ]
-        if skipped_scope > 0:
-            lines.append(f"• **범위 외 제외:** `{skipped_scope:,}명`")
-        if finished:
-            actor_disp = getattr(actor, "mention", None) or str(actor)
-            lines.append(f"• **소요 시간:** `{elapsed:.1f}초` · **실행자:** {actor_disp}")
-        if failed_samples:
-            lines.append(f"• **실패 예시:** {', '.join(failed_samples[:5])}")
-        return discord.Embed(
-            title=title,
-            description="\n".join(lines),
-            color=color,
-            timestamp=datetime.datetime.now(core.KST),
-        )
-
     try:
+        members = await _ensure_guild_members(guild)
+        work_items: list[tuple[discord.Member, list[discord.Role]]] = []
+        skipped_already = 0
+        skipped_scope = 0
+
+        if len(valid_roles) == 1:
+            single_role = valid_roles[0]
+            targets, skipped_already, skipped_scope = filter_bulk_role_targets(
+                members, single_role, act, target_scope=target_scope
+            )
+            work_items = [(m, [single_role]) for m in targets]
+        else:
+            scope = target_scope if target_scope in BULK_ROLE_SCOPE_META else "humans"
+            for m in members:
+                is_bot = bool(getattr(m, "bot", False))
+                if scope == "humans" and is_bot:
+                    skipped_scope += 1
+                    continue
+                if scope == "bots" and not is_bot:
+                    skipped_scope += 1
+                    continue
+                m_rids = {int(getattr(r, "id", 0) or 0) for r in (getattr(m, "roles", None) or [])}
+                delta = [r for r in valid_roles if (r.id in m_rids if act == "remove" else r.id not in m_rids)]
+                if delta:
+                    work_items.append((m, delta))
+                else:
+                    skipped_already += 1
+
+        roles_disp = ", ".join(r.mention for r in valid_roles)
+        skip_label = "미보유(건너뜀)" if act == "remove" else "이미 보유(건너뜀)"
+
+        if not work_items:
+            empty_embed = discord.Embed(
+                title=f"ℹ️ {act_title} — 처리할 대상이 없습니다",
+                description=(
+                    f"• **대상 역할:** {roles_disp}\n"
+                    f"• **적용 범위:** {scope_label}\n"
+                    f"• **{skip_label}:** `{skipped_already:,}명`\n"
+                    f"• **범위 외 제외:** `{skipped_scope:,}명`"
+                ),
+                color=discord.Color.light_grey(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            if edit_original:
+                await core.safe_edit_response(interaction, content=None, embed=empty_embed, view=None)
+            else:
+                await core.safe_send_response(interaction, embed=empty_embed, ephemeral=True)
+            return {
+                "ok": True,
+                "success": 0,
+                "skipped": skipped_already,
+                "skipped_scope": skipped_scope,
+                "failed": 0,
+                "cancelled": False,
+            }
+
+        total_targets = len(work_items)
+        success_cnt = 0
+        failed_cnt = 0
+        failed_samples: list[str] = []
+        aborted_forbidden = False
+        progress_view = BulkRoleProgressView(guild_id=guild.id, author_id=getattr(actor, "id", 0))
+
+        def _build_progress_embed(done_cnt: int, finished: bool = False) -> discord.Embed:
+            elapsed = max(0.0, time.monotonic() - job_state["started_at"])
+            is_cancelled = bool(job_state.get("cancelled"))
+            if finished:
+                if aborted_forbidden:
+                    title = f"🚨 {act_title} 중단 (권한 부족)"
+                    color = discord.Color.red()
+                elif is_cancelled:
+                    title = f"🛑 {act_title} 중지됨"
+                    color = discord.Color.orange()
+                elif failed_cnt > 0 and success_cnt == 0:
+                    title = f"⚠️ {act_title} 완료 (일부 실패)"
+                    color = discord.Color.red()
+                else:
+                    title = f"{act_emoji} {act_title} 완료"
+                    color = discord.Color.green() if act == "add" else discord.Color.from_rgb(237, 66, 69)
+            else:
+                title = f"⏳ {act_title} 진행 중..."
+                color = discord.Color.blurple()
+
+            lines = [
+                f"• **대상 역할:** {roles_disp}",
+                f"• **적용 범위:** {scope_label}",
+                f"• **진행률:** {_make_bulk_progress_bar(done_cnt, total_targets)} (`{done_cnt:,} / {total_targets:,}명`)",
+                f"• **성공:** `{success_cnt:,}명` · **{skip_label}:** `{skipped_already:,}명` · **실패:** `{failed_cnt:,}명`",
+            ]
+            if skipped_scope > 0:
+                lines.append(f"• **범위 외 제외:** `{skipped_scope:,}명`")
+            if aborted_forbidden:
+                lines.append("• **중단 사유:** 봇에 `역할 관리` 권한이 없거나 역할 계층이 낮아 즉시 중단했습니다.")
+            if finished:
+                actor_disp = getattr(actor, "mention", None) or str(actor)
+                lines.append(f"• **소요 시간:** `{elapsed:.1f}초` · **실행자:** {actor_disp}")
+            if failed_samples:
+                lines.append(f"• **실패 예시:** {', '.join(failed_samples[:5])}")
+            return discord.Embed(
+                title=title,
+                description="\n".join(lines),
+                color=color,
+                timestamp=datetime.datetime.now(core.KST),
+            )
+
         if edit_original:
             await core.safe_edit_response(interaction, content=None, embed=_build_progress_embed(0, finished=False), view=progress_view)
         else:
@@ -1632,6 +1651,12 @@ async def _execute_bulk_role_job(
                 else:
                     await member.add_roles(*delta_roles, reason=reason_txt)
                 success_cnt += 1
+            except discord.Forbidden:
+                failed_cnt += 1
+                if len(failed_samples) < 5:
+                    failed_samples.append(f"`{getattr(member, 'display_name', getattr(member, 'name', member.id))}`")
+                aborted_forbidden = True
+                break
             except Exception:
                 failed_cnt += 1
                 if len(failed_samples) < 5:
@@ -1652,7 +1677,7 @@ async def _execute_bulk_role_job(
         final_embed = _build_progress_embed(done_final, finished=True)
         await core.safe_edit_response(interaction, content=None, embed=final_embed, view=None)
         return {
-            "ok": True,
+            "ok": not aborted_forbidden,
             "success": success_cnt,
             "skipped": skipped_already,
             "skipped_scope": skipped_scope,
@@ -2892,6 +2917,8 @@ class Roles(commands.Cog, name="역할"):
                 member = await guild.fetch_member(payload.user_id)
             except Exception:
                 return
+        if getattr(member, "bot", False):
+            return
 
         # 봇 권한 서열 검사
         bot_member = await _safe_get_bot_member(guild, self.bot.user)
@@ -2906,27 +2933,29 @@ class Roles(commands.Cog, name="역할"):
             # 이 패널에 속한 다른 역할들을 멤버에게서 회수
             other_role_ids = [r["role_id"] for r in roles_list if r["role_id"] != role_id]
             roles_to_remove = [r for r in member.roles if r.id in other_role_ids]
+            removed_role_ids = {r.id for r in roles_to_remove}
             if roles_to_remove:
                 try:
                     await member.remove_roles(*roles_to_remove, reason="반응역할 단일선택 모드: 이전 역할 교체")
                 except Exception:
                     pass
 
-            # 메시지에서 유저가 이전에 달았던 다른 반응 이모지 자동 제거
-            try:
-                ch_obj = guild.get_channel(payload.channel_id) or await guild.fetch_channel(payload.channel_id)
-                if ch_obj and hasattr(ch_obj, "fetch_message"):
-                    orig_msg = await ch_obj.fetch_message(payload.message_id)
-                    for r_entry in roles_list:
-                        if r_entry["role_id"] != role_id:
-                            for rx in orig_msg.reactions:
-                                if core.match_payload_emoji(rx.emoji, r_entry):
-                                    try:
-                                        await orig_msg.remove_reaction(rx.emoji, member)
-                                    except Exception:
-                                        pass
-            except Exception:
-                pass
+            # 멤버가 실제로 보유했던 이전 역할의 반응 이모지만 제거 (불필요한 API 폭주 방지)
+            if removed_role_ids:
+                try:
+                    ch_obj = guild.get_channel(payload.channel_id) or await guild.fetch_channel(payload.channel_id)
+                    if ch_obj and hasattr(ch_obj, "fetch_message"):
+                        orig_msg = await ch_obj.fetch_message(payload.message_id)
+                        for r_entry in roles_list:
+                            if r_entry["role_id"] in removed_role_ids:
+                                for rx in orig_msg.reactions:
+                                    if core.match_payload_emoji(rx.emoji, r_entry):
+                                        try:
+                                            await orig_msg.remove_reaction(rx.emoji, member)
+                                        except Exception:
+                                            pass
+                except Exception:
+                    pass
 
         # 6. 대상 역할 부여
         if target_role not in member.roles:
@@ -2988,6 +3017,8 @@ class Roles(commands.Cog, name="역할"):
                 member = await guild.fetch_member(payload.user_id)
             except Exception:
                 return
+        if getattr(member, "bot", False):
+            return
 
         # 5. 대상 역할 회수
         if target_role in member.roles:

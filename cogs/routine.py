@@ -614,6 +614,12 @@ class ShowcaseView(core.SafeView):
 
     @discord.ui.button(label="☀️ 일일 루틴", style=discord.ButtonStyle.primary, row=1)
     async def btn_sc_daily(self, interaction: discord.Interaction, button: discord.ui.Button):
+        is_bystander = bool(self.user and interaction.user.id != self.user.id)
+        if is_bystander:
+            await core.safe_defer(interaction, ephemeral=True)
+            v = DailyRoutineHubView(interaction.client, interaction.user, self.guild_id)
+            await interaction.followup.send(embed=v.build_embed(), view=v, ephemeral=True, wait=True)
+            return
         await core.safe_defer(interaction)
         v = DailyRoutineHubView(interaction.client, interaction.user, self.guild_id)
         edited = await core.safe_edit_response(interaction, embed=v.build_embed(), view=v)
@@ -994,7 +1000,8 @@ class NumberBaseballView(core.SafeView):
             if strikes == self.digits:
                 self.finished = True
                 self.winner_line = f"🎉 **{interaction.user.display_name}**님이 **`{len(self.history)}회`** 만에 정답 **`{self.secret}`** 홈런!"
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            embed = self.build_embed()
+        await core.safe_edit_response(interaction, embed=embed, view=self)
 
     @discord.ui.button(label="⚾ 숫자 입력", style=discord.ButtonStyle.success, row=0)
     async def btn_guess(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1089,7 +1096,8 @@ class LiarGameView(core.SafeView):
                     await interaction.followup.send("⚠️ 최대 10명까지만 참가할 수 있습니다.", ephemeral=True)
                     return
                 self.players[uid] = interaction.user.display_name
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            embed = self.build_embed()
+        await core.safe_edit_response(interaction, embed=embed, view=self)
 
     @discord.ui.button(label="🎬 시작", style=discord.ButtonStyle.primary, row=0)
     async def btn_start(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1206,8 +1214,9 @@ class BingoGameView(core.SafeView):
             await core.safe_defer(interaction)
             brd = routine_core.generate_bingo_board(self.size)
             self.boards[uid] = (interaction.user.display_name, brd)
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-            await interaction.followup.send(f"🎟️ 빙고 참가 완료! 내 3×3 빙고판:\n{self._format_board(brd)}", ephemeral=True)
+            embed = self.build_embed()
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+        await interaction.followup.send(f"🎟️ 빙고 참가 완료! 내 3×3 빙고판:\n{self._format_board(brd)}", ephemeral=True)
 
     @discord.ui.button(label="📋 내 빙고판 보기", style=discord.ButtonStyle.secondary, row=0)
     async def btn_my_board(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1239,7 +1248,8 @@ class BingoGameView(core.SafeView):
                     self.winners.append(nm)
             if self.winners or len(self.called) >= self.size * self.size:
                 button.disabled = True
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+            embed = self.build_embed()
+        await core.safe_edit_response(interaction, embed=embed, view=self)
 
 
 class MiniBattleHubView(core.SafeView):

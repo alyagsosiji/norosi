@@ -4,11 +4,13 @@ import sys
 import copy
 import time
 import hmac
+import signal
 import socket
 import hashlib
 import logging
 import asyncio
 import datetime
+import threading
 import traceback
 import aiohttp
 import discord
@@ -47,6 +49,7 @@ class TerminalStreamTee:
         self.loop = loop
         self.is_stderr = is_stderr
         self._line_buf = ""
+        self._buf_lock = threading.Lock()
 
     def write(self, message: str):
         try:
@@ -64,13 +67,15 @@ class TerminalStreamTee:
             return
 
         try:
-            self._line_buf += message
-            if "\n" in self._line_buf or len(self._line_buf) > 500:
-                clean_text = core.redact_secrets(ANSI_ESCAPE_RE.sub("", self._line_buf))
-                self._line_buf = ""
-                if clean_text.strip():
-                    prefix = "⚠️ [STDERR] " if self.is_stderr and "Traceback" in clean_text else ""
-                    self.loop.call_soon_threadsafe(self._safe_put, prefix + clean_text)
+            clean_text = ""
+            with self._buf_lock:
+                self._line_buf += message
+                if "\n" in self._line_buf or len(self._line_buf) > 500:
+                    clean_text = core.redact_secrets(ANSI_ESCAPE_RE.sub("", self._line_buf))
+                    self._line_buf = ""
+            if clean_text.strip():
+                prefix = "⚠️ [STDERR] " if self.is_stderr and "Traceback" in clean_text else ""
+                self.loop.call_soon_threadsafe(self._safe_put, prefix + clean_text)
         except Exception:
             pass
 
@@ -548,7 +553,7 @@ class NorosiBot(commands.Bot):
         allowed_names = {"설정", "도움말", "출석체크", "랭크", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
         for cmd in list(self.tree.get_commands()):
             if cmd.name not in allowed_names:
-                self.tree.remove_command(cmd.name)
+                self.tree.remove_command(cmd.name, type=getattr(cmd, "type", discord.AppCommandType.chat_input))
         return [c.name for c in self.tree.get_commands()]
 
     async def add_cog(self, cog: commands.Cog, /, *, override: bool = False, **kwargs) -> None:
@@ -868,6 +873,11 @@ class NorosiBot(commands.Bot):
                     detailed_channels.append(ch)
 
         if not detailed_channels and not summary_channels:
+            while not self.terminal_log_queue.empty():
+                try:
+                    self.terminal_log_queue.get_nowait()
+                except Exception:
+                    break
             return
 
         chunks = []
@@ -1454,7 +1464,12 @@ class NorosiBot(commands.Bot):
                                     except Exception as chk_err:
                                         core.record_runtime_error(f"{view_name}.interaction_check:page", chk_err)
                                         print(f"⚠️ [권한 확인 예외] {view_name}: {chk_err}", flush=True)
-                                        allowed = True
+                                        allowed = False
+                                        await core.safe_send_response(
+                                            interaction,
+                                            "⚠️ 권한 확인 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+                                            ephemeral=True,
+                                        )
                                     if not allowed or interaction.response.is_done():
                                         return
                                     await view._page_num_on_select(interaction, int(m_page.group(1)))
@@ -1467,7 +1482,12 @@ class NorosiBot(commands.Bot):
                                 except Exception as chk_err:
                                     core.record_runtime_error(f"{view_name}.interaction_check", chk_err)
                                     print(f"⚠️ [권한 확인 예외] {view_name}: {chk_err}", flush=True)
-                                    allowed = True
+                                    allowed = False
+                                    await core.safe_send_response(
+                                        interaction,
+                                        "⚠️ 권한 확인 중 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+                                        ephemeral=True,
+                                    )
                                 if not allowed or interaction.response.is_done():
                                     return
                                 self._safe_refresh_component_state(target_item, interaction, f"{view_name}.{item_name}")
@@ -1673,6 +1693,8 @@ class NorosiBot(commands.Bot):
                         )
                         if target_sel is not None:
                             self._safe_refresh_component_state(target_sel, interaction, "legacy_help:select")
+                            if not await view.interaction_check(interaction):
+                                return
                             try:
                                 await target_sel.callback(interaction)
                             except Exception as cb_err:
@@ -1722,6 +1744,8 @@ class NorosiBot(commands.Bot):
                     for child in view.children:
                         if getattr(child, "label", None) == clicked_label:
                             self._safe_refresh_component_state(child, interaction, f"legacy_attendance:{clicked_label}")
+                            if not await view.interaction_check(interaction):
+                                return
                             try:
                                 await child.callback(interaction)
                             except Exception as cb_err:
@@ -2465,12 +2489,18 @@ class NorosiBot(commands.Bot):
 
         # /알림예약 개인 알리미 시각 도달 체크 및 발송
         now_ts = time.time()
-        fired_reminders = False
+        fired_rem_sigs: set[tuple] = set()
         for rem in reminders:
             if not isinstance(rem, dict):
                 continue
             if rem.get("trigger_ts", 0) <= now_ts:
-                fired_reminders = True
+                fired_rem_sigs.add((
+                    rem.get("id"),
+                    rem.get("user_id"),
+                    rem.get("channel_id"),
+                    rem.get("trigger_ts"),
+                    rem.get("content"),
+                ))
                 uid = rem.get("user_id")
                 ch_id = rem.get("channel_id")
                 mode = rem.get("mode", "both")
@@ -2511,7 +2541,7 @@ class NorosiBot(commands.Bot):
                             except Exception:
                                 pass
 
-        if sent_schedule_keys or fired_reminders:
+        if sent_schedule_keys or fired_rem_sigs:
             def _save_schedules():
                 with core._DATA_LOCK:
                     fresh_data = core.load_data()
@@ -2521,11 +2551,17 @@ class NorosiBot(commands.Bot):
                             for s in fresh_scheds:
                                 if isinstance(s, dict) and (s.get("name"), s.get("time"), s.get("channel_id")) in sent_schedule_keys:
                                     s["last_sent"] = today_str
-                    if fired_reminders:
+                    if fired_rem_sigs:
                         fresh_raw_reminders = fresh_data.get("reminders")
                         fresh_reminders = [
                             r for r in (fresh_raw_reminders if isinstance(fresh_raw_reminders, list) else [])
-                            if isinstance(r, dict) and r.get("trigger_ts", 0) > now_ts
+                            if isinstance(r, dict) and (
+                                r.get("id"),
+                                r.get("user_id"),
+                                r.get("channel_id"),
+                                r.get("trigger_ts"),
+                                r.get("content"),
+                            ) not in fired_rem_sigs
                         ]
                         fresh_data["reminders"] = fresh_reminders
                     core.save_data(fresh_data)
@@ -3438,8 +3474,11 @@ class NorosiBot(commands.Bot):
             if not ch_obj:
                 await _send_reply("❌ 해당 채널을 찾을 수 없습니다.")
                 return
-            await ch_obj.send(core.redact_secrets(s_parts[1])[:2000], allowed_mentions=allowed_none)
-            await _send_reply(f"✅ <#{ch_obj.id}> 채널에 메시지를 전송했습니다.")
+            try:
+                await ch_obj.send(core.redact_secrets(s_parts[1])[:2000], allowed_mentions=allowed_none)
+                await _send_reply(f"✅ <#{ch_obj.id}> 채널에 메시지를 전송했습니다.")
+            except Exception as send_err:
+                await _send_reply(f"❌ 채널 메시지 전송 실패: `{type(send_err).__name__}: {send_err}`")
             return
 
         if cmd_tok == "dm":
@@ -3451,12 +3490,15 @@ class NorosiBot(commands.Bot):
             if not uid:
                 await _send_reply("❌ 유효한 유저 ID 또는 멘션을 입력해 주세요.")
                 return
-            u_obj = self.get_user(uid) or await self.fetch_user(uid)
-            if not u_obj:
-                await _send_reply("❌ 해당 유저를 찾을 수 없습니다.")
-                return
-            await u_obj.send(core.redact_secrets(d_parts[1])[:2000], allowed_mentions=allowed_none)
-            await _send_reply(f"✅ <@{uid}> (`{uid}`) 유저에게 DM을 전송했습니다.")
+            try:
+                u_obj = self.get_user(uid) or await self.fetch_user(uid)
+                if not u_obj:
+                    await _send_reply("❌ 해당 유저를 찾을 수 없습니다.")
+                    return
+                await u_obj.send(core.redact_secrets(d_parts[1])[:2000], allowed_mentions=allowed_none)
+                await _send_reply(f"✅ <@{uid}> (`{uid}`) 유저에게 DM을 전송했습니다.")
+            except Exception as dm_err:
+                await _send_reply(f"❌ DM 전송 실패: `{type(dm_err).__name__}: {dm_err}`")
             return
 
         if cmd_tok in ("코그", "cogs"):
@@ -4204,6 +4246,7 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
     try:
         for mod_name in (
             "core",
+            "rank_core",
             "economy_core",
             "genshin_core",
             "hsr_core",
@@ -4221,35 +4264,38 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
             if mod_name in sys.modules and (not changed_files or f"{mod_name}.py" in changed_files or mod_name != "core"):
                 try:
                     if mod_name == "core":
-                        saved_cache = getattr(core, "_DATA_CACHE", None)
-                        saved_lock = getattr(core, "_DATA_LOCK", None)
+                        if hasattr(core, "flush_and_wait_persist"):
+                            await asyncio.to_thread(core.flush_and_wait_persist, 3.0)
+                        _preserve_attrs = (
+                            "_DATA_CACHE",
+                            "_DATA_LOCK",
+                            "_DISK_IO_LOCK",
+                            "_FIREBASE_SYNC_LOCK",
+                            "_FIREBASE_OAUTH_LOCK",
+                            "_IMAGE_CACHE_LOCK",
+                            "_THUMB_CACHE_LOCK",
+                            "_FONT_CACHE_LOCK",
+                            "_OPS_USAGE_BUFFER",
+                            "_OPS_ERROR_BUFFER",
+                            "_OPS_ACTIVE_USERS",
+                            "_OPS_RECENT_ERRORS",
+                            "_OPS_HYDRATED_FROM_DB",
+                            "_OPS_LOCK",
+                            "ACTIVE_POMODORO_TASKS",
+                            "ACTIVE_HARDCORE_STUDY_TASKS",
+                            "GACHA_GLOBAL_COOLDOWN",
+                            "_SUPPRESSED_DELETE_LOG_MSG_IDS",
+                            "_THUMB_FETCH_POOL",
+                        )
+                        saved_map = {a: getattr(core, a) for a in _preserve_attrs if hasattr(core, a)}
                         saved_registry = dict(getattr(core, "SAFE_VIEW_REGISTRY", {}))
-                        saved_ops_usage = getattr(core, "_OPS_USAGE_BUFFER", None)
-                        saved_ops_err = getattr(core, "_OPS_ERROR_BUFFER", None)
-                        saved_ops_users = getattr(core, "_OPS_ACTIVE_USERS", None)
-                        saved_ops_recent = getattr(core, "_OPS_RECENT_ERRORS", None)
-                        saved_ops_hydrated = getattr(core, "_OPS_HYDRATED_FROM_DB", False)
-                        saved_ops_lock = getattr(core, "_OPS_LOCK", None)
                         saved_owner_id = getattr(core, "BOT_OWNER_ID", 0)
                         saved_runtime_owners = set(getattr(core, "_RUNTIME_OWNER_IDS", set()))
                         importlib.reload(sys.modules[mod_name])
-                        if saved_cache is not None:
-                            core._DATA_CACHE = saved_cache
-                        if saved_lock is not None:
-                            core._DATA_LOCK = saved_lock
+                        for attr_name, attr_val in saved_map.items():
+                            setattr(core, attr_name, attr_val)
                         if saved_registry:
                             core.SAFE_VIEW_REGISTRY.update(saved_registry)
-                        if saved_ops_usage is not None:
-                            core._OPS_USAGE_BUFFER = saved_ops_usage
-                        if saved_ops_err is not None:
-                            core._OPS_ERROR_BUFFER = saved_ops_err
-                        if saved_ops_users is not None:
-                            core._OPS_ACTIVE_USERS = saved_ops_users
-                        if saved_ops_recent is not None:
-                            core._OPS_RECENT_ERRORS = saved_ops_recent
-                        core._OPS_HYDRATED_FROM_DB = saved_ops_hydrated
-                        if saved_ops_lock is not None:
-                            core._OPS_LOCK = saved_ops_lock
                         if saved_owner_id:
                             core.register_bot_owner_ids(saved_owner_id)
                         if saved_runtime_owners:
@@ -4373,11 +4419,22 @@ class OwnerVersionUpdateView(core.SafeView):
         os.execv(sys.executable, [sys.executable] + sys.argv)
 
 
-def _resolve_version_entries_sync() -> tuple[list[dict], str, str]:
+_VERSION_ENTRIES_CACHE: tuple[float, list[dict], str, str] | None = None
+
+
+def _resolve_version_entries_sync(force_refresh: bool = False) -> tuple[list[dict], str, str]:
+    global _VERSION_ENTRIES_CACHE
+    now_mono = time.monotonic()
+    if not force_refresh and _VERSION_ENTRIES_CACHE is not None:
+        cached_ts, c_entries, c_head, c_url = _VERSION_ENTRIES_CACHE
+        if (now_mono - cached_ts) < 60.0:
+            return [dict(e) for e in c_entries], c_head, c_url
+
     import importlib
     import subprocess
     import version_info
-    importlib.reload(version_info)
+    if force_refresh:
+        importlib.reload(version_info)
     repo_dir = os.path.dirname(os.path.abspath(__file__))
 
     def _run(cmd: list[str]) -> str:
@@ -4432,7 +4489,8 @@ def _resolve_version_entries_sync() -> tuple[list[dict], str, str]:
             "changed": [f"`{sl}`" for sl in stat_lines] if stat_lines else [g_subj],
             "security": [],
         })
-    return entries, head_sha, clean_repo_url
+    _VERSION_ENTRIES_CACHE = (now_mono, entries, head_sha, clean_repo_url)
+    return [dict(e) for e in entries], head_sha, clean_repo_url
 
 
 class OwnerVersionChangelogView(core.SafeView):
@@ -5662,7 +5720,7 @@ class OwnerOpsConsoleView(core.SafeView):
     async def btn_snapshot_create(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
-        await interaction.response.defer(ephemeral=True)
+        await core.safe_defer(interaction, ephemeral=True)
         res = await asyncio.to_thread(core.create_daily_db_snapshot, "manual")
         if not res.get("ok"):
             await interaction.followup.send(f"❌ 스냅샷 생성 실패: `{res.get('error')}`", ephemeral=True)
@@ -5798,7 +5856,7 @@ def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -
     header_block = (
         f"• **현재 상태:** {maint_badge}\n"
         f"• **운영 현황:** 🏰 서버 `{len(guilds_list)}곳` · 👥 등록 유저 `{report.get('total_users', 0):,}명` · "
-        f"📦 스냅샷 `{report.get('snapshot_count', 0)}개` · 📊 7일 호출 `{report.get('total_calls_7d', 0):,}회` (오류 `{report.get('total_errors_7d', 0)}건`)\n"
+        f"📦 스냅샷 `{report.get('snapshot_count', 0)}개` · 📊 7일 호출 `{report.get('total_calls_7d', 0):,}회` (오류 `{report.get('errors_7d', 0)}건`)\n"
         "-# 💡 모든 `!` 명령어는 **봇 주인만** 실행할 수 있으며, 점검 모드가 켜져 있어도 봇 주인은 모든 `/` 및 `!` 명령어를 자유롭게 테스트할 수 있습니다."
     )
 
@@ -6090,7 +6148,7 @@ class OwnerPrefixHelpView(core.SafeView):
     async def btn_quick_backup(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
-        await interaction.response.defer(ephemeral=True)
+        await core.safe_defer(interaction, ephemeral=True)
         res = await asyncio.to_thread(core.create_daily_db_snapshot, "manual")
         if not res.get("ok"):
             await interaction.followup.send(f"❌ 스냅샷 생성 실패: `{res.get('error')}`", ephemeral=True)
@@ -6790,7 +6848,34 @@ async def main():
     core.TOKEN = active_token
     print(f"🔑 디스코드 게이트웨이 인증 및 연결 시도 중... (토큰 길이: {len(active_token)})", flush=True)
 
-    async def _cleanup_bot_session():
+    stop_requested = False
+    cleaned_for_exit = False
+    loop = asyncio.get_running_loop()
+
+    def _on_shutdown_signal(sig_name: str):
+        nonlocal stop_requested
+        if stop_requested:
+            return
+        stop_requested = True
+        print(f"🛑 [{sig_name}] 종료 시그널 수신 — 안전 종료 및 데이터 플러시를 시작합니다...", flush=True)
+        try:
+            loop.create_task(bot.prepare_for_shutdown_or_restart(close_web=True))
+        except Exception:
+            pass
+        try:
+            loop.create_task(bot.close())
+        except Exception:
+            pass
+
+    for _sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None)):
+        if _sig is None:
+            continue
+        try:
+            loop.add_signal_handler(_sig, _on_shutdown_signal, _sig.name)
+        except (NotImplementedError, RuntimeError, ValueError):
+            pass
+
+    async def _cleanup_bot_session(recreate_session: bool = True):
         # 백그라운드 스케줄러 루프가 재시도 대기 중 닫힌 세션을 참조하지 않도록 안전하게 중단
         for loop_attr in (
             "midnight_tasks",
@@ -6855,18 +6940,19 @@ async def main():
         except Exception:
             pass
 
-        await bot.ensure_fresh_http_session()
+        if recreate_session:
+            await bot.ensure_fresh_http_session()
 
     try:
-        while True:
+        while not stop_requested:
             try:
                 await bot.start_web_server()
                 await bot.ensure_fresh_http_session()
                 await bot.start(core.TOKEN)
             except discord.LoginFailure:
                 print("❌ 치명적 오류: 디스코드 토큰이 유효하지 않습니다! (LoginFailure)", flush=True)
-                await _cleanup_bot_session()
-                while True:
+                await _cleanup_bot_session(recreate_session=True)
+                while not stop_requested:
                     await asyncio.sleep(30)
                     core._load_env_file()
                     new_token = core.get_token()
@@ -6875,19 +6961,28 @@ async def main():
                         core.TOKEN = new_token
                         break
             except asyncio.CancelledError:
-                await _cleanup_bot_session()
+                cleaned_for_exit = True
+                await _cleanup_bot_session(recreate_session=False)
                 raise
             except Exception as e:
+                if stop_requested:
+                    break
                 print(f"⚠️ 봇 연결 예외 발생 (15초 후 재시도): {e}", flush=True)
                 traceback.print_exc()
-                await _cleanup_bot_session()
+                await _cleanup_bot_session(recreate_session=True)
                 await asyncio.sleep(15)
             else:
                 # 정상 종료 시 세션 정리 후 루프 탈출
-                await _cleanup_bot_session()
+                cleaned_for_exit = True
+                await _cleanup_bot_session(recreate_session=False)
                 break
     finally:
-        await _cleanup_bot_session()
+        if not cleaned_for_exit:
+            await _cleanup_bot_session(recreate_session=False)
+        try:
+            core.flush_and_wait_persist(timeout=5.0)
+        except Exception:
+            pass
         if getattr(bot, "_web_runner", None) is not None:
             try:
                 await bot._web_runner.cleanup()

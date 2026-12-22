@@ -14,8 +14,22 @@ from typing import Any, Dict, List, Optional, Tuple
 import core
 
 
+DEFAULT_TICKET_BUTTON_LABEL = "📩 1:1 문의 티켓 열기"
+
+
+def sanitize_ticket_button_label(raw: Any) -> str:
+    """티켓 패널 열기 버튼 이름을 공백 정리·80자 상한으로 정규화합니다."""
+    if raw is None:
+        return DEFAULT_TICKET_BUTTON_LABEL
+    cleaned = " ".join(str(raw).split()).strip()
+    if not cleaned:
+        return DEFAULT_TICKET_BUTTON_LABEL
+    return cleaned[:80]
+
+
 DEFAULT_TICKET_CONFIG: Dict[str, Any] = {
     "panel_channel_id": None,
+    "panel_message_id": None,
     "staff_role_id": None,
     "category_id": None,
     "log_channel_id": None,
@@ -27,6 +41,8 @@ DEFAULT_TICKET_CONFIG: Dict[str, Any] = {
         "1:1 비공개 문의가 필요할 때 이용하세요.\n"
         "문의 내용 작성 시 요청자와 담당 운영진만 볼 수 있는 채널이 생성됩니다."
     ),
+    "button_label": DEFAULT_TICKET_BUTTON_LABEL,
+    "updated_at": "",
 }
 
 
@@ -52,9 +68,10 @@ def get_ticket_config(guild_id: int | str, data: Optional[dict] = None) -> Dict[
         for k, v in raw.items():
             if v is not None:
                 cfg[k] = v
-    for id_key in ("panel_channel_id", "staff_role_id", "category_id", "log_channel_id"):
+    for id_key in ("panel_channel_id", "panel_message_id", "staff_role_id", "category_id", "log_channel_id"):
         cfg[id_key] = _safe_optional_id(cfg.get(id_key))
     cfg["mode"] = "thread" if cfg.get("mode") == "thread" else "channel"
+    cfg["button_label"] = sanitize_ticket_button_label(cfg.get("button_label"))
     try:
         cfg["max_per_user"] = max(1, min(5, int(cfg.get("max_per_user", 2) or 2)))
     except (TypeError, ValueError):
@@ -78,10 +95,13 @@ def update_ticket_config(guild_id: int | str, **updates) -> Dict[str, Any]:
                     cur[k] = "thread" if v == "thread" else "channel"
                 elif k == "max_per_user":
                     cur[k] = max(1, min(5, int(v or 2)))
-                elif k in ("panel_channel_id", "staff_role_id", "category_id", "log_channel_id"):
+                elif k in ("panel_channel_id", "panel_message_id", "staff_role_id", "category_id", "log_channel_id"):
                     cur[k] = _safe_optional_id(v)
+                elif k == "button_label":
+                    cur[k] = sanitize_ticket_button_label(v)
                 else:
                     cur[k] = v
+        cur["updated_at"] = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S")
         t_cfgs[g_key] = cur
         core.save_data(data)
         return copy.deepcopy(cur)
@@ -255,8 +275,12 @@ def reopen_ticket(guild_id: int | str, channel_id: int | str) -> Tuple[bool, str
         rec = g_tickets.get(c_key)
         if not isinstance(rec, dict):
             return False, "❌ 등록된 티켓이 아닙니다.", None
+        if rec.get("status") != "closed":
+            return False, "ℹ️ 이미 열려 있는 티켓입니다.", copy.deepcopy(rec)
         rec["status"] = "open"
         rec["closed_at"] = None
+        rec["closed_by"] = None
+        rec["closed_by_name"] = None
         core.save_data(data)
         return True, f"🔓 티켓 `#{int(rec.get('ticket_no', 0)):04d}` 번이 다시 열렸습니다.", copy.deepcopy(rec)
 

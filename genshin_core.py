@@ -919,7 +919,7 @@ def load_genshin_kr_db(force_refresh: bool = False) -> tuple[list[dict], list[di
             return GENSHIN_CHARS, GENSHIN_WEAPONS
 
         fb_chars, fb_weapons, fb_artifacts = _normalize_fallback()
-        _set_db_state(fb_chars, fb_weapons, fb_artifacts, 0.0)
+        _set_db_state(fb_chars, fb_weapons, fb_artifacts, now - GENSHIN_CACHE_TTL + 300.0)
         return GENSHIN_CHARS, GENSHIN_WEAPONS
 
 
@@ -2139,6 +2139,7 @@ def toggle_genshin_item_lock(guild_id: int, user_id: int, item_key: str) -> tupl
 
 def set_genshin_fate_path(guild_id: int, user_id: int, target_weapon_id: str | None) -> tuple[bool, str, dict]:
     """신의 주조(무기 이벤트 기원) 신의 궤도 정해진 무기 변경 (변경 시 운명 포인트 0 초기화)"""
+    load_genshin_kr_db()
     with core._DATA_LOCK:
         data = core.load_data()
         u_data = ensure_genshin_user(data, guild_id, user_id)

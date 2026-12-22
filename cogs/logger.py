@@ -1940,10 +1940,10 @@ class _ServerLogChannelDispatcher:
                         _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(self._ch, "id", None))
                         _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
                         return sent
-                    except Exception:
-                        pass
-            except Exception:
-                pass
+                    except Exception as retry_err:
+                        print(f"⚠️ [감사로그 웹훅 재전송 실패] {type(retry_err).__name__}: {retry_err}", flush=True)
+            except Exception as we:
+                print(f"⚠️ [감사로그 웹훅 전송 실패] {type(we).__name__}: {we}", flush=True)
 
         self.last_delivery_mode = "blocked_permission" if not can_wh else "webhook_failed"
         if self.emit_perm_notice:
@@ -2645,6 +2645,12 @@ class LoggerCog(commands.Cog):
             return
 
         await core.safe_defer(interaction, ephemeral=True)
+        stats_cog = self.bot.get_cog("StatsCog") if hasattr(self.bot, "get_cog") else None
+        if stats_cog and hasattr(stats_cog, "_flush_msg_stats"):
+            try:
+                await stats_cog._flush_msg_stats()
+            except Exception:
+                pass
         days_threshold = 기준일수.value if 기준일수 else 30
         data = await asyncio.to_thread(core.load_data)
         inactive_list, total_members = _scan_inactive_members(interaction.guild, data, days_threshold)
@@ -3152,7 +3158,7 @@ class LoggerCog(commands.Cog):
                 f"📝 **삭제된 내용 원본:**\n```text\n{content_str}\n```"
                 f"{extra_content_block}"
                 f"{att_section}"
-            ),
+            )[:4096],
             color=discord.Color.red(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -3253,7 +3259,7 @@ class LoggerCog(commands.Cog):
                 f"📝 **삭제된 내용 원본:**\n```text\n{content_str}\n```"
                 f"{extra_block}"
                 f"{att_section}"
-            ),
+            )[:4096],
             color=discord.Color.red(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -3376,7 +3382,7 @@ class LoggerCog(commands.Cog):
                 f"🔴 **수정 전 (원본 내용):**\n```text\n{before_text}\n```\n"
                 f"🟢 **수정 후 (변경 내용):**\n```text\n{after_text}\n```"
                 f"{att_section}"
-            ),
+            )[:4096],
             color=discord.Color.gold(),
             timestamp=datetime.datetime.now(core.KST),
         )

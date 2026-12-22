@@ -1388,7 +1388,10 @@ def render_activity_rank_card_png(
         xp_right = _card_sanitize(f"{cur_xp:,} / {next_xp:,} XP  ({pct:.1f}%)")
         xrw, _, _, _ = _text_metrics(draw, xp_right, f_sm_b)
         max_left_w = max(240, (w - 84) - xrw - 24)
-        xp_left = _card_fit_text(draw, f"Lv.{level} → Lv.{level + 1}  ·  다음 레벨까지 {rem_xp:,} XP", f_sm_b, max_left_w)
+        if level >= 999:
+            xp_left = _card_fit_text(draw, "MAX Lv.999  ·  최고 레벨 달성", f_sm_b, max_left_w)
+        else:
+            xp_left = _card_fit_text(draw, f"Lv.{level} → Lv.{level + 1}  ·  다음 레벨까지 {rem_xp:,} XP", f_sm_b, max_left_w)
         draw.text((42, 182), xp_left, font=f_sm_b, fill=(214, 224, 240, 255))
         draw.text((w - 42 - xrw, 182), xp_right, font=f_sm_b, fill=(*accent_soft, 255))
 

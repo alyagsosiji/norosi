@@ -1573,7 +1573,7 @@ class AttendanceRankingView(core.SafeView):
 
 def _has_dday_manage_perm(interaction: discord.Interaction) -> bool:
     if not interaction.guild:
-        return True
+        return False
     if core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID:
         return True
     if isinstance(interaction.user, discord.Member):
@@ -2576,8 +2576,11 @@ class DDayListBoardView(core.SafeView):
 
     @discord.ui.button(label="🗑️ 삭제", style=discord.ButtonStyle.danger, row=1)
     async def delete_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 디데이 삭제는 **서버 내 채널**에서만 실행할 수 있습니다.", ephemeral=True)
+            return
         is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
-        if interaction.guild and isinstance(interaction.user, discord.Member) and not interaction.user.guild_permissions.administrator and not is_owner:
+        if (not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator) and not is_owner:
             await core.safe_send_response(interaction, "❌ 디데이 일정 삭제는 **서버 관리자**만 실행할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
@@ -3148,8 +3151,11 @@ class DDayDeleteSelect(discord.ui.Select):
         )
 
     async def callback(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 디데이 삭제는 **서버 내 채널**에서만 실행할 수 있습니다.", ephemeral=True)
+            return
         is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
-        if interaction.guild and (not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator) and not is_owner:
+        if (not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator) and not is_owner:
             await core.safe_send_response(interaction, "❌ 디데이 일정 삭제는 **서버 관리자**만 실행할 수 있습니다.", ephemeral=True)
             return
 
@@ -3158,9 +3164,9 @@ class DDayDeleteSelect(discord.ui.Select):
             await core.safe_defer(interaction, ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-
-        ddays_map = core.ensure_dict_path(data, "ddays")
+        with core._DATA_LOCK:
+            data = core.load_data()
+            ddays_map = dict(core.as_dict(data.get("ddays")))
         if selected_name not in ddays_map:
             matched_key = next((k for k in ddays_map if str(k)[:100] == selected_name), None)
             if matched_key is not None:
@@ -3168,8 +3174,8 @@ class DDayDeleteSelect(discord.ui.Select):
         if selected_name in ddays_map:
             dday_info = core.as_dict(ddays_map.get(selected_name))
             display_name = core.get_dday_display_name(selected_name, dday_info)
-            target_guild = interaction.guild or self.guild
-            if target_guild is not None and not _dday_belongs_to_guild(dday_info, target_guild):
+            target_guild = interaction.guild
+            if not _dday_belongs_to_guild(dday_info, target_guild):
                 await core.safe_edit_response(interaction, content="❌ 다른 서버에 등록된 D-Day 일정은 이 서버에서 삭제할 수 없습니다.",
                     embed=None,
                     view=None,
@@ -3243,12 +3249,15 @@ class ResetConfirmView(core.SafeView):
             return
         await core.safe_defer(interaction, ephemeral=True)
 
-        snapshot = await asyncio.to_thread(core.load_data)
+        def _snap_ddays():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                return copy.deepcopy(core.as_dict(d.get("ddays")))
+
+        ddays_snap = await asyncio.to_thread(_snap_ddays)
         deleted_ch_count = 0
         guild_id = interaction.guild_id
         guild_channel_ids = {c.id for c in interaction.guild.channels} if interaction.guild else set()
-
-        ddays_snap = core.as_dict(snapshot.get("ddays"))
         keys_to_remove = set()
         for name, info in ddays_snap.items():
             if not isinstance(info, dict):
@@ -3395,6 +3404,9 @@ class DDayCog(commands.Cog):
         use_default_category: bool = True,
         return_embed_only: bool = False,
     ):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 D-Day 관리 기능은 **서버 내 채널**에서만 사용할 수 있습니다.", ephemeral=True)
+            return None
         try:
             target_dt = datetime.datetime.strptime(날짜, "%Y-%m-%d").date()
             if 시작일:
@@ -3403,13 +3415,28 @@ class DDayCog(commands.Cog):
             await core.safe_send_response(interaction, "❌ 날짜 형식은 `YYYY-MM-DD`로 입력해 주세요.", ephemeral=True)
             return None
 
-        await core.safe_defer(interaction)
-        data = await asyncio.to_thread(core.load_data)
+        if 채널생성 and not _has_dday_manage_perm(interaction):
+            await core.safe_send_response(
+                interaction,
+                "❌ 전광판 음성 채널 생성/수정은 **서버 관리자(`채널 관리`/`서버 관리`)** 권한이 필요합니다.",
+                ephemeral=True,
+            )
+            return None
 
-        ddays_map = core.ensure_dict_path(data, "ddays")
+        await core.safe_defer(interaction)
+        with core._DATA_LOCK:
+            data = core.load_data()
+            ddays_map = dict(core.as_dict(data.get("ddays")))
         storage_key = core.resolve_dday_storage_key(ddays_map, 이름, interaction.guild_id)
         existing_info = core.as_dict(ddays_map.get(storage_key))
         existing_ch_id = existing_info.get("channel_id")
+        if existing_ch_id and not _has_dday_manage_perm(interaction):
+            await core.safe_send_response(
+                interaction,
+                "❌ 기존 전광판 D-Day 일정 수정은 **서버 관리자(`채널 관리`/`서버 관리`)** 권한이 필요합니다.",
+                ephemeral=True,
+            )
+            return None
         plus_one_val = bool(플러스1)
         repeat_val = bool(existing_info.get("repeat", False)) if 매년반복 is None else bool(매년반복)
 
@@ -3722,6 +3749,9 @@ class DDayCog(commands.Cog):
 
     @app_commands.command(name="디데이목록", description="등록된 모든 D-Day 일정의 진행 상황을 남은 기간별 색상이 변하는 '은하수 잔디 막대 그래프'로 확인합니다.")
     async def list_dday(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 D-Day 목록은 **서버 내 채널**에서만 조회할 수 있습니다.", ephemeral=True)
+            return
         if not interaction.response.is_done():
             await core.safe_defer(interaction)
 
@@ -3732,6 +3762,9 @@ class DDayCog(commands.Cog):
 
     @app_commands.command(name="지나간디데이", description="목표일이 지나 추억 보관소로 이동된 지난 D-Day 일정들을 모아봅니다.")
     async def past_dday_cmd(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 지난 D-Day 보관소는 **서버 내 채널**에서만 조회할 수 있습니다.", ephemeral=True)
+            return
         if not interaction.response.is_done():
             await core.safe_defer(interaction)
 
@@ -3834,8 +3867,11 @@ class DDayCog(commands.Cog):
 
     @app_commands.command(name="디데이삭제", description="드롭다운 메뉴에서 일정을 선택해 삭제합니다. (생성된 디데이 채널도 함께 삭제됩니다)")
     async def delete_dday(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 디데이 삭제는 **서버 내 채널**에서만 실행할 수 있습니다.", ephemeral=True)
+            return
         is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
-        if interaction.guild and isinstance(interaction.user, discord.Member) and not interaction.user.guild_permissions.administrator and not is_owner:
+        if (not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator) and not is_owner:
             await core.safe_send_response(interaction, "❌ 디데이 일정 삭제는 **서버 관리자**만 실행할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)

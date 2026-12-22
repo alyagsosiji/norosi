@@ -47,16 +47,20 @@ class _RequestsResponse:
     def json(self):
         return json.loads(self.text)
 
+_JSON_MOD = json
+
+
 class _RequestsCompat:
+    """requests 미설치 환경에서도 urllib 기반으로 GET/POST/PUT을 제공하는 호환 래퍼"""
+
     @staticmethod
     def _apply_auth(headers, auth):
         if auth and isinstance(auth, (tuple, list)) and len(auth) == 2:
-            user_pass = f"{auth[0]}:{auth[1]}".encode("utf-8")
-            b64_auth = base64.b64encode(user_pass).decode("utf-8")
-            headers["Authorization"] = f"Basic {b64_auth}"
+            raw = f"{auth[0]}:{auth[1]}".encode("utf-8")
+            headers["Authorization"] = f"Basic {base64.b64encode(raw).decode('ascii')}"
 
     @staticmethod
-    def get(url, headers=None, params=None, auth=None, timeout=5, **kwargs):
+    def get(url, params=None, headers=None, auth=None, timeout=5, **kwargs):
         headers = dict(headers or {})
         headers.setdefault("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
         _RequestsCompat._apply_auth(headers, auth)
@@ -80,7 +84,7 @@ class _RequestsCompat:
         body = None
         j_data = json if json is not None else json_data
         if j_data is not None:
-            body = json.dumps(j_data).encode("utf-8")
+            body = _JSON_MOD.dumps(j_data).encode("utf-8")
             headers["Content-Type"] = "application/json"
         elif data is not None:
             if isinstance(data, dict):
@@ -101,15 +105,24 @@ class _RequestsCompat:
             return _RequestsResponse(500, b"{}")
 
     @staticmethod
-    def put(url, json_data=None, json=None, headers=None, auth=None, timeout=5, **kwargs):
+    def put(url, data=None, json_data=None, json=None, headers=None, auth=None, timeout=5, **kwargs):
         headers = dict(headers or {})
         headers.setdefault("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
         _RequestsCompat._apply_auth(headers, auth)
         body = None
         j_data = json if json is not None else json_data
         if j_data is not None:
-            body = json.dumps(j_data).encode("utf-8")
+            body = _JSON_MOD.dumps(j_data).encode("utf-8")
             headers["Content-Type"] = "application/json"
+        elif data is not None:
+            if isinstance(data, dict):
+                body = urllib.parse.urlencode(data).encode("utf-8")
+                if "Content-Type" not in headers:
+                    headers["Content-Type"] = "application/x-www-form-urlencoded"
+            elif isinstance(data, str):
+                body = data.encode("utf-8")
+            else:
+                body = data
         req = urllib.request.Request(url, data=body, headers=headers, method="PUT")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -2157,11 +2170,13 @@ PROSEKA_KR_COSTUMES: dict[str, dict] = {}
 
 
 def _rebuild_proseka_card_index():
-    """PROSEKA_KR_CARDS 리스트로부터 O(1) 카드 ID 조회 인덱스를 갱신합니다."""
-    PROSEKA_KR_CARDS_BY_ID.clear()
+    """PROSEKA_KR_CARDS 리스트로부터 O(1) 카드 ID 조회 인덱스를 원자적으로 교체합니다."""
+    global PROSEKA_KR_CARDS_BY_ID
+    fresh: dict[str, dict] = {}
     for c in PROSEKA_KR_CARDS:
         if isinstance(c, dict) and c.get("id") is not None:
-            PROSEKA_KR_CARDS_BY_ID[str(c["id"])] = c
+            fresh[str(c["id"])] = c
+    PROSEKA_KR_CARDS_BY_ID = fresh
 
 
 def get_proseka_card_by_id(card_id) -> dict | None:
@@ -2376,13 +2391,13 @@ def load_proseka_kr_db():
 
 def load_proseka_costumes_db():
     """프로세카 한국 서버 3D 의상 마스터 데이터 로드 및 캐시"""
+    global PROSEKA_KR_COSTUMES
     if os.path.exists(PROSEKA_COSTUMES_CACHE_FILE):
         try:
             with open(PROSEKA_COSTUMES_CACHE_FILE, "r", encoding="utf-8") as f:
                 cached = json.load(f)
                 if cached and isinstance(cached, dict) and len(cached) > 50:
-                    PROSEKA_KR_COSTUMES.clear()
-                    PROSEKA_KR_COSTUMES.update(cached)
+                    PROSEKA_KR_COSTUMES = dict(cached)
                     print(f"✅ 프로세카 한섭 3D 의상 캐시 로드 완료: {len(PROSEKA_KR_COSTUMES)}개 의상", flush=True)
                     return
         except Exception:
@@ -2445,8 +2460,7 @@ def load_proseka_costumes_db():
                 parsed_costumes[cid_key]["parts"].append(part_name)
 
         if parsed_costumes:
-            PROSEKA_KR_COSTUMES.clear()
-            PROSEKA_KR_COSTUMES.update(parsed_costumes)
+            PROSEKA_KR_COSTUMES = dict(parsed_costumes)
             try:
                 with open(PROSEKA_COSTUMES_CACHE_FILE, "w", encoding="utf-8") as f:
                     json.dump(parsed_costumes, f, ensure_ascii=False, indent=2)
@@ -6117,24 +6131,26 @@ def _load_local_file_safely():
 
 _LAST_LOCAL_BAK_TIME: float = 0.0
 _LOCAL_BAK_INTERVAL_SEC: float = 600.0
+_DISK_IO_LOCK = threading.Lock()
 
 
-def _rotate_local_data_backup() -> None:
-    """주기적(기본 10분)으로 직전 정상 로컬 DB를 .bak.1~.bak.3 로 롤링 백업합니다."""
+def _rotate_local_data_backup(target_file: Optional[str] = None) -> None:
+    """주기적(기본 10분)으로 직전 정상 로컬 DB를 .bak.1~.bak.3 로 롤링 백업합니다. (_DISK_IO_LOCK 내부 호출)"""
     global _LAST_LOCAL_BAK_TIME
+    t_file = target_file or DATA_FILE
     now = time.time()
     if (now - _LAST_LOCAL_BAK_TIME) < _LOCAL_BAK_INTERVAL_SEC:
         return
-    if not os.path.isfile(DATA_FILE) or os.path.getsize(DATA_FILE) < 2:
+    if not os.path.isfile(t_file) or os.path.getsize(t_file) < 2:
         return
     try:
         for idx in (3, 2):
-            src = f"{DATA_FILE}.bak.{idx - 1}"
-            dst = f"{DATA_FILE}.bak.{idx}"
+            src = f"{t_file}.bak.{idx - 1}"
+            dst = f"{t_file}.bak.{idx}"
             if os.path.isfile(src):
                 os.replace(src, dst)
-        bak1 = f"{DATA_FILE}.bak.1"
-        with open(DATA_FILE, "rb") as rf, open(bak1, "wb") as wf:
+        bak1 = f"{t_file}.bak.1"
+        with open(t_file, "rb") as rf, open(bak1, "wb") as wf:
             wf.write(rf.read())
         try:
             os.chmod(bak1, 0o600)
@@ -6145,19 +6161,55 @@ def _rotate_local_data_backup() -> None:
         pass
 
 
+def _write_json_atomic(target_file: str, raw_json: str) -> bool:
+    """_DISK_IO_LOCK 보호 아래 고유 임시 파일 + fsync + os.replace로 원자적 로컬 저장을 수행합니다."""
+    import tempfile
+    tmp_name = None
+    target_abs = os.path.abspath(target_file)
+    target_dir = os.path.dirname(target_abs) or "."
+    with _DISK_IO_LOCK:
+        try:
+            os.makedirs(target_dir, exist_ok=True)
+            _rotate_local_data_backup(target_abs)
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=target_dir,
+                prefix=".norosi_data_",
+                suffix=".tmp",
+                delete=False,
+            ) as f:
+                tmp_name = f.name
+                f.write(raw_json)
+                f.flush()
+                try:
+                    os.fsync(f.fileno())
+                except OSError:
+                    pass
+            try:
+                os.chmod(tmp_name, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp_name, target_abs)
+            tmp_name = None
+            return True
+        except Exception as e:
+            print(f"⚠️ 로컬 데이터 파일 저장 오류: {e}", flush=True)
+            if tmp_name:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+            return False
+
+
 def _save_local_file_safely(data: dict):
     try:
-        _rotate_local_data_backup()
-        tmp_file = f"{DATA_FILE}.tmp"
-        with open(tmp_file, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-        try:
-            os.chmod(tmp_file, 0o600)
-        except OSError:
-            pass
-        os.replace(tmp_file, DATA_FILE)
+        raw_json = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     except Exception as e:
-        print(f"⚠️ 로컬 데이터 파일 저장 오류: {e}", flush=True)
+        print(f"⚠️ 로컬 데이터 직렬화 오류: {e}", flush=True)
+        return
+    _write_json_atomic(DATA_FILE, raw_json)
 
 
 def _ensure_top_level_schema(data: dict) -> dict:
@@ -6645,6 +6697,19 @@ def load_data():
 
 _PERSIST_Dirty = False
 _PERSIST_WORKER_RUNNING = False
+_PERSIST_THREAD: Optional[threading.Thread] = None
+_SAVE_GENERATION: int = 0
+_LAST_FB_PUT_GEN: int = 0
+
+
+def _ensure_persist_worker_started_locked() -> None:
+    """_FIREBASE_SYNC_LOCK 내부에서 호출: 백그라운드 저장 워커가 실행 중이 아니면 시작합니다."""
+    global _PERSIST_WORKER_RUNNING, _PERSIST_THREAD
+    if not _PERSIST_WORKER_RUNNING:
+        _PERSIST_WORKER_RUNNING = True
+        t = threading.Thread(target=_persist_worker, daemon=True, name="norosi-persist")
+        _PERSIST_THREAD = t
+        t.start()
 
 
 def _persist_worker():
@@ -6652,66 +6717,93 @@ def _persist_worker():
     단일 백그라운드 워커가 짧은 병합 윈도우(0.08초) 동안 몰리는 연속 save_data 요청을 하나로 합쳐
     원자적 로컬 파일 저장 및 Firebase RTDB 동기화를 수행합니다.
     """
-    global _FIREBASE_DISABLED_UNTIL, _PERSIST_Dirty, _PERSIST_WORKER_RUNNING
-    while True:
-        time.sleep(0.08)
+    global _PERSIST_Dirty, _PERSIST_WORKER_RUNNING, _PERSIST_THREAD, _LAST_FB_PUT_GEN
+    try:
+        while True:
+            time.sleep(0.08)
+            with _FIREBASE_SYNC_LOCK:
+                if not _PERSIST_Dirty:
+                    _PERSIST_WORKER_RUNNING = False
+                    _PERSIST_THREAD = None
+                    return
+                _PERSIST_Dirty = False
+
+            with _DATA_LOCK:
+                if _DATA_CACHE is None:
+                    continue
+                target_file = DATA_FILE
+                save_gen = _SAVE_GENERATION
+                try:
+                    _sync_ops_metrics_into_data(_DATA_CACHE)
+                    raw_json = json.dumps(_DATA_CACHE, ensure_ascii=False, separators=(",", ":"))
+                except Exception as e:
+                    print(f"⚠️ 데이터 직렬화 오류: {e}", flush=True)
+                    continue
+
+            _write_json_atomic(target_file, raw_json)
+
+            with _FIREBASE_SYNC_LOCK:
+                if save_gen < _LAST_FB_PUT_GEN:
+                    continue
+                _LAST_FB_PUT_GEN = save_gen
+            _firebase_put_raw(raw_json, timeout=15)
+    finally:
         with _FIREBASE_SYNC_LOCK:
-            if not _PERSIST_Dirty:
+            if _PERSIST_THREAD is threading.current_thread():
                 _PERSIST_WORKER_RUNNING = False
-                return
-            _PERSIST_Dirty = False
-
-        with _DATA_LOCK:
-            if _DATA_CACHE is None:
-                continue
-            try:
-                _sync_ops_metrics_into_data(_DATA_CACHE)
-                raw_json = json.dumps(_DATA_CACHE, ensure_ascii=False, separators=(",", ":"))
-            except Exception as e:
-                print(f"⚠️ 데이터 직렬화 오류: {e}", flush=True)
-                continue
-
-        try:
-            _rotate_local_data_backup()
-            tmp_file = f"{DATA_FILE}.tmp"
-            with open(tmp_file, "w", encoding="utf-8") as f:
-                f.write(raw_json)
-            try:
-                os.chmod(tmp_file, 0o600)
-            except OSError:
-                pass
-            os.replace(tmp_file, DATA_FILE)
-        except Exception as e:
-            print(f"⚠️ 로컬 데이터 파일 저장 오류: {e}", flush=True)
-
-        _firebase_put_raw(raw_json, timeout=15)
+                _PERSIST_THREAD = None
 
 
-def flush_pending_saves():
-    """프로세스 종료 시 대기 중인 인메모리 변경사항을 즉시 로컬 파일과 Firebase에 동기 저장합니다."""
-    global _PERSIST_Dirty
+def flush_and_wait_persist(timeout: float = 5.0) -> None:
+    """대기 중인 백그라운드 저장 워커 완료를 기다린 뒤 남은 변경사항을 즉시 동기 저장합니다."""
+    global _PERSIST_Dirty, _LAST_FB_PUT_GEN
+    cur_thread = threading.current_thread()
+    with _FIREBASE_SYNC_LOCK:
+        worker = _PERSIST_THREAD
+    if worker is not None and worker is not cur_thread and worker.is_alive():
+        worker.join(timeout=timeout)
+
     with _FIREBASE_SYNC_LOCK:
         was_dirty = _PERSIST_Dirty
         _PERSIST_Dirty = False
     if was_dirty or _OPS_USAGE_BUFFER or _OPS_ERROR_BUFFER or _OPS_RECENT_ERRORS:
         raw_json = None
+        target_file = DATA_FILE
+        save_gen = 0
         with _DATA_LOCK:
             if _DATA_CACHE is not None:
+                target_file = DATA_FILE
+                save_gen = _SAVE_GENERATION
                 try:
                     _sync_ops_metrics_into_data(_DATA_CACHE)
                 except Exception as sync_err:
                     print(f"⚠️ 종료 시 운영 메트릭 병합 실패: {sync_err}", flush=True)
-                _save_local_file_safely(_DATA_CACHE)
                 try:
                     raw_json = json.dumps(_DATA_CACHE, ensure_ascii=False, separators=(",", ":"))
                 except Exception as dump_err:
                     print(f"⚠️ 종료 시 데이터 JSON 직렬화 실패: {dump_err}", flush=True)
                     raw_json = None
-        if raw_json:
-            _firebase_put_raw(raw_json, timeout=8)
+        if raw_json is not None:
+            _write_json_atomic(target_file, raw_json)
+            with _FIREBASE_SYNC_LOCK:
+                should_put = save_gen >= _LAST_FB_PUT_GEN
+                if should_put:
+                    _LAST_FB_PUT_GEN = save_gen
+            if should_put:
+                _firebase_put_raw(raw_json, timeout=8)
+
+
+def flush_pending_saves():
+    """프로세스 종료 시 대기 중인 인메모리 변경사항을 즉시 로컬 파일과 Firebase에 동기 저장합니다."""
+    flush_and_wait_persist(timeout=5.0)
 
 
 import atexit
+if getattr(atexit, "unregister", None):
+    try:
+        atexit.unregister(flush_pending_saves)
+    except Exception:
+        pass
 atexit.register(flush_pending_saves)
 
 
@@ -6720,19 +6812,17 @@ def save_data(data):
     인메모리 캐시 O(1) 즉시 갱신 + 백그라운드 병합(Coalesced) 디스크/Firebase 비동기 저장.
     이벤트 루프 스레드에서 deepcopy/normalize_data/디스크 I/O로 인한 350ms+ 블로킹을 0.05ms 미만으로 단축합니다.
     """
-    global _DATA_CACHE, _PERSIST_Dirty, _PERSIST_WORKER_RUNNING
+    global _DATA_CACHE, _PERSIST_Dirty, _SAVE_GENERATION
     with _DATA_LOCK:
         if isinstance(data, dict):
             _DATA_CACHE = _ensure_top_level_schema(data)
         elif _DATA_CACHE is None:
             _DATA_CACHE = normalize_data({})
+        _SAVE_GENERATION += 1
 
     with _FIREBASE_SYNC_LOCK:
         _PERSIST_Dirty = True
-        if not _PERSIST_WORKER_RUNNING:
-            _PERSIST_WORKER_RUNNING = True
-            t = threading.Thread(target=_persist_worker, daemon=True, name="norosi-persist")
-            t.start()
+        _ensure_persist_worker_started_locked()
 
 
 class _SkipSaveSentinel:
@@ -10996,14 +11086,26 @@ async def generate_korean_tts_audio_source(text: str) -> tuple[Optional[discord.
             return None, None
 
         tf = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False)
-        tf.write(data)
-        tf.close()
-
-        source = discord.FFmpegPCMAudio(
-            tf.name,
-            executable=get_ffmpeg_executable()
-        )
-        return source, tf.name
+        tf_path = tf.name
+        try:
+            tf.write(data)
+            tf.close()
+            source = discord.FFmpegPCMAudio(
+                tf_path,
+                executable=get_ffmpeg_executable()
+            )
+            return source, tf_path
+        except Exception:
+            try:
+                tf.close()
+            except Exception:
+                pass
+            if tf_path and os.path.exists(tf_path):
+                try:
+                    os.unlink(tf_path)
+                except OSError:
+                    pass
+            raise
     except Exception as e:
         print(f"⚠️ [TTS 생성 예외] {e}", flush=True)
         return None, None
@@ -11024,6 +11126,7 @@ async def play_tts_voice_alert(vc: discord.VoiceClient, text: str):
     except Exception:
         pass
 
+    loop = asyncio.get_running_loop()
     played_event = asyncio.Event()
 
     def _after(error):
@@ -11032,7 +11135,10 @@ async def play_tts_voice_alert(vc: discord.VoiceClient, text: str):
                 os.unlink(tmp_file)
             except Exception:
                 pass
-        played_event.set()
+        try:
+            loop.call_soon_threadsafe(played_event.set)
+        except RuntimeError:
+            pass
 
     try:
         vc.play(source, after=_after)
@@ -14517,34 +14623,32 @@ def record_feature_usage(feature_name: str, user_id: int = 0) -> None:
         return
     today = get_today_str()
     should_persist = False
-    with _OPS_LOCK:
-        if isinstance(_DATA_CACHE, dict) and not _OPS_HYDRATED_FROM_DB:
-            _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
-        day_map = _OPS_USAGE_BUFFER.setdefault(today, {})
-        day_map[fname] = day_map.get(fname, 0) + 1
-        if user_id:
-            _OPS_ACTIVE_USERS.setdefault(today, set()).add(int(user_id))
-        if len(_OPS_USAGE_BUFFER) > 14:
-            for old_k in sorted(_OPS_USAGE_BUFFER.keys())[:-14]:
-                _OPS_USAGE_BUFFER.pop(old_k, None)
-                _OPS_ACTIVE_USERS.pop(old_k, None)
-                _OPS_ERROR_BUFFER.pop(old_k, None)
-        _OPS_EVENT_COUNTER += 1
-        if _OPS_EVENT_COUNTER >= 25:
-            _OPS_EVENT_COUNTER = 0
-            should_persist = True
+    with _DATA_LOCK:
+        with _OPS_LOCK:
+            if isinstance(_DATA_CACHE, dict) and not _OPS_HYDRATED_FROM_DB:
+                _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
+            day_map = _OPS_USAGE_BUFFER.setdefault(today, {})
+            day_map[fname] = day_map.get(fname, 0) + 1
+            if user_id:
+                _OPS_ACTIVE_USERS.setdefault(today, set()).add(int(user_id))
+            if len(_OPS_USAGE_BUFFER) > 14:
+                for old_k in sorted(_OPS_USAGE_BUFFER.keys())[:-14]:
+                    _OPS_USAGE_BUFFER.pop(old_k, None)
+                    _OPS_ACTIVE_USERS.pop(old_k, None)
+                    _OPS_ERROR_BUFFER.pop(old_k, None)
+            _OPS_EVENT_COUNTER += 1
+            if _OPS_EVENT_COUNTER >= 25:
+                _OPS_EVENT_COUNTER = 0
+                should_persist = True
     if should_persist and isinstance(_DATA_CACHE, dict):
         with _FIREBASE_SYNC_LOCK:
             _PERSIST_Dirty = True
-            if not _PERSIST_WORKER_RUNNING:
-                _PERSIST_WORKER_RUNNING = True
-                t = threading.Thread(target=_persist_worker, daemon=True, name="norosi-persist")
-                t.start()
+            _ensure_persist_worker_started_locked()
 
 
 def record_runtime_error(where: str = "", error: Any = None) -> None:
     """런타임 오류 발생 건수 및 최근 오류 상세 요약(발생 위치·예외 종류·시각)을 기록합니다."""
-    global _PERSIST_Dirty, _PERSIST_WORKER_RUNNING
+    global _PERSIST_Dirty
     today = get_today_str()
     now_str = datetime.datetime.now(KST).strftime("%m-%d %H:%M:%S")
     loc = str(where or "runtime").strip()[:60]
@@ -14555,45 +14659,43 @@ def record_runtime_error(where: str = "", error: Any = None) -> None:
         err_type = "RuntimeError"
         err_msg = ""
 
-    with _OPS_LOCK:
-        if isinstance(_DATA_CACHE, dict) and not _OPS_HYDRATED_FROM_DB:
-            _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
-        _OPS_ERROR_BUFFER[today] = _OPS_ERROR_BUFFER.get(today, 0) + 1
-        if where or error is not None:
-            sig_key = f"{loc}:{err_type}:{err_msg[:40]}"
-            found = None
-            for item in _OPS_RECENT_ERRORS:
-                if item.get("key") == sig_key:
-                    found = item
-                    break
-            if found is not None:
-                found["count"] = int(found.get("count", 1)) + 1
-                found["last_at"] = now_str
-                found["msg"] = err_msg or found.get("msg", "")
-                _OPS_RECENT_ERRORS.remove(found)
-                _OPS_RECENT_ERRORS.insert(0, found)
-            else:
-                _OPS_RECENT_ERRORS.insert(
-                    0,
-                    {
-                        "key": sig_key,
-                        "where": loc,
-                        "err_type": err_type,
-                        "msg": err_msg,
-                        "count": 1,
-                        "last_at": now_str,
-                    },
-                )
-                if len(_OPS_RECENT_ERRORS) > 15:
-                    del _OPS_RECENT_ERRORS[15:]
+    with _DATA_LOCK:
+        with _OPS_LOCK:
+            if isinstance(_DATA_CACHE, dict) and not _OPS_HYDRATED_FROM_DB:
+                _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
+            _OPS_ERROR_BUFFER[today] = _OPS_ERROR_BUFFER.get(today, 0) + 1
+            if where or error is not None:
+                sig_key = f"{loc}:{err_type}:{err_msg[:40]}"
+                found = None
+                for item in _OPS_RECENT_ERRORS:
+                    if item.get("key") == sig_key:
+                        found = item
+                        break
+                if found is not None:
+                    found["count"] = int(found.get("count", 1)) + 1
+                    found["last_at"] = now_str
+                    found["msg"] = err_msg or found.get("msg", "")
+                    _OPS_RECENT_ERRORS.remove(found)
+                    _OPS_RECENT_ERRORS.insert(0, found)
+                else:
+                    _OPS_RECENT_ERRORS.insert(
+                        0,
+                        {
+                            "key": sig_key,
+                            "where": loc,
+                            "err_type": err_type,
+                            "msg": err_msg,
+                            "count": 1,
+                            "last_at": now_str,
+                        },
+                    )
+                    if len(_OPS_RECENT_ERRORS) > 15:
+                        del _OPS_RECENT_ERRORS[15:]
 
     if isinstance(_DATA_CACHE, dict):
         with _FIREBASE_SYNC_LOCK:
             _PERSIST_Dirty = True
-            if not _PERSIST_WORKER_RUNNING:
-                _PERSIST_WORKER_RUNNING = True
-                t = threading.Thread(target=_persist_worker, daemon=True, name="norosi-persist")
-                t.start()
+            _ensure_persist_worker_started_locked()
 
 
 def clear_recent_runtime_errors() -> int:
@@ -14677,6 +14779,7 @@ def build_owner_ops_report(data: dict, bot_guilds: Optional[list] = None) -> dic
 
     return {
         "top_features": top_features,
+        "total_calls_7d": sum(feature_totals.values()),
         "active_users_7d": len(active_uids),
         "errors_7d": err_7d,
         "recent_errors": recent_errors_out,

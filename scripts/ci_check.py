@@ -98,24 +98,35 @@ def check_security_guards() -> None:
     assert core.is_playlist_url("http://169.254.169.254/playlist/?youtube.com") == (False, "")
     assert core.is_playlist_url("https://www.youtube.com/playlist?list=PL123456") == (True, "YouTube")
 
-    # 2. Secret redaction
-    os.environ["GITHUB_WEBHOOK_SECRET"] = "ci_dummy_webhook_secret_999"
-    os.environ["SIGNING_KEY"] = "ci_dummy_signing_key_888"
-    out = core.redact_secrets("leak ci_dummy_webhook_secret_999 ci_dummy_signing_key_888")
-    assert "ci_dummy_webhook_secret_999" not in out and "ci_dummy_signing_key_888" not in out
+    # 2. Secret redaction & 3. GitHub webhook fail-closed + AllowedMentions(everyone=False)
+    prev_wh = os.environ.get("GITHUB_WEBHOOK_SECRET")
+    prev_sk = os.environ.get("SIGNING_KEY")
+    try:
+        os.environ["GITHUB_WEBHOOK_SECRET"] = "ci_dummy_webhook_secret_999"
+        os.environ["SIGNING_KEY"] = "ci_dummy_signing_key_888"
+        out = core.redact_secrets("leak ci_dummy_webhook_secret_999 ci_dummy_signing_key_888")
+        assert "ci_dummy_webhook_secret_999" not in out and "ci_dummy_signing_key_888" not in out
 
-    # 3. GitHub webhook fail-closed + AllowedMentions(everyone=False)
-    async def _test_bot():
-        os.environ["GITHUB_WEBHOOK_SECRET"] = ""
-        b = bot.NorosiBot()
-        assert b.allowed_mentions.everyone is False
-        req = MagicMock()
-        req.read = AsyncMock(return_value=b"{}")
-        req.headers = {}
-        resp = await b.handle_github_webhook(req)
-        assert resp.status == 503, f"Expected 503 fail-closed, got {resp.status}"
+        async def _test_bot():
+            os.environ["GITHUB_WEBHOOK_SECRET"] = ""
+            b = bot.NorosiBot()
+            assert b.allowed_mentions.everyone is False
+            req = MagicMock()
+            req.read = AsyncMock(return_value=b"{}")
+            req.headers = {}
+            resp = await b.handle_github_webhook(req)
+            assert resp.status == 503, f"Expected 503 fail-closed, got {resp.status}"
 
-    asyncio.run(_test_bot())
+        asyncio.run(_test_bot())
+    finally:
+        if prev_wh is None:
+            os.environ.pop("GITHUB_WEBHOOK_SECRET", None)
+        else:
+            os.environ["GITHUB_WEBHOOK_SECRET"] = prev_wh
+        if prev_sk is None:
+            os.environ.pop("SIGNING_KEY", None)
+        else:
+            os.environ["SIGNING_KEY"] = prev_sk
 
     # 4. Pillow decompression bomb cap + filename sanitizer + URL basic-auth redaction + version_info schema
     from PIL import Image
@@ -212,8 +223,12 @@ def check_safe_view_registry() -> None:
             continue
         importlib.import_module(f"cogs.{cog_path.stem}")
 
+    import tempfile
+    tmp_dir_ctx = tempfile.TemporaryDirectory(prefix="norosi_ci_")
+    prev_data_file = core.DATA_FILE
     with core._DATA_LOCK:
         prev_cache = core._DATA_CACHE
+        core.DATA_FILE = os.path.join(tmp_dir_ctx.name, "ddays_data.json")
         core._DATA_CACHE = core.normalize_data({})
 
     try:
@@ -287,8 +302,11 @@ def check_safe_view_registry() -> None:
         checked_cnt = asyncio.run(_verify_all())
         print(f"[CI 5/5] SafeView registry reconstruction passed ({checked_cnt} views, 0 failures)")
     finally:
+        core.flush_and_wait_persist(timeout=3.0)
         with core._DATA_LOCK:
+            core.DATA_FILE = prev_data_file
             core._DATA_CACHE = prev_cache
+        tmp_dir_ctx.cleanup()
 
 
 def main() -> None:

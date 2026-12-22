@@ -32,6 +32,40 @@ def _fmt_countdown(ready_at: float, now_ts: float) -> str:
     return f"⏳ `{mins}분 {secs:02d}초` 남음"
 
 
+def _empty_life_overview(user_name: str = "주민") -> Dict[str, Any]:
+    """user=None 복원 시 DB에 더미 유저를 생성하지 않도록 반환하는 빈 생활 개요."""
+    return {
+        "user": {
+            "name": user_name,
+            "farm_level": 1,
+            "plot_slots": 4,
+            "plots": [],
+            "seeds": {},
+            "crops": {},
+            "pets": {},
+            "equipped_pet": None,
+            "pet_food": 0,
+            "dishes": {},
+        },
+        "guild_farm": {"level": 1, "exp": 0, "water_today": 0, "goal": 100},
+        "gold": 0,
+        "crystals": 0,
+        "cookable_r1": 0,
+        "cookable_r2": 0,
+        "buffs": {
+            "pet": None,
+            "active_dishes": [],
+            "summary_lines": [],
+            "cooldown_reduce": 0.0,
+            "rare_bonus": 0.0,
+            "size_bonus": 0.0,
+            "trophy_bonus": 0.0,
+            "gold_bonus": 0.0,
+            "attendance_total_bonus": 0,
+        },
+    }
+
+
 def _add_life_tab_switcher(view: discord.ui.View, active_tab: str, guild_id: int, row: int = 4) -> None:
     """개인농장 · 공동농장 · 펫 · 요리 · 생활 허브 간 1클릭 즉시 전환 탭 바를 하단에 부착합니다."""
     tabs = [
@@ -114,16 +148,16 @@ class FarmSeedBuySelect(discord.ui.Select):
         if pv.user and interaction.user.id != pv.user.id:
             await core.safe_send_response(interaction, "❌ 본인 농장에서만 씨앗을 구매할 수 있습니다.", ephemeral=True)
             return
-        lock = getattr(pv, "_action_lock", None)
-        if lock is None:
-            lock = asyncio.Lock()
-            pv._action_lock = lock
+        lock = pv.get_action_lock()
         if lock.locked():
             await core.safe_send_response(interaction, "⏳ 이전 농장 작업을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
             return
         async with lock:
             await core.safe_defer(interaction)
             sid = self.values[0]
+            if sid not in life_core.SEEDS:
+                await interaction.followup.send("❌ 알 수 없는 씨앗입니다.", ephemeral=True)
+                return
             cur = "crystal" if life_core.SEEDS[sid]["price_gold"] <= 0 else "gold"
             ok, msg = await asyncio.to_thread(
                 life_core.buy_seed, pv.guild_id, interaction.user.id, sid, self.buy_qty, cur, interaction.user.display_name
@@ -170,15 +204,20 @@ class FarmPlantSelect(discord.ui.Select):
         if sid == "__none__":
             await core.safe_send_response(interaction, "🌱 보유 중인 씨앗이 없습니다.", ephemeral=True)
             return
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(
-            life_core.plant_all_empty_plots, pv.guild_id, interaction.user.id, sid, interaction.user.display_name
-        )
-        pv.status_msg = msg
-        await pv.refresh()
-        await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = pv.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 농장 작업을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg = await asyncio.to_thread(
+                life_core.plant_all_empty_plots, pv.guild_id, interaction.user.id, sid, interaction.user.display_name
+            )
+            pv.status_msg = msg
+            await pv.refresh()
+            await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
 
 class FarmView(core.SafeView):
@@ -187,9 +226,12 @@ class FarmView(core.SafeView):
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.status_msg = ""
-        self.overview: Dict[str, Any] = overview if overview is not None else life_core.get_life_overview(
-            self.guild_id, user.id if user else 0, user.display_name if user else "주민"
-        )
+        if overview is not None:
+            self.overview: Dict[str, Any] = overview
+        elif user is None:
+            self.overview = _empty_life_overview()
+        else:
+            self.overview = life_core.get_life_overview(self.guild_id, user.id, user.display_name)
         self._rebuild()
 
     async def refresh(self):
@@ -260,9 +302,17 @@ class FarmView(core.SafeView):
                 plot_lines.append(f"`{idx}번 밭` {sp['emoji']} **{sp['name']}** — {_fmt_countdown(p['ready_at'], now_ts)}{tag_s}")
 
         seeds_owned = lu.get("seeds") or {}
-        seed_txt = ", ".join(f"{life_core.SEEDS[k]['emoji']}{life_core.SEEDS[k]['name']}×{v}" for k, v in seeds_owned.items()) or "없음"
+        seed_txt = ", ".join(
+            f"{life_core.SEEDS[k]['emoji']}{life_core.SEEDS[k]['name']}×{v}"
+            for k, v in seeds_owned.items()
+            if k in life_core.SEEDS
+        ) or "없음"
         crops_owned = lu.get("crops") or {}
-        crop_txt = ", ".join(f"{life_core.SEEDS[k]['emoji']}{life_core.SEEDS[k]['name']}×{v}" for k, v in crops_owned.items()) or "없음"
+        crop_txt = ", ".join(
+            f"{life_core.SEEDS[k]['emoji']}{life_core.SEEDS[k]['name']}×{v}"
+            for k, v in crops_owned.items()
+            if k in life_core.SEEDS
+        ) or "없음"
         banner = f"\n> {self.status_msg}\n" if self.status_msg else ""
 
         return discord.Embed(
@@ -516,16 +566,21 @@ class PetSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         pv = self.parent_view
-        await core.safe_defer(interaction)
-        pid = self.values[0]
-        ok, msg = await asyncio.to_thread(
-            life_core.adopt_pet, pv.guild_id, interaction.user.id, pid, interaction.user.display_name
-        )
-        pv.status_msg = msg
-        await pv.refresh()
-        await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = pv.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 펫 작업을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            pid = self.values[0]
+            ok, msg = await asyncio.to_thread(
+                life_core.adopt_pet, pv.guild_id, interaction.user.id, pid, interaction.user.display_name
+            )
+            pv.status_msg = msg
+            await pv.refresh()
+            await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
 
 class PetCareView(core.SafeView):
@@ -539,9 +594,12 @@ class PetCareView(core.SafeView):
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.status_msg = ""
-        self.overview: Dict[str, Any] = overview if overview is not None else life_core.get_life_overview(
-            self.guild_id, user.id if user else 0, user.display_name if user else "주민"
-        )
+        if overview is not None:
+            self.overview: Dict[str, Any] = overview
+        elif user is None:
+            self.overview = _empty_life_overview()
+        else:
+            self.overview = life_core.get_life_overview(self.guild_id, user.id, user.display_name)
         self._rebuild()
 
     async def refresh(self):
@@ -689,21 +747,26 @@ class CookRecipeSelect(discord.ui.Select):
 
     async def callback(self, interaction: discord.Interaction):
         pv = self.parent_view
-        await core.safe_defer(interaction)
-        rid = self.values[0]
-        if pv.auto_eat:
-            ok, msg = await asyncio.to_thread(
-                life_core.cook_and_consume_recipe, pv.guild_id, interaction.user.id, rid, interaction.user.display_name
-            )
-        else:
-            ok, msg = await asyncio.to_thread(
-                life_core.cook_recipe, pv.guild_id, interaction.user.id, rid, 1, interaction.user.display_name
-            )
-        pv.status_msg = msg
-        await pv.refresh()
-        await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = pv.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 요리 작업을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            rid = self.values[0]
+            if pv.auto_eat:
+                ok, msg = await asyncio.to_thread(
+                    life_core.cook_and_consume_recipe, pv.guild_id, interaction.user.id, rid, interaction.user.display_name
+                )
+            else:
+                ok, msg = await asyncio.to_thread(
+                    life_core.cook_recipe, pv.guild_id, interaction.user.id, rid, 1, interaction.user.display_name
+                )
+            pv.status_msg = msg
+            await pv.refresh()
+            await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
 
 class EatDishSelect(discord.ui.Select):
@@ -741,13 +804,18 @@ class EatDishSelect(discord.ui.Select):
         if rid == "__none__":
             await core.safe_send_response(interaction, "🍳 보유 중인 요리가 없습니다.", ephemeral=True)
             return
-        await core.safe_defer(interaction)
-        ok, msg = await asyncio.to_thread(life_core.consume_dish, pv.guild_id, interaction.user.id, rid, interaction.user.display_name)
-        pv.status_msg = msg
-        await pv.refresh()
-        await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = pv.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 요리 작업을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            ok, msg = await asyncio.to_thread(life_core.consume_dish, pv.guild_id, interaction.user.id, rid, interaction.user.display_name)
+            pv.status_msg = msg
+            await pv.refresh()
+            await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
 
 class CookingView(core.SafeView):
@@ -763,9 +831,12 @@ class CookingView(core.SafeView):
         self.guild_id = int(guild_id or 0)
         self.status_msg = ""
         self.auto_eat = auto_eat
-        self.overview: Dict[str, Any] = overview if overview is not None else life_core.get_life_overview(
-            self.guild_id, user.id if user else 0, user.display_name if user else "주민"
-        )
+        if overview is not None:
+            self.overview: Dict[str, Any] = overview
+        elif user is None:
+            self.overview = _empty_life_overview()
+        else:
+            self.overview = life_core.get_life_overview(self.guild_id, user.id, user.display_name)
         self._rebuild()
 
     def _restore_from_message(self, interaction: discord.Interaction):
@@ -825,9 +896,17 @@ class CookingView(core.SafeView):
         buffs = ov["buffs"]
         r1, r2 = ov.get("cookable_r1", 0), ov.get("cookable_r2", 0)
         crops_owned = lu.get("crops") or {}
-        crop_txt = ", ".join(f"{life_core.SEEDS[k]['emoji']}{life_core.SEEDS[k]['name']}×{v}" for k, v in crops_owned.items()) or "없음"
+        crop_txt = ", ".join(
+            f"{life_core.SEEDS[k]['emoji']}{life_core.SEEDS[k]['name']}×{v}"
+            for k, v in crops_owned.items()
+            if k in life_core.SEEDS
+        ) or "없음"
         dishes_owned = lu.get("dishes") or {}
-        dish_txt = ", ".join(f"{life_core.RECIPES[k]['emoji']}{life_core.RECIPES[k]['name']}×{v}" for k, v in dishes_owned.items()) or "없음"
+        dish_txt = ", ".join(
+            f"{life_core.RECIPES[k]['emoji']}{life_core.RECIPES[k]['name']}×{v}"
+            for k, v in dishes_owned.items()
+            if k in life_core.RECIPES
+        ) or "없음"
 
         recipe_lines = [f"• {r['emoji']} **{r['name']}** — {r['desc']}" for r in life_core.RECIPES.values()]
         active_lines = buffs.get("summary_lines") or ["*(현재 적용 중인 생활·요리 버프가 없습니다)*"]
@@ -876,9 +955,12 @@ class LifeDashboardView(core.SafeView):
         self.user = user
         self.guild = guild
         self.guild_id = guild.id if guild else 0
-        self.overview: Dict[str, Any] = overview if overview is not None else life_core.get_life_overview(
-            self.guild_id, user.id if user else 0, user.display_name if user else "주민"
-        )
+        if overview is not None:
+            self.overview: Dict[str, Any] = overview
+        elif user is None:
+            self.overview = _empty_life_overview()
+        else:
+            self.overview = life_core.get_life_overview(self.guild_id, user.id, user.display_name)
 
     def build_embed(self) -> discord.Embed:
         ov = self.overview
@@ -910,17 +992,18 @@ class LifeDashboardView(core.SafeView):
     @discord.ui.button(label="🌾 개인 농장", style=discord.ButtonStyle.success, row=0)
     async def btn_farm(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
+        gid = self.guild_id or (interaction.guild_id or 0)
         ov = await asyncio.to_thread(
-            life_core.get_life_overview, self.guild_id, interaction.user.id, interaction.user.display_name
+            life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
-        v = FarmView(interaction.user, self.guild_id, overview=ov)
+        v = FarmView(interaction.user, gid, overview=ov)
         msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
     @discord.ui.button(label="🤝 공동 농장", style=discord.ButtonStyle.primary, row=0)
     async def btn_gfarm(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        gid = interaction.guild.id if interaction.guild else self.guild_id
+        gid = interaction.guild.id if interaction.guild else (self.guild_id or (interaction.guild_id or 0))
         ov = await asyncio.to_thread(
             life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
@@ -931,29 +1014,33 @@ class LifeDashboardView(core.SafeView):
     @discord.ui.button(label="🐾 펫", style=discord.ButtonStyle.primary, row=0)
     async def btn_pet(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
+        gid = self.guild_id or (interaction.guild_id or 0)
         ov = await asyncio.to_thread(
-            life_core.get_life_overview, self.guild_id, interaction.user.id, interaction.user.display_name
+            life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
-        v = PetCareView(interaction.user, self.guild_id, overview=ov)
+        v = PetCareView(interaction.user, gid, overview=ov)
         msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
     @discord.ui.button(label="🍳 요리 & 버프", style=discord.ButtonStyle.secondary, row=1)
     async def btn_cook(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
+        gid = self.guild_id or (interaction.guild_id or 0)
         ov = await asyncio.to_thread(
-            life_core.get_life_overview, self.guild_id, interaction.user.id, interaction.user.display_name
+            life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
-        v = CookingView(interaction.user, self.guild_id, overview=ov)
+        v = CookingView(interaction.user, gid, overview=ov)
         msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
+        gid = self.guild_id or (interaction.guild_id or 0)
+        self.guild_id = gid
         target = self.user or interaction.user
         self.overview = await asyncio.to_thread(
-            life_core.get_life_overview, self.guild_id, target.id, target.display_name
+            life_core.get_life_overview, gid, target.id, target.display_name
         )
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 

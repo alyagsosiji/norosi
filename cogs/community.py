@@ -2048,6 +2048,13 @@ class TempVoiceControlView(core.SafeView):
         overwrites[interaction.user] = new_ow
         try:
             await vc.edit(overwrites=overwrites, reason=f"임시 음성방 방장 인계 ({interaction.user})")
+        except discord.Forbidden:
+            await core.safe_send_response(
+                interaction,
+                "🚨 봇에게 **`채널 관리`** 권한이 없어 방장 권한을 인계하지 못했습니다.",
+                ephemeral=True,
+            )
+            return
         except Exception:
             pass
 
@@ -2760,9 +2767,10 @@ class EventRSVPView(core.SafeView):
             return
 
         def _load():
-            d = core.load_data()
-            ev = self._resolve_event_sync(d, interaction)
-            return dict(ev) if ev else None
+            with core._DATA_LOCK:
+                d = core.get_cached_data_ro()
+                ev = self._resolve_event_sync(d, interaction)
+                return dict(ev) if ev else None
 
         ev_copy = await asyncio.to_thread(_load)
         if not ev_copy:
@@ -3910,9 +3918,10 @@ class CountdownCardView(core.SafeView):
         msg_id = interaction.message.id if interaction.message else 0
 
         def _read_subs():
-            d = core.load_data()
-            t = community_core.get_countdown_timer(d, guild_id, tid) if tid else community_core.find_countdown_timer_by_message(d, guild_id, msg_id)
-            return dict(t) if t else None
+            with core._DATA_LOCK:
+                d = core.get_cached_data_ro()
+                t = community_core.get_countdown_timer(d, guild_id, tid) if tid else community_core.find_countdown_timer_by_message(d, guild_id, msg_id)
+                return dict(t) if t else None
 
         timer_obj = await asyncio.to_thread(_read_subs)
         if not timer_obj:
@@ -4218,6 +4227,13 @@ class CountdownCreateModal(core.SafeModal, title="⏳ 실시간 카운트다운 
         try:
             sent_msg = await target_ch.send(embed=_build_countdown_card_embed(timer_rec), view=card_view)
         except Exception as e:
+            def _rollback_timer():
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    community_core.cancel_countdown_timer(d, guild.id, timer_rec["timer_id"])
+                    core.save_data(d)
+
+            await asyncio.to_thread(_rollback_timer)
             await interaction.followup.send(f"❌ {target_ch.mention} 채널에 카운트다운 메시지를 보내지 못했습니다: `{e}`", ephemeral=True)
             return
 
@@ -4470,6 +4486,7 @@ class CommunityCog(commands.Cog):
         self._temp_voice_locks: dict[int, asyncio.Lock] = {}
         self._temp_voice_user_cd: dict[tuple[int, int], float] = {}
         self._last_sticky_post_ts: dict[int, float] = {}
+        self._sticky_msg_counts: dict[int, int] = {}
         self._last_raid_alert_ts: dict[int, float] = {}
         self._link_webhook_cache: dict[int, discord.Webhook] = {}
         self._link_webhook_locks: dict[int, asyncio.Lock] = {}
@@ -4628,31 +4645,32 @@ class CommunityCog(commands.Cog):
             if not cfg_snapshot:
                 return
 
-            if old_msg_id:
+            try:
+                posted = await channel.send(**_build_sticky_payload(cfg_snapshot))
+            except Exception:
+                return
+            self._last_sticky_post_ts[channel_id] = time.monotonic()
+            self._sticky_msg_counts[channel_id] = 0
+
+            if old_msg_id and int(old_msg_id) != int(posted.id):
                 try:
                     old_msg = await channel.fetch_message(int(old_msg_id))
                     await old_msg.delete()
                 except Exception:
                     pass
 
-            try:
-                posted = await channel.send(**_build_sticky_payload(cfg_snapshot))
-                self._last_sticky_post_ts[channel_id] = time.monotonic()
+            def _commit():
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    cfg = community_core.get_sticky_config(data, guild_id, channel_id)
+                    if not cfg or not cfg.get("enabled", True):
+                        return
+                    cfg["last_message_id"] = posted.id
+                    cfg["msg_count"] = 0
+                    cfg["last_posted_ts"] = time.time()
+                    core.save_data(data)
 
-                def _commit():
-                    with core._DATA_LOCK:
-                        data = core.load_data()
-                        cfg = community_core.get_sticky_config(data, guild_id, channel_id)
-                        if not cfg or not cfg.get("enabled", True):
-                            return
-                        cfg["last_message_id"] = posted.id
-                        cfg["msg_count"] = 0
-                        cfg["last_posted_ts"] = time.time()
-                        core.save_data(data)
-
-                await asyncio.to_thread(_commit)
-            except Exception:
-                pass
+            await asyncio.to_thread(_commit)
 
     def _schedule_delayed_sticky(self, channel: discord.abc.Messageable, guild_id: int, channel_id: int, wait_sec: float):
         prev_task = self._sticky_delay_tasks.pop(channel_id, None)
@@ -5894,34 +5912,26 @@ class CommunityCog(commands.Cog):
                 guild_id = message.guild.id
                 channel_id = message.channel.id
                 msg_id = message.id
-                def _tick_sticky():
-                    with core._DATA_LOCK:
-                        data = core.load_data()
-                        cfg = community_core.get_sticky_config(data, guild_id, channel_id)
-                        if not cfg or not cfg.get("enabled", True):
-                            return "skip", 0
-                        if cfg.get("last_message_id") and int(cfg["last_message_id"]) == msg_id:
-                            return "skip", 0
+                if sticky_cfg.get("last_message_id") and int(sticky_cfg["last_message_id"]) == msg_id:
+                    return
+                new_cnt = self._sticky_msg_counts.get(channel_id, 0) + 1
+                self._sticky_msg_counts[channel_id] = new_cnt
+                mode = str(sticky_cfg.get("trigger_mode") or "count")
+                interval = max(1, int(sticky_cfg.get("interval", 1) or 1))
+                delay_sec = max(0, int(sticky_cfg.get("delay_sec", 0) or 0))
+                cd = max(2, int(sticky_cfg.get("cooldown_sec", 3) or 3))
+                now_m = time.monotonic()
+                last_m = self._last_sticky_post_ts.get(channel_id, 0.0)
+                need_cnt = 1 if mode == "delay" else interval
+                if new_cnt < need_cnt:
+                    act, wait_s = "skip", 0
+                elif mode in ("delay", "both") and delay_sec > 0:
+                    act, wait_s = "delay", delay_sec
+                elif last_m and (now_m - last_m) < cd:
+                    act, wait_s = "delay", max(0.5, cd - (now_m - last_m))
+                else:
+                    act, wait_s = "post", 0
 
-                        cfg["msg_count"] = int(cfg.get("msg_count", 0) or 0) + 1
-                        mode = str(cfg.get("trigger_mode") or "count")
-                        interval = max(1, int(cfg.get("interval", 1) or 1))
-                        delay_sec = max(0, int(cfg.get("delay_sec", 0) or 0))
-                        cd = max(2, int(cfg.get("cooldown_sec", 3) or 3))
-                        now_ts = time.time()
-                        last_ts = float(cfg.get("last_posted_ts", 0.0) or 0.0)
-                        core.save_data(data)
-
-                        need_cnt = 1 if mode == "delay" else interval
-                        if cfg["msg_count"] < need_cnt:
-                            return "skip", 0
-                        if mode in ("delay", "both") and delay_sec > 0:
-                            return "delay", delay_sec
-                        if (now_ts - last_ts) < cd:
-                            return "skip", 0
-                        return "post", 0
-
-                act, wait_s = await asyncio.to_thread(_tick_sticky)
                 if act == "delay":
                     self._schedule_delayed_sticky(message.channel, guild_id, channel_id, wait_s)
                 elif act == "post":
@@ -6312,12 +6322,14 @@ class CommunityCog(commands.Cog):
 
         lock = self._get_temp_voice_lock(guild_id)
         async with lock:
+            fresh_leave_cfg = community_core.get_temp_voice_config(core.get_cached_data_ro(), guild_id)
+            is_leaving_temp_now = str(before_id) in (fresh_leave_cfg.get("active_rooms") or {})
             # 1) 기존 임시 음성방에서 퇴장 시 빈 방 자동 삭제 또는 방장 퇴장 시 인계 안내
-            if is_leaving_temp and isinstance(before.channel, discord.VoiceChannel):
+            if is_leaving_temp_now and isinstance(before.channel, discord.VoiceChannel):
                 old_vc = guild.get_channel(before_id)
                 if isinstance(old_vc, discord.VoiceChannel):
                     non_bot_members = [m for m in old_vc.members if not m.bot]
-                    if len(non_bot_members) == 0 and not community_core.is_temp_voice_generator_channel(quick_cfg, before_id):
+                    if len(non_bot_members) == 0 and not community_core.is_temp_voice_generator_channel(fresh_leave_cfg, before_id):
                         def _pop_room():
                             with core._DATA_LOCK:
                                 d = core.load_data()
@@ -6330,7 +6342,7 @@ class CommunityCog(commands.Cog):
                         except Exception:
                             pass
                     elif len(non_bot_members) > 0:
-                        room_info = (quick_cfg.get("active_rooms") or {}).get(str(before_id))
+                        room_info = (fresh_leave_cfg.get("active_rooms") or {}).get(str(before_id))
                         if isinstance(room_info, dict) and int(room_info.get("owner_id") or 0) == member.id:
                             try:
                                 await old_vc.send(
@@ -6365,7 +6377,11 @@ class CommunityCog(commands.Cog):
                         self._temp_voice_user_cd.pop(next(iter(self._temp_voice_user_cd)), None)
                 self._temp_voice_user_cd[cd_key] = now_m
 
-                if not guild.me or not guild.me.guild_permissions.manage_channels:
+                if (
+                    not guild.me
+                    or not guild.me.guild_permissions.manage_channels
+                    or not guild.me.guild_permissions.move_members
+                ):
                     return
 
                 def _read_fresh_cfg():

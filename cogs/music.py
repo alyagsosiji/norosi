@@ -1150,6 +1150,7 @@ class JitterFreeAudioBuffer(discord.AudioSource):
         self._eof = threading.Event()
         self._ready = threading.Event()
         self.prefetch_frames = prefetch_frames
+        self._empty_reads = 0
 
         self._thread = threading.Thread(target=self._worker, daemon=True, name="NorosiAudioBufferWorker")
         self._thread.start()
@@ -1179,9 +1180,14 @@ class JitterFreeAudioBuffer(discord.AudioSource):
         if self._stopped.is_set():
             return b""
         try:
-            return self.queue.get(timeout=0.2)
+            chunk = self.queue.get(timeout=0.2)
+            self._empty_reads = 0
+            return chunk
         except queue.Empty:
             if self._eof.is_set():
+                return b""
+            self._empty_reads += 1
+            if self._empty_reads >= 500:
                 return b""
             # 극심한 네트워크 순단 발생 시 오디오 플레이어 조기 종료를 막기 위한 20ms 무음 쿠션
             return b"\x00" * 3840
@@ -1781,7 +1787,8 @@ class GuildVoicePlaylistPlayer:
                 except Exception:
                     pass
 
-            if retry_count + 1 < len(self.tracks):
+            max_retries = min(5, len(self.tracks))
+            if retry_count + 1 < max_retries:
                 self.current_index = (self.current_index + 1) % len(self.tracks)
                 await self._play_current_index(initial=initial, retry_count=retry_count + 1)
                 return
@@ -1794,7 +1801,9 @@ class GuildVoicePlaylistPlayer:
                 if self.text_channel and self._should_notify_error():
                     try:
                         extra = " *(24/7 상주 모드: 잠시 후 자동으로 재시도합니다)*" if self.stay_247 else ""
-                        await self.text_channel.send(f"⚠️ 플레이리스트의 모든 수록곡 오디오 스트림을 불러올 수 없어 재생을 잠시 중단했습니다.{extra}")
+                        await self.text_channel.send(
+                            f"⚠️ 연속 `{retry_count + 1}곡`의 오디오 스트림을 불러오지 못해 자동 전환을 잠시 중단했습니다.{extra}"
+                        )
                     except Exception:
                         pass
                 return
@@ -1907,7 +1916,7 @@ class GuildVoicePlaylistPlayer:
                 return
 
             # 24/7 상주 모드가 꺼져 있을 때만 무인 음성채널 자동 퇴장 수행
-            if not self.stay_247:
+            if not self.stay_247 and vc.channel:
                 human_members = [m for m in vc.channel.members if not m.bot]
                 if len(human_members) == 0:
                     ch = self.text_channel
@@ -2027,6 +2036,8 @@ class VoicePlayerControlView(core.SafeView):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
+        if self.player is None and interaction.guild is not None:
+            self.player = get_voice_player(interaction.client, interaction.guild)
         guild_obj = getattr(self.player, "guild", None) or interaction.guild
         vc = getattr(guild_obj, "voice_client", None)
         is_owner = await _is_bot_owner(interaction.client, interaction.user)
@@ -2185,7 +2196,7 @@ class VoicePlayerControlView(core.SafeView):
             sleep_str = f"  |  🌙 **취침예약:** `{rem_m}분 후 종료`"
 
         embed = discord.Embed(
-            title=f"🔊 [{vc_name}] {self.player.playlist_emoji} {self.player.playlist_name} — 순차 자동재생 대시보드",
+            title=f"🔊 [{vc_name}] {self.player.playlist_emoji} {self.player.playlist_name} — 순차 자동재생 대시보드"[:256],
             description=(
                 f"{status_badge}  ·  **순번 `{cur_num:02d} / {total_cnt:02d}번 곡`**  ·  {deaf_badge}\n\n"
                 f"### 🎶 [{t_norm['title']}]({t_norm['url']})\n"
@@ -2213,7 +2224,7 @@ class VoicePlayerControlView(core.SafeView):
         if upcoming_lines:
             embed.add_field(
                 name="⏭️ 다음 자동재생 순번 대기열 (Up Next)",
-                value="\n".join(upcoming_lines),
+                value="\n".join(upcoming_lines)[:1024],
                 inline=False
             )
         else:
@@ -2290,13 +2301,14 @@ class VoicePlayerControlView(core.SafeView):
 
     @discord.ui.button(label="셔플", style=discord.ButtonStyle.secondary, row=1)
     async def shuffle_queue_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if len(self.player.tracks) > 1:
-            cur_track = self.player.current_track
-            rest = [t for i, t in enumerate(self.player.tracks) if i != self.player.current_index]
-            random.shuffle(rest)
-            self.player.tracks = ([cur_track] if cur_track else []) + rest
-            self.player.current_index = 0
-            self.player._schedule_persist_247()
+        async with self.player._skip_lock:
+            if len(self.player.tracks) > 1:
+                cur_track = self.player.current_track
+                rest = [t for i, t in enumerate(self.player.tracks) if i != self.player.current_index]
+                random.shuffle(rest)
+                self.player.tracks = ([cur_track] if cur_track else []) + rest
+                self.player.current_index = 0
+                self.player._schedule_persist_247()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="취침예약", style=discord.ButtonStyle.secondary, row=1)
@@ -5938,7 +5950,10 @@ class MusicCog(commands.Cog):
         아티스트: str = None,
         플레이리스트링크: str = None
     ):
-        if interaction.guild and not interaction.user.guild_permissions.manage_guild and not await self.bot.is_bot_owner_user(interaction.user):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 모닝 음악 추천 설정은 **서버 내 채널**에서만 변경할 수 있습니다.", ephemeral=True)
+            return
+        if not interaction.user.guild_permissions.manage_guild and not await self.bot.is_bot_owner_user(interaction.user):
             await core.safe_send_response(interaction, "❌ 서버 관리 권한(`서버 관리`)이 있는 유저만 음악 추천 설정을 변경할 수 있습니다.", ephemeral=True)
             return
 
@@ -5964,7 +5979,6 @@ class MusicCog(commands.Cog):
         def _save_music_prefs(data: dict):
             guild_prefs = core.ensure_dict_path(data, "guild_music_prefs")
             guild_prefs[g_id] = pref_obj
-            data["music_prefs"] = pref_obj
 
         await core.async_mutate_data(_save_music_prefs)
 
@@ -6040,6 +6054,12 @@ class MusicCog(commands.Cog):
         has_dave_flag = getattr(discord.voice_client, "has_dave", False)
 
         player = get_voice_player(self.bot, interaction.guild)
+        if getattr(player, "stay_247", False) and not await _is_bot_owner(self.bot, interaction.user):
+            await interaction.followup.send(
+                "🔒 현재 **24/7 상주 모드**가 활성화되어 있어 봇 주인 외에는 오디오 테스트로 세션을 재연결할 수 없습니다.",
+                ephemeral=True,
+            )
+            return
         # 꼬인 기존 음성 세션(청각차단 잔여 플래그 등)을 강제 리셋하여 클린 세션 생성
         if interaction.guild.voice_client and interaction.guild.voice_client.is_connected():
             try:
@@ -6047,7 +6067,6 @@ class MusicCog(commands.Cog):
                 await asyncio.sleep(0.3)
             except Exception:
                 pass
-        await player.set_deafen(False)
         ok, msg = await player.ensure_connected(voice_state.channel, self_deaf=False)
         if not ok:
             await interaction.followup.send(f"❌ **음성채널 연결 실패:** {msg}", ephemeral=True)
@@ -6248,6 +6267,7 @@ class MusicCog(commands.Cog):
         except ValueError:
             val = 1.0
 
+        await core.safe_defer(interaction)
         player = get_voice_player(self.bot, interaction.guild)
         ok, msg = await player.set_playback_speed(val)
         embed = discord.Embed(

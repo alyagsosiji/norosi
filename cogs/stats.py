@@ -93,7 +93,7 @@ def build_user_profile_embed(
 
     u_key = str(target.id)
     g_key = str(interaction.guild_id or 0)
-    profile = core.ensure_user_profile(data, u_key, target.display_name)
+    profile = core.safe_get_dict(data, "user_profiles", u_key)
     try:
         crystals = max(0, int(profile.get("crystals", 0) or 0))
     except (TypeError, ValueError):
@@ -687,8 +687,10 @@ def build_server_stats_embed(
     s_stats = core.safe_get_dict(data, "server_stats", g_key)
     is_daily = (timeframe == "daily")
     title_time = "일간 (오늘 00:00~현재)" if is_daily else "주간 (최근 7일 누적)"
+    today_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d")
+    is_today_fresh = (str(s_stats.get("today_date") or "") == today_str)
 
-    channel_msgs = core.as_dict(s_stats.get("channel_msgs"))
+    channel_msgs = core.as_dict(s_stats.get("channel_msgs")) if is_today_fresh else {}
     included_channel_entries = []
     excluded_channel_msgs_cnt = 0
     for ch_id, c in channel_msgs.items():
@@ -711,7 +713,11 @@ def build_server_stats_embed(
             included_channel_entries.append({"name": ch_name, "count": c_cnt})
 
     try:
-        today_msgs = max(0, int(s_stats.get("today_msgs", 0) or 0) - excluded_channel_msgs_cnt)
+        today_msgs = (
+            max(0, int(s_stats.get("today_msgs", 0) or 0) - excluded_channel_msgs_cnt)
+            if is_today_fresh
+            else 0
+        )
     except (TypeError, ValueError):
         today_msgs = 0
     try:
@@ -724,7 +730,7 @@ def build_server_stats_embed(
         total_msgs = 0
     tot_msgs = today_msgs if is_daily else weekly_msgs
 
-    today_bot_msgs = s_stats.get("today_bot_msgs", 0)
+    today_bot_msgs = s_stats.get("today_bot_msgs", 0) if is_today_fresh else 0
     weekly_bot_msgs = s_stats.get("weekly_bot_msgs", 0)
     total_bot_msgs = s_stats.get("total_bot_msgs", 0)
     tot_bot_msgs = today_bot_msgs if is_daily else weekly_bot_msgs
@@ -751,7 +757,7 @@ def build_server_stats_embed(
             display_channels.append({"name": "#채널없음", "count": 0, "percent": 0.0})
 
     # 6. 시간대별 활동 분포 (실제 수집 데이터 - 유저 채팅 기준)
-    hourly_msgs = s_stats.get("hourly_msgs", {})
+    hourly_msgs = s_stats.get("hourly_msgs", {}) if is_today_fresh else {}
     h_0_6 = sum(hourly_msgs.get(str(h), 0) for h in range(0, 6))
     h_6_12 = sum(hourly_msgs.get(str(h), 0) for h in range(6, 12))
     h_12_18 = sum(hourly_msgs.get(str(h), 0) for h in range(12, 18))
@@ -1253,6 +1259,15 @@ def build_user_rank_embed(
     return embed
 
 
+def _escape_rank_display_name(name: str, max_len: int = 16) -> str:
+    """순위표 닉네임의 개행·제어문자 제거, 길이 축약 및 디스코드 마크다운 이스케이프 처리."""
+    cleaned = re.sub(r"[\r\n\t]+", " ", str(name or "멤버")).strip()
+    cleaned = core.truncate_text(cleaned or "멤버", max_len)
+    for ch in ("\\", "*", "_", "`", "~", "|"):
+        cleaned = cleaned.replace(ch, f"\\{ch}")
+    return cleaned
+
+
 def build_rank_leaderboard_embed(
     guild: Optional[discord.Guild],
     data: dict,
@@ -1301,31 +1316,29 @@ def build_rank_leaderboard_embed(
             mem = guild.get_member(int(uid))
             if mem is not None:
                 display = mem.display_name
-        safe_name = core.truncate_text(display, 18)
-        badge = medals.get(i, f"`#{i:02d}`")
+        safe_name = _escape_rank_display_name(display, 16)
+        badge = medals.get(i, f"`{i:02d}`")
         me_mark = self_tag if viewer_id and uid == str(viewer_id) else ""
+        voice_dur = rank_core.format_voice_duration(entry["voice_seconds"])
 
         if sort_key == "chat":
             c_lv = entry["chat_info"]
-            mini = rank_core.build_progress_bar(c_lv["cur_xp"], c_lv["next_xp"], length=6)
             line = (
-                f"{badge} **{safe_name}**{me_mark} · {c_lv['tier_emoji']} **Lv.{c_lv['level']}**\n"
-                f"　`{mini}` 💬 `{entry['chat_count']:,}회` · `{entry['chat_xp']:,} XP`"
+                f"{badge} **{safe_name}**{me_mark} — 💬 **{entry['chat_count']:,}회** · {c_lv['tier_emoji']} Lv.{c_lv['level']}\n"
+                f"-# ✨ {entry['chat_xp']:,} XP · 다음 레벨 {c_lv['pct']:.0f}%"
             )
         elif sort_key == "voice":
             v_lv = entry["voice_info"]
-            mini = rank_core.build_progress_bar(v_lv["cur_xp"], v_lv["next_xp"], length=6)
             live_dot = " 🟢" if entry.get("live_voice_seconds", 0) > 0 else ""
             line = (
-                f"{badge} **{safe_name}**{live_dot}{me_mark} · {v_lv['tier_emoji']} **Lv.{v_lv['level']}**\n"
-                f"　`{mini}` 🔊 `{rank_core.format_voice_duration(entry['voice_seconds'])}` · `{entry['voice_xp']:,} XP`"
+                f"{badge} **{safe_name}**{live_dot}{me_mark} — 🔊 **{voice_dur}** · {v_lv['tier_emoji']} Lv.{v_lv['level']}\n"
+                f"-# ✨ {entry['voice_xp']:,} XP · 다음 레벨 {v_lv['pct']:.0f}%"
             )
         else:
             t_lv = entry["total_info"]
-            mini = rank_core.build_progress_bar(t_lv["cur_xp"], t_lv["next_xp"], length=6)
             line = (
-                f"{badge} **{safe_name}**{me_mark} · {t_lv['tier_emoji']} **Lv.{t_lv['level']}** (`{entry['total_xp']:,} XP`)\n"
-                f"　`{mini}` 💬 `{entry['chat_count']:,}회` · 🔊 `{rank_core.format_voice_duration(entry['voice_seconds'])}`"
+                f"{badge} **{safe_name}**{me_mark} — {t_lv['tier_emoji']} **Lv.{t_lv['level']}** · **{entry['total_xp']:,} XP**\n"
+                f"-# 💬 {entry['chat_count']:,}회 · 🔊 {voice_dur}"
             )
 
         if i <= 3:
@@ -1333,18 +1346,20 @@ def build_rank_leaderboard_embed(
         else:
             rest_lines.append(line)
 
-    if podium_lines and rest_lines:
-        body = "\n".join(podium_lines) + "\n───────────────\n" + "\n".join(rest_lines)
-    elif podium_lines:
-        body = "\n".join(podium_lines)
-    elif rest_lines:
-        body = "\n".join(rest_lines)
+    sections: list[str] = []
+    if podium_lines:
+        sections.append("**🏅 TOP 3**\n" + "\n\n".join(podium_lines))
+    if rest_lines:
+        header = "**📋 전체 순위**\n" if podium_lines else ""
+        sections.append(header + "\n".join(rest_lines))
+    if sections:
+        body = "\n\n".join(sections)
     else:
         body = "✨ 아직 집계된 활동 기록이 없습니다. 채팅을 나누거나 음성 채널에 참여해 첫 랭커가 되어 보세요!"
 
     embed = discord.Embed(
         title=f"{meta[0]}",
-        description=f"📌 **기준:** {meta[2]} · 👥 **참여:** `{len(ranked):,}명`\n\n{body}",
+        description=f"📌 {meta[2]} · 👥 참여 **{len(ranked):,}명**\n\n{body}",
         color=meta[1],
         timestamp=datetime.datetime.now(core.KST),
     )
@@ -1359,6 +1374,8 @@ def build_rank_leaderboard_embed(
         if my_idx is not None:
             my_row = ranked[my_idx]
             r_num = my_row["total_rank"] if sort_key == "total" else (my_row["chat_rank"] if sort_key == "chat" else my_row["voice_rank"])
+            top_pct = (r_num / len(ranked) * 100.0) if ranked else 100.0
+            pct_txt = f"상위 {top_pct:.0f}%" if top_pct >= 1.0 else "상위 1%"
             gap_txt = ""
             if my_idx > 0:
                 prev_row = ranked[my_idx - 1]
@@ -1379,8 +1396,8 @@ def build_rank_leaderboard_embed(
             embed.add_field(
                 name=rank_field_title,
                 value=(
-                    f"현재 탭 **`#{r_num:,}위`** / `{len(ranked):,}명`{gap_txt}\n"
-                    f"💬 `{my_row['chat_count']:,}회` · 🔊 `{rank_core.format_voice_duration(my_row['voice_seconds'])}` · ✨ `{my_row['total_xp']:,} XP`"
+                    f"**#{r_num:,}위** / {len(ranked):,}명 ({pct_txt}){gap_txt}\n"
+                    f"-# 💬 {my_row['chat_count']:,}회 · 🔊 {rank_core.format_voice_duration(my_row['voice_seconds'])} · ✨ {my_row['total_xp']:,} XP"
                 ),
                 inline=False,
             )
@@ -3510,7 +3527,7 @@ class UserDataDeleteView(core.SafeView):
     """/데이터삭제 2단계 본인 데이터 영구 파기 확인 뷰"""
 
     def __init__(self, user: Optional[discord.abc.User] = None):
-        super().__init__(timeout=180)
+        super().__init__(timeout=120)
         self.user = user
 
     def build_embed(self) -> discord.Embed:
@@ -3540,6 +3557,9 @@ class UserDataDeleteView(core.SafeView):
     @discord.ui.button(label="⚠️ 내 모든 데이터 영구 삭제 실행", style=discord.ButtonStyle.danger, row=0)
     async def btn_confirm_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
+        stats_cog = interaction.client.get_cog("StatsCog") if getattr(interaction, "client", None) else None
+        if stats_cog and hasattr(stats_cog, "purge_user_buffers"):
+            await stats_cog.purge_user_buffers(interaction.user.id)
         res = await asyncio.to_thread(core.delete_all_user_data, interaction.user.id)
         for child in self.children:
             if hasattr(child, "disabled"):
@@ -3576,7 +3596,7 @@ class GuildDataDeleteView(core.SafeView):
     """/서버데이터삭제 서버 관리자 전용 서버 데이터 영구 파기 확인 뷰"""
 
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, guild_name: str = "서버"):
-        super().__init__(timeout=180)
+        super().__init__(timeout=120)
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.guild_name = guild_name
@@ -3609,6 +3629,9 @@ class GuildDataDeleteView(core.SafeView):
     async def btn_confirm_guild_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        stats_cog = interaction.client.get_cog("StatsCog") if getattr(interaction, "client", None) else None
+        if stats_cog and hasattr(stats_cog, "purge_guild_buffers"):
+            await stats_cog.purge_guild_buffers(gid)
         res = await asyncio.to_thread(core.delete_all_guild_data, gid)
         for child in self.children:
             if hasattr(child, "disabled"):
@@ -3855,6 +3878,30 @@ class StatsCog(commands.Cog):
             for u_key, (u_name, sec) in settled.items():
                 self._queue_rank_delta(guild.id, u_key, name=u_name, voice_seconds=sec, now_str=now_str)
             await self._flush_rank_stats(settle_live=False)
+
+    async def purge_user_buffers(self, user_id: int | str) -> None:
+        u_key = str(user_id)
+        async with self._stats_flush_lock:
+            for bucket in self._msg_buffer.values():
+                users_map = bucket.get("users")
+                if isinstance(users_map, dict):
+                    users_map.pop(u_key, None)
+        async with self._rank_flush_lock:
+            for g_buf in self._rank_buffer.values():
+                if isinstance(g_buf, dict):
+                    g_buf.pop(u_key, None)
+            self._rank_spam_tracker.clear_user(u_key)
+            self._rank_voice_tracker.clear_user(u_key)
+
+    async def purge_guild_buffers(self, guild_id: int | str) -> None:
+        g_key = str(guild_id)
+        async with self._stats_flush_lock:
+            for k in [k for k in self._msg_buffer if str(k[0]) == g_key]:
+                self._msg_buffer.pop(k, None)
+        async with self._rank_flush_lock:
+            self._rank_buffer.pop(g_key, None)
+            self._rank_spam_tracker.clear_guild(g_key)
+            self._rank_voice_tracker.clear_guild(g_key)
 
     async def _flush_rank_stats(
         self,
@@ -5296,12 +5343,22 @@ class StatsCog(commands.Cog):
             await interaction.followup.send(embed=embed, file=file, ephemeral=True)
 
         else:
-            # 봇 DB 전체 백업
-            data = await asyncio.to_thread(core.load_data)
-            clean_db = copy.deepcopy(data)
-            if isinstance(clean_db.get("settings"), dict) and "emote_cdn_signing_key" in clean_db["settings"]:
-                clean_db["settings"].pop("emote_cdn_signing_key", None)
-            json_bytes = json.dumps(clean_db, ensure_ascii=False, indent=2).encode("utf-8")
+            # 봇 DB 전체 백업 (락 보호 스냅샷 + 워커 스레드 직렬화)
+            def _dump_db_backup():
+                with core._DATA_LOCK:
+                    clean_db_local = copy.deepcopy(core.load_data())
+                if isinstance(clean_db_local.get("settings"), dict) and "emote_cdn_signing_key" in clean_db_local["settings"]:
+                    clean_db_local["settings"].pop("emote_cdn_signing_key", None)
+                jb = json.dumps(clean_db_local, ensure_ascii=False, indent=2).encode("utf-8")
+                return (
+                    jb,
+                    len(core.as_dict(clean_db_local.get("user_profiles"))),
+                    len(core.as_dict(clean_db_local.get("ddays"))),
+                    sum(len(core.as_dict(u)) for u in core.as_dict(clean_db_local.get("gacha_users")).values()),
+                    len(clean_db_local.get("suggestions") or []),
+                )
+
+            json_bytes, prof_cnt, dday_cnt, gacha_cnt, sug_cnt = await asyncio.to_thread(_dump_db_backup)
             fp = io.BytesIO(json_bytes)
             filename = core.sanitize_attachment_filename(f"norosi_db_backup_{ts_str}.json")
             file = discord.File(fp, filename=filename)
@@ -5311,10 +5368,10 @@ class StatsCog(commands.Cog):
                 description=(
                     "봇 데이터베이스를 JSON 파일로 추출했습니다.\n\n"
                     f"• **백업 생성 시각:** `{now_kst.strftime('%Y-%m-%d %H:%M:%S KST')}`\n"
-                    f"• **유저 프로필 수:** `{len(core.as_dict(clean_db.get('user_profiles')))}개`\n"
-                    f"• **D-Day 일정 수:** `{len(core.as_dict(clean_db.get('ddays')))}개`\n"
-                    f"• **가챠 보유 유저:** `{sum(len(core.as_dict(u)) for u in core.as_dict(clean_db.get('gacha_users')).values())}명`\n"
-                    f"• **접수된 건의 수:** `{len(clean_db.get('suggestions') or [])}건`\n"
+                    f"• **유저 프로필 수:** `{prof_cnt}개`\n"
+                    f"• **D-Day 일정 수:** `{dday_cnt}개`\n"
+                    f"• **가챠 보유 유저:** `{gacha_cnt}명`\n"
+                    f"• **접수된 건의 수:** `{sug_cnt}건`\n"
                     f"• **백업 파일 크기:** `{len(json_bytes) / 1024:.2f} KB`"
                 ),
                 color=discord.Color.green(),

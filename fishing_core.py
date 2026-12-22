@@ -4137,19 +4137,20 @@ def get_fishing_pokedex_stats(guild_id: int | str, user_id: int | str) -> Dict[s
 
 
 def get_fishing_leaderboard(guild_id: int | str, habitat_filter: str = "all") -> Dict[str, Any]:
-    data = core.get_cached_data_ro()
     g_key = str(guild_id or 0)
-    rec_map = core.safe_get_dict(data, "fishing_records", core.GLOBAL_GACHA_BUCKET) or core.safe_get_dict(data, "fishing_records", g_key)
-    u_map = core.safe_get_dict(data, "fishing_users", core.GLOBAL_GACHA_BUCKET) or core.safe_get_dict(data, "fishing_users", g_key)
+    with _FISHING_LOCK:
+        data = core.get_cached_data_ro()
+        rec_raw = core.safe_get_dict(data, "fishing_records", core.GLOBAL_GACHA_BUCKET) or core.safe_get_dict(data, "fishing_records", g_key)
+        u_raw = core.safe_get_dict(data, "fishing_users", core.GLOBAL_GACHA_BUCKET) or core.safe_get_dict(data, "fishing_users", g_key)
+        rec_items = [(fid, copy.deepcopy(r_obj)) for fid, r_obj in rec_raw.items() if isinstance(r_obj, dict)]
+        u_items = [(uid_s, copy.deepcopy(u_obj)) for uid_s, u_obj in u_raw.items() if isinstance(u_obj, dict)]
 
     len_records: List[Dict[str, Any]] = []
     wt_records: List[Dict[str, Any]] = []
     len_record_counts: Dict[str, int] = {}
     wt_record_counts: Dict[str, int] = {}
 
-    for fid, r_obj in rec_map.items():
-        if not isinstance(r_obj, dict):
-            continue
+    for fid, r_obj in rec_items:
         sp = FISH_BY_ID.get(fid)
         if not sp:
             continue
@@ -4204,9 +4205,7 @@ def get_fishing_leaderboard(guild_id: int | str, habitat_filter: str = "all") ->
 
     dex_ranks: List[Dict[str, Any]] = []
     ranker_profiles: Dict[str, Dict[str, Any]] = {}
-    for uid_s, u_obj in u_map.items():
-        if not isinstance(u_obj, dict):
-            continue
+    for uid_s, u_obj in u_items:
         pd = core.as_dict(u_obj.get("pokedex"))
         if habitat_filter == "all":
             cnt = len(pd)

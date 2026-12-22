@@ -47,6 +47,16 @@ class _CastSession:
 
 
 _ACTIVE_CASTS: Dict[Tuple[int, int], _CastSession] = {}
+_REDEEMED_PULL_MSG_IDS: set[int] = set()
+_REDEEMED_PULL_MSG_LIMIT = 500
+
+
+def _mark_pull_msg_redeemed(msg_id: int) -> None:
+    if not msg_id:
+        return
+    if len(_REDEEMED_PULL_MSG_IDS) >= _REDEEMED_PULL_MSG_LIMIT:
+        _REDEEMED_PULL_MSG_IDS.clear()
+    _REDEEMED_PULL_MSG_IDS.add(int(msg_id))
 
 
 def _get_or_create_cast_session(guild_id: int, user_id: int) -> _CastSession:
@@ -1050,7 +1060,8 @@ class FishingCastView(core.SafeView):
                     if sess.cast_seq != my_seq or sess.phase != "waiting_bite":
                         return
                     sess.phase = "biting"
-                    sess.updated_at = time.monotonic()
+                    sess.bite_started_at = time.monotonic()
+                    sess.updated_at = sess.bite_started_at
 
                 self.sync_controls(phase="biting")
                 bite_embed = self.build_dashboard_embed(
@@ -1136,15 +1147,17 @@ class FishingCastView(core.SafeView):
         await core.safe_defer(interaction)
         target_msg = interaction.message or self.message
         self.message = target_msg
+        msg_id = int(getattr(target_msg, "id", 0) or 0)
 
         sess = _get_or_create_cast_session(self.guild_id, self.user.id)
         async with sess.lock:
             if sess.phase == "biting":
                 _cancel_session_tasks(sess)
                 sess.cast_seq += 1
-                reaction_sec = max(0.05, time.monotonic() - sess.bite_started_at)
+                reaction_sec = max(0.05, time.monotonic() - (sess.bite_started_at or time.monotonic()))
                 sess.phase = "resolved"
                 sess.updated_at = time.monotonic()
+                _mark_pull_msg_redeemed(msg_id)
                 hab_id = sess.habitat
                 z_id = sess.zone_filter
                 sp_id = sess.spot_id
@@ -1153,11 +1166,18 @@ class FishingCastView(core.SafeView):
             elif sess.phase == "waiting_bite":
                 await interaction.followup.send("⏳ 아직 입질이 오지 않았습니다! 초록색 버튼으로 바뀔 때까지 1~2초만 기다려 주세요.", ephemeral=True)
                 return
+            elif sess.phase == "resolved":
+                await interaction.followup.send("ℹ️ 이미 처리된 출조입니다. `[낚기]`로 다시 던져주세요!", ephemeral=True)
+                return
             else:
                 emb_title = ""
                 if target_msg and target_msg.embeds:
                     emb_title = f"{target_msg.embeds[0].title or ''} {target_msg.embeds[0].description or ''}"
                 if "지금 당기세요" in emb_title or "입질 경보" in emb_title:
+                    if msg_id and msg_id in _REDEEMED_PULL_MSG_IDS:
+                        await interaction.followup.send("ℹ️ 이미 처리된 입질입니다. `[낚기]`로 다시 던져주세요!", ephemeral=True)
+                        return
+                    _mark_pull_msg_redeemed(msg_id)
                     sess.cast_seq += 1
                     hab_id = self.habitat
                     z_id = self.zone_filter
@@ -2779,6 +2799,9 @@ class TankWithdrawSelect(discord.ui.Select):
         self.disabled = (len(opts) == 1 and opts[0].value == "NONE") or (self.parent_view.caller.id != self.parent_view.target_user.id)
 
     async def callback(self, interaction: discord.Interaction):
+        target_u = getattr(self.parent_view, "target_user", None)
+        if target_u and interaction.user.id != target_u.id:
+            return await core.safe_send_response(interaction, "❌ 본인 수족관에서만 조작할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction)
         val = self.values[0]
         if val == "NONE":
@@ -2828,6 +2851,9 @@ class TankThemeSelect(discord.ui.Select):
         self.disabled = (self.parent_view.caller.id != self.parent_view.target_user.id)
 
     async def callback(self, interaction: discord.Interaction):
+        target_u = getattr(self.parent_view, "target_user", None)
+        if target_u and interaction.user.id != target_u.id:
+            return await core.safe_send_response(interaction, "❌ 본인 수족관에서만 조작할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction)
         t_id = self.values[0]
         ok, msg = await asyncio.to_thread(fishing_core.buy_or_equip_tank_theme, self.parent_view.guild_id, self.parent_view.target_user.id, t_id)
@@ -2988,6 +3014,8 @@ class FishingAquariumView(core.SafeView):
 
     @discord.ui.button(label="🪙 수익 수확", style=discord.ButtonStyle.success, row=1)
     async def btn_harvest(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.target_user and interaction.user.id != self.target_user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 수족관에서만 조작할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction)
         ok, msg, _ = await asyncio.to_thread(fishing_core.harvest_tank_gold, self.guild_id, self.target_user.id)
         await self.reload()
@@ -2997,6 +3025,8 @@ class FishingAquariumView(core.SafeView):
 
     @discord.ui.button(label="🍖 먹이주기", style=discord.ButtonStyle.primary, row=1)
     async def btn_feed(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.target_user and interaction.user.id != self.target_user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 수족관에서만 조작할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction)
         ok, msg, _ = await asyncio.to_thread(fishing_core.feed_aquarium_fish, self.guild_id, self.target_user.id)
         await self.reload()
@@ -3006,6 +3036,8 @@ class FishingAquariumView(core.SafeView):
 
     @discord.ui.button(label="🏗️ +2칸 확장", style=discord.ButtonStyle.secondary, row=1)
     async def btn_expand(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.target_user and interaction.user.id != self.target_user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 수족관에서만 조작할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction)
         ok, msg = await asyncio.to_thread(fishing_core.purchase_shop_item, self.guild_id, self.target_user.id, "tank_expand", "expand")
         await self.reload()
@@ -3726,8 +3758,9 @@ class FishingRankingView(core.SafeView):
     @discord.ui.button(label="🏅 대회", style=discord.ButtonStyle.success, row=0)
     async def btn_open_tourney(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
-        status = await asyncio.to_thread(fishing_core.get_fishing_tournament_status, self.guild_id)
-        view = FishingTournamentView(self.user, self.guild_id, status=status)
+        gid = self.guild_id or (interaction.guild_id or 0)
+        status = await asyncio.to_thread(fishing_core.get_fishing_tournament_status, gid)
+        view = FishingTournamentView(interaction.user, gid, status=status)
         msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 

@@ -1256,20 +1256,28 @@ class OtherLifeRankingView(core.SafeView):
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        self.rows = await asyncio.to_thread(other_life_core.get_other_life_ranking, self.guild_id, 10)
+        gid = self.guild_id or (interaction.guild_id or 0)
+        self.guild_id = gid
+        self.rows = await asyncio.to_thread(other_life_core.get_other_life_ranking, gid, 10)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.button(label="🎮 내 인생 플레이하기", style=discord.ButtonStyle.success, row=0)
     async def btn_play(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
+        gid = self.guild_id or (interaction.guild_id or 0)
+        is_owner = bool(self.user and interaction.user.id == self.user.id)
+        await core.safe_defer(interaction, ephemeral=not is_owner)
         u_state, _, idle_logs = await asyncio.to_thread(
             other_life_core.get_other_life_state,
-            self.guild_id,
+            gid,
             interaction.user.id,
             interaction.user.display_name,
         )
-        gv = OtherLifeGameView(interaction.user, self.guild_id, user_state=u_state, idle_logs=idle_logs)
-        await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
+        gv = OtherLifeGameView(interaction.user, gid, user_state=u_state, idle_logs=idle_logs)
+        if is_owner:
+            await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
+        else:
+            msg = await interaction.followup.send(embed=gv.build_embed(), view=gv, ephemeral=True, wait=True)
+            gv.message = msg
 
 
 # ==========================================
@@ -2005,6 +2013,18 @@ class OtherLifeSeasonChallengeView(core.SafeView):
         self.guild_id = int(guild_id or 0)
         self.status = status or other_life_core.get_season_challenge_status(self.guild_id, user.id, user.display_name)
 
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if not self.guild_id and interaction.guild_id:
+            self.guild_id = interaction.guild_id
+        if self.user and interaction.user.id != self.user.id:
+            await core.safe_send_response(interaction, "❌ 본인 도전과제 창만 조작할 수 있습니다.", ephemeral=True)
+            return False
+        if not self.user:
+            self.user = interaction.user
+        return True
+
     def build_embed(self) -> discord.Embed:
         st = self.status
         lines = []
@@ -2031,11 +2051,12 @@ class OtherLifeSeasonChallengeView(core.SafeView):
             return
         async with lock:
             await core.safe_defer(interaction, ephemeral=True)
+            gid = self.guild_id or (interaction.guild_id or 0)
             _, msg, _ = await asyncio.to_thread(
-                other_life_core.claim_season_challenges, self.guild_id, interaction.user.id, interaction.user.display_name
+                other_life_core.claim_season_challenges, gid, interaction.user.id, interaction.user.display_name
             )
             self.status = await asyncio.to_thread(
-                other_life_core.get_season_challenge_status, self.guild_id, interaction.user.id, interaction.user.display_name
+                other_life_core.get_season_challenge_status, gid, interaction.user.id, interaction.user.display_name
             )
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
             await interaction.followup.send(msg, ephemeral=True)

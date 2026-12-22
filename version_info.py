@@ -11,6 +11,40 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-21",
+        "title": "문의 티켓 버튼 이름 설정 · 랭크 순위표 가독성 개편 · 전방위 안정성·보안 개선",
+        "user_notes": {
+            "added": [
+                "**1:1 문의 티켓** 설정과 패널 생성에서 **티켓 열기 버튼 이름**을 자유롭게 바꿀 수 있어요 (`/티켓 설정`, `/티켓 패널생성`, `/설정` ➔ **1:1 문의티켓 설정** ➔ `✏️ 버튼이름`).",
+                "버튼 이름을 바꾸면 이미 설치된 문의 패널 버튼에도 **실시간으로 반영**돼요.",
+            ],
+            "improved": [
+                "**채팅·음성 활동 랭크 순위표**(`/랭크`) 가독성을 크게 높였어요: `🏅 TOP 3` 시상대 구획, `04`번 이하 정렬된 목록, 특수문자 이스케이프, 상위 백분율 표시, 최고 레벨(`Lv.999`) 전용 문구를 적용했어요.",
+                "`/설정` 홈 빠른 이동 드롭다운에서 핵심 안내 항목(초대·약관·데이터삭제·후원)이 항상 유지되도록 개선했어요.",
+                "도움말과 공식 안내 문서의 핵심 명령어(10종)·세부 기능(78종)·감사 로그 웹훅 권한 안내를 최신 상태로 맞췄어요.",
+            ],
+            "fixed": [
+                "**보안·권한 보호 강화:** 영구 버튼 콜백 권한 검증 실패 시 안전하게 차단하고, DM 환경의 D-Day 관리 우회, 삭제된 반응역할 버튼 실행, 낚시 이중 채집 및 타인 수족관 조작, 타인의 삶 도전과제 타인 조작 등을 막았어요.",
+                "**데이터 안정성·동시성 개선:** 로컬 저장 파일 원자적 교체와 종료 시 안전 플러시(`SIGTERM`/`SIGINT` 포함), 가챠·낚시·생활·타인의 삶 스레드 안전 스냅샷 처리, 원신·스타레일 DB 동기화 실패 시 5분 백오프를 적용했어요.",
+                "**성능·신뢰성 개선:** 자동 고정 메시지 채팅별 디스크 저장 제거, 일일 루틴·쇼케이스·프로필 카드·타인의 삶 랭킹에서 타인의 공개 화면 덮어쓰기 방지, 일일 통계 날짜 변경 초기화 및 데이터 삭제 시 인메모리 버퍼 정리를 반영했어요.",
+            ],
+        },
+        "added": [
+            "ticket_core.py / cogs/tickets.py / cogs/dashboard.py: DEFAULT_TICKET_BUTTON_LABEL, sanitize_ticket_button_label(), panel_message_id/button_label/updated_at, TicketButtonLabelModal 실시간 패널 편집, /티켓 설정·패널생성 버튼이름 옵션",
+            "cogs/stats.py: StatsCog.purge_user_buffers(), StatsCog.purge_guild_buffers(), _escape_rank_display_name()",
+            "core.py: _DISK_IO_LOCK, _write_json_atomic(), flush_and_wait_persist()",
+            "cogs/fishing.py: _REDEEMED_PULL_MSG_IDS 이중 채집 차단 가드",
+        ],
+        "fixed": [
+            "cogs/stats.py / rank_core.py: 순위표 TOP 3·정렬·백분율 개편, Lv.999 MAX 표기, 일일 통계 날짜 리셋, 삭제 뷰 타임아웃 수정, 백업 스레드 오프로딩",
+            "core.py / bot.py / deploy/update_bot.sh / .github/workflows/deploy.yml: _RequestsCompat json shadowing/data 지원, 프로세카 인덱스 원자적 교체, SIGTERM/SIGINT 그레이스풀 셧다운, 영구 버튼 fail-closed, 핫리로드 rank_core 추가 및 상태 보존",
+            "cogs/dday.py / cogs/roles.py / cogs/music.py / cogs/logger.py / cogs/community.py / cogs/routine.py / cogs/economy.py / cogs/emoji_upscale.py / cogs/dashboard.py: 권한·DM·임베드 길이·락·버퍼·성능 감사 일괄 개선",
+            "cogs/fishing.py / fishing_core.py / genshin_core.py / hsr_core.py / cogs/genshin.py / cogs/hsr.py / cogs/gacha.py / cogs/life.py / cogs/other_life.py / other_life_core.py: 게임·가챠 동시성 스냅샷, 동기화 백오프, cross-user 조작 차단, SafeView 더미 유저 생성 방지",
+            "cogs/help.py / README.md / docs/PRIVACY_POLICY.md / docs/TERMS_OF_SERVICE.md: 명령어·기능 수·통계 정책·감사 로그 웹훅 안내 최신화",
+        ],
+    },
+    {
+        "commit": "21c3057",
         "date": "2026-12-20",
         "title": "감사 로그 웹훅 '무로시' 프로필 사진 채팅 목록 미표시 수정",
         "user_notes": {

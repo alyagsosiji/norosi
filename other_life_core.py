@@ -783,12 +783,12 @@ def get_other_life_ranking(
     limit: int = 10,
     data: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
-    d = data if isinstance(data, dict) else core.get_cached_data_ro()
-    g_map = core.safe_get_dict(d, "other_life_users", str(guild_id or 0))
+    with _OTHER_LIFE_LOCK:
+        d = data if isinstance(data, dict) else core.get_cached_data_ro()
+        g_map = core.safe_get_dict(d, "other_life_users", str(guild_id or 0))
+        items = [(u_key, copy.deepcopy(raw)) for u_key, raw in g_map.items() if isinstance(raw, dict)]
     rows: List[Dict[str, Any]] = []
-    for u_key, raw in g_map.items():
-        if not isinstance(raw, dict):
-            continue
+    for u_key, raw in items:
         unlocked = raw.get("unlocked_endings") or {}
         hist_raw = raw.get("history") if isinstance(raw.get("history"), list) else None
         raw_keys = unlocked.keys() if isinstance(unlocked, dict) else (unlocked if isinstance(unlocked, list) else [])
@@ -904,8 +904,10 @@ def get_season_challenge_status(
     data: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """타인의 삶 시즌 도전과제 달성 및 수령 현황을 반환합니다 (비차단 캐시 조회)."""
-    d = data if isinstance(data, dict) else core.get_cached_data()
-    u = ensure_other_life_user(d, guild_id, user_id, user_name)
+    with _OTHER_LIFE_LOCK:
+        d = data if isinstance(data, dict) else core.get_cached_data_ro()
+        u_raw = core.safe_get_dict(d, "other_life_users", str(guild_id or 0), str(user_id))
+        u = copy.deepcopy(u_raw) if isinstance(u_raw, dict) else {}
     claimed_set = set(str(x) for x in (u.get("season_challenges_claimed") or []))
     rows: List[Dict[str, Any]] = []
     claimable_cnt = 0

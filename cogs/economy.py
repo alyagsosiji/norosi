@@ -386,6 +386,12 @@ class ProfileCardView(core.SafeView):
                 ) or interaction.user
             elif interaction.guild and not isinstance(picked, discord.Member):
                 picked = interaction.guild.get_member(picked.id) or picked
+            is_bystander = bool(self.user and interaction.user.id != self.user.id)
+            if is_bystander:
+                await core.safe_defer(interaction, ephemeral=True)
+                gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+                await _send_profile_card(interaction.followup.send, picked, gid, ephemeral=True)
+                return
             await core.safe_defer(interaction)
             self.user = picked
             if not self.guild_id and interaction.guild:
