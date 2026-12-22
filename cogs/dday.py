@@ -3,6 +3,7 @@ import re
 import copy
 import time
 import uuid
+import random
 import asyncio
 import datetime
 import discord
@@ -28,6 +29,53 @@ from cogs.help import build_help_embed, HelpCategoryView
 # ==========================================
 # 출석 완료 임베드 생성 헬퍼, 월간 출석 캘린더 뷰 & 바로가기 뷰
 # ==========================================
+def _build_attendance_card_candidates(quote_info: dict, max_candidates: int = 3) -> list[dict]:
+    """출석체크 일러스트 조회용 카드 후보 목록을 생성 (동일 캐릭터 중복 에셋 제외, 최대 max_candidates장)."""
+    candidates: list[dict] = []
+    seen_assets: set[str] = set()
+
+    primary_card = quote_info.get("card") if isinstance(quote_info, dict) else None
+    if isinstance(primary_card, dict):
+        primary_asset = core._resolve_card_asset_name(primary_card)
+        if primary_asset:
+            seen_assets.add(primary_asset)
+        candidates.append(primary_card)
+
+    if len(candidates) >= max_candidates:
+        return candidates
+
+    char_id = (primary_card or {}).get("char_id") if isinstance(primary_card, dict) else None
+    if char_id is None and isinstance(quote_info, dict):
+        char_id = quote_info.get("char_id")
+
+    if char_id is not None and core.PROSEKA_KR_CARDS:
+        high_tier: list[dict] = []
+        low_tier: list[dict] = []
+        for c in core.PROSEKA_KR_CARDS:
+            if not isinstance(c, dict) or c.get("char_id") != char_id:
+                continue
+            asset = core._resolve_card_asset_name(c)
+            if not asset or asset in seen_assets:
+                continue
+            seen_assets.add(asset)
+            try:
+                star_num = int(c.get("star_num") or 1)
+            except (TypeError, ValueError):
+                star_num = 1
+            if star_num >= 3:
+                high_tier.append(c)
+            else:
+                low_tier.append(c)
+        random.shuffle(high_tier)
+        random.shuffle(low_tier)
+        for c in (*high_tier, *low_tier):
+            candidates.append(c)
+            if len(candidates) >= max_candidates:
+                break
+
+    return candidates
+
+
 async def execute_and_build_attendance_response(interaction: discord.Interaction, bot_instance):
     guild_id = interaction.guild_id or 0
     guild_name = interaction.guild.name if interaction.guild else "개인 메시지(DM)"
@@ -158,15 +206,19 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
     )
     embed.set_footer(text="각 서버별 1일 1회 출석 가능 (매일 00:00 KST 초기화)")
 
-    card_obj = quote_info.get("card")
-    if card_obj:
-        img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, card_obj, "auto")
+    candidates = _build_attendance_card_candidates(quote_info, max_candidates=3)
+    for cand in candidates:
+        img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, cand, "auto")
         if img_bytes and filename:
             file = discord.File(io.BytesIO(img_bytes), filename=filename)
             embed.set_image(url=f"attachment://{filename}")
             return embed, file, quick_view
-        else:
-            embed.set_image(url=core.get_proseka_card_image_url(card_obj, "auto"))
+
+    for cand in candidates:
+        verified_url = core.get_verified_proseka_card_image_url(cand, "auto")
+        if verified_url:
+            embed.set_image(url=verified_url)
+            break
 
     return embed, None, quick_view
 

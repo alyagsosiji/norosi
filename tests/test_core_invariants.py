@@ -7593,6 +7593,180 @@ class TestFishingBanners(unittest.TestCase):
             comm_cog._STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
             cleanup()
 
+    def test_attendance_card_illustration_fallback_and_retry(self):
+        import asyncio
+        import io
+        import json
+        import os
+        import types
+        from unittest.mock import MagicMock, patch
+        import core
+        from cogs import dday
+
+        # 1) All 26 characters' fallback cards exist in proseka_kr_cache.json
+        cache_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "proseka_kr_cache.json")
+        with open(cache_path, "r", encoding="utf-8") as f:
+            cache_cards = json.load(f)
+        valid_assets = {c.get("assetbundleName") for c in cache_cards if isinstance(c, dict)}
+        fallback_cards = core.build_fallback_proseka_cards()
+        self.assertEqual(len({c["char_id"] for c in fallback_cards}), 26)
+        for fc in fallback_cards:
+            self.assertIn(
+                fc["assetbundleName"],
+                valid_assets,
+                f"Fallback asset {fc['assetbundleName']} missing from cache for char {fc['char_id']} ({fc['rarity_type']})",
+            )
+        miku_assets = {c["rarity_type"]: c["assetbundleName"] for c in fallback_cards if c["char_id"] == 21}
+        self.assertEqual(miku_assets["rarity_3"], "res021_no007")
+        self.assertEqual(miku_assets["rarity_4"], "res021_no008")
+        self.assertEqual(miku_assets["rarity_birthday"], "res021_no027")
+
+        # 2) _resolve_card_asset_name upgrades legacy _no001 awakenable card using real per-char map
+        orig_by_id = core.PROSEKA_KR_CARDS_BY_ID
+        try:
+            core.PROSEKA_KR_CARDS_BY_ID = {}
+            resolved = core._resolve_card_asset_name({
+                "id": 999999,
+                "char_id": 21,
+                "rarity_type": "rarity_4",
+                "star_num": 4,
+                "assetbundleName": "res021_no001",
+            })
+            self.assertEqual(resolved, "res021_no008")
+        finally:
+            core.PROSEKA_KR_CARDS_BY_ID = orig_by_id
+
+        # 3) fetch_proseka_card_image_bytes(card, "auto") falls back to after_training when normal returns 404,
+        #    caches under auto_normal, and does NOT leak after_training into normal_strict.
+        from PIL import Image
+        raw_pixels = bytes(((i * 37) ^ (i >> 3)) & 0xFF for i in range(64 * 64 * 3))
+        buf = io.BytesIO()
+        Image.frombytes("RGB", (64, 64), raw_pixels).save(buf, format="JPEG", quality=95)
+        img_payload = buf.getvalue()
+        self.assertGreater(len(img_payload), 1000)
+
+        fake_asset = "res021_test_no999"
+        test_card = {
+            "id": 999901,
+            "char_id": 21,
+            "rarity_type": "rarity_4",
+            "star_num": 4,
+            "assetbundleName": fake_asset,
+        }
+        cache_keys_to_clean = [
+            f"{fake_asset}:normal",
+            f"{fake_asset}:after_training",
+            f"{fake_asset}:auto_normal",
+            f"{fake_asset}:auto_after_training",
+        ]
+        seen_urls: list[str] = []
+
+        class _FakeResp:
+            def __init__(self, status_code: int, content: bytes = b""):
+                self.status_code = status_code
+                self.content = content
+
+        class _FakeSession:
+            def get(self, url, headers=None, timeout=None):
+                seen_urls.append(url)
+                if "card_after_training.webp" in url and "sekai-jp-assets/character/member/" in url:
+                    return _FakeResp(200, img_payload)
+                return _FakeResp(404, b"")
+
+        try:
+            with patch.object(core, "_get_http_session", return_value=_FakeSession()):
+                out_bytes, out_fn = core.fetch_proseka_card_image_bytes(test_card, "auto")
+                self.assertIsNotNone(out_bytes)
+                self.assertIn("after_training", out_fn)
+                self.assertTrue(any("card_normal" in u for u in seen_urls))
+                first_normal_idx = next(i for i, u in enumerate(seen_urls) if "card_normal" in u)
+                first_after_idx = next(i for i, u in enumerate(seen_urls) if "card_after_training" in u)
+                self.assertLess(first_normal_idx, first_after_idx)
+                self.assertTrue(any("sekai-en-assets" in u for u in seen_urls))
+                self.assertTrue(any("sekai-tc-assets" in u for u in seen_urls))
+                self.assertTrue(any("member_small" in u for u in seen_urls))
+                # No thumbnail/chara should be attempted before full after_training succeeded
+                self.assertFalse(any("thumbnail/chara" in u for u in seen_urls))
+
+                # Second "auto" call hits auto_normal cache with 0 additional HTTP requests
+                count_after_first = len(seen_urls)
+                out_bytes2, out_fn2 = core.fetch_proseka_card_image_bytes(test_card, "auto")
+                self.assertEqual(len(seen_urls), count_after_first)
+                self.assertEqual(out_fn2, out_fn)
+                self.assertEqual(out_bytes2, out_bytes)
+
+                # normal_strict must NOT return the cached after_training image
+                strict_bytes, strict_fn = core.fetch_proseka_card_image_bytes(test_card, "normal_strict")
+                self.assertIsNone(strict_bytes)
+                self.assertIsNone(strict_fn)
+                self.assertIsNotNone(core.get_verified_proseka_card_image_url(test_card, "auto"))
+                self.assertIsNone(core.get_verified_proseka_card_image_url(test_card, "normal_strict"))
+        finally:
+            with core._IMAGE_CACHE_LOCK:
+                for k in cache_keys_to_clean:
+                    core._IMAGE_BYTES_CACHE.pop(k, None)
+                    core._ASSET_URL_CACHE.pop(k, None)
+
+        # 4) execute_and_build_attendance_response retries alternate same-character card on failure
+        #    and omits embed image when all candidates fail without a verified cached URL.
+        cleanup = self._setup_temp_env()
+        try:
+            async def _run():
+                primary_c = {"id": 999101, "char_id": 21, "rarity_type": "rarity_4", "star_num": 4, "assetbundleName": "res021_fail_01"}
+                alt_c = {"id": 999102, "char_id": 21, "rarity_type": "rarity_4", "star_num": 4, "assetbundleName": "res021_ok_02"}
+                quote_stub = {
+                    "char_id": 21,
+                    "char_name": "하츠네 미쿠",
+                    "unit": "VIRTUAL SINGER",
+                    "quote": "테스트 대사",
+                    "source": "테스트 출처",
+                    "card": primary_c,
+                }
+                inter1 = types.SimpleNamespace(
+                    guild_id=100,
+                    guild=types.SimpleNamespace(id=100, name="일러스트서버"),
+                    user=types.SimpleNamespace(id=888111222, display_name="일러테스터", display_avatar=types.SimpleNamespace(url="https://example.com/a.png")),
+                )
+                fetch_calls = []
+
+                def _retry_fetch(card, mode="auto"):
+                    fetch_calls.append(card.get("assetbundleName"))
+                    if card.get("assetbundleName") == "res021_ok_02":
+                        return img_payload, "card_999102_normal.jpg"
+                    return None, None
+
+                orig_cards = core.PROSEKA_KR_CARDS
+                try:
+                    core.PROSEKA_KR_CARDS = [primary_c, alt_c]
+                    with (
+                        patch.object(core, "get_random_proseka_quote", return_value=quote_stub),
+                        patch.object(core, "fetch_proseka_card_image_bytes", side_effect=_retry_fetch),
+                    ):
+                        emb1, file1, _ = await dday.execute_and_build_attendance_response(inter1, MagicMock())
+                    self.assertEqual(fetch_calls, ["res021_fail_01", "res021_ok_02"])
+                    self.assertIsNotNone(file1)
+                    self.assertEqual(emb1.image.url, "attachment://card_999102_normal.jpg")
+
+                    # When all candidate fetches fail and no verified URL exists, image URL stays unset
+                    inter2 = types.SimpleNamespace(
+                        guild_id=101,
+                        guild=types.SimpleNamespace(id=101, name="실패서버"),
+                        user=types.SimpleNamespace(id=888111222, display_name="일러테스터", display_avatar=types.SimpleNamespace(url="https://example.com/a.png")),
+                    )
+                    with (
+                        patch.object(core, "get_random_proseka_quote", return_value=quote_stub),
+                        patch.object(core, "fetch_proseka_card_image_bytes", return_value=(None, None)),
+                    ):
+                        emb2, file2, _ = await dday.execute_and_build_attendance_response(inter2, MagicMock())
+                    self.assertIsNone(file2)
+                    self.assertIsNone(emb2.image.url)
+                finally:
+                    core.PROSEKA_KR_CARDS = orig_cards
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()

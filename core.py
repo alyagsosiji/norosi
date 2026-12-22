@@ -2107,16 +2107,63 @@ SERVER_DB_URLS = {
 }
 
 
-def build_fallback_proseka_cards():
-    fallback = []
-    idx = 1
-    fallback_asset_no = {
+# proseka_kr_cache.json 기준 캐릭터별 실존 초기 카드 assetbundleName 접미사 (rarity_1=no001, rarity_2=no002 기본)
+_FALLBACK_CHAR_ASSET_NOS: dict[int, dict[str, str]] = {
+    1: {"rarity_3": "no003", "rarity_4": "no004", "rarity_birthday": "no018"},
+    2: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no018"},
+    3: {"rarity_3": "no003", "rarity_4": "no006", "rarity_birthday": "no013"},
+    4: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no014"},
+    5: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no014"},
+    6: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no012"},
+    7: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no016"},
+    8: {"rarity_3": "no003", "rarity_4": "no006", "rarity_birthday": "no012"},
+    9: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no016"},
+    10: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no018"},
+    11: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no011"},
+    12: {"rarity_3": "no003", "rarity_4": "no007", "rarity_birthday": "no017"},
+    13: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no017"},
+    14: {"rarity_3": "no003", "rarity_4": "no007", "rarity_birthday": "no019"},
+    15: {"rarity_3": "no003", "rarity_4": "no007", "rarity_birthday": "no016"},
+    16: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no018"},
+    17: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no016"},
+    18: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no016"},
+    19: {"rarity_3": "no003", "rarity_4": "no006", "rarity_birthday": "no016"},
+    20: {"rarity_3": "no003", "rarity_4": "no006", "rarity_birthday": "no020"},
+    21: {"rarity_3": "no007", "rarity_4": "no008", "rarity_birthday": "no027"},
+    22: {"rarity_3": "no003", "rarity_4": "no004", "rarity_birthday": "no014"},
+    23: {"rarity_3": "no003", "rarity_4": "no004", "rarity_birthday": "no014"},
+    24: {"rarity_3": "no003", "rarity_4": "no005", "rarity_birthday": "no016"},
+    25: {"rarity_3": "no003", "rarity_4": "no006", "rarity_birthday": "no014"},
+    26: {"rarity_3": "no003", "rarity_4": "no006", "rarity_birthday": "no014"},
+}
+
+
+def _get_fallback_card_asset_name(char_id: int, rarity_type: str | None = None, star_num: int | None = None) -> str:
+    r_type = rarity_type
+    if not r_type:
+        if star_num == 3:
+            r_type = "rarity_3"
+        elif star_num == 4:
+            r_type = "rarity_4"
+        elif star_num == 2:
+            r_type = "rarity_2"
+        else:
+            r_type = "rarity_1"
+    default_nos = {
         "rarity_1": "no001",
         "rarity_2": "no002",
         "rarity_3": "no003",
-        "rarity_4": "no004",
-        "rarity_birthday": "no004",
+        "rarity_4": "no005",
+        "rarity_birthday": "no001",
     }
+    char_nos = _FALLBACK_CHAR_ASSET_NOS.get(char_id, {})
+    asset_no = char_nos.get(r_type) or default_nos.get(r_type, "no001")
+    return f"res{char_id:03d}_{asset_no}"
+
+
+def build_fallback_proseka_cards():
+    fallback = []
+    idx = 1
     for char_id, cinfo in CHARACTER_MAP.items():
         for r_type, l_label, is_lim in [
             ("rarity_4", "통상", False),
@@ -2127,7 +2174,6 @@ def build_fallback_proseka_cards():
             ("rarity_2", "통상", False),
             ("rarity_1", "통상", False)
         ]:
-            asset_no = fallback_asset_no.get(r_type, "no001")
             fallback.append({
                 "id": idx,
                 "char_id": char_id,
@@ -2142,7 +2188,7 @@ def build_fallback_proseka_cards():
                 "attr": "❄️쿨",
                 "limit_label": l_label,
                 "is_limited": is_lim,
-                "assetbundleName": f"res{char_id:03d}_{asset_no}",
+                "assetbundleName": _get_fallback_card_asset_name(char_id, r_type),
                 "gachaPhrase": DEFAULT_CHARACTER_QUOTES.get(char_id, "")
             })
             idx += 1
@@ -3237,10 +3283,13 @@ def get_random_proseka_quote(preferred_oshi: str = None, preferred_card: dict = 
     if preferred_card and preferred_oshi and result.get("char_name") == preferred_oshi:
         result["card"] = preferred_card
     elif not result.get("card") and PROSEKA_KR_CARDS:
+        char_id = result.get("char_id")
         char_cards = [
             c for c in PROSEKA_KR_CARDS
-            if c.get("char_id") == result.get("char_id") and c.get("star_num", 1) >= 3
+            if c.get("char_id") == char_id and c.get("star_num", 1) >= 3
         ]
+        if not char_cards:
+            char_cards = [c for c in PROSEKA_KR_CARDS if c.get("char_id") == char_id]
         if char_cards:
             result["card"] = random.choice(char_cards)
 
@@ -3309,18 +3358,20 @@ def _resolve_card_asset_name(card: dict) -> str | None:
         if awakenable and asset_name.endswith("_no001"):
             char_id = card.get("char_id")
             if isinstance(char_id, int) and char_id in CHARACTER_MAP:
-                r_type = card.get("rarity_type")
-                fallback_no = "no003" if (r_type == "rarity_3" or card.get("star_num") == 3) else "no004"
-                return f"res{char_id:03d}_{fallback_no}"
+                return _get_fallback_card_asset_name(
+                    char_id,
+                    card.get("rarity_type"),
+                    card.get("star_num"),
+                )
         return asset_name
     return None
 
 
 def fetch_proseka_card_image_bytes(card: dict, mode: str = "auto"):
     """
-    카드의 일러스트를 한섭/일섭 에셋 서버에서 고속 조회하여 바이트로 반환.
-    인메모리 LRU 캐시(_IMAGE_BYTES_CACHE)와 다중 CDN·특훈 전 폴백, JPEG 변환을 적용해
-    디스코드 임베드 일러스트 표시 실패 및 타임아웃을 완벽히 방지합니다.
+    카드의 일러스트를 한섭/일섭/영섭/중섭 에셋 서버에서 고속 조회하여 바이트로 반환.
+    인메모리 LRU 캐시(_IMAGE_BYTES_CACHE)와 다중 CDN·특훈 전/후 폴백, JPEG 변환을 적용해
+    디스코드 임베드 일러스트 표시 실패 및 타임아웃을 방지합니다.
     """
     if not card:
         return None, None
@@ -3330,22 +3381,43 @@ def fetch_proseka_card_image_bytes(card: dict, mode: str = "auto"):
         return None, None
 
     awakenable = can_card_awaken(card)
-    if not awakenable or mode not in ("after_training", "after_training_strict"):
+    if mode == "normal_strict":
         target_sfx = "normal"
         suffixes = ["normal"]
+        fallback_cache_key = None
     elif mode == "after_training_strict":
         target_sfx = "after_training"
         suffixes = ["after_training"]
+        fallback_cache_key = None
+    elif mode == "after_training":
+        if awakenable:
+            target_sfx = "after_training"
+            suffixes = ["after_training", "normal"]
+            fallback_cache_key = f"{asset_name}:auto_after_training"
+        else:
+            target_sfx = "normal"
+            suffixes = ["normal"]
+            fallback_cache_key = None
     else:
-        target_sfx = "after_training"
-        suffixes = ["after_training", "normal"]
+        target_sfx = "normal"
+        if awakenable:
+            suffixes = ["normal", "after_training"]
+            fallback_cache_key = f"{asset_name}:auto_normal"
+        else:
+            suffixes = ["normal"]
+            fallback_cache_key = None
 
     cache_key = f"{asset_name}:{target_sfx}"
     with _IMAGE_CACHE_LOCK:
         if cache_key in _IMAGE_BYTES_CACHE:
             _IMAGE_BYTES_CACHE.move_to_end(cache_key)
             return _IMAGE_BYTES_CACHE[cache_key]
+        if fallback_cache_key and fallback_cache_key in _IMAGE_BYTES_CACHE:
+            _IMAGE_BYTES_CACHE.move_to_end(fallback_cache_key)
+            return _IMAGE_BYTES_CACHE[fallback_cache_key]
         cached_url = _ASSET_URL_CACHE.get(cache_key)
+        if not cached_url and fallback_cache_key:
+            cached_url = _ASSET_URL_CACHE.get(fallback_cache_key)
 
     candidate_pairs: list[tuple[str, str]] = []
     seen_urls: set[str] = set()
@@ -3353,13 +3425,27 @@ def fetch_proseka_card_image_bytes(card: dict, mode: str = "auto"):
         candidate_pairs.append((cached_url, target_sfx))
         seen_urls.add(cached_url)
 
+    # 1패스: 고해상도 카드 일러스트 우선 (normal 실패 시 소형 썸네일보다 after_training 원화를 우선)
     for sfx in suffixes:
         for u in (
             f"https://storage.sekai.best/sekai-jp-assets/character/member/{asset_name}/card_{sfx}.webp",
             f"https://storage.sekai.best/sekai-kr-assets/character/member/{asset_name}/card_{sfx}.webp",
             f"https://storage.sekai.best/sekai-jp-assets/character/member/{asset_name}_rip/card_{sfx}.webp",
+            f"https://storage.sekai.best/sekai-kr-assets/character/member/{asset_name}_rip/card_{sfx}.webp",
+            f"https://storage.sekai.best/sekai-jp-assets/character/member_small/{asset_name}/card_{sfx}.webp",
+            f"https://storage.sekai.best/sekai-kr-assets/character/member_small/{asset_name}/card_{sfx}.webp",
+            f"https://storage.sekai.best/sekai-en-assets/character/member/{asset_name}/card_{sfx}.webp",
+            f"https://storage.sekai.best/sekai-tc-assets/character/member/{asset_name}/card_{sfx}.webp",
             f"https://storage.sekai.best/sekai-jp-assets/character/member/{asset_name}/card_{sfx}.png",
             f"https://storage.sekai.best/sekai-kr-assets/character/member/{asset_name}/card_{sfx}.png",
+        ):
+            if u not in seen_urls:
+                seen_urls.add(u)
+                candidate_pairs.append((u, sfx))
+
+    # 2패스: 최후 수단 정사각형 썸네일 폴백
+    for sfx in suffixes:
+        for u in (
             f"https://storage.sekai.best/sekai-jp-assets/thumbnail/chara/{asset_name}_{sfx}.webp",
             f"https://storage.sekai.best/sekai-kr-assets/thumbnail/chara/{asset_name}_{sfx}.webp",
         ):
@@ -3373,10 +3459,14 @@ def fetch_proseka_card_image_bytes(card: dict, mode: str = "auto"):
         "Origin": "https://sekai.best"
     }
     sess = _get_http_session()
+    deadline = time.monotonic() + 8.0
 
     for url, used_sfx in candidate_pairs:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         try:
-            res = sess.get(url, headers=headers, timeout=4.5)
+            res = sess.get(url, headers=headers, timeout=min(3.0, max(0.8, remaining)))
             if res.status_code == 200 and len(res.content) > 1000:
                 out_bytes = res.content
                 ext = "png" if url.endswith(".png") else "webp"
@@ -3405,11 +3495,15 @@ def fetch_proseka_card_image_bytes(card: dict, mode: str = "auto"):
                     _ASSET_URL_CACHE[used_key] = url
                     if used_sfx == target_sfx:
                         _ASSET_URL_CACHE[cache_key] = url
+                    if fallback_cache_key:
+                        _ASSET_URL_CACHE[fallback_cache_key] = url
                     while len(_ASSET_URL_CACHE) > MAX_ASSET_URL_CACHE_SIZE:
                         _ASSET_URL_CACHE.popitem(last=False)
                     _IMAGE_BYTES_CACHE[used_key] = (out_bytes, filename)
                     if used_sfx == target_sfx:
                         _IMAGE_BYTES_CACHE[cache_key] = (out_bytes, filename)
+                    if fallback_cache_key:
+                        _IMAGE_BYTES_CACHE[fallback_cache_key] = (out_bytes, filename)
                     while len(_IMAGE_BYTES_CACHE) > MAX_IMAGE_CACHE_SIZE:
                         _IMAGE_BYTES_CACHE.popitem(last=False)
                 return out_bytes, filename
@@ -3419,18 +3513,45 @@ def fetch_proseka_card_image_bytes(card: dict, mode: str = "auto"):
     return None, None
 
 
+def get_verified_proseka_card_image_url(card: dict, mode: str = "normal") -> str | None:
+    """실제 다운로드로 검증되어 _ASSET_URL_CACHE에 저장된 카드 이미지 URL만 반환합니다."""
+    if not card:
+        return None
+    asset_name = _resolve_card_asset_name(card)
+    if not asset_name:
+        return None
+
+    awakenable = can_card_awaken(card)
+    if mode == "normal_strict":
+        keys = [f"{asset_name}:normal"]
+    elif mode == "after_training_strict":
+        keys = [f"{asset_name}:after_training"]
+    elif mode == "after_training" and awakenable:
+        keys = [f"{asset_name}:after_training", f"{asset_name}:auto_after_training", f"{asset_name}:normal"]
+    else:
+        keys = [f"{asset_name}:normal", f"{asset_name}:auto_normal"]
+        if awakenable:
+            keys.append(f"{asset_name}:after_training")
+
+    with _IMAGE_CACHE_LOCK:
+        for k in keys:
+            cached = _ASSET_URL_CACHE.get(k)
+            if cached:
+                return cached
+    return None
+
+
 def get_proseka_card_image_url(card: dict, mode: str = "normal") -> str:
-    """카드의 직접 퍼블릭 CDN 이미지 URL을 반환 (바이트 다운로드 실패 시에도 임베드에 100% 표시 보장)"""
+    """카드의 직접 퍼블릭 CDN 이미지 URL을 반환 (검증된 캐시 URL 우선)"""
     if not card:
         return "https://storage.sekai.best/sekai-jp-assets/character/member/res017_no001/card_normal.webp"
 
-    asset_name = _resolve_card_asset_name(card) or "res017_no001"
+    verified = get_verified_proseka_card_image_url(card, mode)
+    if verified:
+        return verified
 
+    asset_name = _resolve_card_asset_name(card) or "res017_no001"
     target_sfx = "after_training" if (mode in ("after_training", "after_training_strict") and can_card_awaken(card)) else "normal"
-    with _IMAGE_CACHE_LOCK:
-        cached = _ASSET_URL_CACHE.get(f"{asset_name}:{target_sfx}")
-        if cached:
-            return cached
     return f"https://storage.sekai.best/sekai-jp-assets/character/member/{asset_name}/card_{target_sfx}.webp"
 
 
@@ -3442,7 +3563,7 @@ def build_dual_proseka_card_image_bytes(card: dict) -> tuple[bytes | None, str |
     if not card:
         return None, None
     if not can_card_awaken(card):
-        return fetch_proseka_card_image_bytes(card, "normal")
+        return fetch_proseka_card_image_bytes(card, "normal_strict")
 
     asset_name = _resolve_card_asset_name(card)
     if asset_name:
@@ -3454,8 +3575,8 @@ def build_dual_proseka_card_image_bytes(card: dict) -> tuple[bytes | None, str |
     else:
         dual_key = None
 
-    norm_bytes, norm_fn = fetch_proseka_card_image_bytes(card, "normal")
-    train_bytes, train_fn = fetch_proseka_card_image_bytes(card, "after_training")
+    norm_bytes, norm_fn = fetch_proseka_card_image_bytes(card, "normal_strict")
+    train_bytes, train_fn = fetch_proseka_card_image_bytes(card, "after_training_strict")
     if Image is None or ImageDraw is None or not norm_bytes or not train_bytes:
         return (train_bytes, train_fn) if train_bytes else (norm_bytes, norm_fn)
 

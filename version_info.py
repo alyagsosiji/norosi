@@ -12,6 +12,27 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-22",
+        "title": "출석체크 일부 카드 일러스트 오류 해결",
+        "user_notes": {
+            "fixed": [
+                "출석체크 시 일부 카드에서 **일러스트가 깨지거나 보이지 않던 문제**를 해결했어요 (특훈 전 이미지가 없는 특별·극장판 카드 등은 자동으로 특훈 후 일러스트로 대체 표시).",
+                "기본 폴백 카드 경로에 존재하지 않는 에셋 번호가 들어가던 문제를 캐릭터별 실제 카드 기준으로 바로잡고, `kr`/`en`/`tc`/`member_small` 경로 폴백과 응답 시간 상한을 추가했어요.",
+                "첫 카드 이미지 불러오기에 실패하면 같은 캐릭터의 다른 카드로 자동 재시도하고, 모든 시도가 실패하면 깨진 이미지 링크를 붙이지 않도록 개선했어요.",
+            ],
+            "improved": [
+                "기존과 동일하게 특훈 전 일러스트가 있는 카드는 **특훈 전**을 기본으로 보여주고, 비교 이미지 생성 시에는 특훈 전·후가 중복되지 않도록 엄격 모드로 분리했어요.",
+            ],
+        },
+        "fixed": [
+            "core.py: _FALLBACK_CHAR_ASSET_NOS 및 _get_fallback_card_asset_name() 추가(26명 실존 초기 assetbundleName 반영), build_fallback_proseka_cards() 및 _resolve_card_asset_name() 교체",
+            "core.py: fetch_proseka_card_image_bytes() auto/normal 모드 특훈 후 폴백·auto_normal 캐시 분리·다중 CDN(kr _rip/member_small/en/tc) 2패스 우선순위·8초 예산 적용, get_verified_proseka_card_image_url() 추가 및 get_proseka_card_image_url() 연동, build_dual_proseka_card_image_bytes() strict 모드 적용, get_random_proseka_quote() 빈 카드 폴백",
+            "cogs/dday.py: _build_attendance_card_candidates() 추가 및 execute_and_build_attendance_response() 동일 캐릭터 최대 3장 재시도·미검증 깨진 CDN URL 부착 차단",
+            "tests/test_core_invariants.py: test_attendance_card_illustration_fallback_and_retry 회귀 테스트 추가",
+        ],
+    },
+    {
+        "commit": "71a9f0c",
+        "date": "2026-12-22",
         "title": "자동 고정 메시지 전용 웹훅 '무로시' 전송 전환",
         "user_notes": {
             "added": [
