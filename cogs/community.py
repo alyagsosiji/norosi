@@ -17,7 +17,7 @@ import datetime
 import re
 import time
 import urllib.parse
-from typing import Optional
+from typing import Any, Optional
 
 import discord
 from discord import app_commands
@@ -37,6 +37,12 @@ from cogs.emoji_upscale import (
 )
 
 CLEAN_LINK_WEBHOOK_NAME = "norosi-clean-link"
+STICKY_WEBHOOK_NAME = "무로시"
+_STICKY_WEBHOOK_CACHE: dict[int, discord.Webhook] = {}
+_STICKY_WEBHOOK_LOCKS: dict[int, asyncio.Lock] = {}
+_STICKY_WEBHOOK_PERM_NOTICED_CHANNELS: set[int] = set()
+_STICKY_WEBHOOK_AVATAR_BYTES_CACHE: dict[str, bytes] = {}
+_STICKY_WEBHOOK_HAS_UPLOADED_AVATAR: set[int] = set()
 
 _MEDIA_UNFURL_HOSTS = frozenset({
     "youtube.com",
@@ -179,13 +185,345 @@ def _build_sticky_text(cfg: dict) -> str:
 def _build_sticky_payload(cfg: dict, *, for_edit: bool = False) -> dict:
     use_embed = bool(cfg.get("use_embed", True))
     if use_embed:
+        emb = _build_sticky_embed(cfg)
         if for_edit:
-            return {"content": None, "embed": _build_sticky_embed(cfg)}
-        return {"embed": _build_sticky_embed(cfg)}
+            return {"content": None, "embeds": [emb]}
+        return {"embed": emb}
     text_body = _build_sticky_text(cfg)
     if for_edit:
-        return {"content": text_body, "embed": None}
+        return {"content": text_body, "embeds": []}
     return {"content": text_body}
+
+
+def _clean_sticky_webhook_avatar_url(asset: Any) -> Optional[str]:
+    """디스코드 웹훅 avatar_url 규격에 맞춰 쿼리 스트링을 제거하고 정적 .png URL로 정리합니다."""
+    raw_url = getattr(asset, "url", None) if asset is not None else None
+    if not isinstance(raw_url, str):
+        return None
+    base = raw_url.split("?", 1)[0].strip()
+    if not base.startswith(("http://", "https://")):
+        return None
+    if "/embed/avatars/" in base:
+        return base
+    lower = base.lower()
+    for ext in (".gif", ".webp", ".jpeg", ".jpg"):
+        if lower.endswith(ext):
+            base = base[: -len(ext)] + ".png"
+            break
+    return base
+
+
+def _resolve_sticky_bot_avatar_asset(bot: Any = None, guild: discord.Guild | None = None) -> Any:
+    """무로시(봇) 프로필 사진 자산을 우선순위에 따라 조회합니다."""
+    candidates: list[Any] = []
+    b_user = getattr(bot, "user", None) if bot is not None else None
+    if b_user is not None:
+        candidates.append(getattr(b_user, "display_avatar", None))
+        candidates.append(getattr(b_user, "avatar", None))
+    g_me = getattr(guild, "me", None) if guild is not None else None
+    if g_me is not None:
+        candidates.append(getattr(g_me, "display_avatar", None))
+        candidates.append(getattr(g_me, "avatar", None))
+    first_non_none = None
+    for asset in candidates:
+        if asset is None:
+            continue
+        if first_non_none is None:
+            first_non_none = asset
+        if _clean_sticky_webhook_avatar_url(asset):
+            return asset
+    return first_non_none
+
+
+async def _fetch_sticky_bot_avatar_bytes(bot: Any = None, guild: discord.Guild | None = None) -> Optional[bytes]:
+    """웹훅 생성/갱신용 무로시(봇) 256px PNG 프로필 사진 바이트를 조회하고 캐싱합니다."""
+    asset = _resolve_sticky_bot_avatar_asset(bot=bot, guild=guild)
+    if asset is None:
+        return None
+    cache_key = _clean_sticky_webhook_avatar_url(asset) or ""
+    if cache_key and cache_key in _STICKY_WEBHOOK_AVATAR_BYTES_CACHE:
+        return _STICKY_WEBHOOK_AVATAR_BYTES_CACHE[cache_key]
+    target_asset = asset
+    if hasattr(asset, "replace") and "/embed/avatars/" not in str(getattr(asset, "url", "")):
+        try:
+            target_asset = asset.replace(format="png", size=256)
+        except Exception:
+            target_asset = asset
+    read_fn = getattr(target_asset, "read", None)
+    if not callable(read_fn):
+        return None
+    try:
+        raw = await asyncio.wait_for(read_fn(), timeout=5.0)
+        if isinstance(raw, (bytes, bytearray)) and 0 < len(raw) <= 8 * 1024 * 1024:
+            data = bytes(raw)
+            if cache_key:
+                if len(_STICKY_WEBHOOK_AVATAR_BYTES_CACHE) >= 10:
+                    _STICKY_WEBHOOK_AVATAR_BYTES_CACHE.pop(next(iter(_STICKY_WEBHOOK_AVATAR_BYTES_CACHE)), None)
+                _STICKY_WEBHOOK_AVATAR_BYTES_CACHE[cache_key] = data
+            return data
+    except Exception:
+        return None
+    return None
+
+
+def _resolve_sticky_webhook_target(channel: discord.abc.Messageable | None) -> tuple[Any, Optional[discord.Thread]]:
+    """스레드인 경우 부모 채널과 스레드 객체를 함께 반환합니다."""
+    if isinstance(channel, discord.Thread) and getattr(channel, "parent", None) is not None:
+        return channel.parent, channel
+    return channel, None
+
+
+def _can_use_sticky_webhook(channel: discord.abc.Messageable | None, guild: discord.Guild | None = None) -> bool:
+    """대상 채널에서 전용 고정 메시지 웹훅(무로시)을 생성·사용할 수 있는지 엄격하게 확인합니다."""
+    base_channel, _ = _resolve_sticky_webhook_target(channel)
+    if base_channel is None:
+        return False
+    if not callable(getattr(base_channel, "webhooks", None)) or not callable(getattr(base_channel, "create_webhook", None)):
+        return False
+    g = guild if guild is not None else getattr(base_channel, "guild", None)
+    me = getattr(g, "me", None) if g is not None else None
+    if me is None or not callable(getattr(base_channel, "permissions_for", None)):
+        return False
+    try:
+        perms = base_channel.permissions_for(me)
+    except Exception:
+        return False
+    return getattr(perms, "manage_webhooks", None) is True
+
+
+async def _get_or_create_sticky_webhook(
+    base_channel: Any,
+    guild: discord.Guild | None = None,
+    *,
+    bot: Any = None,
+    bot_user_id: int | None = None,
+) -> Optional[discord.Webhook]:
+    """채널별 전용 웹훅(무로시)을 캐시 조회·아바타 보완·생성합니다 (감사 로그 웹훅과 공용 재사용)."""
+    if not _can_use_sticky_webhook(base_channel, guild):
+        return None
+    ch_id = getattr(base_channel, "id", None)
+    if not ch_id:
+        return None
+    cached = _STICKY_WEBHOOK_CACHE.get(ch_id)
+    if cached is not None:
+        return cached
+
+    if len(_STICKY_WEBHOOK_LOCKS) > 500:
+        for k in list(_STICKY_WEBHOOK_LOCKS.keys())[:100]:
+            if not _STICKY_WEBHOOK_LOCKS[k].locked():
+                _STICKY_WEBHOOK_LOCKS.pop(k, None)
+    lock = _STICKY_WEBHOOK_LOCKS.setdefault(ch_id, asyncio.Lock())
+    async with lock:
+        cached = _STICKY_WEBHOOK_CACHE.get(ch_id)
+        if cached is not None:
+            return cached
+        try:
+            webhooks = await base_channel.webhooks()
+            existing = next(
+                (w for w in webhooks if getattr(w, "name", None) == STICKY_WEBHOOK_NAME and getattr(w, "token", None)),
+                None,
+            )
+            if existing is not None:
+                if getattr(existing, "avatar", None) is not None:
+                    ex_id = getattr(existing, "id", None)
+                    if ex_id is not None:
+                        _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.add(ex_id)
+                elif callable(getattr(existing, "edit", None)):
+                    avatar_bytes = await _fetch_sticky_bot_avatar_bytes(bot=bot, guild=guild)
+                    if avatar_bytes is not None:
+                        try:
+                            edited = await existing.edit(avatar=avatar_bytes)
+                            if edited is not None:
+                                existing = edited
+                            ex_id = getattr(existing, "id", None)
+                            if ex_id is not None:
+                                _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.add(ex_id)
+                        except Exception:
+                            pass
+            if not existing:
+                avatar_bytes = await _fetch_sticky_bot_avatar_bytes(bot=bot, guild=guild)
+                create_kw: dict[str, Any] = {
+                    "name": STICKY_WEBHOOK_NAME,
+                    "reason": "무로시 자동 고정 메시지 전용 웹훅 생성",
+                }
+                if avatar_bytes is not None:
+                    create_kw["avatar"] = avatar_bytes
+                try:
+                    existing = await base_channel.create_webhook(**create_kw)
+                    if existing is not None and (avatar_bytes is not None or getattr(existing, "avatar", None) is not None):
+                        ex_id = getattr(existing, "id", None)
+                        if ex_id is not None:
+                            _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.add(ex_id)
+                except discord.HTTPException:
+                    if bot_user_id:
+                        existing = next(
+                            (
+                                w for w in webhooks
+                                if getattr(getattr(w, "user", None), "id", None) == bot_user_id and getattr(w, "token", None)
+                            ),
+                            None,
+                        )
+                    if existing is not None and getattr(existing, "avatar", None) is not None:
+                        ex_id = getattr(existing, "id", None)
+                        if ex_id is not None:
+                            _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.add(ex_id)
+                    if not existing:
+                        return None
+            if existing is not None:
+                if len(_STICKY_WEBHOOK_CACHE) >= 500:
+                    _STICKY_WEBHOOK_CACHE.pop(next(iter(_STICKY_WEBHOOK_CACHE)), None)
+                _STICKY_WEBHOOK_CACHE[ch_id] = existing
+                return existing
+            return None
+        except Exception:
+            return None
+
+
+async def _send_sticky_via_webhook(
+    channel: discord.abc.Messageable,
+    cfg: dict,
+    *,
+    guild: discord.Guild | None = None,
+    bot: Any = None,
+    emit_perm_notice: bool = True,
+) -> tuple[Optional[Any], str]:
+    """자동 고정 메시지를 전용 웹훅(무로시)으로만 전송하고, 실패·권한 부족 시 봇 기본 전송 없이 1회 안내만 보냅니다."""
+    g = guild if guild is not None else getattr(channel, "guild", None)
+    base_channel, thread_obj = _resolve_sticky_webhook_target(channel)
+    bot_uid = getattr(getattr(bot, "user", None), "id", None)
+    can_wh = _can_use_sticky_webhook(base_channel, g)
+    wh = (
+        await _get_or_create_sticky_webhook(base_channel, g, bot=bot, bot_user_id=bot_uid)
+        if can_wh
+        else None
+    )
+    if wh is not None:
+        wh_avatar = _clean_sticky_webhook_avatar_url(_resolve_sticky_bot_avatar_asset(bot=bot, guild=g))
+        wh_kwargs: dict[str, Any] = dict(_build_sticky_payload(cfg))
+        wh_kwargs["username"] = STICKY_WEBHOOK_NAME
+        has_native_avatar = (
+            getattr(wh, "avatar", None) is not None
+            or getattr(wh, "id", None) in _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR
+        )
+        if not has_native_avatar and wh_avatar:
+            wh_kwargs["avatar_url"] = wh_avatar
+        if thread_obj is not None:
+            wh_kwargs["thread"] = thread_obj
+        wh_kwargs["allowed_mentions"] = discord.AllowedMentions.none()
+        wh_kwargs["wait"] = True
+
+        try:
+            sent = await wh.send(**wh_kwargs)
+            _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(channel, "id", None))
+            _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
+            return sent, "webhook"
+        except discord.NotFound:
+            _STICKY_WEBHOOK_CACHE.pop(getattr(base_channel, "id", 0), None)
+            _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.discard(getattr(wh, "id", None))
+            fresh_wh = await _get_or_create_sticky_webhook(base_channel, g, bot=bot, bot_user_id=bot_uid)
+            if fresh_wh is not None:
+                fresh_has_native = (
+                    getattr(fresh_wh, "avatar", None) is not None
+                    or getattr(fresh_wh, "id", None) in _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR
+                )
+                if fresh_has_native:
+                    wh_kwargs.pop("avatar_url", None)
+                elif wh_avatar:
+                    wh_kwargs["avatar_url"] = wh_avatar
+                try:
+                    sent = await fresh_wh.send(**wh_kwargs)
+                    _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(channel, "id", None))
+                    _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
+                    return sent, "webhook"
+                except Exception as retry_err:
+                    print(f"⚠️ [고정메시지 웹훅 재전송 실패] {type(retry_err).__name__}: {retry_err}", flush=True)
+        except Exception as we:
+            print(f"⚠️ [고정메시지 웹훅 전송 실패] {type(we).__name__}: {we}", flush=True)
+
+    mode = "blocked_permission" if not can_wh else "webhook_failed"
+    if emit_perm_notice:
+        notice_key = getattr(channel, "id", None) or getattr(base_channel, "id", None)
+        if notice_key and notice_key not in _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS:
+            if len(_STICKY_WEBHOOK_PERM_NOTICED_CHANNELS) >= 2000:
+                _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+            _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.add(notice_key)
+            notice_embed = discord.Embed(
+                title="⚠️ 자동 고정 메시지 웹훅 권한 안내",
+                description=(
+                    "이 채널의 자동 고정 메시지는 전용 웹훅 **무로시** 명의로만 전송되며, 봇 기본 계정으로는 전송하지 않습니다.\n\n"
+                    "🔧 **해결 방법:** 이 채널(또는 서버 역할)에서 봇에게 **웹훅 관리** (`Manage Webhooks`) 권한을 부여해 주세요.\n"
+                    "-# 권한이 부여되면 다음 메시지부터 자동으로 정상 전송됩니다. (이 안내는 채널당 1회만 표시됩니다.)"
+                ),
+                color=discord.Color.orange(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+            try:
+                await channel.send(embed=notice_embed)
+            except Exception:
+                pass
+    return None, mode
+
+
+async def _delete_sticky_message(
+    channel: discord.abc.Messageable,
+    message_id: int,
+    *,
+    guild: discord.Guild | None = None,
+    bot: Any = None,
+) -> bool:
+    """기존 자동 고정 메시지를 웹훅 우선으로 삭제하고, 실패 시 레거시 봇 메시지 삭제 경로로 폴백합니다."""
+    if not message_id:
+        return False
+    g = guild if guild is not None else getattr(channel, "guild", None)
+    base_channel, thread_obj = _resolve_sticky_webhook_target(channel)
+    bot_uid = getattr(getattr(bot, "user", None), "id", None)
+    if _can_use_sticky_webhook(base_channel, g):
+        wh = await _get_or_create_sticky_webhook(base_channel, g, bot=bot, bot_user_id=bot_uid)
+        if wh is not None and callable(getattr(wh, "delete_message", None)):
+            thread_kw = {"thread": thread_obj} if thread_obj is not None else {}
+            try:
+                await wh.delete_message(int(message_id), **thread_kw)
+                return True
+            except Exception:
+                pass
+    try:
+        old_msg = await channel.fetch_message(int(message_id))
+        await old_msg.delete()
+        return True
+    except Exception:
+        return False
+
+
+async def _edit_sticky_message(
+    channel: discord.abc.Messageable,
+    message_id: int,
+    cfg: dict,
+    *,
+    guild: discord.Guild | None = None,
+    bot: Any = None,
+) -> bool:
+    """기존 자동 고정 메시지를 웹훅 우선으로 수정하고, 실패 시 레거시 봇 메시지 수정 경로로 폴백합니다."""
+    if not message_id:
+        return False
+    payload = _build_sticky_payload(cfg, for_edit=True)
+    g = guild if guild is not None else getattr(channel, "guild", None)
+    base_channel, thread_obj = _resolve_sticky_webhook_target(channel)
+    bot_uid = getattr(getattr(bot, "user", None), "id", None)
+    if _can_use_sticky_webhook(base_channel, g):
+        wh = await _get_or_create_sticky_webhook(base_channel, g, bot=bot, bot_user_id=bot_uid)
+        if wh is not None and callable(getattr(wh, "edit_message", None)):
+            thread_kw = {"thread": thread_obj} if thread_obj is not None else {}
+            try:
+                await wh.edit_message(int(message_id), **payload, **thread_kw)
+                return True
+            except Exception:
+                pass
+    try:
+        live_msg = await channel.fetch_message(int(message_id))
+        await live_msg.edit(**payload)
+        return True
+    except Exception:
+        return False
 
 
 def _build_relay_active_embed(story: dict) -> discord.Embed:
@@ -351,12 +689,6 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
                 return prev.get("last_message_id") if prev else None
 
         prev_msg_id = await asyncio.to_thread(_get_prev_id)
-        if prev_msg_id:
-            try:
-                old_msg = await self.channel.fetch_message(int(prev_msg_id))
-                await old_msg.delete()
-            except Exception:
-                pass
 
         preview_cfg = {
             "title": (title_val or "").strip()[:120],
@@ -367,14 +699,32 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
             "delay_sec": parsed_dl,
             "trigger_mode": eff_mode,
         }
-        try:
-            posted = await self.channel.send(**_build_sticky_payload(preview_cfg))
-        except discord.Forbidden:
-            await interaction.followup.send(f"❌ {self.channel.mention} 채널에 메시지를 전송할 권한이 없습니다.", ephemeral=True)
+        posted, delivery_mode = await _send_sticky_via_webhook(
+            self.channel,
+            preview_cfg,
+            guild=interaction.guild,
+            bot=getattr(interaction, "client", None),
+            emit_perm_notice=False,
+        )
+        if posted is None:
+            if delivery_mode == "blocked_permission":
+                err_msg = (
+                    f"❌ {self.channel.mention} 채널에서 전용 웹훅 **무로시** 명의로 고정 메시지를 보낼 수 없습니다.\n"
+                    "• 자동 고정 메시지는 봇 기본 계정으로 대체 전송하지 않습니다.\n"
+                    "• 해당 채널(또는 서버 역할)에서 봇에게 **웹훅 관리** (`Manage Webhooks`) 권한을 부여한 뒤 다시 시도해 주세요."
+                )
+            else:
+                err_msg = f"❌ {self.channel.mention} 채널의 **무로시** 웹훅으로 고정 메시지를 전송하지 못했습니다. 잠시 후 다시 시도해 주세요."
+            await interaction.followup.send(err_msg, ephemeral=True)
             return
-        except Exception as e:
-            await interaction.followup.send(f"❌ 고정 메시지 전송 중 오류가 발생했습니다: `{e}`", ephemeral=True)
-            return
+
+        if prev_msg_id and int(prev_msg_id) != int(posted.id):
+            await _delete_sticky_message(
+                self.channel,
+                int(prev_msg_id),
+                guild=interaction.guild,
+                bot=getattr(interaction, "client", None),
+            )
 
         def _save_sticky():
             with core._DATA_LOCK:
@@ -410,7 +760,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
             self.parent_view._refresh_components()
             await interaction.followup.send(
                 content=(
-                    f"✅ {self.channel.mention} 채널에 **자동 고정 메시지**가 등록되어 하단에 게시되었습니다!\n"
+                    f"✅ {self.channel.mention} 채널에 전용 웹훅 **무로시** 명의로 **자동 고정 메시지**가 등록되어 하단에 게시되었습니다!\n"
                     f"• **갱신 조건:** {community_core.format_sticky_trigger_summary(cfg)} · "
                     f"**표시 형태:** {fmt_badge}"
                 ),
@@ -423,7 +773,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
         view = StickyDetailConfigView(interaction.user.id, interaction.guild, self.channel, cfg)
         await interaction.followup.send(
             content=(
-                f"✅ {self.channel.mention} 채널에 **자동 고정 메시지**가 등록되어 하단에 게시되었습니다!\n"
+                f"✅ {self.channel.mention} 채널에 전용 웹훅 **무로시** 명의로 **자동 고정 메시지**가 등록되어 하단에 게시되었습니다!\n"
                 f"아래 상세 설정 패널에서 **임베드 사용 여부·갱신 방식·메시지 개수·대기 시간(초)·색상**을 언제든 선택해 바꿀 수 있습니다."
             ),
             embed=view.build_embed(),
@@ -570,11 +920,19 @@ class StickyDetailConfigView(core.SafeView):
         color_lbl = community_core.STICKY_COLOR_LABELS.get(color_key, color_key)
         color_val = community_core.STICKY_COLOR_MAP.get(color_key, 0xF1C40F)
         format_str = f"🪪 **임베드 사용** (색상: `{color_lbl}`)" if use_embed else "📝 **일반 텍스트 메시지** (`임베드 안 씀`)"
+        if self.channel is not None:
+            if _can_use_sticky_webhook(self.channel, self.guild):
+                delivery_str = "🪝 **전용 웹훅 앱** (`무로시` · 자동 분리 전송)"
+            else:
+                delivery_str = "🚫 **웹훅 권한 필요** *(봇 기본 전송 미사용 · 웹훅 관리 권한 부여 시 자동 전송)*"
+        else:
+            delivery_str = "🪝 **전용 웹훅 앱** (`무로시` · 채널 지정 시 자동 생성)"
 
         embed = discord.Embed(
             title="📌 자동 고정 메시지 상세 설정 패널",
             description=(
                 f"• **대상 채널:** {ch_mention} (`{status_str}`)\n"
+                f"• **전송 방식:** {delivery_str}\n"
                 f"• **표시 형태:** {format_str}\n"
                 f"• **갱신 조건:** {community_core.format_sticky_trigger_summary(self.cfg)}\n"
                 f"• **메시지 기준:** `{self.cfg.get('interval', 1)}개` 메시지 이후 · "
@@ -623,13 +981,15 @@ class StickyDetailConfigView(core.SafeView):
 
         self.cfg = updated
         self._refresh_components()
-        # 색상 또는 임베드 사용 여부 변경 시 채널에 게시된 현재 고정 메시지도 즉시 갱신
+        # 색상 또는 임베드 사용 여부 변경 시 채널에 게시된 현재 고정 메시지도 즉시 갱신 (웹훅 우선)
         if ("color" in updates or "use_embed" in updates) and updated.get("last_message_id") and self.channel:
-            try:
-                live_msg = await self.channel.fetch_message(int(updated["last_message_id"]))
-                await live_msg.edit(**_build_sticky_payload(updated, for_edit=True))
-            except Exception:
-                pass
+            await _edit_sticky_message(
+                self.channel,
+                int(updated["last_message_id"]),
+                updated,
+                guild=self.guild,
+                bot=getattr(interaction, "client", None),
+            )
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.select(placeholder="⚙️ 갱신 작동 방식 선택 (개수 기준 / 초 뒤 대기 / 복합)...", row=0)
@@ -724,11 +1084,12 @@ class StickyDetailConfigView(core.SafeView):
 
         removed = await asyncio.to_thread(_rem)
         if removed and removed.get("last_message_id"):
-            try:
-                old_msg = await self.channel.fetch_message(int(removed["last_message_id"]))
-                await old_msg.delete()
-            except Exception:
-                pass
+            await _delete_sticky_message(
+                self.channel,
+                int(removed["last_message_id"]),
+                guild=self.guild,
+                bot=getattr(interaction, "client", None),
+            )
         self.cfg = {}
         self._refresh_components()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
@@ -4513,8 +4874,15 @@ class CommunityCog(commands.Cog):
         self._temp_voice_locks.clear()
         self._temp_voice_user_cd.clear()
         self._last_sticky_post_ts.clear()
+        self._sticky_msg_counts.clear()
         self._last_raid_alert_ts.clear()
+        self._link_webhook_cache.clear()
         self._link_webhook_locks.clear()
+        _STICKY_WEBHOOK_CACHE.clear()
+        _STICKY_WEBHOOK_LOCKS.clear()
+        _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+        _STICKY_WEBHOOK_AVATAR_BYTES_CACHE.clear()
+        _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
 
     @tasks.loop(seconds=20)
     async def countdown_timer_loop(self):
@@ -4645,19 +5013,25 @@ class CommunityCog(commands.Cog):
             if not cfg_snapshot:
                 return
 
-            try:
-                posted = await channel.send(**_build_sticky_payload(cfg_snapshot))
-            except Exception:
-                return
+            posted, _mode = await _send_sticky_via_webhook(
+                channel,
+                cfg_snapshot,
+                guild=getattr(channel, "guild", None),
+                bot=self.bot,
+                emit_perm_notice=True,
+            )
             self._last_sticky_post_ts[channel_id] = time.monotonic()
             self._sticky_msg_counts[channel_id] = 0
+            if posted is None:
+                return
 
             if old_msg_id and int(old_msg_id) != int(posted.id):
-                try:
-                    old_msg = await channel.fetch_message(int(old_msg_id))
-                    await old_msg.delete()
-                except Exception:
-                    pass
+                await _delete_sticky_message(
+                    channel,
+                    int(old_msg_id),
+                    guild=getattr(channel, "guild", None),
+                    bot=self.bot,
+                )
 
             def _commit():
                 with core._DATA_LOCK:
@@ -4796,12 +5170,6 @@ class CommunityCog(commands.Cog):
 
         prev_msg_id, prev_use_embed = await asyncio.to_thread(_get_prev_state)
         eff_use_embed = use_embed_opt if use_embed_opt is not None else prev_use_embed
-        if prev_msg_id:
-            try:
-                old_msg = await target_ch.fetch_message(int(prev_msg_id))
-                await old_msg.delete()
-            except Exception:
-                pass
 
         preview_cfg = {
             "title": (제목 or "").strip()[:120],
@@ -4810,16 +5178,35 @@ class CommunityCog(commands.Cog):
             "use_embed": eff_use_embed,
             "interval": max(1, min(100, int(interval_val or 1))),
         }
-        try:
-            posted = await target_ch.send(**_build_sticky_payload(preview_cfg))
-        except discord.Forbidden:
-            await interaction.followup.send(f"❌ {target_ch.mention} 채널에 메시지를 보낼 권한이 없습니다.", ephemeral=True)
-            return
-        except Exception as e:
-            await interaction.followup.send(f"❌ 고정 메시지 전송 중 오류가 발생했습니다: `{e}`", ephemeral=True)
+        posted, delivery_mode = await _send_sticky_via_webhook(
+            target_ch,
+            preview_cfg,
+            guild=interaction.guild,
+            bot=self.bot,
+            emit_perm_notice=False,
+        )
+        if posted is None:
+            if delivery_mode == "blocked_permission":
+                err_msg = (
+                    f"❌ {target_ch.mention} 채널에서 전용 웹훅 **무로시** 명의로 고정 메시지를 보낼 수 없습니다.\n"
+                    "• 자동 고정 메시지는 봇 기본 계정으로 대체 전송하지 않습니다.\n"
+                    "• 해당 채널(또는 서버 역할)에서 봇에게 **웹훅 관리** (`Manage Webhooks`) 권한을 부여한 뒤 다시 시도해 주세요."
+                )
+            else:
+                err_msg = f"❌ {target_ch.mention} 채널의 **무로시** 웹훅으로 고정 메시지를 전송하지 못했습니다. 잠시 후 다시 시도해 주세요."
+            await interaction.followup.send(err_msg, ephemeral=True)
             return
 
+        if prev_msg_id and int(prev_msg_id) != int(posted.id):
+            await _delete_sticky_message(
+                target_ch,
+                int(prev_msg_id),
+                guild=interaction.guild,
+                bot=self.bot,
+            )
+
         self._last_sticky_post_ts[target_ch.id] = time.monotonic()
+        self._sticky_msg_counts[target_ch.id] = 0
 
         def _save_sticky():
             with core._DATA_LOCK:
@@ -4845,7 +5232,7 @@ class CommunityCog(commands.Cog):
         cfg = await asyncio.to_thread(_save_sticky)
         fmt_str = "🪪 임베드 사용" if cfg.get("use_embed", True) else "📝 일반 텍스트(임베드 미사용)"
         await interaction.followup.send(
-            f"✅ {target_ch.mention} 채널에 **자동 고정 메시지**가 등록되었습니다! (`{fmt_str}` · `{cfg['interval']}개` 메시지마다 갱신)",
+            f"✅ {target_ch.mention} 채널에 전용 웹훅 **무로시** 명의로 **자동 고정 메시지**가 등록되었습니다! (`{fmt_str}` · `{cfg['interval']}개` 메시지마다 갱신)",
             ephemeral=True,
         )
 
@@ -4921,11 +5308,12 @@ class CommunityCog(commands.Cog):
             await interaction.followup.send(f"ℹ️ {target_ch.mention} 채널에 등록된 고정 메시지가 없습니다.", ephemeral=True)
             return
         if removed.get("last_message_id"):
-            try:
-                old_msg = await target_ch.fetch_message(int(removed["last_message_id"]))
-                await old_msg.delete()
-            except Exception:
-                pass
+            await _delete_sticky_message(
+                target_ch,
+                int(removed["last_message_id"]),
+                guild=interaction.guild,
+                bot=self.bot,
+            )
         await interaction.followup.send(f"🗑️ {target_ch.mention} 채널의 자동 고정 메시지가 완전히 해제되었습니다.", ephemeral=True)
 
     @sticky_group.command(name="목록", description="[관리자] 서버에 등록된 모든 자동 고정 메시지 목록을 확인합니다.")
@@ -6494,13 +6882,33 @@ class CommunityCog(commands.Cog):
                     pass
 
     @commands.Cog.listener()
+    async def on_webhooks_update(self, channel: discord.abc.GuildChannel):
+        ch_id = getattr(channel, "id", None)
+        if ch_id:
+            old_wh = _STICKY_WEBHOOK_CACHE.pop(ch_id, None)
+            if old_wh is not None:
+                _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.discard(getattr(old_wh, "id", None))
+            _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(ch_id)
+            self._link_webhook_cache.pop(ch_id, None)
+
+    @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
         """디스코드에서 채널·카테고리가 직접 삭제되었을 때 연관된 유령 DB 설정을 자동 정리합니다."""
         guild = getattr(channel, "guild", None)
+        ch_id = getattr(channel, "id", None)
+        if ch_id:
+            old_wh = _STICKY_WEBHOOK_CACHE.pop(ch_id, None)
+            if old_wh is not None:
+                _STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.discard(getattr(old_wh, "id", None))
+            _STICKY_WEBHOOK_LOCKS.pop(ch_id, None)
+            _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(ch_id)
+            self._link_webhook_cache.pop(ch_id, None)
+            self._link_webhook_locks.pop(ch_id, None)
+            self._sticky_msg_counts.pop(ch_id, None)
+            self._last_sticky_post_ts.pop(ch_id, None)
         if not guild:
             return
         guild_id = guild.id
-        ch_id = channel.id
         ch_id_s = str(ch_id)
 
         prev_t = self._sticky_delay_tasks.pop(ch_id, None)

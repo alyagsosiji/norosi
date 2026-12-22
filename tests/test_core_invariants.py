@@ -7422,6 +7422,177 @@ class TestFishingBanners(unittest.TestCase):
         finally:
             cleanup()
 
+    def test_sticky_message_murosi_webhook_delivery_edit_delete_and_perm_notice(self):
+        import types
+        from unittest.mock import AsyncMock
+        import discord
+        import community_core
+        from cogs import community as comm_cog
+        from cogs import dashboard as dashboard_cog
+
+        cleanup = self._setup_temp_env()
+        comm_cog._STICKY_WEBHOOK_CACHE.clear()
+        comm_cog._STICKY_WEBHOOK_LOCKS.clear()
+        comm_cog._STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+        comm_cog._STICKY_WEBHOOK_AVATAR_BYTES_CACHE.clear()
+        comm_cog._STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
+        try:
+            async def _run():
+                # Build fake bot with 256px PNG avatar replace support
+                png_asset = types.SimpleNamespace(read=AsyncMock(return_value=b"\x89PNG-avatar"))
+                avatar_asset = types.SimpleNamespace(
+                    url="https://cdn.discordapp.com/avatars/999/abc.webp?size=1024",
+                    replace=lambda format="png", size=256: png_asset,
+                )
+                fake_bot = types.SimpleNamespace(user=types.SimpleNamespace(id=999, display_avatar=avatar_asset, avatar=avatar_asset))
+
+                # 1) Create "무로시" webhook with native PNG avatar, omit avatar_url on send
+                sent_msg_1 = types.SimpleNamespace(id=10001)
+                wh_1 = types.SimpleNamespace(
+                    id=501,
+                    name="무로시",
+                    token="tok1",
+                    avatar="native_hash",
+                    user=fake_bot.user,
+                    send=AsyncMock(return_value=sent_msg_1),
+                    edit_message=AsyncMock(),
+                    delete_message=AsyncMock(),
+                )
+                perms_ok = types.SimpleNamespace(send_messages=True, embed_links=True, manage_webhooks=True, manage_messages=True)
+                guild_ok = types.SimpleNamespace(id=100, name="테스트서버", me=types.SimpleNamespace(id=999), roles=[])
+                ch = types.SimpleNamespace(
+                    id=701,
+                    name="공지채널",
+                    mention="<#701>",
+                    guild=guild_ok,
+                    permissions_for=lambda _m: perms_ok,
+                    webhooks=AsyncMock(return_value=[]),
+                    create_webhook=AsyncMock(return_value=wh_1),
+                    send=AsyncMock(),
+                    fetch_message=AsyncMock(),
+                )
+                guild_ok.get_channel = lambda cid: ch if cid == 701 else None
+
+                cfg = {"title": "공지", "content": "본문", "color": "gold", "use_embed": True}
+                posted, mode = await comm_cog._send_sticky_via_webhook(ch, cfg, guild=guild_ok, bot=fake_bot, emit_perm_notice=True)
+                self.assertIs(posted, sent_msg_1)
+                self.assertEqual(mode, "webhook")
+                self.assertEqual(ch.create_webhook.call_args.kwargs["name"], "무로시")
+                self.assertEqual(ch.create_webhook.call_args.kwargs["avatar"], b"\x89PNG-avatar")
+                send_kw = wh_1.send.call_args.kwargs
+                self.assertEqual(send_kw["username"], "무로시")
+                self.assertTrue(send_kw["wait"])
+                self.assertNotIn("avatar_url", send_kw)
+                ch.send.assert_not_awaited()
+
+                # 2) NotFound invalidates cache, recreates webhook, retries once
+                sent_msg_2 = types.SimpleNamespace(id=10002)
+                wh_2 = types.SimpleNamespace(
+                    id=502,
+                    name="무로시",
+                    token="tok2",
+                    avatar=None,
+                    user=fake_bot.user,
+                    send=AsyncMock(return_value=sent_msg_2),
+                    edit_message=AsyncMock(),
+                    delete_message=AsyncMock(),
+                )
+                resp_404 = types.SimpleNamespace(status=404, reason="Not Found")
+                wh_1.send = AsyncMock(side_effect=discord.NotFound(resp_404, "unknown webhook"))
+                ch.create_webhook = AsyncMock(return_value=wh_2)
+
+                posted2, mode2 = await comm_cog._send_sticky_via_webhook(ch, cfg, guild=guild_ok, bot=fake_bot, emit_perm_notice=True)
+                self.assertIs(posted2, sent_msg_2)
+                self.assertEqual(mode2, "webhook")
+                self.assertEqual(ch.create_webhook.await_count, 1)
+                wh_2.send.assert_awaited_once()
+
+                # 3) Edit & delete use webhook first, fall back to fetch_message on failure
+                ok_edit = await comm_cog._edit_sticky_message(ch, 10002, {"title": "수정", "content": "텍스트", "use_embed": False}, guild=guild_ok, bot=fake_bot)
+                self.assertTrue(ok_edit)
+                edit_kw = wh_2.edit_message.call_args.kwargs
+                self.assertEqual(edit_kw["embeds"], [])
+                self.assertIn("수정", edit_kw["content"])
+
+                ok_del = await comm_cog._delete_sticky_message(ch, 10002, guild=guild_ok, bot=fake_bot)
+                self.assertTrue(ok_del)
+                wh_2.delete_message.assert_awaited_once_with(10002)
+                ch.fetch_message.assert_not_awaited()
+
+                legacy_msg = types.SimpleNamespace(edit=AsyncMock(), delete=AsyncMock())
+                wh_2.edit_message = AsyncMock(side_effect=RuntimeError("not webhook msg"))
+                wh_2.delete_message = AsyncMock(side_effect=RuntimeError("not webhook msg"))
+                ch.fetch_message = AsyncMock(return_value=legacy_msg)
+                self.assertTrue(await comm_cog._edit_sticky_message(ch, 999, cfg, guild=guild_ok, bot=fake_bot))
+                self.assertTrue(await comm_cog._delete_sticky_message(ch, 999, guild=guild_ok, bot=fake_bot))
+                self.assertEqual(legacy_msg.edit.await_count, 1)
+                self.assertEqual(legacy_msg.delete.await_count, 1)
+
+                # 4) _execute_sticky_repost sends new sticky via webhook and deletes old via webhook
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    community_core.set_sticky_config(d, 100, 701, "공지", "본문", last_message_id=10002)
+                    core.save_data(d)
+                wh_2.delete_message = AsyncMock()
+                wh_2.send = AsyncMock(return_value=types.SimpleNamespace(id=10003))
+                cog = comm_cog.CommunityCog(fake_bot)
+                await cog._execute_sticky_repost(ch, 100, 701)
+                wh_2.send.assert_awaited_once()
+                wh_2.delete_message.assert_awaited_once_with(10002)
+                self.assertEqual(community_core.get_sticky_config(core.load_data(), 100, 701)["last_message_id"], 10003)
+
+                # 5) Missing manage_webhooks: NO bot fallback, 1-time notice, preserves old last_message_id, resets on on_webhooks_update
+                perms_no_wh = types.SimpleNamespace(send_messages=True, embed_links=True, manage_webhooks=False, manage_messages=True)
+                ch_no_wh = types.SimpleNamespace(
+                    id=702,
+                    name="권한없음",
+                    mention="<#702>",
+                    guild=guild_ok,
+                    permissions_for=lambda _m: perms_no_wh,
+                    webhooks=AsyncMock(return_value=[]),
+                    create_webhook=AsyncMock(),
+                    send=AsyncMock(),
+                    fetch_message=AsyncMock(),
+                )
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    community_core.set_sticky_config(d, 100, 702, "안내", "본문", last_message_id=20001)
+                    core.save_data(d)
+                await cog._execute_sticky_repost(ch_no_wh, 100, 702)
+                await cog._execute_sticky_repost(ch_no_wh, 100, 702)
+                self.assertEqual(ch_no_wh.send.await_count, 1)
+                notice_emb = ch_no_wh.send.call_args.kwargs["embed"]
+                self.assertEqual(notice_emb.title, "⚠️ 자동 고정 메시지 웹훅 권한 안내")
+                self.assertEqual(community_core.get_sticky_config(core.load_data(), 100, 702)["last_message_id"], 20001)
+
+                await cog.on_webhooks_update(ch_no_wh)
+                self.assertNotIn(702, comm_cog._STICKY_WEBHOOK_PERM_NOTICED_CHANNELS)
+
+                # 6) StickyDetailConfigView & health check expose Murosi webhook status / missing Manage Webhooks
+                v_ok = comm_cog.StickyDetailConfigView(101, guild_ok, ch, cfg)
+                self.assertIn("무로시", v_ok.build_embed().description)
+                v_bad = comm_cog.StickyDetailConfigView(101, guild_ok, ch_no_wh, cfg)
+                self.assertIn("웹훅 권한 필요", v_bad.build_embed().description)
+
+                guild_hc = types.SimpleNamespace(
+                    id=100,
+                    name="테스트서버",
+                    me=types.SimpleNamespace(id=999, guild_permissions=perms_no_wh, top_role=None),
+                    roles=[],
+                    get_channel=lambda cid: ch_no_wh if cid == 702 else None,
+                )
+                hc_emb = dashboard_cog.build_guild_health_check_embed(fake_bot, guild_hc, core.load_data())
+                self.assertTrue(any("웹훅 관리" in f.value for f in hc_emb.fields))
+
+            asyncio.run(_run())
+        finally:
+            comm_cog._STICKY_WEBHOOK_CACHE.clear()
+            comm_cog._STICKY_WEBHOOK_LOCKS.clear()
+            comm_cog._STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+            comm_cog._STICKY_WEBHOOK_AVATAR_BYTES_CACHE.clear()
+            comm_cog._STICKY_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
+            cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()

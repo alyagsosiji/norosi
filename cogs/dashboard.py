@@ -3586,7 +3586,7 @@ def build_guild_health_check_embed(
     g_stickies = core.as_dict(core.as_dict(d.get("sticky_messages")).get(gid_str))
     active_stickies = [cid for cid, cfg in g_stickies.items() if isinstance(cfg, dict) and cfg.get("enabled", True)]
     if active_stickies:
-        st_statuses = [_check_channel(cid, "자동 고정메시지", need_manage_msg=True) for cid in active_stickies[:3]]
+        st_statuses = [_check_channel(cid, "자동 고정메시지", need_webhooks=True) for cid in active_stickies[:3]]
         feat_lines.append(f"• 📌 **자동 고정메시지:** 🟢 `{len(active_stickies)}개 채널 활성` ({', '.join(st_statuses)})")
     else:
         feat_lines.append("• 📌 **자동 고정메시지:** ⚪ 활성 채널 없음")
@@ -4466,7 +4466,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📌",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_ADMIN,
-                            "desc": "채널 하단에 항상 유지되는 안내 고정 메시지(임베드 ON/OFF·개수·대기초·색상) 관리",
+                            "desc": "채널 하단에 항상 유지되는 안내 고정 메시지(전용 웹훅 무로시 발송 · 웹훅 관리 권한 필요 · 임베드 ON/OFF·개수·대기초·색상) 관리",
                             "cb": self._act_admin_sticky_hub,
                         },
                         {
@@ -5651,7 +5651,7 @@ class MasterDashboardView(core.SafeView):
             },
             "admin_sticky": {
                 "title": "📌 [서버 관리자] 채널 자동 고정메시지(Sticky) 제어판",
-                "desc": "대화가 올라와도 채널 맨 아래에 항상 유지되는 공지/안내 고정 메시지를 설정(임베드 ON/OFF·개수·대기초·색상)·일시중지·해제합니다.",
+                "desc": "대화가 올라와도 채널 맨 아래에 항상 유지되는 공지/안내 고정 메시지를 전용 웹훅 **무로시** 명의로 전송합니다 (`웹훅 관리` 권한 필요 · 임베드 ON/OFF·개수·대기초·색상).",
                 "perm": PERM_ADMIN,
                 "buttons": [
                     ("고정메시지 상세 설정 패널", "⚙️", discord.ButtonStyle.success, self._sub_sticky_detail_panel),

@@ -11,6 +11,31 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-22",
+        "title": "자동 고정 메시지 전용 웹훅 '무로시' 전송 전환",
+        "user_notes": {
+            "added": [
+                "**자동 고정 메시지**도 서버 감사 로그와 동일하게 전용 웹훅 **무로시** 명의로 분리 전송되도록 바꿨어요 (무로시 256px 프로필 사진 네이티브 업로드 적용 · 채팅 목록과 프로필 창 모두 동일 표시).",
+            ],
+            "improved": [
+                "같은 채널의 **무로시** 감사 로그 웹훅이 이미 있으면 자동으로 재사용하고, 색상·임베드 변경이나 기존 고정 메시지 삭제도 웹훅을 우선 사용해 깔끔하게 처리해요.",
+                "`/설정` 자동 고정메시지 패널, 서버 권한 진단, 도움말에서 **무로시** 전용 웹훅 전송 상태와 `웹훅 관리` 권한 필요 안내를 바로 확인할 수 있어요.",
+            ],
+            "fixed": [
+                "`웹훅 관리` 권한이 없거나 전송에 실패할 때 **봇 기본 계정으로 대체 전송하지 않고**, 자동 갱신 시 채널당 **1회 권한 안내 임베드**만 표시하며 기존 고정 메시지는 안전하게 유지해요.",
+            ],
+        },
+        "added": [
+            "cogs/community.py: STICKY_WEBHOOK_NAME('무로시'), 웹훅 캐시/락/권한안내/아바타 캐시, _clean_sticky_webhook_avatar_url(), _resolve_sticky_bot_avatar_asset(), _fetch_sticky_bot_avatar_bytes(), _can_use_sticky_webhook(), _get_or_create_sticky_webhook(), _send_sticky_via_webhook(), _edit_sticky_message(), _delete_sticky_message(), on_webhooks_update 리스너",
+            "tests/test_core_invariants.py: test_sticky_message_murosi_webhook_delivery_edit_delete_and_perm_notice 회귀 테스트 추가",
+        ],
+        "fixed": [
+            "cogs/community.py: _build_sticky_payload(for_edit=True) Universal embeds payload, StickyConfigModal/sticky_set_cmd 선전송 후 기존 메시지 삭제, _execute_sticky_repost 웹훅 전용 전송·1회 권한 안내, StickyDetailConfigView 상태 표시·웹훅 수정/삭제, cog_unload 및 on_guild_channel_delete 캐시 정리",
+            "cogs/dashboard.py / cogs/help.py / README.md: 자동 고정메시지 헬스체크 need_webhooks=True 전환 및 무로시 전용 웹훅·웹훅 관리 권한 안내 반영",
+        ],
+    },
+    {
+        "commit": "f9031f6",
         "date": "2026-12-21",
         "title": "문의 티켓 버튼 이름 설정 · 랭크 순위표 가독성 개편 · 전방위 안정성·보안 개선",
         "user_notes": {
