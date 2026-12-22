@@ -7603,19 +7603,28 @@ class TestFishingBanners(unittest.TestCase):
         import core
         from cogs import dday
 
-        # 1) All 26 characters' fallback cards exist in proseka_kr_cache.json
-        cache_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "proseka_kr_cache.json")
-        with open(cache_path, "r", encoding="utf-8") as f:
-            cache_cards = json.load(f)
-        valid_assets = {c.get("assetbundleName") for c in cache_cards if isinstance(c, dict)}
+        # 1) All 26 characters' fallback cards match verified per-character suffixes (no bogus no004 for 22/26 chars);
+        #    cross-check proseka_kr_cache.json when present (file is gitignored in CI checkout).
         fallback_cards = core.build_fallback_proseka_cards()
         self.assertEqual(len({c["char_id"] for c in fallback_cards}), 26)
         for fc in fallback_cards:
-            self.assertIn(
-                fc["assetbundleName"],
-                valid_assets,
-                f"Fallback asset {fc['assetbundleName']} missing from cache for char {fc['char_id']} ({fc['rarity_type']})",
-            )
+            cid = fc["char_id"]
+            if fc["rarity_type"] in ("rarity_4", "rarity_birthday") and cid not in (1, 22, 23):
+                self.assertFalse(
+                    fc["assetbundleName"].endswith("_no004"),
+                    f"Char {cid} ({fc['rarity_type']}) must not use non-existent no004",
+                )
+        cache_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "proseka_kr_cache.json")
+        if os.path.exists(cache_path):
+            with open(cache_path, "r", encoding="utf-8") as f:
+                cache_cards = json.load(f)
+            valid_assets = {c.get("assetbundleName") for c in cache_cards if isinstance(c, dict)}
+            for fc in fallback_cards:
+                self.assertIn(
+                    fc["assetbundleName"],
+                    valid_assets,
+                    f"Fallback asset {fc['assetbundleName']} missing from cache for char {fc['char_id']} ({fc['rarity_type']})",
+                )
         miku_assets = {c["rarity_type"]: c["assetbundleName"] for c in fallback_cards if c["char_id"] == 21}
         self.assertEqual(miku_assets["rarity_3"], "res021_no007")
         self.assertEqual(miku_assets["rarity_4"], "res021_no008")
