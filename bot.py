@@ -237,7 +237,82 @@ class NorosiBot(commands.Bot):
             pass
         return False
 
+    def _web_asset_dir(self):
+        import pathlib
+        return pathlib.Path(__file__).resolve().parent / "web"
+
+    async def handle_owner_dashboard_page(self, request: web.Request) -> web.Response:
+        index_path = self._web_asset_dir() / "index.html"
+        if not index_path.is_file():
+            return web.Response(text="norosi Bot is running 24/7!")
+        html_text = index_path.read_text(encoding="utf-8")
+        return web.Response(
+            text=html_text,
+            content_type="text/html",
+            charset="utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    async def handle_owner_dashboard_asset(self, request: web.Request) -> web.Response:
+        allowlist = {
+            "styles.css": "text/css",
+            "app.js": "application/javascript",
+        }
+        filename = str(request.match_info.get("filename") or "")
+        ctype = allowlist.get(filename)
+        if not ctype or "/" in filename or "\\" in filename or ".." in filename:
+            return web.Response(text="Not Found", status=404)
+        asset_path = self._web_asset_dir() / filename
+        if not asset_path.is_file():
+            return web.Response(text="Not Found", status=404)
+        return web.Response(
+            text=asset_path.read_text(encoding="utf-8"),
+            content_type=ctype,
+            charset="utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    async def handle_owner_dashboard_api(self, request: web.Request) -> web.Response:
+        expected_tok = (os.getenv("OWNER_DASHBOARD_TOKEN") or "").strip()
+        if expected_tok:
+            auth_hdr = str(request.headers.get("Authorization") or "").strip()
+            provided = ""
+            if auth_hdr.lower().startswith("bearer "):
+                provided = auth_hdr[7:].strip()
+            if not provided:
+                provided = str(request.headers.get("X-Owner-Token") or "").strip()
+            if not provided or not hmac.compare_digest(provided, expected_tok):
+                return web.json_response(
+                    {"error": "Unauthorized", "auth_required": True},
+                    status=401,
+                    headers={"Cache-Control": "no-store"},
+                )
+
+        ver_sha = ""
+        ver_title = ""
+        try:
+            ver_sha = get_local_head_short_sha() or ""
+        except Exception:
+            ver_sha = ""
+        try:
+            import version_info
+            if version_info.VERSION_HISTORY:
+                ver_title = str(version_info.VERSION_HISTORY[0].get("title") or "")
+        except Exception:
+            ver_title = ""
+
+        payload = core.build_owner_web_dashboard_payload(
+            core.get_cached_data_ro(),
+            bot=self,
+            version_sha=ver_sha,
+            version_title=ver_title,
+        )
+        return web.json_response(payload, headers={"Cache-Control": "no-store"})
+
     async def handle_health_check(self, request):
+        accept = str((getattr(request, "headers", None) or {}).get("Accept") or "").lower()
+        if "text/html" in accept and (self._web_asset_dir() / "index.html").is_file():
+            return await self.handle_owner_dashboard_page(request)
         return web.Response(text="norosi Bot is running 24/7!")
 
     @staticmethod
@@ -456,12 +531,15 @@ class NorosiBot(commands.Bot):
             async def _security_headers_mw(req: web.Request, handler):
                 resp = await handler(req)
                 resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-                resp.headers.setdefault("X-Frame-Options", "DENY")
+                resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
                 resp.headers.setdefault("Referrer-Policy", "no-referrer")
                 return resp
 
             app = web.Application(client_max_size=2 * 1024 * 1024, middlewares=[_security_headers_mw])
             app.router.add_get("/", self.handle_health_check)
+            app.router.add_get("/dashboard", self.handle_owner_dashboard_page)
+            app.router.add_get("/assets/web/{filename}", self.handle_owner_dashboard_asset)
+            app.router.add_get("/api/owner/dashboard", self.handle_owner_dashboard_api)
             app.router.add_get("/cdn", self.handle_emote_index)
             app.router.add_get("/healthz", lambda _req: web.Response(text="ok"))
             app.router.add_get("/favicon.ico", self.handle_emote_favicon)

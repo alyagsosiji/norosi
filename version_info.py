@@ -12,6 +12,33 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-23",
+        "title": "모바일·태블릿 반응형 웹 인터페이스 개선 및 봇 주인 웹 대시보드 UI 추가",
+        "user_notes": {
+            "added": [
+                "모바일·태블릿·데스크톱 모두에서 깔끔하게 작동하는 **봇 주인 전용 웹 대시보드**(`/dashboard`)를 새롭게 추가했어요.",
+                "**실시간 봇 상태**(연결 상태·게이트웨이 핑·연속 가동 시간·음성 연결·모듈 로드·점검 모드·최신 스냅샷), **명령어 사용량 분석**(최근 7일 호출/활성 유저 추이 차트·인기 명령어 TOP 10 필터·통합 가챠/경제 지표), **서버 참여 현황**(검색·정렬·페이지네이션·ID 원클릭 복사), **오류 로그 및 엔드포인트**를 한 화면에서 바로 확인할 수 있어요.",
+                "`OWNER_DASHBOARD_TOKEN` 환경변수가 설정된 환경에서는 Bearer/헤더 토큰 인증으로 안전하게 보호되며, 브라우저 세션 단위로 인증 상태를 유지해요.",
+            ],
+            "improved": [
+                "태블릿·모바일 환경에서 사이드바가 부드러운 슬라이드 드로어로 전환되고, 서버 표가 터치 친화적인 카드 목록으로 자동 재배치되며, 모든 입력·버튼 터치 영역을 44px 이상으로 넉넉하게 맞췄어요.",
+                "라이트/다크 테마 전환과 자동 갱신 주기 설정(15초/30초/1분/수동)을 지원하고, `Emote CDN` 안내 페이지(`/cdn`)도 모바일·태블릿 반응형 레이아웃으로 함께 다듬었어요.",
+                "기존 헬스체크 프로브는 텍스트 응답을 그대로 유지하고, 브라우저 접속 시에만 웹 대시보드를 바로 표시하도록 호환성을 지켰어요.",
+            ],
+        },
+        "added": [
+            "core.py: build_owner_web_dashboard_payload() 추가(7일 시계열·인기 명령어·서버 전체 참여 현황·실시간 런타임 상태·오류 마스킹) 및 redact_secrets() OWNER_DASHBOARD_TOKEN 마스킹 추가",
+            "bot.py: /dashboard, /assets/web/{filename}(화이트리스트), /api/owner/dashboard(hmac.compare_digest 토큰 인증) 라우트 추가 및 handle_health_check Accept 협상 지원",
+            "web/index.html / web/styles.css / web/app.js: Vanilla HTML/CSS/JS 기반 반응형(<=1023px 드로어, <=639px 카드 리플로우) 봇 주인 대시보드 UI 구현(XSS 방어 DOM API 사용)",
+            "tests/test_core_invariants.py: test_owner_web_dashboard_api_auth_and_responsive_assets 회귀 테스트 추가",
+        ],
+        "improved": [
+            "preview_server.cjs: 웹 대시보드 정적 자산 및 /api/owner/dashboard 프리뷰 엔드포인트 제공",
+            "cogs/emoji_upscale.py: EMOTE_CDN_INDEX_HTML 모바일·태블릿 반응형 스타일 개선 및 /dashboard 이동 링크 추가",
+        ],
+    },
+    {
+        "commit": "8e6d995",
+        "date": "2026-12-23",
         "title": "전 패널·메시지 100% Discord Components V2 전면 전환 및 인라인 UX 업그레이드",
         "user_notes": {
             "added": [

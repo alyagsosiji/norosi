@@ -1,84 +1,288 @@
+const fs = require("fs");
 const http = require("http");
+const path = require("path");
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const HOST = "0.0.0.0";
+const ROOT_DIR = __dirname;
+const WEB_DIR = path.join(ROOT_DIR, "web");
+const DATA_PATH = path.join(ROOT_DIR, "ddays_data.json");
+const START_MS = Date.now();
 
-const HTML = `<!DOCTYPE html>
-<html lang="ko">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>norosi Discord Bot</title>
-  <style>
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #0f172a;
-      color: #f8fafc;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      min-height: 100vh;
+const ASSET_ALLOWLIST = new Map([
+  ["styles.css", { type: "text/css; charset=utf-8" }],
+  ["app.js", { type: "application/javascript; charset=utf-8" }],
+]);
+
+function readJsonSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch (_err) {
+    return null;
+  }
+}
+
+function getKstNowString(date = new Date()) {
+  const kst = new Date(date.getTime() + 9 * 60 * 60 * 1000);
+  const iso = kst.toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 19)} KST`;
+}
+
+function getKstDayKey(daysAgo = 0) {
+  const now = new Date();
+  const kst = new Date(now.getTime() + 9 * 60 * 60 * 1000 - daysAgo * 86400000);
+  return kst.toISOString().slice(0, 10);
+}
+
+function buildPreviewDashboardPayload() {
+  const db = readJsonSafe(DATA_PATH) || {};
+  const ops = db.ops_metrics && typeof db.ops_metrics === "object" ? db.ops_metrics : {};
+  const usageMap = ops.usage && typeof ops.usage === "object" ? ops.usage : {};
+  const errMap = ops.errors && typeof ops.errors === "object" ? ops.errors : {};
+  const usersMap = ops.active_users && typeof ops.active_users === "object" ? ops.active_users : {};
+  const attRoot = db.guild_attendance && typeof db.guild_attendance === "object" ? db.guild_attendance : {};
+  const togglesRoot = db.guild_feature_toggles && typeof db.guild_feature_toggles === "object" ? db.guild_feature_toggles : {};
+  const userProfs = db.user_profiles && typeof db.user_profiles === "object" ? db.user_profiles : {};
+
+  const featureTotals = new Map();
+  const activeSet = new Set();
+  const dailySeries = [];
+  let totalCalls7d = 0;
+  let errors7d = 0;
+
+  for (let i = 6; i >= 0; i -= 1) {
+    const dayKey = getKstDayKey(i);
+    const dayUsage = usageMap[dayKey] && typeof usageMap[dayKey] === "object" ? usageMap[dayKey] : {};
+    const dayUsers = Array.isArray(usersMap[dayKey]) ? usersMap[dayKey] : [];
+    const dayErr = Number(errMap[dayKey] || 0);
+    let dayCalls = 0;
+    for (const [fk, cnt] of Object.entries(dayUsage)) {
+      const n = Number(cnt || 0);
+      if (n > 0) {
+        dayCalls += n;
+        featureTotals.set(fk, (featureTotals.get(fk) || 0) + n);
+      }
     }
-    main {
-      max-width: 640px;
-      padding: 32px;
-      background: #1e293b;
-      border: 1px solid #334155;
-      border-radius: 16px;
-      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+    for (const uid of dayUsers) activeSet.add(String(uid));
+    totalCalls7d += dayCalls;
+    errors7d += dayErr;
+    dailySeries.push({
+      date: dayKey,
+      label: dayKey.slice(5).replace("-", "/"),
+      calls: dayCalls,
+      active_users: dayUsers.length,
+      errors: dayErr,
+    });
+  }
+
+  let topFeatures = Array.from(featureTotals.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([name, count]) => ({ name, count }));
+
+  // 로컬 DB에 최근 7일 호출 기록이 없을 때는 프리뷰 데모 지표를 표시합니다.
+  let isDemoMetrics = false;
+  if (totalCalls7d === 0) {
+    isDemoMetrics = true;
+    const demoCalls = [42, 68, 55, 91, 84, 112, 76];
+    const demoUsers = [9, 14, 12, 19, 17, 23, 16];
+    dailySeries.forEach((row, idx) => {
+      row.calls = demoCalls[idx];
+      row.active_users = demoUsers[idx];
+      row.errors = idx === 3 ? 1 : 0;
+    });
+    totalCalls7d = demoCalls.reduce((a, b) => a + b, 0);
+    errors7d = 1;
+    topFeatures = [
+      { name: "/출석체크", count: 148 },
+      { name: "/설정", count: 96 },
+      { name: "/랭크", count: 84 },
+      { name: "/가챠", count: 67 },
+      { name: "/낚시", count: 52 },
+      { name: "/모집", count: 38 },
+      { name: "/도움말", count: 29 },
+      { name: "/건의", count: 14 },
+    ];
+  }
+
+  const guildIds = new Set([...Object.keys(attRoot), ...Object.keys(togglesRoot)]);
+  let guilds = Array.from(guildIds)
+    .filter((gid) => /^\d+$/.test(gid))
+    .map((gid) => {
+      const attObj = attRoot[gid] && typeof attRoot[gid] === "object" ? attRoot[gid] : {};
+      const togObj = togglesRoot[gid] && typeof togglesRoot[gid] === "object" ? togglesRoot[gid] : {};
+      const disabledCount = Object.values(togObj).filter((v) => v === false).length;
+      return {
+        id: gid,
+        name: `서버 ${gid.slice(-4)} (프리뷰)`,
+        member_count: Math.max(Object.keys(attObj).length * 4, 12),
+        attendance_users: Object.keys(attObj).length,
+        icon_url: "",
+        boost_level: 0,
+        voice_connected: false,
+        disabled_features_count: disabledCount,
+      };
+    });
+
+  if (!guilds.length) {
+    guilds = [
+      { id: "100000000000000001", name: "하은이 놀이터 (프리뷰)", member_count: 128, attendance_users: 34, icon_url: "", boost_level: 2, voice_connected: true, disabled_features_count: 0 },
+      { id: "100000000000000002", name: "세카이 아카이브 (프리뷰)", member_count: 86, attendance_users: 21, icon_url: "", boost_level: 1, voice_connected: false, disabled_features_count: 2 },
+      { id: "100000000000000003", name: "밤하늘 스터디룸 (프리뷰)", member_count: 44, attendance_users: 12, icon_url: "", boost_level: 0, voice_connected: false, disabled_features_count: 1 },
+    ];
+  }
+  guilds.sort((a, b) => b.attendance_users - a.attendance_users || b.member_count - a.member_count);
+
+  let totalCrystals = 0;
+  for (const prof of Object.values(userProfs)) {
+    if (prof && typeof prof === "object") {
+      totalCrystals += Number(prof.crystals || 0);
     }
-    h1 {
-      margin: 0 0 12px;
-      font-size: 24px;
-      color: #38bdf8;
+  }
+
+  let totalFishGold = 0;
+  if (db.fishing_users && typeof db.fishing_users === "object") {
+    for (const gMap of Object.values(db.fishing_users)) {
+      if (gMap && typeof gMap === "object") {
+        for (const fu of Object.values(gMap)) {
+          if (fu && typeof fu === "object") totalFishGold += Number(fu.gold || 0);
+        }
+      }
     }
-    p {
-      margin: 8px 0;
-      line-height: 1.6;
-      color: #cbd5e1;
-      font-size: 15px;
-    }
-    .badge {
-      display: inline-block;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: #0284c7;
-      color: #fff;
-      font-size: 12px;
-      font-weight: 600;
-      margin-bottom: 12px;
-    }
-    code {
-      background: #0f172a;
-      padding: 2px 6px;
-      border-radius: 6px;
-      color: #7dd3fc;
-    }
-  </style>
-</head>
-<body>
-  <main>
-    <span class="badge">READY • CI 5/5 VERIFIED</span>
-    <h1>🌠 norosi Discord Bot</h1>
-    <p>이 프로젝트는 Python(<code>discord.py</code>) 기반 올인원 디스코드 봇(18 Cogs · 핵심 슬래시 9종)입니다.</p>
-    <p>
-      • 핵심 슬래시 9종(<code>/설정</code> · <code>/도움말</code> · <code>/출석체크</code> · <code>/건의</code> · <code>/후원</code> · <code>/초대</code> · <code>/약관</code> · <code>/데이터삭제</code> · <code>/서버데이터삭제</code>) 통합 완료<br />
-      • 서버 통계 전체 채널 기본 집계 및 관리자 전용 비공개(집계 제외) 채널 드롭다운 설정 지원<br />
-      • 프로세카·원신·스타레일 가챠, 36,700종 낚시 글로벌 배너, 타인의 삶 1,000종 엔딩 및 77종 서버 기능 ON/OFF 제어판 포함
-    </p>
-  </main>
-</body>
-</html>`;
+  }
+
+  const maint =
+    db.settings && db.settings.maintenance_mode && typeof db.settings.maintenance_mode === "object"
+      ? {
+          enabled: Boolean(db.settings.maintenance_mode.enabled),
+          reason: String(db.settings.maintenance_mode.reason || ""),
+          eta: String(db.settings.maintenance_mode.eta || ""),
+        }
+      : { enabled: false, reason: "", eta: "" };
+
+  const recentErrors = Array.isArray(ops.recent_errors)
+    ? ops.recent_errors.slice(0, 8).map((item) => ({
+        where: String(item.where || "runtime").slice(0, 60),
+        err_type: String(item.err_type || "Error").slice(0, 40),
+        msg: String(item.msg || "").slice(0, 180),
+        count: Number(item.count || 1),
+        last_at: String(item.last_at || "").slice(0, 32),
+      }))
+    : [];
+
+  return {
+    mode: "preview",
+    auth_required: false,
+    realtime: {
+      status: maint.enabled ? "maintenance" : "online",
+      ready: true,
+      latency_ms: 42.3,
+      uptime_sec: Math.max(1, Math.floor((Date.now() - START_MS) / 1000)),
+      started_at: getKstNowString(new Date(START_MS)),
+      loaded_cogs: 18,
+      expected_cogs: 18,
+      voice_connections: guilds.filter((g) => g.voice_connected).length,
+      total_members: guilds.reduce((sum, g) => sum + Number(g.member_count || 0), 0),
+      total_attendance_users: guilds.reduce((sum, g) => sum + Number(g.attendance_users || 0), 0),
+      bot_name: "norosi",
+      bot_avatar_url: "",
+      version_sha: "preview",
+      version_title: isDemoMetrics ? "모바일·태블릿 반응형 봇 주인 대시보드 (샘플 지표 포함)" : "모바일·태블릿 반응형 봇 주인 대시보드 (로컬 DB 연동)",
+      python_version: "3.12",
+      discord_py_version: "2.7.1",
+      server_time_kst: getKstNowString(),
+    },
+    usage: {
+      total_calls_7d: totalCalls7d,
+      today_calls: dailySeries[dailySeries.length - 1].calls,
+      active_users_7d: isDemoMetrics ? 38 : activeSet.size,
+      today_active_users: dailySeries[dailySeries.length - 1].active_users,
+      errors_7d: errors7d,
+      today_errors: dailySeries[dailySeries.length - 1].errors,
+      daily_series: dailySeries,
+      top_features: topFeatures,
+    },
+    economy: {
+      total_users: Object.keys(userProfs).length,
+      total_crystals: totalCrystals,
+      total_fish_gold: totalFishGold,
+      sekai_pulls: 0,
+      sekai_players: 0,
+      genshin_pulls: 0,
+      genshin_players: 0,
+      hsr_pulls: 0,
+      hsr_players: 0,
+    },
+    guilds,
+    guild_count: guilds.length,
+    maintenance: maint,
+    snapshots: { count: 0, latest: null },
+    recent_errors: recentErrors,
+  };
+}
+
+function sendFile(res, filePath, contentType) {
+  try {
+    const content = fs.readFileSync(filePath, "utf8");
+    res.writeHead(200, {
+      "Content-Type": contentType,
+      "Cache-Control": "no-cache",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "SAMEORIGIN",
+      "Referrer-Policy": "no-referrer",
+    });
+    res.end(content);
+  } catch (_err) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not Found");
+  }
+}
 
 const server = http.createServer((req, res) => {
-  if (req.url === "/health" || req.url === "/healthz") {
-    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+  const urlPath = String(req.url || "/").split("?")[0];
+
+  if (urlPath === "/health" || urlPath === "/healthz") {
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+    });
     res.end(JSON.stringify({ ok: true, service: "norosi-preview" }));
     return;
   }
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-  res.end(HTML);
+
+  if (urlPath === "/api/owner/dashboard") {
+    const payload = buildPreviewDashboardPayload();
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.end(JSON.stringify(payload));
+    return;
+  }
+
+  if (urlPath.startsWith("/assets/web/")) {
+    const filename = urlPath.slice("/assets/web/".length);
+    const meta = ASSET_ALLOWLIST.get(filename);
+    if (!meta || filename.includes("/") || filename.includes("\\") || filename.includes("..")) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+      return;
+    }
+    sendFile(res, path.join(WEB_DIR, filename), meta.type);
+    return;
+  }
+
+  if (urlPath === "/" || urlPath === "/dashboard") {
+    sendFile(res, path.join(WEB_DIR, "index.html"), "text/html; charset=utf-8");
+    return;
+  }
+
+  res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+  res.end("Not Found");
 });
 
 server.listen(PORT, HOST, () => {

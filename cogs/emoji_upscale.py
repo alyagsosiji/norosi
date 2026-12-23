@@ -1782,24 +1782,54 @@ EMOTE_CDN_INDEX_HTML = """<!DOCTYPE html>
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Emote CDN (160x160 WebP Resizer)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Emote CDN — norosi 160x160 WebP Resizer</title>
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; line-height: 1.6; background-color: #f5f5f5; }
-        .container { background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        h1 { color: #333; border-bottom: 2px solid #5865f2; padding-bottom: 10px; }
-        .endpoint { background: #f8f9fa; padding: 15px; border-radius: 5px; margin: 15px 0; border-left: 4px solid #5865f2; }
-        code { background: #e9ecef; padding: 2px 6px; border-radius: 3px; font-family: monospace; }
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body { margin: 0; padding: 0; overflow-x: hidden; background: #f4f6f9; color: #0f172a; font-family: -apple-system, BlinkMacSystemFont, "Noto Sans KR", "Segoe UI", Roboto, sans-serif; line-height: 1.6; }
+        .wrap { max-width: 780px; margin: 0 auto; padding: 28px 18px 40px; }
+        .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05); }
+        .top-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+        h1 { margin: 0; font-size: clamp(20px, 4vw, 24px); letter-spacing: -0.02em; }
+        .back-link { display: inline-flex; align-items: center; min-height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid #e2e8f0; background: #f8fafc; color: #0284c7; font-size: 13px; font-weight: 600; text-decoration: none; }
+        .back-link:hover { background: #e0f2fe; border-color: #bae6fd; }
+        .lead { margin: 0 0 20px; color: #475569; font-size: 14px; }
+        .list { display: flex; flex-direction: column; gap: 10px; }
+        .endpoint { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; font-size: 14px; word-break: break-word; }
+        .paths { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+        code { background: #e2e8f0; color: #0f172a; padding: 2px 7px; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+        .desc { color: #475569; font-size: 13px; }
+        @media (max-width: 639px) {
+            .wrap { padding: 16px 14px 28px; }
+            .card { padding: 20px 16px; border-radius: 12px; }
+            .back-link { width: 100%; justify-content: center; min-height: 44px; }
+        }
     </style>
 </head>
 <body>
-    <div class="container">
-        <h1>Discord CDN Resizer (160x160 WebP)</h1>
-        <p>Discord 이모지와 스티커를 투명 여백 없이 원본 종횡비를 유지하며 160x160(Lanczos3) WebP로 리사이징하여 제공합니다.</p>
-        <div class="endpoint"><strong>GET /healthz</strong> — 서버 상태 확인</div>
-        <div class="endpoint"><strong>GET /emoji/{id}</strong> · <strong>GET /e/{id}.webp</strong> · <strong>GET /{id}.webp</strong> — 이모지 160x160 WebP 리사이징</div>
-        <div class="endpoint"><strong>GET /sticker/{id}</strong> · <strong>GET /s/{id}.webp</strong> — 스티커 160x160 WebP 리사이징</div>
-    </div>
+    <main class="wrap">
+        <section class="card">
+            <div class="top-bar">
+                <h1>Discord Emote CDN Resizer</h1>
+                <a class="back-link" href="/dashboard">봇 주인 대시보드로 이동</a>
+            </div>
+            <p class="lead">Discord 이모지와 스티커를 투명 여백 없이 원본 종횡비를 유지하며 160x160 (Lanczos3) WebP로 리사이징해 제공합니다.</p>
+            <div class="list">
+                <div class="endpoint">
+                    <div class="paths"><code>GET /healthz</code></div>
+                    <div class="desc">서버 상태 확인 프로브</div>
+                </div>
+                <div class="endpoint">
+                    <div class="paths"><code>GET /emoji/{id}</code><code>GET /e/{id}.webp</code><code>GET /{id}.webp</code></div>
+                    <div class="desc">이모지 160x160 WebP 리사이징</div>
+                </div>
+                <div class="endpoint">
+                    <div class="paths"><code>GET /sticker/{id}</code><code>GET /s/{id}.webp</code></div>
+                    <div class="desc">스티커 160x160 WebP 리사이징</div>
+                </div>
+            </div>
+        </section>
+    </main>
 </body>
 </html>"""
 

@@ -8623,6 +8623,138 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_check_views_and_modals())
 
+    def test_owner_web_dashboard_api_auth_and_responsive_assets(self):
+        import asyncio
+        import json
+        import os
+        import pathlib
+        import types
+        from unittest.mock import MagicMock
+
+        import bot as bot_mod
+        import core
+
+        # 1) Static responsive dashboard assets exist with viewport & breakpoints
+        root = pathlib.Path(__file__).resolve().parent.parent
+        html_path = root / "web" / "index.html"
+        css_path = root / "web" / "styles.css"
+        js_path = root / "web" / "app.js"
+        self.assertTrue(html_path.is_file())
+        self.assertTrue(css_path.is_file())
+        self.assertTrue(js_path.is_file())
+
+        html_src = html_path.read_text(encoding="utf-8")
+        css_src = css_path.read_text(encoding="utf-8")
+        js_src = js_path.read_text(encoding="utf-8")
+        self.assertIn('name="viewport"', html_src)
+        self.assertIn("section-overview", html_src)
+        self.assertIn("section-usage", html_src)
+        self.assertIn("section-guilds", html_src)
+        self.assertIn("section-health", html_src)
+        self.assertIn("@media (max-width: 1023px)", css_src)
+        self.assertIn("@media (max-width: 639px)", css_src)
+        self.assertNotIn("innerHTML", js_src)
+
+        cleanup = self._setup_temp_env()
+        prev_tok = os.environ.get("OWNER_DASHBOARD_TOKEN")
+        try:
+            core.save_data(core.normalize_data({
+                "guild_attendance": {
+                    "100": {"1": {}, "2": {}},
+                    "200": {"3": {}},
+                },
+                "guild_feature_toggles": {
+                    "200": {"feat_fishing": False},
+                },
+                "user_profiles": {
+                    "1": {"crystals": 500},
+                },
+            }))
+            core.record_feature_usage("/출석체크", user_id=1)
+            core.record_feature_usage("/설정", user_id=2)
+
+            os.environ["OWNER_DASHBOARD_TOKEN"] = "secret_dash_token_12345"
+            self.assertNotIn("secret_dash_token_12345", core.redact_secrets("leak secret_dash_token_12345 here"))
+            core.record_runtime_error("web_test", RuntimeError("oops secret_dash_token_12345"))
+
+            g1 = types.SimpleNamespace(
+                id=100, name="알파서버", member_count=50, premium_tier=2,
+                icon=types.SimpleNamespace(url="https://cdn.discordapp.com/icons/100/a.png"),
+            )
+            g2 = types.SimpleNamespace(
+                id=200, name="베타서버", member_count=120, premium_tier=0, icon=None,
+            )
+            fake_bot = bot_mod.NorosiBot()
+            fake_bot._connection = MagicMock(
+                guilds=[g1, g2],
+                user=types.SimpleNamespace(display_name="norosi", name="norosi", display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/avatars/1/b.png")),
+            )
+
+            # 2) Telemetry builder payload structure, sorting, redaction
+            payload = core.build_owner_web_dashboard_payload(
+                core.load_data(),
+                bot=fake_bot,
+                bot_guilds=[g1, g2],
+                version_sha="abc123456",
+                version_title="테스트 버전",
+            )
+            self.assertEqual(payload["mode"], "live")
+            self.assertTrue(payload["auth_required"])
+            self.assertEqual(len(payload["usage"]["daily_series"]), 7)
+            self.assertEqual(payload["guilds"][0]["id"], "100")  # attendance_users=2 > 1
+            self.assertEqual(payload["guilds"][1]["disabled_features_count"], 1)
+            self.assertEqual(payload["realtime"]["version_sha"], "abc1234")
+            for err_item in payload["recent_errors"]:
+                self.assertNotIn("secret_dash_token_12345", err_item["msg"])
+
+            # 3) HTTP handlers: Accept negotiation, asset allowlist, fail-closed auth
+            async def _run_http():
+                # Plain health check for probes
+                r_probe = await fake_bot.handle_health_check(types.SimpleNamespace(headers={"Accept": "*/*"}))
+                self.assertEqual(r_probe.status, 200)
+                self.assertIn("running", r_probe.text)
+
+                # Browser HTML dashboard
+                r_html = await fake_bot.handle_health_check(types.SimpleNamespace(headers={"Accept": "text/html,application/xhtml+xml"}))
+                self.assertEqual(r_html.status, 200)
+                self.assertEqual(r_html.content_type, "text/html")
+                self.assertIn("노로시 봇 주인 대시보드", r_html.text)
+
+                # Asset allowlist & path traversal rejection
+                r_css = await fake_bot.handle_owner_dashboard_asset(types.SimpleNamespace(match_info={"filename": "styles.css"}))
+                self.assertEqual(r_css.status, 200)
+                self.assertEqual(r_css.content_type, "text/css")
+                r_js = await fake_bot.handle_owner_dashboard_asset(types.SimpleNamespace(match_info={"filename": "app.js"}))
+                self.assertEqual(r_js.status, 200)
+                r_bad = await fake_bot.handle_owner_dashboard_asset(types.SimpleNamespace(match_info={"filename": "../bot.py"}))
+                self.assertEqual(r_bad.status, 404)
+
+                # API auth: 401 without token, 401 wrong token, 200 valid Bearer token
+                r_unauth = await fake_bot.handle_owner_dashboard_api(types.SimpleNamespace(headers={}))
+                self.assertEqual(r_unauth.status, 401)
+                r_wrong = await fake_bot.handle_owner_dashboard_api(types.SimpleNamespace(headers={"Authorization": "Bearer wrong"}))
+                self.assertEqual(r_wrong.status, 401)
+                r_ok = await fake_bot.handle_owner_dashboard_api(types.SimpleNamespace(headers={"Authorization": "Bearer secret_dash_token_12345"}))
+                self.assertEqual(r_ok.status, 200)
+                parsed = json.loads(r_ok.text)
+                self.assertEqual(parsed["mode"], "live")
+                self.assertIn("daily_series", parsed["usage"])
+                self.assertNotIn("secret_dash_token_12345", r_ok.text)
+
+                # Open local mode when OWNER_DASHBOARD_TOKEN is empty
+                os.environ["OWNER_DASHBOARD_TOKEN"] = ""
+                r_open = await fake_bot.handle_owner_dashboard_api(types.SimpleNamespace(headers={}))
+                self.assertEqual(r_open.status, 200)
+                self.assertFalse(json.loads(r_open.text)["auth_required"])
+
+            asyncio.run(_run_http())
+        finally:
+            if prev_tok is None:
+                os.environ.pop("OWNER_DASHBOARD_TOKEN", None)
+            else:
+                os.environ["OWNER_DASHBOARD_TOKEN"] = prev_tok
+            cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()

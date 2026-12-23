@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>노로시 봇 주인 대시보드 — norosi Operations</title>
+  <meta name="description" content="norosi 디스코드 봇의 서버 참여 현황, 명령어 사용량 통계, 실시간 상태와 오류 로그를 모바일·태블릿·데스크톱에서 한눈에 관리하는 봇 주인 전용 대시보드입니다." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/assets/web/styles.css" />
+</head>
+<body>
+  <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+  <div class="app-shell">
+    <aside id="sidebar" class="sidebar" aria-label="대시보드 메뉴">
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">
+          <img id="bot-avatar-img" class="brand-avatar" alt="" hidden />
+          <span id="bot-avatar-fallback" class="brand-initial">N</span>
+        </div>
+        <div class="brand-meta">
+          <span id="brand-name" class="brand-name">norosi</span>
+          <span class="brand-status">
+            <span id="sidebar-status-dot" class="status-dot status-standby" aria-hidden="true"></span>
+            <span id="sidebar-status-text">연결 확인 중</span>
+          </span>
+        </div>
+        <button id="sidebar-close-btn" class="icon-btn sidebar-close-btn" type="button" aria-label="메뉴 닫기">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <nav class="nav-list" aria-label="섹션 이동">
+        <a id="nav-overview" class="nav-link is-active" href="#section-overview">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>실시간 상태</span>
+        </a>
+        <a id="nav-usage" class="nav-link" href="#section-usage">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg>
+          <span>명령어 사용량</span>
+        </a>
+        <a id="nav-guilds" class="nav-link" href="#section-guilds">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span>서버 참여 현황</span>
+        </a>
+        <a id="nav-health" class="nav-link" href="#section-health">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+          <span>오류 로그 · 점검</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-divider"></div>
+
+      <div class="sidebar-controls">
+        <div class="control-group">
+          <label for="refresh-interval-select" class="control-label">자동 갱신 주기</label>
+          <select id="refresh-interval-select" class="select-input">
+            <option value="15000">15초마다</option>
+            <option value="30000" selected>30초마다</option>
+            <option value="60000">1분마다</option>
+            <option value="0">수동만</option>
+          </select>
+        </div>
+
+        <button id="theme-toggle-btn" class="ghost-btn full-width" type="button" aria-label="화면 테마 전환">
+          <span id="theme-icon" aria-hidden="true">🌙</span>
+          <span id="theme-label">다크 모드로 전환</span>
+        </button>
+
+        <a id="nav-cdn-link" class="ghost-btn full-width" href="/cdn">
+          <span aria-hidden="true">↗</span>
+          <span>Emote CDN 안내</span>
+        </a>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="meta-row">
+          <span>빌드</span>
+          <code id="sidebar-version" class="mono-tag">—</code>
+        </div>
+        <div class="meta-row">
+          <span>환경</span>
+          <span id="sidebar-runtime" class="mono-subtle">Python · discord.py</span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="content-area">
+      <header id="mobile-topbar" class="mobile-topbar">
+        <button id="menu-toggle-btn" class="icon-btn" type="button" aria-label="메뉴 열기" aria-controls="sidebar" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="mobile-title-wrap">
+          <span id="mobile-brand-title" class="mobile-brand-title">norosi 대시보드</span>
+          <span id="mobile-status-text" class="mobile-status-text">확인 중</span>
+        </div>
+        <button id="mobile-refresh-btn" class="icon-btn" type="button" aria-label="데이터 새로고침">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>
+      </header>
+
+      <main class="main-container">
+        <div class="page-header">
+          <div class="page-title-block">
+            <h1 class="page-title">노로시 봇 주인 대시보드</h1>
+            <p class="page-subtitle">
+              <span id="mode-indicator" class="mode-text">데이터 불러오는 중</span>
+              <span class="sep-dot" aria-hidden="true">·</span>
+              <span id="last-updated" class="mono-subtle">마지막 동기화 —</span>
+            </p>
+          </div>
+          <div class="page-actions">
+            <button id="auth-btn" class="btn-secondary" type="button" hidden>토큰 설정</button>
+            <button id="refresh-btn" class="btn-primary" type="button">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+              <span>새로고침</span>
+            </button>
+          </div>
+        </div>
+
+        <section id="auth-panel" class="panel auth-panel" hidden aria-labelledby="auth-heading">
+          <div class="auth-body">
+            <div>
+              <h2 id="auth-heading" class="section-title">운영자 인증 필요</h2>
+              <p class="muted-text">이 서버는 <code>OWNER_DASHBOARD_TOKEN</code> 보호가 활성화되어 있습니다. 토큰을 입력하면 현재 브라우저 세션에서만 안전하게 조회됩니다.</p>
+            </div>
+            <form id="auth-form" class="auth-form">
+              <label for="token-input" class="sr-only">대시보드 접근 토큰</label>
+              <input id="token-input" class="text-input" type="password" autocomplete="off" placeholder="OWNER_DASHBOARD_TOKEN 입력" required />
+              <button id="token-submit-btn" class="btn-primary" type="submit">인증하기</button>
+            </form>
+            <p id="auth-error" class="error-inline" hidden></p>
+          </div>
+        </section>
+
+        <section id="error-banner" class="alert-banner" hidden role="alert">
+          <span id="error-banner-text">데이터를 불러오지 못했습니다.</span>
+          <button id="retry-btn" class="btn-secondary btn-sm" type="button">다시 시도</button>
+        </section>
+
+        <section id="section-overview" class="dashboard-section" aria-labelledby="heading-overview">
+          <div class="section-head">
+            <h2 id="heading-overview" class="section-title">실시간 봇 상태</h2>
+            <span id="server-time-kst" class="mono-subtle">—</span>
+          </div>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <span class="kpi-label">실시간 연결</span>
+              <div class="kpi-value-row">
+                <span id="kpi-status-dot" class="status-dot status-standby" aria-hidden="true"></span>
+                <strong id="kpi-status" class="kpi-value">—</strong>
+              </div>
+              <span id="kpi-latency" class="kpi-meta mono-subtle">핑 —</span>
+            </article>
+
+            <article class="kpi-card">
+              <span class="kpi-label">참여 서버</span>
+              <strong id="kpi-guilds" class="kpi-value tabular">—</strong>
+              <span id="kpi-members" class="kpi-meta">총 멤버 —명</span>
+            </article>
+
+            <article class="kpi-card">
+              <span class="kpi-label">최근 7일 명령어</span>
+              <strong id="kpi-calls-7d" class="kpi-value tabular">—</strong>
+              <span id="kpi-active-users" class="kpi-meta">활성 유저 —명</span>
+            </article>
+
+            <article class="kpi-card">
+              <span class="kpi-label">최근 7일 오류</span>
+              <strong id="kpi-errors-7d" class="kpi-value tabular">—</strong>
+              <span id="kpi-cogs" class="kpi-meta">모듈 —/18 로드</span>
+            </article>
+          </div>
+
+          <div class="panel runtime-panel">
+            <div class="runtime-grid">
+              <div class="runtime-item">
+                <span class="runtime-label">연속 가동 시간</span>
+                <strong id="rt-uptime" class="runtime-value tabular">—</strong>
+                <span id="rt-started-at" class="runtime-sub mono-subtle">시작 시각 —</span>
+              </div>
+              <div class="runtime-item">
+                <span class="runtime-label">게이트웨이 지연</span>
+                <strong id="rt-ping-value" class="runtime-value tabular">—</strong>
+                <div class="meter-track" aria-hidden="true">
+                  <div id="rt-ping-bar" class="meter-fill"></div>
+                </div>
+              </div>
+              <div class="runtime-item">
+                <span class="runtime-label">음성 채널 연결</span>
+                <strong id="rt-voice" class="runtime-value tabular">—</strong>
+                <span id="rt-attendance-total" class="runtime-sub">누적 출석 유저 —명</span>
+              </div>
+              <div class="runtime-item">
+                <span class="runtime-label">점검 모드 · 백업</span>
+                <strong id="rt-maint" class="runtime-value">확인 중</strong>
+                <span id="rt-snapshots" class="runtime-sub mono-subtle">스냅샷 —건</span>
+              </div>
+            </div>
+            <div id="latest-version-bar" class="version-bar">
+              <span class="version-label">최신 반영</span>
+              <code id="rt-version-sha" class="mono-tag">—</code>
+              <span id="rt-version-title" class="version-title">—</span>
+            </div>
+          </div>
+        </section>
+
+        <section id="section-usage" class="dashboard-section" aria-labelledby="heading-usage">
+          <div class="section-head">
+            <h2 id="heading-usage" class="section-title">명령어 사용량 분석</h2>
+            <span id="today-usage-summary" class="mono-subtle">오늘 호출 —건 · 활성 —명</span>
+          </div>
+
+          <div class="analytics-grid">
+            <article class="panel chart-panel">
+              <div class="panel-head">
+                <h3 class="panel-title">최근 7일 호출 추이</h3>
+                <span class="panel-hint">막대: 호출 수 · 선: 활성 유저</span>
+              </div>
+              <div id="usage-chart-container" class="chart-container">
+                <p class="empty-state">차트 데이터를 준비하는 중입니다.</p>
+              </div>
+              <div id="chart-tooltip" class="chart-tooltip" hidden role="status"></div>
+            </article>
+
+            <article class="panel commands-panel">
+              <div class="panel-head panel-head-wrap">
+                <h3 class="panel-title">인기 명령어 TOP 10</h3>
+                <label for="command-search-input" class="sr-only">명령어 검색</label>
+                <input id="command-search-input" class="text-input input-compact" type="search" placeholder="명령어 필터..." />
+              </div>
+              <div id="top-commands-list" class="commands-list">
+                <p class="empty-state">사용량 통계를 불러오는 중입니다.</p>
+              </div>
+            </article>
+          </div>
+
+          <div class="panel ecosystem-panel">
+            <div class="panel-head">
+              <h3 class="panel-title">통합 서비스 현황</h3>
+              <span id="eco-total-users" class="panel-hint tabular">등록 유저 —명</span>
+            </div>
+            <div class="ecosystem-grid">
+              <div class="eco-item">
+                <span class="eco-label">유통 크리스탈</span>
+                <strong id="eco-crystals" class="eco-value tabular">—</strong>
+              </div>
+              <div class="eco-item">
+                <span class="eco-label">낚시 골드</span>
+                <strong id="eco-gold" class="eco-value tabular">—</strong>
+              </div>
+              <div class="eco-item">
+                <span class="eco-label">프로세카 가챠</span>
+                <strong id="eco-sekai" class="eco-value tabular">—</strong>
+                <span id="eco-sekai-players" class="eco-sub">참여 —명</span>
+              </div>
+              <div class="eco-item">
+                <span class="eco-label">원신 기원</span>
+                <strong id="eco-genshin" class="eco-value tabular">—</strong>
+                <span id="eco-genshin-players" class="eco-sub">참여 —명</span>
+              </div>
+              <div class="eco-item">
+                <span class="eco-label">스타레일 도약</span>
+                <strong id="eco-hsr" class="eco-value tabular">—</strong>
+                <span id="eco-hsr-players" class="eco-sub">참여 —명</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="section-guilds" class="dashboard-section" aria-labelledby="heading-guilds">
+          <div class="section-head">
+            <h2 id="heading-guilds" class="section-title">서버 참여 현황</h2>
+            <span id="guild-count-meta" class="mono-subtle">총 0개 서버</span>
+          </div>
+
+          <div class="panel table-panel">
+            <div class="table-toolbar">
+              <label for="guild-search-input" class="sr-only">서버 이름 또는 ID 검색</label>
+              <input id="guild-search-input" class="text-input search-grow" type="search" placeholder="서버 이름 또는 ID로 검색..." />
+              <label for="guild-sort-select" class="sr-only">정렬 기준</label>
+              <select id="guild-sort-select" class="select-input sort-select">
+                <option value="attendance">출석 활성 순</option>
+                <option value="members">멤버 많은 순</option>
+                <option value="name">이름 순</option>
+              </select>
+            </div>
+
+            <div id="guilds-table-wrap" class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">서버</th>
+                    <th scope="col" class="num-col">멤버</th>
+                    <th scope="col" class="num-col">출석 유저</th>
+                    <th scope="col">음성 · 기능</th>
+                    <th scope="col" class="action-col">ID 복사</th>
+                  </tr>
+                </thead>
+                <tbody id="guilds-tbody">
+                  <tr><td colspan="5" class="empty-cell">서버 목록을 불러오는 중입니다.</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div id="guild-pagination" class="pagination-bar">
+              <span id="guild-page-info" class="mono-subtle">1 / 1 페이지</span>
+              <div class="pagination-actions">
+                <button id="guild-prev-btn" class="btn-secondary btn-sm" type="button">이전</button>
+                <button id="guild-next-btn" class="btn-secondary btn-sm" type="button">다음</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="section-health" class="dashboard-section" aria-labelledby="heading-health">
+          <div class="section-head">
+            <h2 id="heading-health" class="section-title">오류 로그 및 엔드포인트</h2>
+            <span id="today-error-meta" class="mono-subtle">오늘 오류 —건</span>
+          </div>
+
+          <div class="health-grid">
+            <article class="panel">
+              <div class="panel-head">
+                <h3 class="panel-title">최근 런타임 오류</h3>
+                <span class="panel-hint">민감 정보 자동 마스킹</span>
+              </div>
+              <div id="errors-list" class="errors-list">
+                <p class="empty-state">오류 기록을 확인하는 중입니다.</p>
+              </div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-head">
+                <h3 class="panel-title">웹 엔드포인트</h3>
+                <span class="panel-hint">내장 HTTP 서버</span>
+              </div>
+              <ul class="endpoint-list">
+                <li class="endpoint-row">
+                  <code class="mono-tag">GET /dashboard</code>
+                  <span class="endpoint-desc">봇 주인 반응형 웹 대시보드</span>
+                </li>
+                <li class="endpoint-row">
+                  <code class="mono-tag">GET /api/owner/dashboard</code>
+                  <span class="endpoint-desc">실시간 상태 · 사용량 JSON API</span>
+                </li>
+                <li class="endpoint-row">
+                  <code class="mono-tag">GET /healthz</code>
+                  <span class="endpoint-desc">헬스체크 프로브</span>
+                </li>
+                <li class="endpoint-row">
+                  <code class="mono-tag">GET /cdn</code>
+                  <span class="endpoint-desc">이모지 160x160 WebP 리사이저</span>
+                </li>
+                <li class="endpoint-row">
+                  <code class="mono-tag">POST /api/github/webhook</code>
+                  <span class="endpoint-desc">GitHub Push · 배포 알림 수신</span>
+                </li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <footer class="site-footer">
+          <span>norosi Discord Bot Operations</span>
+          <span class="sep-dot" aria-hidden="true">·</span>
+          <span>실제 서버 반영은 디스코드에서 <code>!업데이트</code></span>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/assets/web/app.js" defer></script>
+</body>
+</html>

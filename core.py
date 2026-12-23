@@ -473,7 +473,7 @@ def redact_secrets(text: str) -> str:
         out = out.replace(TOKEN, "***REDACTED_TOKEN***")
     if SPOTIPY_CLIENT_SECRET and len(SPOTIPY_CLIENT_SECRET) >= 6:
         out = out.replace(SPOTIPY_CLIENT_SECRET, "***REDACTED***")
-    for env_name in ("GITHUB_WEBHOOK_SECRET", "SIGNING_KEY", "EMOTE_CDN_SIGNING_KEY"):
+    for env_name in ("GITHUB_WEBHOOK_SECRET", "SIGNING_KEY", "EMOTE_CDN_SIGNING_KEY", "OWNER_DASHBOARD_TOKEN"):
         sec_val = (os.getenv(env_name) or "").strip()
         if sec_val and len(sec_val) >= 6:
             out = out.replace(sec_val, "***REDACTED***")
@@ -16476,6 +16476,171 @@ def build_owner_ops_report(data: dict, bot_guilds: Optional[list] = None) -> dic
         "maintenance": maint,
         "snapshot_count": len(snapshots),
         "latest_snapshot": snapshots[0] if snapshots else None,
+    }
+
+
+def build_owner_web_dashboard_payload(
+    data: dict,
+    *,
+    bot: Any = None,
+    bot_guilds: Optional[list] = None,
+    version_sha: str = "",
+    version_title: str = "",
+) -> dict[str, Any]:
+    """웹 봇 주인 대시보드 API(/api/owner/dashboard)용 실시간 상태·사용량·서버 참여 현황 JSON 페이로드를 생성합니다."""
+    import sys
+
+    now_dt = datetime.datetime.now(KST)
+    guilds_list = list(bot_guilds) if bot_guilds is not None else (list(getattr(bot, "guilds", None) or []) if bot is not None else [])
+    report = build_owner_ops_report(data, bot_guilds=guilds_list)
+
+    # 최근 7일 일자별 호출·활성 유저·오류 시계열 (오래된 날짜 -> 오늘 순)
+    last7_asc = [(now_dt - datetime.timedelta(days=i)).strftime("%Y-%m-%d") for i in range(6, -1, -1)]
+    daily_series: list[dict[str, Any]] = []
+    with _OPS_LOCK:
+        _hydrate_ops_metrics_from_data_unlocked(data)
+        for day_k in last7_asc:
+            day_usage = _OPS_USAGE_BUFFER.get(day_k, {})
+            day_users = _OPS_ACTIVE_USERS.get(day_k, set())
+            day_errs = int(_OPS_ERROR_BUFFER.get(day_k, 0) or 0)
+            daily_series.append({
+                "date": day_k,
+                "label": day_k[5:].replace("-", "/"),
+                "calls": int(sum(int(v or 0) for v in day_usage.values())),
+                "active_users": len(day_users),
+                "errors": day_errs,
+            })
+
+    # 현재 음성 연결 중인 서버 ID 수집
+    active_voice_gids: set[str] = set()
+    if bot is not None:
+        for vc in (getattr(bot, "voice_clients", None) or []):
+            vc_guild = getattr(vc, "guild", None)
+            if vc_guild is not None and getattr(vc_guild, "id", None):
+                active_voice_gids.add(str(vc_guild.id))
+
+    # 참여 서버 전체 목록 (출석 활성 순 -> 멤버 많은 순 -> 이름 순)
+    att_root = as_dict(data.get("guild_attendance"))
+    toggles_root = as_dict(data.get("guild_feature_toggles"))
+    guilds_out: list[dict[str, Any]] = []
+    for g in guilds_list:
+        gid_str = str(getattr(g, "id", 0))
+        icon_obj = getattr(g, "icon", None)
+        raw_icon = str(getattr(icon_obj, "url", "") or "") if icon_obj is not None else ""
+        icon_url = raw_icon if raw_icon.startswith("https://cdn.discordapp.com/") else ""
+        t_map = as_dict(toggles_root.get(gid_str))
+        disabled_cnt = sum(1 for v in t_map.values() if v is False)
+        guilds_out.append({
+            "id": gid_str,
+            "name": str(getattr(g, "name", gid_str))[:80],
+            "member_count": int(getattr(g, "member_count", 0) or 0),
+            "attendance_users": len(as_dict(att_root.get(gid_str))),
+            "icon_url": icon_url,
+            "boost_level": int(getattr(g, "premium_tier", 0) or 0),
+            "voice_connected": gid_str in active_voice_gids,
+            "disabled_features_count": disabled_cnt,
+        })
+    guilds_out.sort(key=lambda r: (-r["attendance_users"], -r["member_count"], r["name"].lower()))
+
+    # 실시간 런타임 상태
+    ready = False
+    if bot is not None and callable(getattr(bot, "is_ready", None)):
+        try:
+            ready = bool(bot.is_ready())
+        except Exception:
+            ready = False
+
+    latency_ms: Optional[float] = None
+    if bot is not None:
+        raw_lat = getattr(bot, "latency", None)
+        if isinstance(raw_lat, (int, float)) and not isinstance(raw_lat, bool) and math.isfinite(raw_lat) and raw_lat >= 0:
+            latency_ms = round(float(raw_lat) * 1000.0, 1)
+
+    uptime_sec = 0
+    started_at_str = ""
+    st = getattr(bot, "start_time", None) if bot is not None else None
+    if isinstance(st, datetime.datetime):
+        st_kst = st.replace(tzinfo=KST) if st.tzinfo is None else st.astimezone(KST)
+        uptime_sec = max(0, int((now_dt - st_kst).total_seconds()))
+        started_at_str = st_kst.strftime("%Y-%m-%d %H:%M:%S KST")
+
+    bot_user = getattr(bot, "user", None) if bot is not None else None
+    bot_name = str(getattr(bot_user, "display_name", None) or getattr(bot_user, "name", None) or "norosi")[:60]
+    raw_avatar = str(getattr(getattr(bot_user, "display_avatar", None), "url", "") or "") if bot_user is not None else ""
+    bot_avatar_url = raw_avatar if raw_avatar.startswith("https://cdn.discordapp.com/") else ""
+
+    if report["maintenance"]["enabled"]:
+        status_key = "maintenance"
+    elif ready:
+        status_key = "online"
+    elif bot is not None:
+        status_key = "standby"
+    else:
+        status_key = "standby"
+
+    loaded_cogs = len(getattr(bot, "cogs", None) or {}) if bot is not None else 0
+    safe_recent_errors = []
+    for err in report.get("recent_errors", []):
+        if isinstance(err, dict):
+            safe_recent_errors.append({
+                "where": str(err.get("where") or "runtime")[:60],
+                "err_type": str(err.get("err_type") or "Error")[:40],
+                "msg": redact_secrets(str(err.get("msg") or ""))[:180],
+                "count": int(err.get("count", 1) or 1),
+                "last_at": str(err.get("last_at") or "")[:32],
+            })
+
+    return {
+        "mode": "live",
+        "auth_required": bool((os.getenv("OWNER_DASHBOARD_TOKEN") or "").strip()),
+        "realtime": {
+            "status": status_key,
+            "ready": ready,
+            "latency_ms": latency_ms,
+            "uptime_sec": uptime_sec,
+            "started_at": started_at_str,
+            "loaded_cogs": loaded_cogs,
+            "expected_cogs": 18,
+            "voice_connections": len(active_voice_gids),
+            "total_members": sum(g["member_count"] for g in guilds_out),
+            "total_attendance_users": sum(g["attendance_users"] for g in guilds_out),
+            "bot_name": bot_name,
+            "bot_avatar_url": bot_avatar_url,
+            "version_sha": str(version_sha or "")[:7],
+            "version_title": str(version_title or "")[:120],
+            "python_version": f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
+            "discord_py_version": str(getattr(discord, "__version__", "")),
+            "server_time_kst": now_dt.strftime("%Y-%m-%d %H:%M:%S KST"),
+        },
+        "usage": {
+            "total_calls_7d": int(report["total_calls_7d"]),
+            "today_calls": daily_series[-1]["calls"] if daily_series else 0,
+            "active_users_7d": int(report["active_users_7d"]),
+            "today_active_users": daily_series[-1]["active_users"] if daily_series else 0,
+            "errors_7d": int(report["errors_7d"]),
+            "today_errors": daily_series[-1]["errors"] if daily_series else 0,
+            "daily_series": daily_series,
+            "top_features": [{"name": str(k), "count": int(v)} for k, v in report["top_features"]],
+        },
+        "economy": {
+            "total_users": int(report["total_users"]),
+            "total_crystals": int(report["total_crystals"]),
+            "total_fish_gold": int(report["total_fish_gold"]),
+            "sekai_pulls": int(report["sekai_pulls"]),
+            "sekai_players": int(report["sekai_players"]),
+            "genshin_pulls": int(report["genshin_pulls"]),
+            "genshin_players": int(report["genshin_players"]),
+            "hsr_pulls": int(report["hsr_pulls"]),
+            "hsr_players": int(report["hsr_players"]),
+        },
+        "guilds": guilds_out,
+        "guild_count": len(guilds_out) if (bot is not None or bot_guilds is not None) else int(report["guild_count"]),
+        "maintenance": report["maintenance"],
+        "snapshots": {
+            "count": int(report["snapshot_count"]),
+            "latest": report["latest_snapshot"],
+        },
+        "recent_errors": safe_recent_errors,
     }
 
 
