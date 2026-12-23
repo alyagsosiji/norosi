@@ -177,52 +177,51 @@ def detect_user_perm_tier_sync(user: Optional[discord.abc.User], guild: Optional
 # 📝 대시보드 전용 보조 모달 & 선택 뷰
 # ==========================================
 class DashboardDDayAddModal(core.SafeModal, title="📅 새 D-Day 일정 & 전광판 채널 등록"):
-    d_name = discord.ui.TextInput(
-        label="D-Day 일정 이름",
-        placeholder="예: 기말고사, 프로세카 주년, 자격증 시험",
-        required=True,
-        max_length=40,
-    )
-    d_date = discord.ui.TextInput(
-        label="목표 날짜 (YYYY-MM-DD)",
-        placeholder="예: 2026-12-25",
-        required=True,
-        max_length=10,
-    )
-    d_emoji = discord.ui.TextInput(
-        label="대표 이모지 (선택, 기본: 🌠)",
-        placeholder="예: 🌠, 🔥, 🎂, 🎯",
-        required=False,
-        default="🌠",
-        max_length=5,
-    )
-    d_plus_one = discord.ui.TextInput(
-        label="지나간 날짜 +1일 / 매년반복 옵션 (선택)",
-        placeholder="+1일 계산 시 '+1', 매년 반복 시 '반복' 입력 (예: +1 반복)",
-        required=False,
-        max_length=20,
-    )
-    d_channel_opt = discord.ui.TextInput(
-        label="전광판 음성채널 자동 생성 여부 (예/아니오)",
-        placeholder="기본 '예' (채널 생성을 원치 않으면 '아니오' 입력)",
-        default="예",
-        required=False,
-        max_length=10,
-    )
-
     def __init__(self, dashboard_view: "MasterDashboardView"):
         super().__init__()
         self.dashboard_view = dashboard_view
+        self.d_name = discord.ui.TextInput(
+            placeholder="예: 기말고사, 프로세카 주년, 자격증 시험",
+            required=True,
+            max_length=40,
+        )
+        self.d_date = discord.ui.TextInput(
+            placeholder="예: 2026-12-25",
+            required=True,
+            max_length=10,
+        )
+        self.d_emoji = discord.ui.TextInput(
+            placeholder="예: 🌠, 🔥, 🎂, 🎯",
+            required=False,
+            default="🌠",
+            max_length=5,
+        )
+        self.d_options = discord.ui.CheckboxGroup(
+            required=False,
+            options=[
+                discord.CheckboxGroupOption(label="지나간 날짜 +1일 (D+1 기준)", value="plus_one"),
+                discord.CheckboxGroupOption(label="매년 자동 반복", value="repeat"),
+            ],
+        )
+        self.d_make_channel = discord.ui.Checkbox(default=True)
+        self.add_item(discord.ui.Label(text="D-Day 일정 이름", component=self.d_name))
+        self.add_item(discord.ui.Label(text="목표 날짜 (YYYY-MM-DD)", component=self.d_date))
+        self.add_item(discord.ui.Label(text="대표 이모지 (선택)", component=self.d_emoji))
+        self.add_item(discord.ui.Label(text="일정 계산 옵션 (선택)", component=self.d_options))
+        self.add_item(discord.ui.Label(
+            text="전광판 음성채널 자동 생성",
+            description="체크 시 실시간 카운트다운 음성채널을 함께 만듭니다",
+            component=self.d_make_channel,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         name_val = self.d_name.value.strip()
         date_val = self.d_date.value.strip()
         emoji_val = self.d_emoji.value.strip() or "🌠"
-        opt_raw = (self.d_plus_one.value or "").strip().lower()
-        use_plus_one = any(k in opt_raw for k in ("+1", "예", "y", "yes", "true", "적용"))
-        use_repeat = any(k in opt_raw for k in ("반복", "매년", "repeat", "annual"))
-        ch_raw = (self.d_channel_opt.value or "예").strip().lower()
-        make_channel = ch_raw not in ("아니오", "n", "no", "false", "0", "끄기", "안함")
+        opts = set(self.d_options.values or [])
+        use_plus_one = "plus_one" in opts
+        use_repeat = "repeat" in opts
+        make_channel = bool(self.d_make_channel.value)
 
         try:
             datetime.datetime.strptime(date_val, "%Y-%m-%d")
@@ -377,39 +376,40 @@ class DashboardPomodoroModal(core.SafeModal, title="⏳ 뽀모도로 집중모�
 
 
 class DashboardHardcoreStudyModal(core.SafeModal, title="🔥 하드코어 스터디 타이머 시작"):
-    study_goal = discord.ui.TextInput(
-        label="오늘의 집중 스터디 목표",
-        placeholder="예: 자격증 기출 2회독 / 알고리즘 코딩 / 시험 공부",
-        default="자격증 / 집중 코딩",
-        required=True,
-        max_length=60,
-    )
-    target_min = discord.ui.TextInput(
-        label="목표 집중 시간 (분, 50~600)",
-        placeholder="예: 100 (50분 집중 + 10분 휴식 사이클)",
-        default="100",
-        required=True,
-        max_length=3,
-    )
-    voice_opts = discord.ui.TextInput(
-        label="음성 안내 & 자동 음소거 옵션 (기본: 둘다 켜기)",
-        placeholder="'안내끄기' 또는 '음소거끄기' 입력 가능 (비우면 둘 다 ON)",
-        required=False,
-        max_length=30,
-    )
-
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
+        self.study_goal = discord.ui.TextInput(
+            placeholder="예: 자격증 기출 2회독 / 알고리즘 코딩 / 시험 공부",
+            default="자격증 / 집중 코딩",
+            required=True,
+            max_length=60,
+        )
+        self.target_min = discord.ui.TextInput(
+            placeholder="예: 100 (50분 집중 + 10분 휴식 사이클)",
+            default="100",
+            required=True,
+            max_length=3,
+        )
+        self.voice_opts = discord.ui.CheckboxGroup(
+            required=False,
+            options=[
+                discord.CheckboxGroupOption(label="🔊 음성 채널 TTS 안내 켜기", value="tts", default=True),
+                discord.CheckboxGroupOption(label="🔇 집중 시간 자동 서버 음소거", value="mute", default=True),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="오늘의 집중 스터디 목표", component=self.study_goal))
+        self.add_item(discord.ui.Label(text="목표 집중 시간 (분, 50~600)", component=self.target_min))
+        self.add_item(discord.ui.Label(text="음성 안내 & 자동 음소거 옵션", component=self.voice_opts))
 
     async def on_submit(self, interaction: discord.Interaction):
         try:
             t_min = max(50, min(600, int(self.target_min.value.strip())))
         except ValueError:
             t_min = 100
-        opt_raw = (self.voice_opts.value or "").strip().lower()
-        use_tts = "안내끄" not in opt_raw
-        use_mute = "음소거끄" not in opt_raw
+        opts = set(self.voice_opts.values or [])
+        use_tts = "tts" in opts
+        use_mute = "mute" in opts
 
         target_cog = next((c for c in self.bot.cogs.values() if hasattr(c, "hardcore_study_cmd")), None)
         if target_cog:
@@ -429,22 +429,25 @@ class DashboardHardcoreStudyModal(core.SafeModal, title="🔥 하드코어 스�
 
 
 class DashboardInactiveAuditModal(core.SafeModal, title="👻 비활성(잠수) 유저 스캔"):
-    days_input = discord.ui.TextInput(
-        label="비활성 기준 미활동 일수 (7 / 14 / 30 / 60 / 90)",
-        placeholder="예: 30 (최근 30일 이상 출석/채팅 기록 없는 멤버 조회)",
-        default="30",
-        required=True,
-        max_length=3,
-    )
-
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
+        self.days_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="최근 7일 이상 미활동", value="7"),
+                discord.RadioGroupOption(label="최근 14일 이상 미활동", value="14"),
+                discord.RadioGroupOption(label="최근 30일 이상 미활동 (권장)", value="30", default=True),
+                discord.RadioGroupOption(label="최근 60일 이상 미활동", value="60"),
+                discord.RadioGroupOption(label="최근 90일 이상 미활동", value="90"),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="비활성 기준 미활동 일수", component=self.days_radio))
 
     async def on_submit(self, interaction: discord.Interaction):
         try:
-            d_val = max(1, min(365, int(self.days_input.value.strip())))
-        except ValueError:
+            d_val = max(1, min(365, int(self.days_radio.value or 30)))
+        except (TypeError, ValueError):
             d_val = 30
 
         target_cog = next((c for c in self.bot.cogs.values() if hasattr(c, "inactive_users_cmd")), None)
@@ -456,29 +459,44 @@ class DashboardInactiveAuditModal(core.SafeModal, title="👻 비활성(잠수) 
 
 
 class DashboardMessagePurgeModal(core.SafeModal, title="🧹 채널 메시지 조건부 일괄 청소"):
-    count_input = discord.ui.TextInput(
-        label="검사 및 삭제할 메시지 개수 (1~1000)",
-        placeholder="예: 30",
-        default="20",
-        required=True,
-        max_length=4,
-    )
-    keyword_input = discord.ui.TextInput(
-        label="포함 키워드 필터 (선택, 비워두면 전체 대상)",
-        placeholder="특정 단어가 포함된 메시지만 지우려면 입력",
-        required=False,
-        max_length=60,
-    )
-    bot_only_input = discord.ui.TextInput(
-        label="세부 필터 (봇 / 미디어 / 특정유저 닉네임·ID)",
-        placeholder="'봇', '미디어(사진/파일)', 또는 특정 유저명/ID 입력",
-        required=False,
-        max_length=40,
-    )
-
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
+        self.count_input = discord.ui.TextInput(
+            placeholder="예: 30",
+            default="20",
+            required=True,
+            max_length=4,
+        )
+        self.filter_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="전체 메시지", value="all", default=True),
+                discord.RadioGroupOption(label="🤖 봇 메시지만", value="bots"),
+                discord.RadioGroupOption(label="🖼️ 미디어·임베드 포함 메시지만", value="media"),
+            ],
+        )
+        self.user_select = discord.ui.UserSelect(
+            required=False,
+            max_values=1,
+            placeholder="특정 유저의 메시지만 삭제하려면 선택",
+        )
+        self.keyword_input = discord.ui.TextInput(
+            placeholder="특정 단어가 포함된 메시지만 지우려면 입력",
+            required=False,
+            max_length=60,
+        )
+        self.protect_pinned = discord.ui.Checkbox(default=True)
+
+        self.add_item(discord.ui.Label(text="검사 및 삭제할 메시지 개수 (1~1000)", component=self.count_input))
+        self.add_item(discord.ui.Label(text="메시지 유형 필터", component=self.filter_radio))
+        self.add_item(discord.ui.Label(text="특정 유저 필터 (선택)", component=self.user_select))
+        self.add_item(discord.ui.Label(text="포함 키워드 필터 (선택)", component=self.keyword_input))
+        self.add_item(discord.ui.Label(
+            text="고정된 메시지 보호",
+            description="체크 시 채널에 고정된 메시지는 삭제하지 않습니다",
+            component=self.protect_pinned,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
@@ -497,18 +515,12 @@ class DashboardMessagePurgeModal(core.SafeModal, title="🧹 채널 메시지 �
             return
 
         kw = (self.keyword_input.value or "").strip() or None
-        flt_raw = (self.bot_only_input.value or "").strip()
-        flt_low = flt_raw.lower()
-        bots_only = flt_low in ("예", "y", "yes", "true", "1", "bot", "봇")
-        media_only = flt_low in ("미디어", "media", "사진", "파일", "첨부", "이미지")
-        target_user_id: Optional[int] = None
-        target_user_name_q: Optional[str] = None
-        if flt_raw and not bots_only and not media_only:
-            clean_id = flt_raw.strip("<@!>")
-            if clean_id.isdigit():
-                target_user_id = int(clean_id)
-            else:
-                target_user_name_q = flt_low
+        filter_mode = self.filter_radio.value or "all"
+        bots_only = filter_mode == "bots"
+        media_only = filter_mode == "media"
+        sel_users = list(self.user_select.values or [])
+        target_user_id: Optional[int] = int(sel_users[0].id) if sel_users else None
+        protect_pinned = bool(self.protect_pinned.value)
 
         if not isinstance(interaction.channel, (discord.TextChannel, discord.VoiceChannel, discord.Thread)):
             await core.safe_send_response(interaction, "❌ 텍스트 채널 또는 스레드에서만 사용할 수 있습니다.", ephemeral=True)
@@ -517,16 +529,13 @@ class DashboardMessagePurgeModal(core.SafeModal, title="🧹 채널 메시지 �
         await core.safe_defer(interaction, ephemeral=True)
 
         def _check(m: discord.Message) -> bool:
+            if protect_pinned and getattr(m, "pinned", False):
+                return False
             if bots_only and not m.author.bot:
                 return False
             if media_only and not (m.attachments or m.embeds):
                 return False
             if target_user_id is not None and m.author.id != target_user_id:
-                return False
-            if target_user_name_q and (
-                target_user_name_q not in m.author.display_name.lower()
-                and target_user_name_q not in m.author.name.lower()
-            ):
                 return False
             if kw and kw.lower() not in (m.content or "").lower():
                 return False
@@ -571,38 +580,50 @@ class DashboardSekaiSearchModal(core.SafeModal, title="🔍 내 보유 프로세
 
 
 class DashboardTicketCustomPanelModal(core.SafeModal, title="🎫 커스텀 1:1 문의 티켓 패널 생성"):
-    panel_title = discord.ui.TextInput(
-        label="티켓 패널 임베드 제목",
-        placeholder="예: 🎫 서버 운영진 1:1 비공개 문의 & 건의 센터",
-        default="🎫 1:1 비공개 문의 & 건의 티켓 센터",
-        required=True,
-        max_length=80,
-    )
-    panel_desc = discord.ui.TextInput(
-        label="티켓 패널 안내 설명 문구",
-        style=discord.TextStyle.paragraph,
-        placeholder="예: 아래 버튼을 누르면 운영진과 본인만 볼 수 있는 비공개 티켓 채널이 열립니다.",
-        required=False,
-        max_length=800,
-    )
-    button_label = discord.ui.TextInput(
-        label="티켓 열기 버튼 이름 (선택)",
-        placeholder="비우면 설정된 버튼 이름 사용 (예: 🎫 1:1 문의하기)",
-        required=False,
-        max_length=80,
-    )
-
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
+        self.channel_select = discord.ui.ChannelSelect(
+            required=False,
+            max_values=1,
+            channel_types=[discord.ChannelType.text],
+            placeholder="비워두면 현재 채널에 게시됩니다",
+        )
+        self.panel_title = discord.ui.TextInput(
+            placeholder="예: 🎫 서버 운영진 1:1 비공개 문의 & 건의 센터",
+            default="🎫 1:1 비공개 문의 & 건의 티켓 센터",
+            required=True,
+            max_length=80,
+        )
+        self.panel_desc = discord.ui.TextInput(
+            style=discord.TextStyle.paragraph,
+            placeholder="예: 아래 버튼을 누르면 운영진과 본인만 볼 수 있는 비공개 티켓 채널이 열립니다.",
+            required=False,
+            max_length=800,
+        )
+        self.button_label = discord.ui.TextInput(
+            placeholder="비우면 설정된 버튼 이름 사용 (예: 🎫 1:1 문의하기)",
+            required=False,
+            max_length=80,
+        )
+        self.add_item(discord.ui.Label(text="패널 게시 채널 (선택)", component=self.channel_select))
+        self.add_item(discord.ui.Label(text="티켓 패널 제목", component=self.panel_title))
+        self.add_item(discord.ui.Label(text="티켓 패널 안내 문구", component=self.panel_desc))
+        self.add_item(discord.ui.Label(text="티켓 열기 버튼 이름 (선택)", component=self.button_label))
 
     async def on_submit(self, interaction: discord.Interaction):
         ticket_cog = next((c for c in self.bot.cogs.values() if hasattr(c, "ticket_panel_cmd")), None)
         if ticket_cog:
+            target_ch = None
+            sel_chs = list(self.channel_select.values or [])
+            if sel_chs and interaction.guild and hasattr(interaction.guild, "get_channel"):
+                target_ch = interaction.guild.get_channel(int(sel_chs[0].id))
+            if target_ch is None and isinstance(interaction.channel, discord.TextChannel):
+                target_ch = interaction.channel
             await ticket_cog.ticket_panel_cmd.callback(
                 ticket_cog,
                 interaction,
-                채널=interaction.channel if isinstance(interaction.channel, discord.TextChannel) else None,
+                채널=target_ch,
                 제목=self.panel_title.value.strip(),
                 설명=(self.panel_desc.value or "").strip() or None,
                 버튼이름=(self.button_label.value or "").strip() or None,
@@ -612,45 +633,42 @@ class DashboardTicketCustomPanelModal(core.SafeModal, title="🎫 커스텀 1:1 
 
 
 class DashboardTicketMemberModal(core.SafeModal, title="👥 현재 티켓 채널에 멤버 추가/제거"):
-    member_query = discord.ui.TextInput(
-        label="대상 멤버 닉네임, @멘션 또는 디스코드 ID",
-        placeholder="예: @홍길동 또는 123456789012345678",
-        required=True,
-        max_length=50,
-    )
-    action_type = discord.ui.TextInput(
-        label="동작 선택 ('추가' 또는 '제거')",
-        placeholder="티켓에 초대하려면 '추가', 내보내려면 '제거' 입력",
-        default="추가",
-        required=True,
-        max_length=10,
-    )
-
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
+        self.member_select = discord.ui.UserSelect(
+            required=True,
+            min_values=1,
+            max_values=1,
+            placeholder="대상 멤버를 선택하세요",
+        )
+        self.action_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="➕ 티켓에 멤버 초대", value="add", default=True),
+                discord.RadioGroupOption(label="➖ 티켓에서 멤버 제외", value="remove"),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="대상 멤버 선택", component=self.member_select))
+        self.add_item(discord.ui.Label(text="동작 선택", component=self.action_radio))
 
     async def on_submit(self, interaction: discord.Interaction):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
-        q_raw = self.member_query.value.strip()
-        clean_id = q_raw.strip("<@!>")
-        target_member = None
-        if clean_id.isdigit():
-            target_member = interaction.guild.get_member(int(clean_id))
+        sel_users = list(self.member_select.values or [])
+        if not sel_users:
+            await core.safe_send_response(interaction, "❌ 대상 멤버를 선택해 주세요.", ephemeral=True)
+            return
+        u_obj = sel_users[0]
+        target_member = u_obj if isinstance(u_obj, discord.Member) else (
+            interaction.guild.get_member(int(u_obj.id)) if hasattr(interaction.guild, "get_member") else None
+        )
         if target_member is None:
-            q_low = q_raw.lower()
-            target_member = next(
-                (m for m in interaction.guild.members if q_low in m.display_name.lower() or q_low in m.name.lower()),
-                None,
-            )
-        if target_member is None:
-            await core.safe_send_response(interaction, f"❌ 서버에서 `{q_raw}` 멤버를 찾을 수 없습니다.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 서버에서 선택한 멤버를 찾을 수 없습니다.", ephemeral=True)
             return
 
-        act_raw = (self.action_type.value or "추가").strip().lower()
-        is_remove = act_raw in ("제거", "삭제", "내보내기", "remove", "del", "out")
+        is_remove = (self.action_radio.value == "remove")
         ticket_cog = next((c for c in self.bot.cogs.values() if hasattr(c, "ticket_add_member_cmd")), None)
         if not ticket_cog:
             await core.safe_send_response(interaction, "❌ 티켓 모듈을 찾을 수 없습니다.", ephemeral=True)
@@ -662,42 +680,44 @@ class DashboardTicketMemberModal(core.SafeModal, title="👥 현재 티켓 채�
 
 
 class DashboardMorningMusicPrefsModal(core.SafeModal, title="🌅 오전 7시 모닝 음악 추천 상세 설정"):
-    platform_input = discord.ui.TextInput(
-        label="추천 플랫폼 (all / youtube / spotify / soundcloud)",
-        placeholder="예: all, youtube, spotify, soundcloud",
-        default="all",
-        required=True,
-        max_length=20,
-    )
-    genre_input = discord.ui.TextInput(
-        label="선호 음악 장르/분위기 (선택)",
-        placeholder="예: 프로세카, 보컬로이드, J-POP, 시티팝, 로파이",
-        required=False,
-        max_length=80,
-    )
-    artist_input = discord.ui.TextInput(
-        label="선호 아티스트/유닛 (선택)",
-        placeholder="예: 25시 밤 코드로, 하츠네 미쿠, YOASOBI",
-        required=False,
-        max_length=80,
-    )
-    playlist_url = discord.ui.TextInput(
-        label="커스텀 플레이리스트 링크 (선택, 초기화는 '초기화')",
-        placeholder="유튜브/스포티파이/사클 플리 URL (지정 시 해당 플리에서 선곡)",
-        required=False,
-        max_length=300,
-    )
-
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
+        self.platform_select = discord.ui.Select(
+            required=True,
+            options=[
+                discord.SelectOption(label="🎲 랜덤 (YouTube + Spotify + SoundCloud)", value="all", default=True),
+                discord.SelectOption(label="▶️ YouTube (유튜브) 전용", value="youtube"),
+                discord.SelectOption(label="🟢 Spotify (스포티파이) 전용", value="spotify"),
+                discord.SelectOption(label="🟠 SoundCloud (사운드클라우드) 전용", value="soundcloud"),
+            ],
+        )
+        self.genre_input = discord.ui.TextInput(
+            placeholder="예: 프로세카, 보컬로이드, J-POP, 시티팝, 로파이",
+            required=False,
+            max_length=80,
+        )
+        self.artist_input = discord.ui.TextInput(
+            placeholder="예: 25시 밤 코드로, 하츠네 미쿠, YOASOBI",
+            required=False,
+            max_length=80,
+        )
+        self.playlist_url = discord.ui.TextInput(
+            placeholder="유튜브/스포티파이/사클 플리 URL (초기화는 '초기화')",
+            required=False,
+            max_length=300,
+        )
+        self.add_item(discord.ui.Label(text="추천 플랫폼", component=self.platform_select))
+        self.add_item(discord.ui.Label(text="선호 음악 장르/분위기 (선택)", component=self.genre_input))
+        self.add_item(discord.ui.Label(text="선호 아티스트/유닛 (선택)", component=self.artist_input))
+        self.add_item(discord.ui.Label(text="커스텀 플레이리스트 링크 (선택)", component=self.playlist_url))
 
     async def on_submit(self, interaction: discord.Interaction):
         music_cog = next((c for c in self.bot.cogs.values() if hasattr(c, "set_music_prefs")), None)
         if not music_cog:
             await core.safe_send_response(interaction, "❌ 음악 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
-        plat_raw = (self.platform_input.value or "all").strip().lower()
+        plat_raw = (self.platform_select.values[0] if self.platform_select.values else "all").strip().lower()
         plat_map = {
             "all": "랜덤 (YouTube + Spotify + SoundCloud)",
             "youtube": "유튜브 (YouTube) 전용",
@@ -802,44 +822,40 @@ class DashboardHSRProfileModal(core.SafeModal, title="✏️ 스타레일 개척
 
 
 class DashboardSekaiOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 프로세카 수동 픽업 배너 설정"):
-    mode_input = discord.ui.TextInput(
-        label="배너 모드 (일반/normal · 페스/fes · 생일/birthday · 자동)",
-        placeholder="normal(일반), fes(페스 ★4 2배), birthday(생일), auto_event, reset",
-        default="normal",
-        required=True,
-        max_length=20,
-    )
-    unit_input = discord.ui.TextInput(
-        label="픽업 유닛 (선택, 비우면 기존 유지 / '해제' 입력 시 해제)",
-        placeholder="25시 / 원더쇼 / 비배스 / 모모점 / 레오니 / 버싱 / 해제",
-        required=False,
-        max_length=40,
-    )
-    chars_input = discord.ui.TextInput(
-        label="픽업 캐릭터 이름 (선택, 쉼표로 여러 명 가능 / '해제')",
-        placeholder="예: 카나데, 마후유 (성 생략 가능, 비우면 기존 유지)",
-        required=False,
-        max_length=120,
-    )
-    limited_and_title = discord.ui.TextInput(
-        label="한정카드 포함 여부 ('한정포함' 또는 '한정제외')",
-        placeholder="예: 한정포함",
-        default="한정포함",
-        required=False,
-        max_length=100,
-    )
-
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
         gp = core.as_dict(core.get_cached_data().get("gacha_pickup"))
         cur_b = core.get_active_proseka_banner(gp)
-        self.mode_input.default = cur_b
-        if gp.get("unit"):
-            self.unit_input.default = str(gp.get("unit"))
-        if gp.get("character"):
-            self.chars_input.default = str(gp.get("character"))
-        self.limited_and_title.default = "한정포함" if gp.get("include_limited", True) else "한정제외"
+        if cur_b not in ("normal", "fes", "birthday"):
+            cur_b = "normal"
+        self.mode_select = discord.ui.Select(
+            required=True,
+            options=[
+                discord.SelectOption(label="🎲 일반 픽업 (normal)", value="normal", default=(cur_b == "normal")),
+                discord.SelectOption(label="🌈 컬러풀 페스 (fes · ★4 2배)", value="fes", default=(cur_b == "fes")),
+                discord.SelectOption(label="🎂 생일 / 기념일 (birthday)", value="birthday", default=(cur_b == "birthday")),
+                discord.SelectOption(label="🎯 한섭 실시간 이벤트 자동 맞추기", value="event_sync"),
+                discord.SelectOption(label="🧹 픽업 초기화 (전체 해제)", value="reset"),
+            ],
+        )
+        self.unit_input = discord.ui.TextInput(
+            placeholder="25시 / 원더쇼 / 비배스 / 모모점 / 레오니 / 버싱 / 해제",
+            default=(str(gp.get("unit")) if gp.get("unit") else None),
+            required=False,
+            max_length=40,
+        )
+        self.chars_input = discord.ui.TextInput(
+            placeholder="예: 카나데, 마후유 (성 생략 가능, '해제' 입력 시 해제)",
+            default=(str(gp.get("character")) if gp.get("character") else None),
+            required=False,
+            max_length=120,
+        )
+        self.include_limited = discord.ui.Checkbox(default=bool(gp.get("include_limited", True)))
+        self.add_item(discord.ui.Label(text="배너 모드", component=self.mode_select))
+        self.add_item(discord.ui.Label(text="픽업 유닛 (선택 · '해제' 시 해제)", component=self.unit_input))
+        self.add_item(discord.ui.Label(text="픽업 캐릭터 이름 (선택 · 쉼표 구분)", component=self.chars_input))
+        self.add_item(discord.ui.Label(text="한정카드 픽업 포함", component=self.include_limited))
 
     async def on_submit(self, interaction: discord.Interaction):
         if not await gacha._is_interaction_bot_owner(interaction, self.bot):
@@ -853,32 +869,7 @@ class DashboardSekaiOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 
         if not gacha_cog:
             await core.safe_send_response(interaction, "❌ 가챠 모듈을 찾을 수 없습니다.", ephemeral=True)
             return
-        m_raw = (self.mode_input.value or "normal").strip().lower()
-        mode_alias_map = {
-            "일반": "normal",
-            "통상": "normal",
-            "상시": "normal",
-            "normal": "normal",
-            "페스": "fes",
-            "컬페": "fes",
-            "컬러풀페스": "fes",
-            "페스티벌": "fes",
-            "fes": "fes",
-            "생일": "birthday",
-            "기념일": "birthday",
-            "bday": "birthday",
-            "birthday": "birthday",
-            "자동": "event_sync",
-            "이벤트": "event_sync",
-            "한섭": "event_sync",
-            "auto": "event_sync",
-            "auto_event": "event_sync",
-            "event_sync": "event_sync",
-            "초기화": "reset",
-            "해제": "reset",
-            "reset": "reset",
-        }
-        m_norm = mode_alias_map.get(m_raw, m_raw)
+        m_norm = (self.mode_select.values[0] if self.mode_select.values else "normal").strip().lower()
         mode_choice = None
         banner_choice = None
         if m_norm == "event_sync":
@@ -917,12 +908,7 @@ class DashboardSekaiOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 
                 )
                 unit_choice = app_commands.Choice(name=matched_u, value=matched_u)
 
-        lt_raw = (self.limited_and_title.value or "").strip()
-        inc_lim: bool = True
-        if lt_raw:
-            left = lt_raw.split("|", 1)[0].strip().lower()
-            if left in ("한정제외", "통상만", "상시만", "false", "no", "0"):
-                inc_lim = False
+        inc_lim: bool = bool(self.include_limited.value)
 
         raw_char = (self.chars_input.value or "").strip()
         if raw_char.lower() in ("해제", "초기화", "없음", "전체", "none", "clear"):
@@ -1351,26 +1337,27 @@ class CrystalTransferUserSelectView(core.SafeView):
 
 
 class CardEnhanceQuickModal(core.SafeModal, title="🔨 보유 프로세카 카드 빠른 강화"):
-    card_query = discord.ui.TextInput(
-        label="강화할 카드 ID 또는 캐릭터/카드명",
-        placeholder="예: 101 또는 카나데",
-        required=True,
-        max_length=60,
-    )
-    step_mode = discord.ui.TextInput(
-        label="강화 단계 (1 / 10 / MAX)",
-        placeholder="1, 10, 또는 MAX 입력 (기본: MAX)",
-        default="MAX",
-        required=True,
-        max_length=10,
-    )
-
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
+        self.card_query = discord.ui.TextInput(
+            placeholder="예: 101 또는 카나데",
+            required=True,
+            max_length=60,
+        )
+        self.step_radio = discord.ui.RadioGroup(
+            options=[
+                discord.RadioGroupOption(label="1회 강화", value="1", description="재료를 소모해 1단계만 강화합니다."),
+                discord.RadioGroupOption(label="10회 강화", value="10", description="한 번에 10단계 연속 강화합니다."),
+                discord.RadioGroupOption(label="MAX 최대 강화", value="MAX", description="보유 재료로 가능한 최대치까지 강화합니다.", default=True),
+            ],
+            required=True,
+        )
+        self.add_item(discord.ui.Label(text="강화할 카드 ID 또는 캐릭터/카드명", component=self.card_query))
+        self.add_item(discord.ui.Label(text="강화 단계", component=self.step_radio))
 
     async def on_submit(self, interaction: discord.Interaction):
-        raw_step = (self.step_mode.value or "MAX").strip().upper()
+        raw_step = (self.step_radio.value or "MAX").strip().upper()
         if raw_step not in ("1", "10", "MAX"):
             raw_step = "MAX"
         gacha_cog = self.bot.get_cog("GachaCog")
@@ -1692,20 +1679,46 @@ class SekaiDeckManageView(core.SafeView):
 
 
 class BotBannerModal(core.SafeModal, title="🖼️ [봇주 전용] 봇 프로필 배너 변경/초기화"):
-    banner_url = discord.ui.TextInput(
-        label="배너 이미지 URL (초기화 시 '초기화' 입력)",
-        placeholder="https://... (PNG/JPG/GIF/WEBP) 또는 '초기화'",
-        required=True,
-        max_length=400,
-    )
+    def __init__(self):
+        super().__init__()
+        self.banner_file = discord.ui.FileUpload(
+            required=False,
+            max_values=1,
+        )
+        self.banner_url = discord.ui.TextInput(
+            placeholder="https://... (직접 업로드 대신 URL 입력 시)",
+            required=False,
+            max_length=400,
+        )
+        self.reset_banner = discord.ui.Checkbox(default=False)
+        self.add_item(discord.ui.Label(
+            text="배너 이미지 파일 직접 업로드 (선택)",
+            description="PNG/JPG/GIF/WEBP 이미지를 바로 올릴 수 있어요",
+            component=self.banner_file,
+        ))
+        self.add_item(discord.ui.Label(text="또는 이미지 URL 입력 (선택)", component=self.banner_url))
+        self.add_item(discord.ui.Label(
+            text="기존 배너 초기화",
+            description="체크 시 현재 봇 배너를 제거합니다",
+            component=self.reset_banner,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         import bot as bot_mod
         raw = (self.banner_url.value or "").strip()
-        if raw.lower() in ("초기화", "제거", "삭제", "reset", "none", "clear"):
+        uploaded = list(self.banner_file.values or [])
+        if self.reset_banner.value or raw.lower() in ("초기화", "제거", "삭제", "reset", "none", "clear"):
             await bot_mod.set_bot_banner_slash(interaction, 이미지=None, 이미지url=None, 초기화=True)
-        else:
+        elif uploaded:
+            await bot_mod.set_bot_banner_slash(interaction, 이미지=uploaded[0], 이미지url=None, 초기화=False)
+        elif raw:
             await bot_mod.set_bot_banner_slash(interaction, 이미지=None, 이미지url=raw, 초기화=False)
+        else:
+            await core.safe_send_response(
+                interaction,
+                "❌ 배너 이미지 파일 업로드, 이미지 URL 입력, 또는 `기존 배너 초기화` 체크 중 하나를 선택해 주세요.",
+                ephemeral=True,
+            )
 
 # ==========================================
 # ⭐ 나만의 `/설정` 홈 즐겨찾기 단축바 카탈로그 & 편집 뷰
@@ -8909,19 +8922,6 @@ class FishingDuelTargetSelectView(core.SafeView):
 class OwnerBlacklistModal(core.SafeModal):
     """봇 주인 전용 유저/서버 블랙리스트 추가·해제 입력 모달"""
 
-    target_id_input = discord.ui.TextInput(
-        label="대상 Discord ID (숫자)",
-        placeholder="예: 123456789012345678",
-        required=True,
-        max_length=30,
-    )
-    reason_input = discord.ui.TextInput(
-        label="차단 사유 (해제 시 비워두기)",
-        placeholder="예: 스팸 및 악용",
-        required=False,
-        max_length=120,
-    )
-
     def __init__(self, parent_view: "OwnerBlacklistManageView", target_kind: str, block: bool):
         kind_lbl = "유저" if target_kind == "user" else "서버"
         act_lbl = "차단 등록" if block else "차단 해제"
@@ -8929,6 +8929,34 @@ class OwnerBlacklistModal(core.SafeModal):
         self.parent_view = parent_view
         self.target_kind = target_kind
         self.block = block
+        if target_kind == "user":
+            self.user_select = discord.ui.UserSelect(
+                required=False,
+                max_values=1,
+                placeholder="목록에서 유저 선택 (또는 아래 ID 직접 입력)",
+            )
+            self.target_id_input = discord.ui.TextInput(
+                placeholder="예: 123456789012345678",
+                required=False,
+                max_length=30,
+            )
+            self.add_item(discord.ui.Label(text="대상 유저 선택 (선택)", component=self.user_select))
+            self.add_item(discord.ui.Label(text="대상 Discord ID 직접 입력 (선택)", component=self.target_id_input))
+        else:
+            self.user_select = None
+            self.target_id_input = discord.ui.TextInput(
+                placeholder="예: 123456789012345678",
+                required=True,
+                max_length=30,
+            )
+            self.add_item(discord.ui.Label(text="대상 서버 Discord ID (숫자)", component=self.target_id_input))
+
+        self.reason_input = discord.ui.TextInput(
+            placeholder="예: 스팸 및 악용",
+            required=False,
+            max_length=120,
+        )
+        self.add_item(discord.ui.Label(text="차단 사유 (해제 시 비워두기)", component=self.reason_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         bot_ref = interaction.client
@@ -8940,9 +8968,10 @@ class OwnerBlacklistModal(core.SafeModal):
         if not is_owner:
             await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
             return
-        raw_id = (self.target_id_input.value or "").strip()
+        sel_users = list(self.user_select.values or []) if self.user_select is not None else []
+        raw_id = str(sel_users[0].id) if sel_users else (self.target_id_input.value or "").strip()
         if not raw_id.isdigit():
-            await core.safe_send_response(interaction, "❌ 숫자 형태의 Discord ID만 입력해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 대상 유저를 선택하거나 숫자 형태의 Discord ID를 입력해 주세요.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
         reason = (self.reason_input.value or "").strip() or "운영 정책 위반"

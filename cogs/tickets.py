@@ -482,22 +482,233 @@ async def _backup_open_ticket_before_delete(guild, channel, rec: dict, actor):
 
 
 # ==========================================
-# 모달: 티켓 생성 & 멤버 추가
+# 모달: 티켓 생성 & 멤버 추가 (Discord 신형 컴포넌트)
 # ==========================================
+_TICKET_CATEGORIES: List[tuple[str, str]] = [
+    ("general", "💬 일반 문의"),
+    ("report", "🚨 신고 · 제보"),
+    ("suggestion", "💡 건의 · 피드백"),
+    ("bug", "🛠️ 오류 · 권한 문의"),
+    ("other", "📌 기타 문의"),
+]
+_TICKET_CATEGORY_LABEL_MAP: Dict[str, str] = dict(_TICKET_CATEGORIES)
+_TICKET_IMAGE_EXTS: tuple[str, ...] = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+_TICKET_MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+
+
+async def _handle_open_ticket_click(interaction: discord.Interaction) -> None:
+    if not interaction.guild:
+        await core.safe_send_response(interaction, "❌ 서버 채널에서만 티켓을 열 수 있습니다.", ephemeral=True)
+        return
+    allowed, err_msg, _ = ticket_core.can_open_ticket(interaction.guild.id, interaction.user.id)
+    if not allowed:
+        await core.safe_send_response(interaction, err_msg, ephemeral=True)
+        return
+    await interaction.response.send_modal(TicketCreateModal())
+
+
+async def _handle_ticket_claim(interaction: discord.Interaction, view: Any) -> None:
+    if not interaction.guild or not interaction.channel:
+        await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+        return
+    rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+    if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
+        await core.safe_send_response(
+            interaction,
+            "❌ 티켓 담당자만 사용할 수 있습니다.",
+            ephemeral=True,
+        )
+        return
+    await core.safe_defer(interaction)
+    ok, msg, rec = await asyncio.to_thread(
+        ticket_core.claim_ticket,
+        interaction.guild.id,
+        interaction.channel.id,
+        interaction.user.id,
+        interaction.user.display_name,
+    )
+    if ok and rec:
+        cfg = ticket_core.get_ticket_config(interaction.guild.id)
+        is_v2_msg = bool(
+            core.is_layout_view(view)
+            or getattr(getattr(getattr(interaction, "message", None), "flags", None), "is_components_v2", False)
+        )
+        if is_v2_msg:
+            opener_m = await _resolve_member_for_ticket(interaction.guild, int(rec.get("opener_id", 0) or 0))
+            opener_av = getattr(getattr(opener_m, "display_avatar", None), "url", None) if opener_m else None
+            v2_view = TicketWelcomeV2View(rec, cfg, opener_avatar_url=opener_av)
+            await core.safe_edit_response(interaction, view=v2_view)
+        else:
+            await core.safe_edit_response(interaction, embed=_build_ticket_welcome_embed(rec, cfg), view=view)
+    await interaction.followup.send(msg)
+
+
+async def _handle_ticket_add_member(interaction: discord.Interaction) -> None:
+    if not interaction.guild or not interaction.channel:
+        await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+        return
+    rec = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+    if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec):
+        await core.safe_send_response(
+            interaction,
+            "❌ 티켓 담당자만 사용할 수 있습니다.",
+            ephemeral=True,
+        )
+        return
+    await interaction.response.send_modal(TicketMemberModal())
+
+
+async def _handle_ticket_close(interaction: discord.Interaction, view: Any) -> None:
+    if not interaction.guild or not interaction.channel:
+        await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+        return
+    await core.safe_defer(interaction)
+    rec_before = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id) or {}
+    ok, msg, close_embed, txt_file = await _perform_close_ticket(
+        interaction.guild, interaction.channel, interaction.user
+    )
+    if not ok:
+        await interaction.followup.send(msg, ephemeral=True)
+        return
+    if close_embed and txt_file:
+        close_v2 = TicketCloseSummaryV2View(close_embed, getattr(txt_file, "filename", None))
+        await interaction.followup.send(view=close_v2, file=txt_file, wait=True)
+    else:
+        await interaction.followup.send(msg)
+    await _finalize_thread_close(interaction.channel, int(rec_before.get("ticket_no", 0) or 0))
+
+
+async def _handle_ticket_reopen(interaction: discord.Interaction) -> None:
+    if not interaction.guild or not interaction.channel:
+        await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+        return
+    rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+    if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
+        await core.safe_send_response(
+            interaction,
+            "❌ 티켓 담당자만 사용할 수 있습니다.",
+            ephemeral=True,
+        )
+        return
+    await core.safe_defer(interaction)
+    ok, msg, rec = await asyncio.to_thread(ticket_core.reopen_ticket, interaction.guild.id, interaction.channel.id)
+    if ok and rec:
+        try:
+            ch = interaction.channel
+            if isinstance(ch, discord.Thread):
+                await ch.edit(archived=False, locked=False, reason="티켓 재개")
+            elif hasattr(ch, "set_permissions"):
+                op_m = await _resolve_member_for_ticket(interaction.guild, int(rec.get("opener_id", 0) or 0))
+                if op_m:
+                    await _set_ticket_member_send(ch, op_m, True)
+                for mid in rec.get("members") or []:
+                    m_obj = await _resolve_member_for_ticket(interaction.guild, int(mid))
+                    if m_obj:
+                        await _set_ticket_member_send(ch, m_obj, True)
+                if hasattr(ch, "edit"):
+                    await ch.edit(name=f"ticket-{int(rec.get('ticket_no', 0)):04d}", reason="티켓 재개")
+        except Exception:
+            pass
+    await interaction.followup.send(msg)
+
+
+async def _handle_ticket_export_txt(interaction: discord.Interaction) -> None:
+    if not interaction.guild or not interaction.channel:
+        await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+        return
+    rec = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+    if not rec:
+        await core.safe_send_response(interaction, "❌ 등록된 문의 티켓이 아닙니다.", ephemeral=True)
+        return
+    if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec):
+        await core.safe_send_response(
+            interaction,
+            "❌ 티켓 담당자만 사용할 수 있습니다.",
+            ephemeral=True,
+        )
+        return
+    await core.safe_defer(interaction, ephemeral=True)
+    msgs = await _collect_channel_messages(interaction.channel, limit=500)
+    filename, txt_buf = await asyncio.to_thread(
+        ticket_core.format_ticket_transcript, rec, interaction.guild.name, msgs
+    )
+    await interaction.followup.send(
+        content=f"📄 티켓 대화록 (`{len(msgs)}개` 메시지)",
+        file=discord.File(io.BytesIO(txt_buf.getvalue()), filename=filename),
+        ephemeral=True,
+    )
+
+
+async def _handle_ticket_delete(interaction: discord.Interaction) -> None:
+    if not interaction.guild or not interaction.channel:
+        await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+        return
+    rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
+    if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
+        await core.safe_send_response(
+            interaction,
+            "❌ 티켓 담당자만 사용할 수 있습니다.",
+            ephemeral=True,
+        )
+        return
+    if not rec_cur:
+        await core.safe_send_response(interaction, "❌ 등록된 티켓을 찾을 수 없습니다.", ephemeral=True)
+        return
+    t_no = int(rec_cur.get("ticket_no", 0))
+    confirm_view = TicketDeleteConfirmView(
+        guild_id=interaction.guild.id,
+        channel_id=interaction.channel.id,
+        requester_id=interaction.user.id,
+        ticket_no=t_no,
+    )
+    await core.safe_send_response(
+        interaction,
+        (
+            f"⚠️ **티켓 `#{t_no:04d}` 채널을 영구 삭제하시겠습니까?**\n"
+            "-# 대화록 보관이 필요하면 먼저 **`[📄 대화록 저장]`** 또는 **`[🔒 티켓 닫기]`** 버튼을 눌러주세요."
+        ),
+        view=confirm_view,
+        ephemeral=True,
+    )
+
+
 class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 작성"):
-    subject = discord.ui.TextInput(
-        label="문의 제목",
-        placeholder="예: 역할 오류 문의 / 이벤트 제보 / 1:1 상담 요청",
-        required=True,
-        max_length=80,
-    )
-    details = discord.ui.TextInput(
-        label="상세 내용",
-        style=discord.TextStyle.paragraph,
-        placeholder="운영진에게 전달할 구체적인 상황이나 내용을 입력해 주세요.",
-        required=True,
-        max_length=1000,
-    )
+    def __init__(self):
+        super().__init__()
+        self.category_select = discord.ui.Select(
+            required=True,
+            options=[
+                discord.SelectOption(label=lbl, value=val, default=(val == "general"))
+                for val, lbl in _TICKET_CATEGORIES
+            ],
+        )
+        self.subject = discord.ui.TextInput(
+            placeholder="예: 역할 오류 문의 / 이벤트 제보 / 1:1 상담 요청",
+            required=True,
+            max_length=80,
+        )
+        self.details = discord.ui.TextInput(
+            style=discord.TextStyle.paragraph,
+            placeholder="운영진에게 전달할 구체적인 상황이나 내용을 입력해 주세요.",
+            required=True,
+            max_length=1000,
+        )
+        self.attachments_upload = discord.ui.FileUpload(
+            required=False,
+            max_values=3,
+        )
+        self.add_item(discord.ui.Label(
+            text="문의 유형",
+            description="가장 가까운 문의 카테고리를 선택해 주세요",
+            component=self.category_select,
+        ))
+        self.add_item(discord.ui.Label(text="문의 제목", component=self.subject))
+        self.add_item(discord.ui.Label(text="상세 내용", component=self.details))
+        self.add_item(discord.ui.Label(
+            text="참고 이미지 / 파일 첨부 (선택)",
+            description="스크린샷·증거 파일을 최대 3개까지 바로 첨부할 수 있어요",
+            component=self.attachments_upload,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -605,28 +816,64 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
                 await interaction.followup.send("⚠️ 이 환경에서는 티켓 채널을 생성할 수 없습니다.", ephemeral=True)
                 return
 
+            sel_cat_val = (self.category_select.values[0] if self.category_select.values else "general")
+            cat_label = _TICKET_CATEGORY_LABEL_MAP.get(sel_cat_val, "💬 일반 문의")
+            raw_subj = (self.subject.value or "문의").strip()
+            full_subj = f"[{cat_label.split(' ', 1)[-1]}] {raw_subj}"[:120]
+
+            uploaded_files: List[discord.File] = []
+            image_filenames: List[str] = []
+            file_filenames: List[str] = []
+            for idx, att in enumerate(list(self.attachments_upload.values or [])[:3]):
+                try:
+                    att_size = int(getattr(att, "size", 0) or 0)
+                    if att_size > _TICKET_MAX_UPLOAD_BYTES:
+                        continue
+                    safe_fn = core.sanitize_attachment_filename(getattr(att, "filename", "") or f"file_{idx + 1}")
+                    unique_fn = f"t{ticket_no:04d}_{idx + 1}_{safe_fn}"
+                    f_obj = await att.to_file(filename=unique_fn)
+                    uploaded_files.append(f_obj)
+                    if unique_fn.lower().endswith(_TICKET_IMAGE_EXTS):
+                        image_filenames.append(unique_fn)
+                    else:
+                        file_filenames.append(unique_fn)
+                except Exception:
+                    continue
+
             rec = await asyncio.to_thread(
                 ticket_core.register_ticket,
                 guild.id,
                 created_ch.id,
                 interaction.user.id,
                 interaction.user.display_name,
-                self.subject.value,
+                full_subj,
                 self.details.value,
                 ticket_no=ticket_no,
                 mode=actual_mode,
             )
-            ctrl_view = TicketControlView()
-            welcome_embed = _build_ticket_welcome_embed(rec, cfg)
             ping_txt = f"{interaction.user.mention}" + (f" {staff_role.mention}" if staff_role else "")
+            opener_av = getattr(getattr(interaction.user, "display_avatar", None), "url", None)
+            welcome_v2 = TicketWelcomeV2View(
+                rec,
+                cfg,
+                category_label=cat_label,
+                opener_avatar_url=opener_av,
+                staff_ping_text=ping_txt,
+                image_filenames=image_filenames,
+                file_filenames=file_filenames,
+            )
             try:
-                sent_welcome = await created_ch.send(content=ping_txt, embed=welcome_embed, view=ctrl_view)
-                ctrl_view.message = sent_welcome
+                send_kw: Dict[str, Any] = {"view": welcome_v2}
+                if uploaded_files:
+                    send_kw["files"] = uploaded_files
+                sent_welcome = await created_ch.send(**send_kw)
+                welcome_v2.message = sent_welcome
             except Exception as se:
                 print(f"⚠️ [티켓 환영 메시지 전송 예외] {se}", flush=True)
 
+            attach_note = f" (첨부파일 `{len(uploaded_files)}개` 포함)" if uploaded_files else ""
             await interaction.followup.send(
-                f"✅ **1:1 비공개 티켓 `#{ticket_no:04d}` 개설 완료!** ➔ <#{created_ch.id}>",
+                f"✅ **1:1 비공개 티켓 `#{ticket_no:04d}` 개설 완료!**{attach_note} ➔ <#{created_ch.id}>",
                 ephemeral=True,
             )
         finally:
@@ -634,12 +881,20 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
 
 
 class TicketMemberModal(core.SafeModal, title="👥 티켓에 멤버 초대"):
-    member_input = discord.ui.TextInput(
-        label="초대할 유저 ID 또는 @멘션",
-        placeholder="예: 123456789012345678 또는 <@123456789012345678>",
-        required=True,
-        max_length=40,
-    )
+    def __init__(self):
+        super().__init__()
+        self.member_select = discord.ui.UserSelect(
+            required=True,
+            min_values=1,
+            max_values=5,
+            placeholder="초대할 멤버를 선택하세요",
+        )
+        self.add_item(discord.ui.TextDisplay("현재 비공개 티켓 채널에 초대할 서버 멤버를 최대 5명까지 선택해 주세요."))
+        self.add_item(discord.ui.Label(
+            text="초대할 멤버 선택",
+            description="닉네임으로 검색해 바로 초대할 수 있어요",
+            component=self.member_select,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -660,42 +915,51 @@ class TicketMemberModal(core.SafeModal, title="👥 티켓에 멤버 초대"):
             )
             return
 
-        digits = re.sub(r"\D", "", self.member_input.value or "")
-        if not digits:
-            await core.safe_send_response(interaction, "❌ 올바른 디스코드 유저 ID를 입력해 주세요.", ephemeral=True)
-            return
-
-        target_id = int(digits)
-        member = guild.get_member(target_id) if hasattr(guild, "get_member") else None
-        if member is None:
-            await core.safe_send_response(interaction, f"❌ 서버에서 유저 ID `{target_id}`를 찾을 수 없습니다.", ephemeral=True)
+        selected = list(self.member_select.values or [])
+        if not selected:
+            await core.safe_send_response(interaction, "❌ 초대할 멤버를 선택해 주세요.", ephemeral=True)
             return
 
         await core.safe_defer(interaction, ephemeral=True, thinking=True)
-        ok, msg = await asyncio.to_thread(ticket_core.add_ticket_member, guild.id, channel.id, member.id)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
-            return
+        added_mentions: List[str] = []
+        failed_notes: List[str] = []
+        for u_obj in selected:
+            member = u_obj if isinstance(u_obj, discord.Member) else (
+                guild.get_member(int(u_obj.id)) if hasattr(guild, "get_member") else None
+            )
+            if member is None:
+                failed_notes.append(f"`{getattr(u_obj, 'display_name', u_obj.id)}` (서버 미참여)")
+                continue
+            ok, msg = await asyncio.to_thread(ticket_core.add_ticket_member, guild.id, channel.id, member.id)
+            if not ok:
+                failed_notes.append(f"{member.mention}: {msg}")
+                continue
+            try:
+                if isinstance(channel, discord.Thread) and hasattr(channel, "add_user"):
+                    await channel.add_user(member)
+                elif hasattr(channel, "set_permissions"):
+                    await channel.set_permissions(
+                        member,
+                        view_channel=True,
+                        send_messages=True,
+                        read_message_history=True,
+                        attach_files=True,
+                        manage_channels=False,
+                        manage_messages=False,
+                    )
+            except Exception:
+                pass
+            added_mentions.append(member.mention)
 
-        try:
-            if isinstance(channel, discord.Thread) and hasattr(channel, "add_user"):
-                await channel.add_user(member)
-            elif hasattr(channel, "set_permissions"):
-                await channel.set_permissions(member, view_channel=True, send_messages=True, read_message_history=True, attach_files=True, manage_channels=False, manage_messages=False)
-        except Exception:
-            pass
-
-        await interaction.followup.send(f"✅ {member.mention}님을 현재 티켓에 초대했습니다.", ephemeral=True)
+        lines = []
+        if added_mentions:
+            lines.append(f"✅ {', '.join(added_mentions)}님을 현재 티켓에 초대했습니다.")
+        if failed_notes:
+            lines.append("⚠️ 처리되지 않은 항목:\n" + "\n".join(f"• {n}" for n in failed_notes))
+        await interaction.followup.send("\n".join(lines) or "ℹ️ 초대할 대상이 없습니다.", ephemeral=True)
 
 
 class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 이름 설정"):
-    button_label = discord.ui.TextInput(
-        label="티켓 열기 버튼 이름 (최대 80자)",
-        placeholder="비우면 기본 이름으로 복원 (예: 🎫 1:1 문의하기)",
-        required=False,
-        max_length=80,
-    )
-
     def __init__(
         self,
         guild_id: int = 0,
@@ -705,7 +969,17 @@ class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 
         super().__init__()
         self.guild_id = int(guild_id or 0)
         self.config_view = config_view
-        self.button_label.default = (current_label or "")[:80]
+        self.button_label = discord.ui.TextInput(
+            placeholder="비우면 기본 이름으로 복원 (예: 🎫 1:1 문의하기)",
+            default=(current_label or "")[:80],
+            required=False,
+            max_length=80,
+        )
+        self.add_item(discord.ui.TextDisplay("티켓 패널에 표시될 버튼 이름을 입력하세요. 비워두면 기본 이름으로 복원됩니다."))
+        self.add_item(discord.ui.Label(
+            text="티켓 열기 버튼 이름 (최대 80자)",
+            component=self.button_label,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -726,7 +1000,19 @@ class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 
             if panel_ch and hasattr(panel_ch, "fetch_message"):
                 try:
                     panel_msg = await panel_ch.fetch_message(int(panel_msg_id))
-                    await panel_msg.edit(view=TicketPanelView(button_label=new_label))
+                    is_v2_panel = bool(getattr(getattr(panel_msg, "flags", None), "is_components_v2", False))
+                    if is_v2_panel:
+                        g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
+                        await panel_msg.edit(view=TicketPanelV2View(
+                            title=cfg["panel_title"],
+                            description=cfg["panel_desc"],
+                            button_label=new_label,
+                            guild_name=getattr(guild, "name", None),
+                            max_per_user=int(cfg.get("max_per_user", 2) or 2),
+                            thumbnail_url=g_icon_url,
+                        ))
+                    else:
+                        await panel_msg.edit(view=TicketPanelView(button_label=new_label))
                     panel_updated = True
                 except Exception:
                     panel_updated = False
@@ -751,7 +1037,7 @@ class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 
 
 
 # ==========================================
-# 영구 지속 View: 티켓 열기 패널 & 티켓 제어 버튼
+# 영구 지속 View: 티켓 열기 패널 & 티켓 제어 버튼 (V1 호환 + V2 LayoutView)
 # ==========================================
 class TicketPanelView(core.SafeView):
     def __init__(self, button_label: Optional[str] = None):
@@ -766,14 +1052,49 @@ class TicketPanelView(core.SafeView):
         row=0,
     )
     async def btn_open_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild:
-            await core.safe_send_response(interaction, "❌ 서버 채널에서만 티켓을 열 수 있습니다.", ephemeral=True)
-            return
-        allowed, err_msg, _ = ticket_core.can_open_ticket(interaction.guild.id, interaction.user.id)
-        if not allowed:
-            await core.safe_send_response(interaction, err_msg, ephemeral=True)
-            return
-        await interaction.response.send_modal(TicketCreateModal())
+        await _handle_open_ticket_click(interaction)
+
+
+class TicketPanelV2View(core.SafeLayoutView):
+    """Discord Components V2 티켓 열기 패널"""
+
+    def __init__(
+        self,
+        title: Optional[str] = None,
+        description: Optional[str] = None,
+        button_label: Optional[str] = None,
+        guild_name: Optional[str] = None,
+        max_per_user: int = 2,
+        thumbnail_url: Optional[str] = None,
+    ):
+        eff_title = (title or "🎫 1:1 비공개 문의 & 건의 티켓 센터").strip()[:120]
+        eff_desc = (
+            description or "아래 버튼을 누르면 운영진과 본인만 볼 수 있는 비공개 티켓이 열립니다."
+        ).strip()[:1500]
+        self.btn_open_ticket = discord.ui.Button(
+            label=ticket_core.sanitize_ticket_button_label(button_label),
+            style=discord.ButtonStyle.primary,
+            custom_id="norosi:TicketPanelView:open_ticket",
+        )
+        self.btn_open_ticket.callback = _handle_open_ticket_click
+
+        header_md = f"## {eff_title}\n{eff_desc}"
+        container_items: List[discord.ui.Item] = []
+        if thumbnail_url:
+            container_items.append(discord.ui.Section(
+                discord.ui.TextDisplay(header_md),
+                accessory=discord.ui.Thumbnail(thumbnail_url),
+            ))
+        else:
+            container_items.append(discord.ui.TextDisplay(header_md))
+        container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        container_items.append(discord.ui.TextDisplay(
+            f"-# 🎫 {guild_name or '서버'} · 1인당 동시 오픈 최대 {max_per_user}개"
+        ))
+        container_items.append(discord.ui.ActionRow(self.btn_open_ticket))
+
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Container(*container_items, accent_color=0x5865F2))
 
 
 class TicketControlView(core.SafeView):
@@ -787,29 +1108,7 @@ class TicketControlView(core.SafeView):
         row=0,
     )
     async def btn_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild or not interaction.channel:
-            await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
-            return
-        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
-            await core.safe_send_response(
-                interaction,
-                "❌ 티켓 담당자만 사용할 수 있습니다.",
-                ephemeral=True,
-            )
-            return
-        await core.safe_defer(interaction)
-        ok, msg, rec = await asyncio.to_thread(
-            ticket_core.claim_ticket,
-            interaction.guild.id,
-            interaction.channel.id,
-            interaction.user.id,
-            interaction.user.display_name,
-        )
-        if ok and rec:
-            cfg = ticket_core.get_ticket_config(interaction.guild.id)
-            await core.safe_edit_response(interaction, embed=_build_ticket_welcome_embed(rec, cfg), view=self)
-        await interaction.followup.send(msg)
+        await _handle_ticket_claim(interaction, self)
 
     @discord.ui.button(
         label="👥 멤버 추가",
@@ -818,18 +1117,7 @@ class TicketControlView(core.SafeView):
         row=0,
     )
     async def btn_add_member(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild or not interaction.channel:
-            await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
-            return
-        rec = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec):
-            await core.safe_send_response(
-                interaction,
-                "❌ 티켓 담당자만 사용할 수 있습니다.",
-                ephemeral=True,
-            )
-            return
-        await interaction.response.send_modal(TicketMemberModal())
+        await _handle_ticket_add_member(interaction)
 
     @discord.ui.button(
         label="🔒 티켓 닫기",
@@ -838,22 +1126,7 @@ class TicketControlView(core.SafeView):
         row=0,
     )
     async def btn_close(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild or not interaction.channel:
-            await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
-            return
-        await core.safe_defer(interaction)
-        rec_before = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id) or {}
-        ok, msg, close_embed, txt_file = await _perform_close_ticket(
-            interaction.guild, interaction.channel, interaction.user
-        )
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
-            return
-        if close_embed and txt_file:
-            await interaction.followup.send(embed=close_embed, file=txt_file, view=self, wait=True)
-        else:
-            await interaction.followup.send(msg)
-        await _finalize_thread_close(interaction.channel, int(rec_before.get("ticket_no", 0) or 0))
+        await _handle_ticket_close(interaction, self)
 
     @discord.ui.button(
         label="🔓 다시 열기",
@@ -862,37 +1135,7 @@ class TicketControlView(core.SafeView):
         row=1,
     )
     async def btn_reopen(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild or not interaction.channel:
-            await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
-            return
-        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
-            await core.safe_send_response(
-                interaction,
-                "❌ 티켓 담당자만 사용할 수 있습니다.",
-                ephemeral=True,
-            )
-            return
-        await core.safe_defer(interaction)
-        ok, msg, rec = await asyncio.to_thread(ticket_core.reopen_ticket, interaction.guild.id, interaction.channel.id)
-        if ok and rec:
-            try:
-                ch = interaction.channel
-                if isinstance(ch, discord.Thread):
-                    await ch.edit(archived=False, locked=False, reason="티켓 재개")
-                elif hasattr(ch, "set_permissions"):
-                    op_m = await _resolve_member_for_ticket(interaction.guild, int(rec.get("opener_id", 0) or 0))
-                    if op_m:
-                        await _set_ticket_member_send(ch, op_m, True)
-                    for mid in rec.get("members") or []:
-                        m_obj = await _resolve_member_for_ticket(interaction.guild, int(mid))
-                        if m_obj:
-                            await _set_ticket_member_send(ch, m_obj, True)
-                    if hasattr(ch, "edit"):
-                        await ch.edit(name=f"ticket-{int(rec.get('ticket_no', 0)):04d}", reason="티켓 재개")
-            except Exception:
-                pass
-        await interaction.followup.send(msg)
+        await _handle_ticket_reopen(interaction)
 
     @discord.ui.button(
         label="📄 대화록 저장",
@@ -901,30 +1144,7 @@ class TicketControlView(core.SafeView):
         row=1,
     )
     async def btn_export_txt(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild or not interaction.channel:
-            await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
-            return
-        rec = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
-        if not rec:
-            await core.safe_send_response(interaction, "❌ 등록된 문의 티켓이 아닙니다.", ephemeral=True)
-            return
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec):
-            await core.safe_send_response(
-                interaction,
-                "❌ 티켓 담당자만 사용할 수 있습니다.",
-                ephemeral=True,
-            )
-            return
-        await core.safe_defer(interaction, ephemeral=True)
-        msgs = await _collect_channel_messages(interaction.channel, limit=500)
-        filename, txt_buf = await asyncio.to_thread(
-            ticket_core.format_ticket_transcript, rec, interaction.guild.name, msgs
-        )
-        await interaction.followup.send(
-            content=f"📄 티켓 대화록 (`{len(msgs)}개` 메시지)",
-            file=discord.File(io.BytesIO(txt_buf.getvalue()), filename=filename),
-            ephemeral=True,
-        )
+        await _handle_ticket_export_txt(interaction)
 
     @discord.ui.button(
         label="🗑️ 티켓 삭제",
@@ -933,36 +1153,171 @@ class TicketControlView(core.SafeView):
         row=1,
     )
     async def btn_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild or not interaction.channel:
-            await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
-            return
-        rec_cur = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id)
-        if not _is_ticket_staff(interaction.user, interaction.guild.id, interaction.client, rec_cur):
-            await core.safe_send_response(
-                interaction,
-                "❌ 티켓 담당자만 사용할 수 있습니다.",
-                ephemeral=True,
-            )
-            return
-        if not rec_cur:
-            await core.safe_send_response(interaction, "❌ 등록된 티켓을 찾을 수 없습니다.", ephemeral=True)
-            return
-        t_no = int(rec_cur.get("ticket_no", 0))
-        confirm_view = TicketDeleteConfirmView(
-            guild_id=interaction.guild.id,
-            channel_id=interaction.channel.id,
-            requester_id=interaction.user.id,
-            ticket_no=t_no,
+        await _handle_ticket_delete(interaction)
+
+
+class TicketWelcomeV2View(core.SafeLayoutView):
+    """Discord Components V2 티켓 접수 환영 카드 & 제어판"""
+
+    def __init__(
+        self,
+        rec: Optional[Dict[str, Any]] = None,
+        cfg: Optional[Dict[str, Any]] = None,
+        *,
+        category_label: str = "",
+        opener_avatar_url: Optional[str] = None,
+        staff_ping_text: str = "",
+        image_filenames: Optional[List[str]] = None,
+        file_filenames: Optional[List[str]] = None,
+    ):
+        rec_d = rec if isinstance(rec, dict) else {}
+        cfg_d = cfg if isinstance(cfg, dict) else {}
+        tno = int(rec_d.get("ticket_no", 0) or 0)
+        status = rec_d.get("status", "open")
+        status_badge = "🟢 **진행 중**" if status == "open" else "🔒 **종료됨**"
+        claimed_txt = (
+            f"<@{rec_d['claimed_by']}> (`{rec_d.get('claimed_name', '')}`)"
+            if rec_d.get("claimed_by") else "⏳ *대기 중*"
         )
-        await core.safe_send_response(
-            interaction,
-            (
-                f"⚠️ **티켓 `#{t_no:04d}` 채널을 영구 삭제하시겠습니까?**\n"
-                "-# 대화록 보관이 필요하면 먼저 **`[📄 대화록 저장]`** 또는 **`[🔒 티켓 닫기]`** 버튼을 눌러주세요."
-            ),
-            view=confirm_view,
-            ephemeral=True,
+        staff_txt = f"<@&{cfg_d['staff_role_id']}>" if cfg_d.get("staff_role_id") else "서버 관리자"
+        opener_id = rec_d.get("opener_id")
+        opener_txt = f"<@{opener_id}> (`{rec_d.get('opener_name', '-')}`)" if opener_id else "`-`"
+        cat_line = f"• **유형:** {category_label}\n" if category_label else ""
+        header_text = (
+            f"## 🎫 1:1 문의 티켓 #{tno:04d} — {str(rec_d.get('subject') or '문의')[:80]}\n"
+            f"{opener_txt}님의 문의가 접수되었습니다. ({staff_txt})\n"
+            f"• **상태:** {status_badge}\n"
+            f"{cat_line}"
+            f"• **담당자:** {claimed_txt}\n"
+            f"• **개설 시각:** `{rec_d.get('created_at', '-')}`"
         )
+        details_txt = str(rec_d.get("details") or "-")[:1500]
+
+        items: List[discord.ui.Item] = []
+        if staff_ping_text:
+            items.append(discord.ui.TextDisplay(staff_ping_text))
+        if opener_avatar_url:
+            items.append(discord.ui.Section(
+                discord.ui.TextDisplay(header_text),
+                accessory=discord.ui.Thumbnail(opener_avatar_url),
+            ))
+        else:
+            items.append(discord.ui.TextDisplay(header_text))
+        items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        items.append(discord.ui.TextDisplay(f"**📝 문의 내용**\n>>> {details_txt}"))
+
+        img_fns = [fn for fn in (image_filenames or []) if fn][:10]
+        if img_fns:
+            items.append(discord.ui.MediaGallery(*(discord.MediaGalleryItem(f"attachment://{fn}") for fn in img_fns)))
+        for fn in [f for f in (file_filenames or []) if f][:3]:
+            items.append(discord.ui.File(f"attachment://{fn}"))
+
+        self.btn_claim = discord.ui.Button(
+            label="🙋 담당자 접수",
+            style=discord.ButtonStyle.primary,
+            custom_id="norosi:TicketControlView:btn_claim",
+        )
+        self.btn_add_member = discord.ui.Button(
+            label="👥 멤버 추가",
+            style=discord.ButtonStyle.secondary,
+            custom_id="norosi:TicketControlView:btn_add_member",
+        )
+        self.btn_close = discord.ui.Button(
+            label="🔒 티켓 닫기",
+            style=discord.ButtonStyle.danger,
+            custom_id="norosi:TicketControlView:btn_close",
+        )
+        self.btn_reopen = discord.ui.Button(
+            label="🔓 다시 열기",
+            style=discord.ButtonStyle.success,
+            custom_id="norosi:TicketControlView:btn_reopen",
+        )
+        self.btn_export_txt = discord.ui.Button(
+            label="📄 대화록 저장",
+            style=discord.ButtonStyle.primary,
+            custom_id="norosi:TicketControlView:btn_export_txt",
+        )
+        self.btn_delete = discord.ui.Button(
+            label="🗑️ 티켓 삭제",
+            style=discord.ButtonStyle.secondary,
+            custom_id="norosi:TicketControlView:btn_delete",
+        )
+
+        async def _claim_cb(interaction: discord.Interaction):
+            await _handle_ticket_claim(interaction, self)
+
+        async def _add_cb(interaction: discord.Interaction):
+            await _handle_ticket_add_member(interaction)
+
+        async def _close_cb(interaction: discord.Interaction):
+            await _handle_ticket_close(interaction, self)
+
+        async def _reopen_cb(interaction: discord.Interaction):
+            await _handle_ticket_reopen(interaction)
+
+        async def _export_cb(interaction: discord.Interaction):
+            await _handle_ticket_export_txt(interaction)
+
+        async def _delete_cb(interaction: discord.Interaction):
+            await _handle_ticket_delete(interaction)
+
+        self.btn_claim.callback = _claim_cb
+        self.btn_add_member.callback = _add_cb
+        self.btn_close.callback = _close_cb
+        self.btn_reopen.callback = _reopen_cb
+        self.btn_export_txt.callback = _export_cb
+        self.btn_delete.callback = _delete_cb
+
+        items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        items.append(discord.ui.ActionRow(self.btn_claim, self.btn_add_member, self.btn_close))
+        items.append(discord.ui.ActionRow(self.btn_reopen, self.btn_export_txt, self.btn_delete))
+
+        super().__init__(timeout=None)
+        accent = 0x22C55E if status == "open" else 0x64748B
+        self.add_item(discord.ui.Container(*items, accent_color=accent))
+
+
+class TicketCloseSummaryV2View(core.SafeLayoutView):
+    """Discord Components V2 티켓 종료 요약 및 대화록 인라인 파일 카드"""
+
+    def __init__(
+        self,
+        close_embed: Optional[discord.Embed] = None,
+        transcript_filename: Optional[str] = None,
+    ):
+        title_txt = str(getattr(close_embed, "title", None) or "🔒 티켓 종료 및 대화록 저장 완료")
+        desc_txt = str(getattr(close_embed, "description", None) or "티켓이 종료되었습니다.")
+        items: List[discord.ui.Item] = [
+            discord.ui.TextDisplay(f"## {title_txt}\n{desc_txt}"[:2500]),
+        ]
+        if transcript_filename:
+            items.append(discord.ui.File(f"attachment://{transcript_filename}"))
+
+        btn_reopen = discord.ui.Button(
+            label="🔓 다시 열기",
+            style=discord.ButtonStyle.success,
+            custom_id="norosi:TicketControlView:btn_reopen",
+        )
+        btn_delete = discord.ui.Button(
+            label="🗑️ 티켓 삭제",
+            style=discord.ButtonStyle.secondary,
+            custom_id="norosi:TicketControlView:btn_delete",
+        )
+
+        async def _reopen_cb(interaction: discord.Interaction):
+            await _handle_ticket_reopen(interaction)
+
+        async def _delete_cb(interaction: discord.Interaction):
+            await _handle_ticket_delete(interaction)
+
+        btn_reopen.callback = _reopen_cb
+        btn_delete.callback = _delete_cb
+
+        items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        items.append(discord.ui.ActionRow(btn_reopen, btn_delete))
+
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Container(*items, accent_color=0xEF4444))
 
 
 class TicketDeleteConfirmView(core.SafeView):
@@ -1309,16 +1664,17 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             else cfg["button_label"]
         )
 
-        panel_embed = discord.Embed(
+        g_icon_url = getattr(getattr(interaction.guild, "icon", None), "url", None)
+        view = TicketPanelV2View(
             title=eff_title,
             description=eff_desc,
-            color=0x5865F2,
-            timestamp=datetime.datetime.now(core.KST),
+            button_label=eff_btn_label,
+            guild_name=interaction.guild.name,
+            max_per_user=int(cfg.get("max_per_user", 2) or 2),
+            thumbnail_url=g_icon_url,
         )
-        panel_embed.set_footer(text=f"{interaction.guild.name} · 1인당 최대 {cfg['max_per_user']}개")
-        view = TicketPanelView(button_label=eff_btn_label)
         try:
-            msg = await target_ch.send(embed=panel_embed, view=view)
+            msg = await target_ch.send(view=view)
         except discord.Forbidden:
             await interaction.followup.send(
                 f"🚨 <#{target_ch.id}> 채널에 티켓 패널을 보낼 권한(`메시지 보내기` / `임베드 링크`)이 없습니다.",
@@ -1356,9 +1712,9 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         if not ok:
             await interaction.followup.send(msg, ephemeral=True)
             return
-        ctrl = TicketControlView()
         if close_embed and txt_file:
-            await interaction.followup.send(embed=close_embed, file=txt_file, view=ctrl, wait=True)
+            close_v2 = TicketCloseSummaryV2View(close_embed, getattr(txt_file, "filename", None))
+            await interaction.followup.send(view=close_v2, file=txt_file, wait=True)
         else:
             await interaction.followup.send(msg)
         await _finalize_thread_close(interaction.channel, int(rec_before.get("ticket_no", 0) or 0))

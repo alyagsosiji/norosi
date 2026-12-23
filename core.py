@@ -671,6 +671,21 @@ async def safe_defer(interaction: discord.Interaction, ephemeral: bool = False, 
     return True
 
 
+def is_layout_view(view: Any) -> bool:
+    """discord.py Components V2 LayoutView(IS_COMPONENTS_V2) 여부를 판별합니다."""
+    if view is None or view is discord.utils.MISSING:
+        return False
+    if isinstance(view, discord.ui.LayoutView):
+        return True
+    fn = getattr(view, "has_components_v2", None)
+    if callable(fn):
+        try:
+            return bool(fn())
+        except Exception:
+            return False
+    return False
+
+
 async def safe_send_response(
     interaction: discord.Interaction,
     embed=None,
@@ -685,6 +700,7 @@ async def safe_send_response(
     interaction 수신/지연(defer) 상태에 맞춰 followup.send 또는 response.send_message를 안전하게 선택하여 전송합니다.
     embed 파라미터에 문자열(str)이 위치인자로 전달된 경우 자동으로 content로 정규화하여
     'str' object has no attribute 'to_dict' 오류를 원천 차단합니다.
+    Components V2 LayoutView 전송 시 Discord 규격(IS_COMPONENTS_V2)에 맞춰 embed/content를 제외합니다.
     이미 승인(acknowledged)된 인터랙션에 대해서도 40060 예외를 완벽 방어하여 followup으로 자동 전송합니다.
     """
     if not interaction:
@@ -696,11 +712,13 @@ async def safe_send_response(
         embed = content
         content = None
 
+    _is_v2 = is_layout_view(view)
     kwargs = {}
-    if embed is not None:
-        kwargs["embed"] = embed
-    if content is not None:
-        kwargs["content"] = redact_secrets(content) if isinstance(content, str) else content
+    if not _is_v2:
+        if embed is not None:
+            kwargs["embed"] = embed
+        if content is not None:
+            kwargs["content"] = redact_secrets(content) if isinstance(content, str) else content
     if file is not None:
         kwargs["file"] = file
     if files is not None:
@@ -776,11 +794,11 @@ async def safe_send_response(
 
 def revive_view_if_stopped(view: Any) -> None:
     """
-    discord.ui.View가 이전 애니메이션 단계(view=None)나 서브뷰 전환 과정에서 stop()되어
+    discord.ui.View / LayoutView가 이전 애니메이션 단계(view=None)나 서브뷰 전환 과정에서 stop()되어
     is_finished() == True 상태가 된 경우, 다시 메시지에 바인딩될 때 ViewStore가 등록을 거부하지 않도록
     내부 stopped 상태(_BaseView__stopped / _View__stopped / _stopped)를 안전하게 초기화합니다.
     """
-    if view is None or not isinstance(view, discord.ui.View):
+    if view is None or not isinstance(view, (discord.ui.View, discord.ui.LayoutView)):
         return
     try:
         view._norosi_superseded = False
@@ -827,12 +845,13 @@ async def safe_edit_response(
     embed/embeds/content/view/attachments에 명시적으로 None(또는 [])을 전달하면 해당 요소를 실제로 제거/초기화합니다.
     """
     _MISSING = discord.utils.MISSING
+    _is_v2 = (view is not _MISSING) and is_layout_view(view)
     kwargs = {}
-    if embeds is not _MISSING:
+    if embeds is not _MISSING and (not _is_v2 or not embeds):
         kwargs["embeds"] = embeds
-    elif embed is not _MISSING:
+    elif embed is not _MISSING and (not _is_v2 or embed is None):
         kwargs["embed"] = embed
-    if content is not _MISSING:
+    if content is not _MISSING and (not _is_v2 or content is None):
         kwargs["content"] = redact_secrets(content) if isinstance(content, str) else content
     if view is not _MISSING:
         revive_view_if_stopped(view)
@@ -844,7 +863,7 @@ async def safe_edit_response(
     is_eph_msg = bool(getattr(getattr(msg, "flags", None), "ephemeral", False))
 
     def _supersede_old_view(target_msg: Any = None):
-        if view is _MISSING or (view is not None and not isinstance(view, discord.ui.View)):
+        if view is _MISSING or (view is not None and not isinstance(view, (discord.ui.View, discord.ui.LayoutView))):
             return
         try:
             vs = getattr(getattr(interaction, "_state", None), "_view_store", None)
@@ -864,12 +883,12 @@ async def safe_edit_response(
         except Exception:
             pass
 
-    if view is not _MISSING and (view is None or isinstance(view, discord.ui.View)):
+    if view is not _MISSING and (view is None or isinstance(view, (discord.ui.View, discord.ui.LayoutView))):
         _supersede_old_view(msg)
 
     def _sync_edited_view(edited_msg: Any = None):
         target_msg = edited_msg if edited_msg is not None else msg
-        if view is not _MISSING and isinstance(view, discord.ui.View):
+        if view is not _MISSING and isinstance(view, (discord.ui.View, discord.ui.LayoutView)):
             revive_view_if_stopped(view)
             _supersede_old_view(target_msg)
             if target_msg is not None and getattr(view, "message", None) is None:
@@ -1369,6 +1388,336 @@ class SafeView(discord.ui.View):
             pass
 
 
+class SafeLayoutView(discord.ui.LayoutView):
+    """Discord Components V2(IS_COMPONENTS_V2)용 영구 지속 LayoutView 래퍼"""
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        SAFE_VIEW_REGISTRY[cls.__name__] = cls
+        alias = _SAFE_VIEW_ALIASES.get(cls.__name__)
+        if alias:
+            SAFE_VIEW_REGISTRY[alias] = cls
+
+    def __init__(self, *args, **kwargs):
+        t = kwargs.get("timeout", 180.0)
+        if t is not None and t > 120:
+            kwargs["timeout"] = None
+        elif "timeout" not in kwargs:
+            kwargs["timeout"] = None
+
+        super().__init__(*args, **kwargs)
+        self.message: Optional[discord.Message] = None
+        self._last_interaction: Optional[discord.Interaction] = None
+        self._normalize_layout_children()
+
+    def _normalize_layout_children(self) -> None:
+        """모든 중첩 자식(Container/Section/ActionRow 등)의 인터랙티브 요소를 정규화하고 결정론적 custom_id를 부여합니다."""
+        interactive_select_cls = (
+            discord.ui.Select,
+            discord.ui.UserSelect,
+            discord.ui.RoleSelect,
+            discord.ui.ChannelSelect,
+            discord.ui.MentionableSelect,
+        )
+        seen_cids: set[str] = set()
+        for idx, item in enumerate(list(self.walk_children())):
+            if not isinstance(item, (discord.ui.Button, *interactive_select_cls)):
+                continue
+            SafeView._sanitize_ui_item(self, item)
+            SafeView._fold_unicode_button_emoji(item)
+            is_link = (
+                getattr(item, "url", None) is not None
+                or getattr(item, "sku_id", None) is not None
+                or getattr(item, "style", None) == discord.ButtonStyle.link
+            )
+            if is_link:
+                continue
+            if hasattr(item, "_provided_custom_id") and not item._provided_custom_id:
+                cb = getattr(item, "callback", None)
+                cb_name = getattr(cb, "__name__", "") or ""
+                if isinstance(item, interactive_select_cls) and cb_name and cb_name not in ("callback", "_ViewCallback"):
+                    lbl = f"{cb_name}_{idx}"
+                else:
+                    lbl = getattr(item, "label", "") or getattr(item, "placeholder", "") or cb_name or str(idx)
+                base_cid = f"norosi:{self.__class__.__name__}:{lbl}"[:95]
+                final_cid = base_cid
+                if final_cid in seen_cids:
+                    final_cid = f"{base_cid[:90]}_{idx}"
+                item.custom_id = final_cid[:100]
+                item._provided_custom_id = True
+            cur_cid = getattr(item, "custom_id", None)
+            if cur_cid:
+                seen_cids.add(str(cur_cid))
+
+    def to_components(self):
+        self._normalize_layout_children()
+        return super().to_components()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        self._last_interaction = interaction
+        if self.message is None and getattr(interaction, "message", None) is not None:
+            self.message = interaction.message
+        uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
+        gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)
+        is_owner = await is_bot_owner_interaction(interaction)
+        if not is_owner:
+            if is_user_blacklisted(uid) or (gid and is_guild_blacklisted(gid)):
+                await safe_send_response(
+                    interaction,
+                    "🚫 운영 정책에 따라 현재 봇 이용이 제한되어 있어요.\n-# 문의가 필요하시면 서버 관리자 또는 봇 운영진에게 알려주세요.",
+                    ephemeral=True,
+                )
+                return False
+            client = getattr(interaction, "client", None)
+            if getattr(client, "_hot_reload_in_progress", False):
+                await safe_send_response(
+                    interaction,
+                    "🚧 **봇 기능을 새로 반영하는 중이에요!**\n-# 5초 정도 뒤에 버튼을 다시 눌러 주세요.",
+                    ephemeral=True,
+                )
+                return False
+            maint = get_maintenance_mode()
+            if maint.get("enabled"):
+                await safe_send_response(
+                    interaction,
+                    build_maintenance_block_message(maint),
+                    ephemeral=True,
+                )
+                return False
+        return True
+
+    def get_action_lock(self) -> asyncio.Lock:
+        lock = getattr(self, "_action_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._action_lock = lock
+        return lock
+
+    async def confirm_destructive_action(
+        self,
+        interaction: discord.Interaction,
+        action_key: str,
+        warning_text: str,
+        window_sec: float = 15.0,
+    ) -> bool:
+        now_m = time.monotonic()
+        arm_map = getattr(self, "_destructive_confirm_arms", None)
+        if not isinstance(arm_map, dict):
+            arm_map = {}
+            self._destructive_confirm_arms = arm_map
+        uid = getattr(getattr(interaction, "user", None), "id", 0)
+        key = (str(action_key), int(uid or 0))
+        if now_m > float(arm_map.get(key, 0.0) or 0.0):
+            if len(arm_map) > 100:
+                arm_map.clear()
+            arm_map[key] = now_m + float(window_sec)
+            await safe_send_response(interaction, warning_text, ephemeral=True)
+            return False
+        arm_map.pop(key, None)
+        return True
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item):
+        import traceback
+        item_label = getattr(item, "custom_id", None) or getattr(item, "label", None) or type(item).__name__
+        print(f"⚠️ [UI LayoutView 버튼 오류] {type(self).__name__}.{item_label}: {type(error).__name__}: {error}", flush=True)
+        traceback.print_exc()
+        if isinstance(error, discord.Forbidden):
+            msg = "❌ 봇에 이 채널·역할을 제어할 권한이 부족해요.\n-# 서버 관리자에게 봇 권한(메시지·임베드·역할 관리)을 확인해 달라고 요청해 주세요."
+        elif isinstance(error, discord.NotFound):
+            msg = "⌛ 이 버튼 메뉴의 유효 시간이 지났어요.\n-# `/설정` 또는 해당 명령어를 다시 입력해 새 화면을 열어 주세요!"
+        elif isinstance(error, discord.HTTPException):
+            if getattr(error, "status", None) == 429:
+                msg = "⏳ 잠시 요청이 몰려 제한(Rate Limit)이 걸렸어요.\n-# 2~3초 뒤에 버튼을 다시 눌러 주세요!"
+            else:
+                msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했어요.\n-# 잠시 후 버튼을 다시 눌러 주세요."
+        else:
+            record_runtime_error(f"{type(self).__name__}.{item_label}", error)
+            safe_err = redact_secrets(str(error))[:160]
+            msg = f"⚠️ 버튼 처리 중 일시적인 오류가 발생했어요.\n-# 잠시 후 다시 시도하거나 문제가 계속되면 관리자에게 알려주세요. (`{safe_err}`)"
+        try:
+            await safe_send_response(interaction, msg, ephemeral=True)
+        except Exception:
+            pass
+
+    async def on_timeout(self):
+        if self.timeout is None or getattr(self, "_norosi_superseded", False):
+            return
+        if self.message is not None:
+            try:
+                vs = getattr(getattr(self.message, "_state", None), "_view_store", None)
+                cur_v = getattr(vs, "_synced_message_views", {}).get(self.message.id) if vs is not None else None
+                if cur_v is not None and cur_v is not self:
+                    return
+            except Exception:
+                pass
+        for child in list(self.walk_children()):
+            if hasattr(child, "disabled"):
+                child.disabled = True
+        try:
+            if self.message is not None:
+                await self.message.edit(view=self)
+                return
+        except Exception:
+            pass
+        try:
+            if self._last_interaction is not None:
+                await self._last_interaction.edit_original_response(view=self)
+        except Exception:
+            pass
+
+
+def extract_message_text(msg: Any) -> str:
+    """V1 Embed 또는 Components V2 TextDisplay 트리에서 메시지 본문 텍스트를 안전하게 추출합니다."""
+    if msg is None:
+        return ""
+    embeds = getattr(msg, "embeds", None) or []
+    if embeds:
+        parts: list[str] = []
+        for emb in embeds:
+            if getattr(emb, "title", None):
+                parts.append(str(emb.title))
+            if getattr(emb, "description", None):
+                parts.append(str(emb.description))
+            for f in (getattr(emb, "fields", None) or []):
+                f_name = getattr(f, "name", "") or ""
+                f_val = getattr(f, "value", "") or ""
+                if f_name or f_val:
+                    parts.append(f"{f_name}\n{f_val}".strip())
+            footer = getattr(emb, "footer", None)
+            if footer and getattr(footer, "text", None):
+                parts.append(str(footer.text))
+        return "\n\n".join(p for p in parts if p)
+
+    collected: list[str] = []
+
+    def _walk(node: Any) -> None:
+        if node is None:
+            return
+        if isinstance(node, (list, tuple)):
+            for it in node:
+                _walk(it)
+            return
+        if isinstance(node, dict):
+            if node.get("type") == 10 and node.get("content"):
+                collected.append(str(node["content"]))
+            if node.get("accessory"):
+                _walk(node["accessory"])
+            if node.get("components"):
+                _walk(node["components"])
+            return
+        c_type = getattr(node, "type", None)
+        if c_type == discord.ComponentType.text_display or isinstance(node, discord.ui.TextDisplay):
+            txt = getattr(node, "content", None)
+            if txt:
+                collected.append(str(txt))
+            return
+        acc = getattr(node, "accessory", None)
+        if acc is not None:
+            _walk(acc)
+        kids = getattr(node, "children", None)
+        if kids:
+            _walk(kids)
+        comps = getattr(node, "components", None)
+        if comps:
+            _walk(comps)
+
+    _walk(getattr(msg, "components", None) or [])
+    return "\n\n".join(p for p in collected if p)
+
+
+def build_v2_layout_from_embed(
+    embed: Optional[discord.Embed],
+    *,
+    content: Optional[str] = None,
+    extra_media_urls: Optional[list[str]] = None,
+    file_filenames: Optional[list[str]] = None,
+    action_rows: Optional[list[discord.ui.ActionRow]] = None,
+    accent_color: Optional[int | discord.Color] = None,
+) -> SafeLayoutView:
+    """임의의 discord.Embed를 Discord Components V2 SafeLayoutView(Container)로 변환합니다."""
+    items: list[discord.ui.Item] = []
+    remaining_budget = 3900
+
+    def _clip(text: str, cap: int = 2000) -> str:
+        nonlocal remaining_budget
+        if not text or remaining_budget <= 0:
+            return ""
+        allow = min(cap, remaining_budget)
+        out = text[:allow]
+        remaining_budget -= len(out)
+        return out
+
+    if content:
+        c_txt = _clip(str(content), 600)
+        if c_txt:
+            items.append(discord.ui.TextDisplay(c_txt))
+
+    eff_color = accent_color
+    if embed is not None:
+        if eff_color is None and getattr(embed, "color", None) is not None:
+            eff_color = embed.color
+        header_parts: list[str] = []
+        if getattr(embed, "title", None):
+            header_parts.append(f"## {embed.title}")
+        if getattr(embed, "description", None):
+            header_parts.append(str(embed.description))
+        header_md = _clip("\n".join(header_parts), 2000)
+        thumb_url = getattr(getattr(embed, "thumbnail", None), "url", None)
+        if header_md:
+            if thumb_url:
+                items.append(discord.ui.Section(
+                    discord.ui.TextDisplay(header_md),
+                    accessory=discord.ui.Thumbnail(str(thumb_url)),
+                ))
+            else:
+                items.append(discord.ui.TextDisplay(header_md))
+
+        fields = list(getattr(embed, "fields", None) or [])
+        if fields:
+            field_blocks = [f"**{getattr(f, 'name', '')}**\n{getattr(f, 'value', '')}".strip() for f in fields]
+            fields_md = _clip("\n\n".join(b for b in field_blocks if b), 1800)
+            if fields_md:
+                items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+                items.append(discord.ui.TextDisplay(fields_md))
+
+        media_urls: list[str] = []
+        img_url = getattr(getattr(embed, "image", None), "url", None)
+        if img_url:
+            media_urls.append(str(img_url))
+        for u in (extra_media_urls or []):
+            if u:
+                media_urls.append(str(u))
+        if media_urls:
+            items.append(discord.ui.MediaGallery(*(discord.MediaGalleryItem(u) for u in media_urls[:10])))
+    elif extra_media_urls:
+        media_urls = [str(u) for u in extra_media_urls if u][:10]
+        if media_urls:
+            items.append(discord.ui.MediaGallery(*(discord.MediaGalleryItem(u) for u in media_urls)))
+
+    for fn in [f for f in (file_filenames or []) if f][:3]:
+        items.append(discord.ui.File(f"attachment://{fn}"))
+
+    if embed is not None:
+        footer_txt = getattr(getattr(embed, "footer", None), "text", None)
+        if footer_txt:
+            f_clipped = _clip(f"-# {footer_txt}", 300)
+            if f_clipped:
+                items.append(discord.ui.TextDisplay(f_clipped))
+
+    if action_rows:
+        items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        for ar in action_rows[:4]:
+            if len(items) < 38:
+                items.append(ar)
+
+    if not items:
+        items.append(discord.ui.TextDisplay(" "))
+
+    lv = SafeLayoutView(timeout=None)
+    lv.add_item(discord.ui.Container(*items, accent_color=eff_color or 0x5865F2))
+    return lv
+
+
 def sync_page_number_buttons(
     view: discord.ui.View,
     *,
@@ -1439,18 +1788,18 @@ def sync_page_number_buttons(
         view.add_item(btn)
 
 
-def reconstruct_safe_view(view_cls_or_name: type[SafeView] | str, interaction: discord.Interaction) -> Optional[SafeView]:
+def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | str, interaction: discord.Interaction) -> Optional[SafeView | SafeLayoutView]:
     """
-    봇 재시작 또는 코드 업데이트로 메모리에서 유실된 SafeView를 인터랙션 컨텍스트로부터 지능적으로 복원합니다.
+    봇 재시작 또는 코드 업데이트로 메모리에서 유실된 SafeView / SafeLayoutView를 인터랙션 컨텍스트로부터 지능적으로 복원합니다.
     """
     if isinstance(view_cls_or_name, str):
         view_cls = SAFE_VIEW_REGISTRY.get(view_cls_or_name)
     else:
         view_cls = view_cls_or_name
 
-    if not view_cls or not isinstance(view_cls, type) or not issubclass(view_cls, discord.ui.View):
+    if not view_cls or not isinstance(view_cls, type) or not issubclass(view_cls, (discord.ui.View, discord.ui.LayoutView)):
         return None
-    if not (issubclass(view_cls, SafeView) or view_cls.__name__ in SAFE_VIEW_REGISTRY):
+    if not (issubclass(view_cls, (SafeView, SafeLayoutView)) or view_cls.__name__ in SAFE_VIEW_REGISTRY):
         return None
 
     try:
@@ -1777,7 +2126,28 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
 
 
 class SafeModal(discord.ui.Modal):
-    """'애플리케이션 응답 없음' 먹통 방지 및 점검 모드 가드가 내장된 커스텀 UI Modal 래퍼"""
+    """'애플리케이션 응답 없음' 먹통 방지 · 점검 모드 가드 · 신형 Label(type 18) 자동 업그레이드가 내장된 Modal 래퍼"""
+
+    def to_components(self) -> list[dict[str, Any]]:
+        raw_comps = super().to_components()
+        upgraded: list[dict[str, Any]] = []
+        for comp in raw_comps:
+            if (
+                isinstance(comp, dict)
+                and comp.get("type") == 1
+                and isinstance(comp.get("components"), list)
+                and len(comp["components"]) == 1
+                and isinstance(comp["components"][0], dict)
+                and comp["components"][0].get("type") == 4
+            ):
+                inner = dict(comp["components"][0])
+                lbl_text = str(inner.get("label") or "입력").strip()[:45] or "입력"
+                inner["label"] = None
+                upgraded.append({"type": 18, "label": lbl_text, "component": inner})
+            else:
+                upgraded.append(comp)
+        return upgraded
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
         gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)

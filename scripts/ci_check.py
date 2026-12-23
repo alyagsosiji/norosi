@@ -67,6 +67,12 @@ def check_syntax_and_ast() -> None:
                             errors.append(f"BUTTON_LABEL_GT80 {p.name}:{node.lineno}")
                         if fn.endswith("SelectOption") and kw.arg in ("label", "value", "description") and len(val) > 100:
                             errors.append(f"SELECTOPT_GT100 {p.name}:{node.lineno}")
+                        if fn.endswith("Label") and kw.arg == "text" and len(val) > 45:
+                            errors.append(f"LABEL_TEXT_GT45 {p.name}:{node.lineno} ({len(val)})")
+                        if fn.endswith("Label") and kw.arg == "description" and len(val) > 100:
+                            errors.append(f"LABEL_DESC_GT100 {p.name}:{node.lineno} ({len(val)})")
+                        if (fn.endswith("RadioGroupOption") or fn.endswith("CheckboxGroupOption")) and kw.arg in ("label", "value", "description") and len(val) > 100:
+                            errors.append(f"CHOICEOPT_GT100 {p.name}:{node.lineno} ({len(val)})")
 
     if errors:
         raise AssertionError("AST checks failed:\n  " + "\n  ".join(errors))

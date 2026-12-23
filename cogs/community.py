@@ -601,32 +601,6 @@ def _build_relay_completed_embed(completed: dict) -> discord.Embed:
 # 1. 📌 고정 메시지 설정 모달 (#8)
 # ==========================================
 class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설정"):
-    title_input = discord.ui.TextInput(
-        label="고정 메시지 제목 (선택 · 비워두면 제목 생략)",
-        placeholder="비워두면 제목 없이 본문만 표시됩니다 (예: 📌 채널 이용 안내)",
-        required=False,
-        max_length=120,
-    )
-    content_input = discord.ui.TextInput(
-        label="고정 메시지 본문 내용",
-        placeholder="새 채팅이 올라와도 채널 맨 아래에 항상 고정될 안내 문구를 입력하세요.",
-        style=discord.TextStyle.paragraph,
-        required=True,
-        max_length=1800,
-    )
-    interval_input = discord.ui.TextInput(
-        label="몇 개 메시지 이후 갱신 (1~100 · 기본 1)",
-        placeholder="예: 1 (매 메시지마다) / 5 (5개 메시지 쌓인 뒤)",
-        required=False,
-        max_length=4,
-    )
-    delay_input = discord.ui.TextInput(
-        label="마지막 메시지 후 대기 초 (0~600초 · 0=즉시)",
-        placeholder="예: 0 (즉시) / 5 (마지막 채팅 5초 뒤 조용할 때 갱신)",
-        required=False,
-        max_length=4,
-    )
-
     def __init__(
         self,
         channel: discord.abc.GuildChannel,
@@ -649,11 +623,47 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
         self.color = str((existing or {}).get("color") or color or "gold")
         self.use_embed = bool(use_embed) if use_embed is not None else bool((existing or {}).get("use_embed", True))
         self.parent_view = parent_view
-        if existing:
-            self.title_input.default = existing.get("title", "")[:120]
-            self.content_input.default = existing.get("content", "")[:1800]
-        self.interval_input.default = str(self.interval)
-        self.delay_input.default = str(self.delay_sec)
+
+        self.title_input = discord.ui.TextInput(
+            placeholder="비워두면 제목 없이 본문만 표시됩니다 (예: 📌 채널 이용 안내)",
+            default=(existing.get("title", "")[:120] if existing else ""),
+            required=False,
+            max_length=120,
+        )
+        self.content_input = discord.ui.TextInput(
+            placeholder="새 채팅이 올라와도 채널 맨 아래에 항상 고정될 안내 문구를 입력하세요.",
+            style=discord.TextStyle.paragraph,
+            default=(existing.get("content", "")[:1800] if existing else ""),
+            required=True,
+            max_length=1800,
+        )
+        self.interval_input = discord.ui.TextInput(
+            placeholder="예: 1 (매 메시지마다) / 5 (5개 메시지 쌓인 뒤)",
+            default=str(self.interval),
+            required=False,
+            max_length=4,
+        )
+        self.delay_input = discord.ui.TextInput(
+            placeholder="예: 0 (즉시) / 5 (마지막 채팅 5초 뒤 조용할 때 갱신)",
+            default=str(self.delay_sec),
+            required=False,
+            max_length=4,
+        )
+        self.embed_checkbox = discord.ui.Checkbox(default=self.use_embed)
+
+        self.add_item(discord.ui.Label(
+            text="고정 메시지 제목 (선택)",
+            description="비워두면 제목 없이 본문만 표시됩니다",
+            component=self.title_input,
+        ))
+        self.add_item(discord.ui.Label(text="고정 메시지 본문 내용", component=self.content_input))
+        self.add_item(discord.ui.Label(text="갱신 주기 · 메시지 개수 (1~100)", component=self.interval_input))
+        self.add_item(discord.ui.Label(text="마지막 채팅 후 대기 초 (0~600)", component=self.delay_input))
+        self.add_item(discord.ui.Label(
+            text="임베드 카드 스타일 사용",
+            description="체크 해제 시 일반 텍스트로 고정됩니다",
+            component=self.embed_checkbox,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         if not interaction.guild or not _is_guild_admin(interaction.user, perm_attr="manage_messages"):
@@ -665,6 +675,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
         channel_id = self.channel.id
         title_val = self.title_input.value
         content_val = self.content_input.value
+        self.use_embed = bool(self.embed_checkbox.value)
 
         raw_iv = (self.interval_input.value or "").strip()
         parsed_iv = int(raw_iv) if raw_iv.isdigit() else self.interval

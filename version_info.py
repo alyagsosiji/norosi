@@ -11,6 +11,41 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-23",
+        "title": "전 기능 Discord 최신 컴포넌트(Components V2 · 신형 모달 91종) 전면 최신화",
+        "user_notes": {
+            "added": [
+                "**1:1 문의 티켓(패널·접수 환영·종료 대화록)**, **반응 역할 패널**, **공지사항**, **건의 접수 영수증** 전반에 **Components V2**(`Container`·`Section`·`Thumbnail`·`MediaGallery`·`File`·`Separator`) 레이아웃을 적용했어요.",
+                "봇의 모든 입력 모달 **91종 전체**를 신형 모달(`Label` 규격)로 전환했고, 그중 핵심 모달 **39종**은 드롭다운 `Select`·유저/역할/채널 선택기·`RadioGroup`·`Checkbox`·`CheckboxGroup`·`FileUpload` 등 네이티브 위젯으로 전면 재설계했어요.",
+                "티켓 문의·건의 작성·공지 편집·봇 배너 변경에서 **파일·이미지 직접 업로드**, 감사 로그 설정에서 **7대 카테고리 체크박스 일괄 선택**, 반응 역할·티켓 멤버·블랙리스트·재화 조정에서 **유저/역할/채널 선택기**, 낚시 대회·카드 강화·반복 할 일·플레이리스트·하드코어 스터디에서 **라디오·드롭다운·체크박스 선택**을 한 창에서 바로 쓸 수 있어요.",
+            ],
+            "improved": [
+                "기존에 이미 구형 방식으로 게시된 티켓 패널·종료 메시지·반응 역할 패널도 그대로 호환되며, 티켓 버튼 이름 수정 시 기존/신형 형식을 자동 감지해 안전하게 갱신해요.",
+                "티켓 종료 요약 카드에 `.txt` 대화록이 인라인 파일 컴포넌트로 바로 표시되고, 공지 배너 이미지와 건의 첨부 이미지도 깔끔한 미디어 갤러리로 보여줘요.",
+                "신형 모달로 전환되면서 모든 입력창이 구형 행 묶음 대신 최신 `Label` 구조로 통일돼 모바일과 PC 모두에서 가독성과 조작 편의성이 좋아졌어요.",
+            ],
+        },
+        "added": [
+            "core.py: is_layout_view(), SafeLayoutView(discord.ui.LayoutView), extract_message_text(), build_v2_layout_from_embed() 추가, SafeModal.to_components() 구형 ActionRow→Label 자동 승격 및 V2 send/edit/복구 호환",
+            "cogs/tickets.py: TicketPanelV2View, TicketWelcomeV2View, TicketCloseSummaryV2View(인라인 File) 추가 및 ticket_close_cmd 연동(기존 V1 뷰·custom_id 호환 유지)",
+            "cogs/roles.py: ReactionRolePanelV2View 추가 및 빌더·빠른버튼·슬래시 발행 4곳 V2 전환",
+            "cogs/logger.py: AnnouncementV2View(MediaGallery) 추가 및 공지 미리보기 발송 연동",
+            "cogs/stats.py: SuggestionResultV2View 추가 및 SuggestionSubmitModal FileUpload 연동",
+            "scripts/ci_check.py: Label(text/description) 및 RadioGroupOption/CheckboxGroupOption 길이 AST 검사 추가",
+            "tests/test_core_invariants.py: test_discord_components_v2_and_modern_modals 전수 직렬화(39종 시맨틱 모달 + V2 뷰 6종 + 헬퍼 + 자동 승격 + on_submit 6종) 회귀 테스트 확장",
+        ],
+        "improved": [
+            "bot.py: handle_persistent_button_fallback walk_children() 순회 지원, OwnerCurrencyAdjustModal(UserSelect)·OwnerGuildManageModal(Select) 전환",
+            "cogs/tickets.py: TicketCreateModal(Select+FileUpload)·TicketMemberModal(UserSelect)·TicketButtonLabelModal(TextDisplay+Label) 전환",
+            "cogs/dashboard.py: DashboardMessagePurgeModal·DashboardTicketCustomPanelModal·DashboardTicketMemberModal·BotBannerModal·DashboardDDayAddModal·OwnerBlacklistModal·DashboardHardcoreStudyModal·DashboardInactiveAuditModal·DashboardMorningMusicPrefsModal·DashboardSekaiOwnerPickupModal·CardEnhanceQuickModal 전환",
+            "cogs/dday.py: DDayQuickAddModal·BirthdayRegisterModal·ReminderAddModal·RecurringTodoAddModal·SecretDDayAddModal·PartnerDDayAddModal 전환",
+            "cogs/stats.py: RecruitModal·RecruitEditModal·SuggestionSubmitModal·SupporterHallOfFameModal·WordChainCustomSetupModal·RouletteCustomSetupModal 전환",
+            "cogs/roles.py: ReactionRolePanelModal·AddRoleMappingModal·QuickRoleButtonModal·AttachExistingMessageModal 전환",
+            "cogs/logger.py / cogs/music.py / cogs/fishing.py / cogs/community.py: ServerLogConfigModal·AnnouncementEditModal·PlaylistCreateEditModal·PlaylistAddTrackModal·PlaylistImportUrlModal·FishingTournamentStartModal·StickyConfigModal 전환",
+        ],
+    },
+    {
+        "commit": "3600747",
         "date": "2026-12-22",
         "title": "출석체크 일부 카드 일러스트 오류 해결",
         "user_notes": {

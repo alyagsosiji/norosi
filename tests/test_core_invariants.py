@@ -4575,26 +4575,52 @@ class TestFishingBanners(unittest.TestCase):
                     px += 7.5
             return px
 
+        def _iter_action_rows(items: list) -> list[dict]:
+            rows: list[dict] = []
+            for comp in items:
+                if isinstance(comp, dict):
+                    if comp.get("type") == 1:
+                        rows.append(comp)
+                    nested = comp.get("components")
+                    if isinstance(nested, list):
+                        rows.extend(_iter_action_rows(nested))
+            return rows
+
         def _assert_compact(view: discord.ui.View, label_ctx: str) -> None:
+            is_v2 = core.is_layout_view(view)
             comp_rows = view.to_components() if hasattr(view, "to_components") else []
-            if comp_rows:
-                self.assertLessEqual(len(comp_rows), 5, f"{label_ctx}: to_components exceeds 5 rows ({len(comp_rows)})")
-                for row_idx, rdict in enumerate(comp_rows):
+            if is_v2:
+                self.assertLessEqual(view.total_children_count, 40, f"{label_ctx}: V2 total_children_count > 40")
+                self.assertLessEqual(view.content_length(), 4000, f"{label_ctx}: V2 content_length > 4000")
+                for row_idx, rdict in enumerate(_iter_action_rows(comp_rows)):
                     mpx = core.estimate_mobile_row_px(rdict)
                     self.assertLessEqual(
                         mpx,
                         385.0,
-                        f"{label_ctx} rendered row {row_idx}: {mpx:.1f}px > 385px",
+                        f"{label_ctx} V2 rendered row {row_idx}: {mpx:.1f}px > 385px",
                     )
+                all_items = list(view.walk_children())
+            else:
+                if comp_rows:
+                    self.assertLessEqual(len(comp_rows), 5, f"{label_ctx}: to_components exceeds 5 rows ({len(comp_rows)})")
+                    for row_idx, rdict in enumerate(comp_rows):
+                        mpx = core.estimate_mobile_row_px(rdict)
+                        self.assertLessEqual(
+                            mpx,
+                            385.0,
+                            f"{label_ctx} rendered row {row_idx}: {mpx:.1f}px > 385px",
+                        )
+                all_items = list(view.children)
             by_row: dict[int, list[discord.ui.Button]] = {}
             cids: set[str] = set()
-            for item in view.children:
+            for item in all_items:
                 cid = getattr(item, "custom_id", None)
                 if cid:
                     self.assertNotIn(cid, cids, f"{label_ctx}: duplicate custom_id {cid!r}")
                     cids.add(cid)
                 if isinstance(item, discord.ui.Button):
-                    by_row.setdefault(item.row if item.row is not None else -1, []).append(item)
+                    if not is_v2:
+                        by_row.setdefault(item.row if item.row is not None else -1, []).append(item)
                     lbl = str(item.label or "")
                     self.assertTrue(lbl.strip() or item.emoji, f"{label_ctx}: empty button")
                     self.assertNotIn("…", lbl, f"{label_ctx}: truncated button label {lbl!r}")
@@ -4757,7 +4783,18 @@ class TestFishingBanners(unittest.TestCase):
                         self.assertLessEqual(r0_px, 385.0, f"{cls.__name__} Row 0 mobile overflow: {r0_px:.1f}px")
 
                     rows1 = _fake_rows(v)
-                    for child in v.children:
+                    interactive_cls = (
+                        discord.ui.Button,
+                        discord.ui.Select,
+                        discord.ui.UserSelect,
+                        discord.ui.RoleSelect,
+                        discord.ui.ChannelSelect,
+                        discord.ui.MentionableSelect,
+                    )
+                    v_items = list(v.walk_children()) if hasattr(v, "walk_children") else list(v.children)
+                    for child in v_items:
+                        if not isinstance(child, interactive_cls):
+                            continue
                         if getattr(child, "url", None) is not None or getattr(child, "style", None) == discord.ButtonStyle.link:
                             continue
                         if getattr(child, "disabled", False):
@@ -4788,8 +4825,9 @@ class TestFishingBanners(unittest.TestCase):
                         )
                         v2 = core.reconstruct_safe_view(v_cls2, inter2)
                         self.assertIsNotNone(v2, f"{cls.__name__}: roundtrip reconstruct None for {cid!r}")
+                        v2_items = list(v2.walk_children()) if hasattr(v2, "walk_children") else list(v2.children)
                         self.assertTrue(
-                            any(getattr(c, "custom_id", None) in (norm_cid, cid) for c in v2.children),
+                            any(getattr(c, "custom_id", None) in (norm_cid, cid) for c in v2_items),
                             f"{cls.__name__}: cid {cid!r} missing after persistent reconstruct",
                         )
 
@@ -7771,6 +7809,460 @@ class TestFishingBanners(unittest.TestCase):
                     self.assertIsNone(emb2.image.url)
                 finally:
                     core.PROSEKA_KR_CARDS = orig_cards
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
+    def test_discord_components_v2_and_modern_modals(self):
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+
+        import discord
+
+        import bot as bot_mod
+        import core
+        import ticket_core
+        from cogs import community as comm_cog
+        from cogs import dashboard as dash_cog
+        from cogs import dday as dday_cog
+        from cogs import fishing as fish_cog
+        from cogs import logger as logger_cog
+        from cogs import music as music_cog
+        from cogs import roles as roles_cog
+        from cogs import stats as stats_cog
+        from cogs import tickets as tickets_cog
+
+        # 1) SafeLayoutView registration, serialization, and safe_send/edit stripping content & embed
+        for v2_name in (
+            "TicketPanelV2View",
+            "TicketWelcomeV2View",
+            "TicketCloseSummaryV2View",
+            "SuggestionResultV2View",
+            "ReactionRolePanelV2View",
+            "AnnouncementV2View",
+        ):
+            self.assertIn(v2_name, core.SAFE_VIEW_REGISTRY)
+
+        panel_v2 = tickets_cog.TicketPanelV2View(
+            title="테스트 티켓 센터",
+            description="문의 버튼을 눌러 주세요.",
+            button_label="커스텀 문의 열기",
+            guild_name="테스트서버",
+            max_per_user=3,
+            thumbnail_url="https://cdn.discordapp.com/embed/avatars/0.png",
+        )
+        self.assertTrue(core.is_layout_view(panel_v2))
+        self.assertTrue(panel_v2.has_components_v2())
+        self.assertLessEqual(panel_v2.total_children_count, 40)
+        self.assertEqual(panel_v2.btn_open_ticket.custom_id, "norosi:TicketPanelView:open_ticket")
+        self.assertIsInstance(panel_v2.to_components(), list)
+
+        welcome_v2 = tickets_cog.TicketWelcomeV2View(
+            {
+                "ticket_no": 12,
+                "status": "open",
+                "opener_id": 101,
+                "opener_name": "요청자",
+                "subject": "[신고·제보] 테스트 제목",
+                "details": "테스트 본문",
+                "created_at": "2026-12-23 10:00",
+            },
+            {"staff_role_id": 999},
+            category_label="🚨 신고 · 제보",
+            opener_avatar_url="https://cdn.discordapp.com/embed/avatars/0.png",
+            staff_ping_text="<@101> <@&999>",
+            image_filenames=["t0012_1_shot.png"],
+            file_filenames=["t0012_2_log.txt"],
+        )
+        self.assertTrue(welcome_v2.has_components_v2())
+        self.assertLessEqual(welcome_v2.total_children_count, 40)
+        welcome_types = [type(c).__name__ for c in welcome_v2.walk_children()]
+        self.assertIn("MediaGallery", welcome_types)
+        self.assertIn("File", welcome_types)
+        self.assertIn("Section", welcome_types)
+        self.assertIn("Thumbnail", welcome_types)
+
+        close_v2 = tickets_cog.TicketCloseSummaryV2View(
+            discord.Embed(title="🔒 티켓 종료", description="대화록이 저장되었습니다."),
+            transcript_filename="ticket-0012.txt",
+        )
+        self.assertTrue(close_v2.has_components_v2())
+        self.assertLessEqual(close_v2.total_children_count, 40)
+        close_types = [type(c).__name__ for c in close_v2.walk_children()]
+        self.assertIn("File", close_types)
+        self.assertIn("Button", close_types)
+
+        sugg_v2 = stats_cog.SuggestionResultV2View({
+            "id": "sg_test1",
+            "category": "bug",
+            "title": "테스트 버그",
+            "content": "상세 설명",
+            "is_anonymous": True,
+            "reply_method": "email",
+            "reply_email": "u@test.kr",
+            "attachment_url": "https://cdn.discordapp.com/attachments/1/2/a.png",
+        })
+        self.assertTrue(sugg_v2.has_components_v2())
+        self.assertIn("MediaGallery", [type(c).__name__ for c in sugg_v2.walk_children()])
+
+        rr_v2 = roles_cog.ReactionRolePanelV2View(
+            [{"emoji": "🎮", "role_id": 777, "role_name": "게임", "button_label": "게임", "style": "primary"}],
+            title="역할 선택",
+            description="원하는 역할을 눌러 주세요.",
+            mode="multiple",
+            guild_name="테스트서버",
+            guild_icon_url="https://cdn.discordapp.com/embed/avatars/0.png",
+        )
+        self.assertTrue(rr_v2.has_components_v2())
+        self.assertLessEqual(rr_v2.total_children_count, 40)
+        self.assertTrue(any(isinstance(c, discord.ui.Button) for c in rr_v2.walk_children()))
+
+        ann_v2 = logger_cog.AnnouncementV2View(
+            title="점검 공지",
+            content="오늘 밤 점검이 진행됩니다.",
+            badge_label="📢 공지",
+            guild_name="테스트서버",
+            guild_icon_url="https://cdn.discordapp.com/embed/avatars/0.png",
+            author_name="관리자",
+            banner_url="https://cdn.discordapp.com/embed/avatars/1.png",
+        )
+        self.assertTrue(ann_v2.has_components_v2())
+        self.assertLessEqual(ann_v2.total_children_count, 40)
+        self.assertIn("MediaGallery", [type(c).__name__ for c in ann_v2.walk_children()])
+
+        # 1b) Universal V2 helpers & SafeModal.to_components() auto-upgrade
+        v1_msg = types.SimpleNamespace(
+            content="본문텍스트",
+            embeds=[discord.Embed(title="임베드제목", description="임베드설명")],
+            components=[],
+        )
+        self.assertIn("임베드제목", core.extract_message_text(v1_msg))
+        self.assertIn("임베드설명", core.extract_message_text(v1_msg))
+
+        v2_msg = types.SimpleNamespace(
+            content="",
+            embeds=[],
+            components=[
+                types.SimpleNamespace(
+                    children=[discord.ui.TextDisplay("V2 텍스트 본문")]
+                )
+            ],
+        )
+        self.assertIn("V2 텍스트 본문", core.extract_message_text(v2_msg))
+
+        v2_dict_msg = types.SimpleNamespace(
+            content="",
+            embeds=[],
+            components=[{"type": 17, "components": [{"type": 10, "content": "딕셔너리 V2 본문"}]}],
+        )
+        self.assertIn("딕셔너리 V2 본문", core.extract_message_text(v2_dict_msg))
+
+        built_v2 = core.build_v2_layout_from_embed(
+            discord.Embed(title="변환 제목", description="변환 본문", color=0x38BDF8),
+            extra_media_urls=["https://cdn.discordapp.com/embed/avatars/2.png"],
+            file_filenames=["sample.txt"],
+        )
+        self.assertTrue(core.is_layout_view(built_v2))
+        built_types = [type(c).__name__ for c in built_v2.walk_children()]
+        self.assertIn("MediaGallery", built_types)
+        self.assertIn("File", built_types)
+
+        class _LegacyTextModal(core.SafeModal, title="구형 모달 테스트"):
+            legacy_field = discord.ui.TextInput(label="기존 입력창", placeholder="값", max_length=30)
+
+        def _collect_types(nodes):
+            found = set()
+            for n in nodes:
+                if isinstance(n, dict):
+                    if "type" in n:
+                        found.add(n["type"])
+                    if isinstance(n.get("component"), dict):
+                        found.update(_collect_types([n["component"]]))
+                    if isinstance(n.get("components"), list):
+                        found.update(_collect_types(n["components"]))
+            return found
+
+        legacy_comps = _LegacyTextModal().to_components()
+        legacy_types = _collect_types(legacy_comps)
+        self.assertIn(18, legacy_types)
+        self.assertNotIn(1, legacy_types)
+
+        # 2) Instantiate & serialize ALL 39 semantic modals (15 Phase 1 + 24 Phase 2)
+        fake_bot = MagicMock()
+        fake_ch = types.SimpleNamespace(id=555, name="general")
+        fake_dash = MagicMock(bot=fake_bot)
+        fake_hub = MagicMock(channel_id=555, guild_id=100)
+        fake_bl_view = MagicMock()
+        fake_studio = MagicMock(
+            current_title="제목",
+            current_desc="설명",
+            selected_playlist=None,
+            active_playlist_id=None,
+            playlists={},
+            guild_id=100,
+            owner_id=101,
+            target_channel=fake_ch,
+            roles_list=[],
+        )
+        fake_lobby = MagicMock(
+            title="파티",
+            current_title="파티",
+            description="모집",
+            content="모집",
+            max_slots=4,
+            max_players=4,
+            voice_mode="free",
+        )
+        fake_view = MagicMock(channel_id=555, guild_id=100, owner_id=101, user_id=101)
+
+        modals_spec = [
+            # Phase 1 (15 classes; OwnerBlacklistModal tested in user+guild modes)
+            (tickets_cog.TicketCreateModal(), {18, 3, 4, 19}),
+            (tickets_cog.TicketMemberModal(), {10, 18, 5}),
+            (tickets_cog.TicketButtonLabelModal(guild_id=100, current_label="기존 버튼"), {10, 18, 4}),
+            (dash_cog.DashboardMessagePurgeModal(fake_bot), {18, 4, 21, 5, 23}),
+            (dash_cog.DashboardTicketCustomPanelModal(fake_bot), {18, 8, 4}),
+            (dash_cog.DashboardTicketMemberModal(fake_bot), {18, 5, 21}),
+            (dash_cog.BotBannerModal(), {18, 19, 4, 23}),
+            (dash_cog.DashboardDDayAddModal(fake_dash), {18, 4, 22, 23}),
+            (dash_cog.OwnerBlacklistModal(fake_bl_view, "user", True), {18, 5, 4}),
+            (dash_cog.OwnerBlacklistModal(fake_bl_view, "guild", False), {18, 4}),
+            (dday_cog.DDayQuickAddModal(MagicMock()), {18, 4, 22, 23}),
+            (dday_cog.BirthdayRegisterModal(existing_bday={"month": 5, "day": 12, "memo": "소원"}), {10, 18, 4}),
+            (dday_cog.ReminderAddModal(fake_hub), {18, 4, 21}),
+            (stats_cog.RecruitModal(), {18, 4, 3, 21}),
+            (stats_cog.SuggestionSubmitModal(fake_bot, is_anonymous=False, category="feature"), {18, 4, 19}),
+            (comm_cog.StickyConfigModal(fake_ch, use_embed=True), {18, 4, 23}),
+            # Phase 2 (24 classes)
+            (bot_mod.OwnerCurrencyAdjustModal(), {18, 5, 4}),
+            (bot_mod.OwnerGuildManageModal(), {18, 3, 4}),
+            (fish_cog.FishingTournamentStartModal(guild_id=100), {18, 21, 3, 4}),
+            (music_cog.PlaylistCreateEditModal(fake_studio, is_edit=False), {18, 21, 4}),
+            (music_cog.PlaylistAddTrackModal(fake_studio), {18, 21, 4}),
+            (music_cog.PlaylistImportUrlModal(fake_studio), {18, 21, 4}),
+            (logger_cog.ServerLogConfigModal(fake_view, {}), {10, 18, 22}),
+            (logger_cog.AnnouncementEditModal(fake_view, "공지", "내용"), {18, 4, 19}),
+            (roles_cog.ReactionRolePanelModal(fake_studio), {18, 4, 21}),
+            (roles_cog.AddRoleMappingModal(fake_studio), {18, 6, 3, 4}),
+            (roles_cog.QuickRoleButtonModal(fake_ch), {18, 6, 4}),
+            (roles_cog.AttachExistingMessageModal(fake_studio), {18, 6, 4}),
+            (dday_cog.RecurringTodoAddModal(fake_view), {18, 4, 21}),
+            (dday_cog.SecretDDayAddModal(fake_view), {18, 4, 23}),
+            (dday_cog.PartnerDDayAddModal(fake_view), {18, 4, 23}),
+            (dash_cog.DashboardHardcoreStudyModal(fake_bot), {18, 4, 22}),
+            (dash_cog.DashboardInactiveAuditModal(fake_bot), {18, 21}),
+            (dash_cog.DashboardMorningMusicPrefsModal(fake_bot), {18, 3, 4}),
+            (dash_cog.DashboardSekaiOwnerPickupModal(fake_bot), {18, 3, 4, 23}),
+            (dash_cog.CardEnhanceQuickModal(fake_bot), {18, 4, 21}),
+            (stats_cog.RecruitEditModal(fake_lobby), {18, 3, 4}),
+            (stats_cog.SupporterHallOfFameModal(fake_view, {}), {18, 4, 23}),
+            (stats_cog.WordChainCustomSetupModal(fake_view), {18, 5, 4}),
+            (stats_cog.RouletteCustomSetupModal(fake_view), {18, 21}),
+        ]
+
+        for modal, expected_types in modals_spec:
+            payload = modal.to_dict()
+            comps = payload.get("components", [])
+            self.assertLessEqual(len(comps), 5, f"{type(modal).__name__}: >5 top-level components")
+            present_types = _collect_types(comps)
+            self.assertNotIn(1, present_types, f"{type(modal).__name__}: unexpected legacy type-1 ActionRow")
+            self.assertTrue(
+                expected_types.issubset(present_types),
+                f"{type(modal).__name__}: expected types {expected_types}, got {present_types}",
+            )
+
+        # 3) Async runtime checks: V2 send/edit strip content/embed, TicketButtonLabelModal V2 edit,
+        #    persistent fallback walk_children(), and key Phase 1 + Phase 2 modal on_submit logic.
+        cleanup = self._setup_temp_env()
+        try:
+            async def _run():
+                # 3a) safe_send_response & safe_edit_response strip content/embed for LayoutView
+                send_msg = AsyncMock()
+                inter_v2 = types.SimpleNamespace(
+                    response=types.SimpleNamespace(is_done=lambda: False, send_message=send_msg, edit_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                    message=None,
+                )
+                await core.safe_send_response(inter_v2, embed=discord.Embed(title="strip"), content="strip", view=panel_v2, ephemeral=True)
+                sent_kw = send_msg.call_args.kwargs
+                self.assertNotIn("embed", sent_kw)
+                self.assertNotIn("content", sent_kw)
+                self.assertIs(sent_kw["view"], panel_v2)
+
+                await core.safe_edit_response(inter_v2, embed=discord.Embed(title="strip"), content="strip", view=panel_v2)
+                edit_kw = inter_v2.response.edit_message.call_args.kwargs
+                self.assertNotIn("embed", edit_kw)
+                self.assertNotIn("content", edit_kw)
+                self.assertIs(edit_kw["view"], panel_v2)
+
+                # 3b) TicketButtonLabelModal live-edits V2 panel with TicketPanelV2View
+                ticket_core.update_ticket_config(100, panel_channel_id=555, panel_message_id=888)
+                v2_edit = AsyncMock()
+                v2_panel_msg = types.SimpleNamespace(id=888, flags=types.SimpleNamespace(is_components_v2=True), edit=v2_edit)
+                v2_ch = types.SimpleNamespace(id=555, fetch_message=AsyncMock(return_value=v2_panel_msg))
+                guild = types.SimpleNamespace(id=100, name="V2서버", icon=None, get_channel=lambda cid: v2_ch if cid == 555 else None)
+                lbl_modal = tickets_cog.TicketButtonLabelModal(guild_id=100, current_label="이전")
+                lbl_modal.button_label._value = "신규 V2 문의"
+                inter_lbl = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=100,
+                    user=types.SimpleNamespace(id=101, display_name="관리자"),
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await lbl_modal.on_submit(inter_lbl)
+                self.assertIsInstance(v2_edit.call_args.kwargs["view"], tickets_cog.TicketPanelV2View)
+                self.assertEqual(v2_edit.call_args.kwargs["view"].btn_open_ticket.label, "신규 V2 문의")
+
+                # 3c) handle_persistent_button_fallback finds nested button inside SafeLayoutView
+                class _NestedV2TestView(core.SafeLayoutView):
+                    def __init__(self):
+                        self.clicked = False
+                        b = discord.ui.Button(label="중첩", custom_id="norosi:_NestedV2TestView:deep_btn")
+
+                        async def _cb(interaction):
+                            self.clicked = True
+                            await interaction.response.send_message("ok")
+
+                        b.callback = _cb
+                        super().__init__(timeout=None)
+                        self.add_item(discord.ui.Container(discord.ui.ActionRow(b)))
+
+                try:
+                    test_bot = bot_mod.NorosiBot()
+                    inter_fb = types.SimpleNamespace(
+                        data={"custom_id": "norosi:_NestedV2TestView:deep_btn", "component_type": 2},
+                        message=types.SimpleNamespace(id=1, embeds=[], components=[]),
+                        user=types.SimpleNamespace(id=101, display_name="테스터"),
+                        guild=guild,
+                        guild_id=100,
+                        channel=v2_ch,
+                        channel_id=555,
+                        client=test_bot,
+                        response=types.SimpleNamespace(is_done=lambda: False, send_message=AsyncMock()),
+                        followup=types.SimpleNamespace(send=AsyncMock()),
+                    )
+                    await test_bot.handle_persistent_button_fallback(inter_fb)
+                    inter_fb.response.send_message.assert_awaited_once_with("ok")
+                finally:
+                    core.SAFE_VIEW_REGISTRY.pop("_NestedV2TestView", None)
+
+                # 3d) DashboardMessagePurgeModal respects pinned protection & RadioGroup filter
+                purge_m = dash_cog.DashboardMessagePurgeModal(types.SimpleNamespace(is_bot_owner_user=AsyncMock(return_value=True)))
+                purge_m.count_input._value = "10"
+                purge_m.filter_radio._value = "bots"
+                purge_m.protect_pinned._value = True
+                purge_m.keyword_input._value = ""
+                captured_check = {}
+
+                async def _fake_purge(limit, check):
+                    captured_check["fn"] = check
+                    return []
+
+                purge_ch = MagicMock(spec=discord.TextChannel)
+                purge_ch.mention = "#gen"
+                purge_ch.purge = AsyncMock(side_effect=_fake_purge)
+                admin_mem = MagicMock(spec=discord.Member)
+                admin_mem.id = 101
+                admin_mem.guild_permissions = discord.Permissions(administrator=True, manage_messages=True)
+                inter_purge = types.SimpleNamespace(
+                    guild=guild,
+                    channel=purge_ch,
+                    user=admin_mem,
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await purge_m.on_submit(inter_purge)
+                chk_fn = captured_check["fn"]
+                self.assertFalse(chk_fn(types.SimpleNamespace(pinned=True, author=types.SimpleNamespace(bot=True, id=2), content="hi", attachments=[], embeds=[])))
+                self.assertFalse(chk_fn(types.SimpleNamespace(pinned=False, author=types.SimpleNamespace(bot=False, id=3), content="hi", attachments=[], embeds=[])))
+                self.assertTrue(chk_fn(types.SimpleNamespace(pinned=False, author=types.SimpleNamespace(bot=True, id=2), content="hi", attachments=[], embeds=[])))
+
+                # 3e) ReminderAddModal persists selected RadioGroup mode
+                hub = MagicMock(channel_id=555, guild_id=100, data={}, update_select=MagicMock(), build_embed=MagicMock(return_value=discord.Embed(title="r")))
+                rem_m = dday_cog.ReminderAddModal(hub)
+                rem_m.time_input._value = "10분 뒤"
+                rem_m.content_input._value = "DM 테스트"
+                rem_m.mode_radio._value = "dm"
+                inter_rem = types.SimpleNamespace(
+                    guild_id=100,
+                    channel_id=555,
+                    user=types.SimpleNamespace(id=101, display_name="테스터"),
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock(), edit_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                    edit_original_response=AsyncMock(),
+                )
+                await rem_m.on_submit(inter_rem)
+                saved_rems = core.load_data().get("reminders", [])
+                self.assertTrue(any(r.get("content") == "DM 테스트" and r.get("mode") == "dm" for r in saved_rems))
+
+                # 3f) ServerLogConfigModal persists 7-category CheckboxGroup selection
+                log_parent = MagicMock(rebuild_components=MagicMock(), build_embed=MagicMock(return_value=discord.Embed(title="log")))
+                log_m = logger_cog.ServerLogConfigModal(log_parent, {})
+                log_m.events_group._values = ["mod_admin", "voice", "server"]
+                inter_log = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=100,
+                    user=admin_mem,
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), edit_message=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                    edit_original_response=AsyncMock(),
+                )
+                await log_m.on_submit(inter_log)
+                ev_saved = core.load_data()["server_logs"]["100"]["events"]
+                self.assertTrue(ev_saved["mod_admin"])
+                self.assertTrue(ev_saved["voice"])
+                self.assertTrue(ev_saved["server"])
+                self.assertFalse(ev_saved["messages"])
+                self.assertFalse(ev_saved["members"])
+                self.assertFalse(ev_saved["channels"])
+                self.assertFalse(ev_saved["roles"])
+
+                # 3g) RecurringTodoAddModal persists RadioGroup schedule
+                rec_view = MagicMock(_rebuild=MagicMock(), _refresh_parent_board=AsyncMock(), build_embed=MagicMock(return_value=discord.Embed(title="todo")))
+                rec_m = dday_cog.RecurringTodoAddModal(rec_view)
+                rec_m.task_input._value = "물 2L 마시기"
+                rec_m.schedule_radio._value = "weekday"
+                await rec_m.on_submit(inter_rem)
+                saved_rec = core.get_user_recurring_todos(core.load_data(), 101)
+                self.assertTrue(any(item.get("text") == "물 2L 마시기" and item.get("schedule") == "weekday" for item in saved_rec))
+
+                # 3h) FishingTournamentStartModal forwards RadioGroup + Select options
+                ft_m = fish_cog.FishingTournamentStartModal(guild_id=100)
+                ft_m.mode_radio._value = "max_cm"
+                ft_m.habitat_select._values = ["sea"]
+                ft_m.duration_select._values = ["180"]
+                ft_m.title_input._value = "바다 대물 테스트 대회"
+                inter_ft = types.SimpleNamespace(
+                    guild=guild,
+                    guild_id=100,
+                    message=None,
+                    user=types.SimpleNamespace(id=101, display_name="어부"),
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await ft_m.on_submit(inter_ft)
+                ft_status = fish_cog.fishing_core.get_fishing_tournament_status(100)
+                active_ft = ft_status.get("active") or {}
+                self.assertEqual(active_ft.get("mode"), "max_cm")
+                self.assertEqual(active_ft.get("habitat"), "sea")
+                self.assertEqual(active_ft.get("title"), "바다 대물 테스트 대회")
+
+                # 3i) DashboardHardcoreStudyModal passes CheckboxGroup flags through
+                study_cb = AsyncMock()
+                fake_study_cog = types.SimpleNamespace(hardcore_study_cmd=types.SimpleNamespace(callback=study_cb))
+                study_bot = types.SimpleNamespace(cogs={"StudyCog": fake_study_cog})
+                hc_m = dash_cog.DashboardHardcoreStudyModal(study_bot)
+                hc_m.study_goal._value = "시험 집중"
+                hc_m.target_min._value = "120"
+                hc_m.voice_opts._values = ["tts"]
+                await hc_m.on_submit(inter_ft)
+                study_cb.assert_awaited_once()
+                self.assertTrue(study_cb.call_args.kwargs["음성안내"])
+                self.assertFalse(study_cb.call_args.kwargs["자동음소거"])
+                self.assertEqual(study_cb.call_args.kwargs["목표시간"], 120)
 
             asyncio.run(_run())
         finally:

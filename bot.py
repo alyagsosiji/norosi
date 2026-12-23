@@ -1368,13 +1368,14 @@ class NorosiBot(commands.Bot):
                     try:
                         view = core.reconstruct_safe_view(view_cls, interaction)
                         if view:
+                            all_children = list(view.walk_children()) if hasattr(view, "walk_children") else list(view.children)
                             target_item = None
-                            for child in view.children:
+                            for child in all_children:
                                 if getattr(child, "custom_id", None) in (custom_id, orig_custom_id):
                                     target_item = child
                                     break
                             if not target_item:
-                                for child in view.children:
+                                for child in all_children:
                                     cb_name = getattr(getattr(child, "callback", None), "__name__", "")
                                     if (
                                         cb_name
@@ -1422,7 +1423,7 @@ class NorosiBot(commands.Bot):
                                 }
                                 exact_cls = _COMP_TYPE_CLS.get(comp_type)
                                 typed_children = [
-                                    c for c in view.children
+                                    c for c in all_children
                                     if exact_cls is not None and isinstance(c, exact_cls)
                                 ]
                                 if len(typed_children) == 1:
@@ -1442,7 +1443,7 @@ class NorosiBot(commands.Bot):
                                                 break
                                 if not target_item:
                                     select_children = [
-                                        c for c in view.children
+                                        c for c in all_children
                                         if isinstance(
                                             c,
                                             (
@@ -5417,34 +5418,43 @@ class OwnerMaintenanceModal(core.SafeModal, title="🚧 점검 모드 활성화 
 
 
 class OwnerCurrencyAdjustModal(core.SafeModal, title="💎 유저 재화 지급 · 차감 (봇주인 전용)"):
-    user_id_input = discord.ui.TextInput(
-        label="대상 유저 디스코드 ID",
-        placeholder="예: 123456789012345678",
-        max_length=25,
-        required=True,
-    )
-    crystals_input = discord.ui.TextInput(
-        label="💎 크리스탈 증감량 (양수=지급, 음수=차감)",
-        placeholder="예: +5000 또는 -1000 (변경 없으면 0)",
-        default="0",
-        max_length=20,
-        required=True,
-    )
-    gold_input = discord.ui.TextInput(
-        label="🪙 낚시 골드 증감량 (양수=지급, 음수=차감)",
-        placeholder="예: +50000 또는 -10000 (변경 없으면 0)",
-        default="0",
-        max_length=20,
-        required=True,
-    )
+    def __init__(self):
+        super().__init__()
+        self.user_select = discord.ui.UserSelect(
+            required=False,
+            max_values=1,
+            placeholder="목록에서 유저 선택 (또는 아래 ID 직접 입력)",
+        )
+        self.user_id_input = discord.ui.TextInput(
+            placeholder="예: 123456789012345678",
+            max_length=25,
+            required=False,
+        )
+        self.crystals_input = discord.ui.TextInput(
+            placeholder="예: +5000 또는 -1000 (변경 없으면 0)",
+            default="0",
+            max_length=20,
+            required=True,
+        )
+        self.gold_input = discord.ui.TextInput(
+            placeholder="예: +50000 또는 -10000 (변경 없으면 0)",
+            default="0",
+            max_length=20,
+            required=True,
+        )
+        self.add_item(discord.ui.Label(text="대상 유저 선택 (선택)", component=self.user_select))
+        self.add_item(discord.ui.Label(text="대상 유저 ID 직접 입력 (선택)", component=self.user_id_input))
+        self.add_item(discord.ui.Label(text="💎 크리스탈 증감량 (양수=지급, 음수=차감)", component=self.crystals_input))
+        self.add_item(discord.ui.Label(text="🪙 낚시 골드 증감량 (양수=지급, 음수=차감)", component=self.gold_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         if not await bot.is_bot_owner_user(interaction.user):
             await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
             return
-        raw_uid = re.sub(r"[^0-9]", "", str(self.user_id_input.value or ""))
+        sel_users = list(self.user_select.values or [])
+        raw_uid = str(sel_users[0].id) if sel_users else re.sub(r"[^0-9]", "", str(self.user_id_input.value or ""))
         if not raw_uid.isdigit():
-            await core.safe_send_response(interaction, "❌ 올바른 숫자 형식의 유저 ID를 입력해 주세요.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 대상 유저를 선택하거나 올바른 숫자 형식의 유저 ID를 입력해 주세요.", ephemeral=True)
             return
         try:
             c_delta = int(str(self.crystals_input.value or "0").replace(",", "").replace("+", "").strip() or "0")
@@ -5488,32 +5498,38 @@ class OwnerCurrencyAdjustModal(core.SafeModal, title="💎 유저 재화 지급 
 
 
 class OwnerGuildManageModal(core.SafeModal, title="🏰 서버/유저 차단 및 서버 퇴장 관리"):
-    action_input = discord.ui.TextInput(
-        label="작업 종류 (차단서버 / 해제서버 / 차단유저 / 해제유저 / 서버퇴장)",
-        placeholder="예: 차단서버 또는 서버퇴장 또는 차단유저",
-        default="차단서버",
-        max_length=20,
-        required=True,
-    )
-    target_id_input = discord.ui.TextInput(
-        label="대상 서버 ID 또는 유저 ID",
-        placeholder="예: 123456789012345678",
-        max_length=25,
-        required=True,
-    )
-    reason_input = discord.ui.TextInput(
-        label="사유 (선택)",
-        placeholder="예: 비정상 매크로 악용 / 운영 정책 위반",
-        default="운영 정책 위반",
-        max_length=100,
-        required=False,
-    )
+    def __init__(self):
+        super().__init__()
+        self.action_select = discord.ui.Select(
+            required=True,
+            options=[
+                discord.SelectOption(label="🚫 서버 차단 및 퇴장", value="차단서버", default=True),
+                discord.SelectOption(label="✅ 서버 차단 해제", value="해제서버"),
+                discord.SelectOption(label="👋 서버 퇴장 (차단 없이)", value="서버퇴장"),
+                discord.SelectOption(label="🚫 유저 블랙리스트 차단", value="차단유저"),
+                discord.SelectOption(label="✅ 유저 블랙리스트 해제", value="해제유저"),
+            ],
+        )
+        self.target_id_input = discord.ui.TextInput(
+            placeholder="예: 123456789012345678",
+            max_length=25,
+            required=True,
+        )
+        self.reason_input = discord.ui.TextInput(
+            placeholder="예: 비정상 매크로 악용 / 운영 정책 위반",
+            default="운영 정책 위반",
+            max_length=100,
+            required=False,
+        )
+        self.add_item(discord.ui.Label(text="작업 종류 선택", component=self.action_select))
+        self.add_item(discord.ui.Label(text="대상 서버 ID 또는 유저 ID", component=self.target_id_input))
+        self.add_item(discord.ui.Label(text="사유 (선택)", component=self.reason_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         if not await bot.is_bot_owner_user(interaction.user):
             await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
             return
-        act = str(self.action_input.value or "").strip()
+        act = str(self.action_select.values[0] if self.action_select.values else "차단서버").strip()
         raw_id = re.sub(r"[^0-9]", "", str(self.target_id_input.value or ""))
         reason = str(self.reason_input.value or "운영 정책 위반").strip()
         if not raw_id.isdigit():
@@ -5550,7 +5566,7 @@ class OwnerGuildManageModal(core.SafeModal, title="🏰 서버/유저 차단 및
         else:
             await core.safe_send_response(
                 interaction,
-                "❌ 작업 종류는 `차단서버`, `해제서버`, `서버퇴장`, `차단유저`, `해제유저` 중 하나를 입력해 주세요.",
+                "❌ 작업 종류는 `차단서버`, `해제서버`, `서버퇴장`, `차단유저`, `해제유저` 중 하나를 선택해 주세요.",
                 ephemeral=True,
             )
 

@@ -298,36 +298,126 @@ class PersistentReactionRoleView(core.SafeView):
             ))
 
 
+class ReactionRolePanelV2View(core.SafeLayoutView):
+    """Discord Components V2 반응역할 패널 (PersistentRoleButton custom_id 100% 호환)"""
+
+    def __init__(
+        self,
+        roles_list: Optional[list[dict]] = None,
+        *,
+        title: str = "📢 역할 선택 안내",
+        description: str = "",
+        mode: str = "multiple",
+        guild_name: str = "",
+        guild_icon_url: Optional[str] = None,
+        show_role_list: bool = True,
+    ):
+        r_list = list(roles_list or [])
+        style_map = {
+            "primary": discord.ButtonStyle.primary,
+            "blurple": discord.ButtonStyle.primary,
+            "파랑": discord.ButtonStyle.primary,
+            "보라": discord.ButtonStyle.primary,
+            "secondary": discord.ButtonStyle.secondary,
+            "grey": discord.ButtonStyle.secondary,
+            "gray": discord.ButtonStyle.secondary,
+            "회색": discord.ButtonStyle.secondary,
+            "success": discord.ButtonStyle.success,
+            "green": discord.ButtonStyle.success,
+            "초록": discord.ButtonStyle.success,
+            "danger": discord.ButtonStyle.danger,
+            "red": discord.ButtonStyle.danger,
+            "빨강": discord.ButtonStyle.danger,
+        }
+        header_md = f"## {str(title or '📢 역할 선택 안내')[:120]}"
+        if description:
+            header_md += f"\n{str(description)[:1400]}"
+
+        items: list[discord.ui.Item] = []
+        if guild_icon_url:
+            items.append(discord.ui.Section(
+                discord.ui.TextDisplay(header_md),
+                accessory=discord.ui.Thumbnail(str(guild_icon_url)),
+            ))
+        else:
+            items.append(discord.ui.TextDisplay(header_md))
+
+        if show_role_list and r_list:
+            role_lines = []
+            for r_entry in r_list[:25]:
+                rid = r_entry.get("role_id")
+                em = r_entry.get("emoji") or "•"
+                desc = f" — {r_entry['description']}" if r_entry.get("description") else ""
+                if rid:
+                    role_lines.append(f"{em} <@&{rid}>{desc}")
+            if role_lines:
+                items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+                items.append(discord.ui.TextDisplay("\n".join(role_lines)[:1500]))
+
+        mode_txt = "단일 선택 (1개만 보유)" if mode == "unique" else "자유 다중 선택"
+        footer_parts = [p for p in (guild_name, f"모드: {mode_txt}") if p]
+        items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        items.append(discord.ui.TextDisplay(f"-# 🎭 {' · '.join(footer_parts)}"))
+
+        btns: list[PersistentRoleButton] = []
+        seen_role_ids: set[int] = set()
+        for r_entry in r_list[:25]:
+            rid = r_entry.get("role_id")
+            if not rid:
+                continue
+            rid_int = int(rid)
+            if rid_int in seen_role_ids:
+                continue
+            seen_role_ids.add(rid_int)
+            btn_label = r_entry.get("button_label") or r_entry.get("role_name") or "역할"
+            btn_emoji = r_entry.get("button_emoji") or r_entry.get("emoji")
+            style_val = str(r_entry.get("style", "primary")).lower()
+            btn_style = style_map.get(style_val, discord.ButtonStyle.primary)
+            btns.append(PersistentRoleButton(
+                role_id=rid_int,
+                label=btn_label,
+                emoji_str=btn_emoji,
+                style=btn_style,
+                custom_id=f"rr_btn_{rid_int}",
+            ))
+        for i in range(0, len(btns), 5):
+            items.append(discord.ui.ActionRow(*btns[i : i + 5]))
+
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Container(*items, accent_color=0x5865F2))
+
+
 # ==========================================
 # 🎛️ 관리자용 대화형 스튜디오 UI & 모달들
 # ==========================================
 class ReactionRolePanelModal(core.SafeModal, title="➕ 새 반응역할 패널 생성"):
-    p_title = discord.ui.TextInput(
-        label="반응역할 패널 제목",
-        placeholder="예: 📢 공지 알림 및 게임 역할 선택",
-        default="📢 공지 알림 및 게임 역할 선택",
-        max_length=100
-    )
-    p_desc = discord.ui.TextInput(
-        label="안내 메시지 설명 문구",
-        placeholder="예: 원하는 이모지를 클릭하여 역할을 받으세요!",
-        default="아래 이모지를 클릭하여 원하는 역할을 자유롭게 선택하세요!",
-        style=discord.TextStyle.paragraph,
-        max_length=500
-    )
-    p_mode = discord.ui.TextInput(
-        label="선택 모드 (1: 자유 다중 선택 / 2: 단일 선택)",
-        placeholder="1 또는 2 입력 (기본: 1)",
-        default="1",
-        max_length=2
-    )
-
     def __init__(self, studio_view: "ReactionRoleStudioView"):
         super().__init__()
         self.studio_view = studio_view
+        self.p_title = discord.ui.TextInput(
+            placeholder="예: 📢 공지 알림 및 게임 역할 선택",
+            default="📢 공지 알림 및 게임 역할 선택",
+            max_length=100,
+        )
+        self.p_desc = discord.ui.TextInput(
+            placeholder="예: 원하는 이모지를 클릭하여 역할을 받으세요!",
+            default="아래 이모지를 클릭하여 원하는 역할을 자유롭게 선택하세요!",
+            style=discord.TextStyle.paragraph,
+            max_length=500,
+        )
+        self.p_mode = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="✅ 자유 다중 선택 (여러 역할 보유 가능)", value="multiple", default=True),
+                discord.RadioGroupOption(label="1️⃣ 단일 선택 (하나의 역할만 선택)", value="unique"),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="반응역할 패널 제목", component=self.p_title))
+        self.add_item(discord.ui.Label(text="안내 메시지 설명 문구", component=self.p_desc))
+        self.add_item(discord.ui.Label(text="역할 선택 모드", component=self.p_mode))
 
     async def on_submit(self, interaction: discord.Interaction):
-        mode_val = "unique" if self.p_mode.value.strip() == "2" else "multiple"
+        mode_val = "unique" if self.p_mode.value == "unique" else "multiple"
         builder_view = ReactionRoleBuilderView(
             studio_view=self.studio_view,
             title=self.p_title.value.strip() or "반응역할 패널",
@@ -339,40 +429,44 @@ class ReactionRolePanelModal(core.SafeModal, title="➕ 새 반응역할 패널 
 
 
 class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지 매핑 추가"):
-    m_role = discord.ui.TextInput(
-        label="지급할 역할 이름 또는 역할 ID",
-        placeholder="예: 공지알림 또는 역할 ID 숫자",
-        max_length=50
-    )
-    m_btn_label = discord.ui.TextInput(
-        label="버튼 이름",
-        placeholder="비워두면 역할 이름 사용",
-        required=False,
-        max_length=50
-    )
-    m_emoji = discord.ui.TextInput(
-        label="이모지",
-        placeholder="예: 📢 또는 <:emoji:12345678>",
-        required=False,
-        max_length=100
-    )
-    m_style = discord.ui.TextInput(
-        label="버튼 색상 (보라 / 초록 / 회색 / 빨강)",
-        placeholder="보라",
-        default="보라",
-        required=False,
-        max_length=10
-    )
-    m_desc = discord.ui.TextInput(
-        label="역할 설명",
-        placeholder="예: 서버 공지 알림 역할",
-        required=False,
-        max_length=100
-    )
-
     def __init__(self, builder_view: "ReactionRoleBuilderView"):
         super().__init__()
         self.builder_view = builder_view
+        self.m_role = discord.ui.RoleSelect(
+            required=True,
+            min_values=1,
+            max_values=1,
+            placeholder="지급할 서버 역할을 선택하세요",
+        )
+        self.m_btn_label = discord.ui.TextInput(
+            placeholder="비워두면 역할 이름 사용",
+            required=False,
+            max_length=50,
+        )
+        self.m_emoji = discord.ui.TextInput(
+            placeholder="예: 📢 또는 <:emoji:12345678>",
+            required=False,
+            max_length=100,
+        )
+        self.m_style = discord.ui.Select(
+            required=True,
+            options=[
+                discord.SelectOption(label="🟣 보라 (Primary)", value="primary", default=True),
+                discord.SelectOption(label="🟢 초록 (Success)", value="success"),
+                discord.SelectOption(label="⚫ 회색 (Secondary)", value="secondary"),
+                discord.SelectOption(label="🔴 빨강 (Danger)", value="danger"),
+            ],
+        )
+        self.m_desc = discord.ui.TextInput(
+            placeholder="예: 서버 공지 알림 역할",
+            required=False,
+            max_length=100,
+        )
+        self.add_item(discord.ui.Label(text="지급할 역할 선택", component=self.m_role))
+        self.add_item(discord.ui.Label(text="버튼 이름 (비우면 역할 이름 사용)", component=self.m_btn_label))
+        self.add_item(discord.ui.Label(text="버튼 / 리액션 이모지 (선택)", component=self.m_emoji))
+        self.add_item(discord.ui.Label(text="버튼 색상", component=self.m_style))
+        self.add_item(discord.ui.Label(text="역할 설명 (선택)", component=self.m_desc))
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -380,31 +474,16 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
             await core.safe_send_response(interaction, "❌ 서버에서만 실행 가능합니다.", ephemeral=True)
             return
 
-        role_query = self.m_role.value.strip()
+        sel_roles = list(self.m_role.values or [])
         target_role: Optional[discord.Role] = None
-
-        # 1. 역할 ID 조회
-        if role_query.isdigit():
-            target_role = guild.get_role(int(role_query))
-        
-        # 2. 역할 멘션 (<@&123456>) 파싱
-        if not target_role:
-            m_r = re.match(r"^<@&(\d+)>$", role_query)
-            if m_r:
-                target_role = guild.get_role(int(m_r.group(1)))
-
-        # 3. 이름으로 조회
-        if not target_role:
-            target_role = discord.utils.get(guild.roles, name=role_query)
-
-        # 4. 부분 일치 조회
-        if not target_role:
-            target_role = next((r for r in guild.roles if role_query.lower() in r.name.lower()), None)
+        if sel_roles:
+            r_obj = sel_roles[0]
+            target_role = r_obj if isinstance(r_obj, discord.Role) else guild.get_role(int(r_obj.id))
 
         if not target_role:
             await core.safe_send_response(
                 interaction,
-                f"❌ `{role_query}`에 해당하는 역할을 서버에서 찾을 수 없습니다. 정확한 역할 이름 또는 ID를 입력해 주세요.",
+                "❌ 선택한 역할을 서버에서 찾을 수 없습니다. 다시 선택해 주세요.",
                 ephemeral=True
             )
             return
@@ -429,7 +508,7 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
             return
 
         # 이모지 파싱 (비어있을 수 있음)
-        emoji_input = self.m_emoji.value.strip()
+        emoji_input = (self.m_emoji.value or "").strip()
         emoji_obj, emoji_disp, emoji_id = None, "", None
         if emoji_input:
             emoji_obj, emoji_disp, emoji_id = core.parse_emoji_for_reaction(emoji_input, guild)
@@ -442,8 +521,8 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
             await core.safe_send_response(interaction, f"⚠️ 이미 사용 중인 이모지입니다: {emoji_disp}", ephemeral=True)
             return
 
-        btn_label = self.m_btn_label.value.strip() or target_role.name
-        btn_style = self.m_style.value.strip() or "보라"
+        btn_label = (self.m_btn_label.value or "").strip() or target_role.name
+        btn_style = (self.m_style.values[0] if self.m_style.values else "primary")
 
         self.builder_view.roles_list.append({
             "emoji": emoji_disp,
@@ -454,7 +533,7 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
             "style": btn_style,
             "role_id": target_role.id,
             "role_name": target_role.name,
-            "description": self.m_desc.value.strip()
+            "description": (self.m_desc.value or "").strip()
         })
 
         try:
@@ -479,40 +558,41 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
 
 
 class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패널 생성"):
-    m_title = discord.ui.TextInput(
-        label="패널 제목",
-        placeholder="예: 📢 공지 알림 & 멤버 역할 안내",
-        default="📢 역할 선택 안내",
-        max_length=100
-    )
-    m_desc = discord.ui.TextInput(
-        label="본문 내용 (줄바꿈 가능)",
-        placeholder="안내 문구를 입력하세요",
-        default="아래 버튼을 눌러 원하는 역할을 받거나 해제할 수 있습니다.",
-        style=discord.TextStyle.paragraph,
-        max_length=1500
-    )
-    m_role = discord.ui.TextInput(
-        label="지급할 역할 이름 또는 ID",
-        placeholder="예: 공지알림 또는 역할 ID",
-        max_length=50
-    )
-    m_btn_label = discord.ui.TextInput(
-        label="버튼 이름",
-        placeholder="비워두면 역할 이름 사용",
-        required=False,
-        max_length=50
-    )
-    m_emoji = discord.ui.TextInput(
-        label="버튼 이모지",
-        placeholder="예: 📢 또는 <:emoji:12345678>",
-        required=False,
-        max_length=100
-    )
-
     def __init__(self, target_channel: Optional[discord.TextChannel] = None):
         super().__init__()
         self.target_channel = target_channel
+        self.m_title = discord.ui.TextInput(
+            placeholder="예: 📢 공지 알림 & 멤버 역할 안내",
+            default="📢 역할 선택 안내",
+            max_length=100,
+        )
+        self.m_desc = discord.ui.TextInput(
+            placeholder="안내 문구를 입력하세요",
+            default="아래 버튼을 눌러 원하는 역할을 받거나 해제할 수 있습니다.",
+            style=discord.TextStyle.paragraph,
+            max_length=1500,
+        )
+        self.m_role = discord.ui.RoleSelect(
+            required=True,
+            min_values=1,
+            max_values=1,
+            placeholder="지급할 서버 역할을 선택하세요",
+        )
+        self.m_btn_label = discord.ui.TextInput(
+            placeholder="비워두면 역할 이름 사용",
+            required=False,
+            max_length=50,
+        )
+        self.m_emoji = discord.ui.TextInput(
+            placeholder="예: 📢 또는 <:emoji:12345678>",
+            required=False,
+            max_length=100,
+        )
+        self.add_item(discord.ui.Label(text="패널 제목", component=self.m_title))
+        self.add_item(discord.ui.Label(text="본문 내용 (줄바꿈 가능)", component=self.m_desc))
+        self.add_item(discord.ui.Label(text="지급할 역할 선택", component=self.m_role))
+        self.add_item(discord.ui.Label(text="버튼 이름 (선택)", component=self.m_btn_label))
+        self.add_item(discord.ui.Label(text="버튼 이모지 (선택)", component=self.m_emoji))
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -525,24 +605,16 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패�
             await core.safe_send_response(interaction, "❌ 텍스트 채널에서만 패널을 발행할 수 있습니다.", ephemeral=True)
             return
 
-        role_query = self.m_role.value.strip()
+        sel_roles = list(self.m_role.values or [])
         target_role: Optional[discord.Role] = None
-
-        if role_query.isdigit():
-            target_role = guild.get_role(int(role_query))
-        if not target_role:
-            m_r = re.match(r"^<@&(\d+)>$", role_query)
-            if m_r:
-                target_role = guild.get_role(int(m_r.group(1)))
-        if not target_role:
-            target_role = discord.utils.get(guild.roles, name=role_query)
-        if not target_role:
-            target_role = next((r for r in guild.roles if role_query.lower() in r.name.lower()), None)
+        if sel_roles:
+            r_obj = sel_roles[0]
+            target_role = r_obj if isinstance(r_obj, discord.Role) else guild.get_role(int(r_obj.id))
 
         if not target_role:
             await core.safe_send_response(
                 interaction,
-                f"❌ `{role_query}` 역할을 찾을 수 없습니다. 정확한 역할 이름 또는 ID를 확인해 주세요.",
+                "❌ 선택한 역할을 찾을 수 없습니다. 다시 선택해 주세요.",
                 ephemeral=True
             )
             return
@@ -568,12 +640,12 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패�
             return
 
         # 이모지 파싱
-        emoji_input = self.m_emoji.value.strip()
+        emoji_input = (self.m_emoji.value or "").strip()
         emoji_obj, emoji_disp, emoji_id = None, "", None
         if emoji_input:
             emoji_obj, emoji_disp, emoji_id = core.parse_emoji_for_reaction(emoji_input, guild)
 
-        btn_label = self.m_btn_label.value.strip() or target_role.name
+        btn_label = (self.m_btn_label.value or "").strip() or target_role.name
 
         roles_list = [{
             "emoji": emoji_disp,
@@ -587,20 +659,19 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패�
             "description": ""
         }]
 
-        # 간편 버튼 임베드 빌드 (제목과 본문만 표시)
-        panel_embed = _build_reaction_role_embed(
+        g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
+        v2_panel = ReactionRolePanelV2View(
+            roles_list,
             title=self.m_title.value.strip(),
             description=self.m_desc.value.strip(),
-            roles_list=roles_list,
             mode="multiple",
-            guild=guild,
-            show_role_list=False
+            guild_name=guild.name,
+            guild_icon_url=g_icon_url,
+            show_role_list=False,
         )
 
-        persistent_view = PersistentReactionRoleView(roles_list)
-
         try:
-            panel_msg = await out_channel.send(embed=panel_embed, view=persistent_view)
+            panel_msg = await out_channel.send(view=v2_panel)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 메시지 발행 실패: `{e}`", ephemeral=True)
             return
@@ -750,18 +821,20 @@ class ReactionRoleBuilderView(core.SafeView):
             )
             return
 
-        # 1. 안내 임베드 및 버튼 뷰 생성
-        panel_embed = _build_reaction_role_embed(
+        # 1. Components V2 안내 패널 생성
+        g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
+        v2_panel = ReactionRolePanelV2View(
+            self.roles_list,
             title=self.title,
             description=self.description,
-            roles_list=self.roles_list,
             mode=self.mode,
-            guild=guild
+            guild_name=guild.name,
+            guild_icon_url=g_icon_url,
+            show_role_list=True,
         )
-        persistent_view = PersistentReactionRoleView(self.roles_list)
 
         try:
-            panel_msg = await self.target_channel.send(embed=panel_embed, view=persistent_view)
+            panel_msg = await self.target_channel.send(view=v2_panel)
         except Exception as e:
             await core.safe_edit_response(interaction, content=f"❌ 메시지 발행 실패: `{e}`")
             return
@@ -806,31 +879,34 @@ class ReactionRoleBuilderView(core.SafeView):
 
 
 class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에 반응역할 연결"):
-    msg_link_or_id = discord.ui.TextInput(
-        label="기존 메시지 링크 또는 메시지 ID",
-        placeholder="예: https://discord.com/channels/... 또는 1234567890",
-        max_length=150
-    )
-    r_role = discord.ui.TextInput(
-        label="지급할 역할 이름 또는 ID",
-        placeholder="예: 게임알림 또는 역할 ID",
-        max_length=50
-    )
-    r_emoji = discord.ui.TextInput(
-        label="클릭할 이모지",
-        placeholder="예: 🎮 또는 <:custom:123456>",
-        max_length=100
-    )
-    r_desc = discord.ui.TextInput(
-        label="역할 한 줄 설명 (선택 사항)",
-        placeholder="예: 주말 게임 내전 알림",
-        required=False,
-        max_length=100
-    )
-
     def __init__(self, studio_view: "ReactionRoleStudioView"):
         super().__init__()
         self.studio_view = studio_view
+        self.msg_link_or_id = discord.ui.TextInput(
+            placeholder="예: https://discord.com/channels/... 또는 1234567890",
+            max_length=150,
+            required=True,
+        )
+        self.role_select = discord.ui.RoleSelect(
+            placeholder="지급할 역할을 선택하세요",
+            min_values=1,
+            max_values=1,
+            required=True,
+        )
+        self.r_emoji = discord.ui.TextInput(
+            placeholder="예: 🎮 또는 <:custom:123456>",
+            max_length=100,
+            required=True,
+        )
+        self.r_desc = discord.ui.TextInput(
+            placeholder="예: 주말 게임 내전 알림",
+            required=False,
+            max_length=100,
+        )
+        self.add_item(discord.ui.Label(text="기존 메시지 링크 또는 메시지 ID", component=self.msg_link_or_id))
+        self.add_item(discord.ui.Label(text="지급할 역할 선택", component=self.role_select))
+        self.add_item(discord.ui.Label(text="클릭할 이모지", component=self.r_emoji))
+        self.add_item(discord.ui.Label(text="역할 한 줄 설명 (선택 사항)", component=self.r_desc))
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -875,22 +951,14 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
             await core.safe_send_response(interaction, "❌ 메시지를 찾을 수 없습니다. 링크와 채널 권한을 확인해 주세요.", ephemeral=True)
             return
 
-        # 역할 찾기
-        role_q = self.r_role.value.strip()
-        target_role = None
-        if role_q.isdigit():
-            target_role = guild.get_role(int(role_q))
-        if not target_role:
-            m_r = re.match(r"^<@&(\d+)>$", role_q)
-            if m_r:
-                target_role = guild.get_role(int(m_r.group(1)))
-        if not target_role:
-            target_role = discord.utils.get(guild.roles, name=role_q)
-        if not target_role:
-            target_role = next((r for r in guild.roles if role_q.lower() in r.name.lower()), None)
+        # 역할 선택기에서 역할 조회
+        selected_role = self.role_select.values[0] if self.role_select.values else None
+        target_role = guild.get_role(selected_role.id) if selected_role is not None else None
+        if target_role is None and isinstance(selected_role, discord.Role):
+            target_role = selected_role
 
         if not target_role:
-            await core.safe_send_response(interaction, f"❌ `{role_q}` 역할을 찾을 수 없습니다.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 선택한 역할을 찾을 수 없습니다.", ephemeral=True)
             return
 
         is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
@@ -2610,18 +2678,19 @@ class Roles(commands.Cog, name="역할"):
             return
 
         mode_val = "unique" if 단일선택 else "multiple"
-        panel_embed = _build_reaction_role_embed(
+        g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
+        v2_panel = ReactionRolePanelV2View(
+            roles_list,
             title=제목,
             description=본문,
-            roles_list=roles_list,
             mode=mode_val,
-            guild=guild,
-            show_role_list=False
+            guild_name=guild.name,
+            guild_icon_url=g_icon_url,
+            show_role_list=False,
         )
-        persistent_view = PersistentReactionRoleView(roles_list)
 
         try:
-            panel_msg = await target_ch.send(embed=panel_embed, view=persistent_view)
+            panel_msg = await target_ch.send(view=v2_panel)
         except Exception as e:
             await core.safe_edit_response(interaction, content=f"❌ 메시지 발행 실패: `{e}`")
             return
@@ -2763,17 +2832,19 @@ class Roles(commands.Cog, name="역할"):
             return
 
         mode_val = "unique" if 단일선택 else "multiple"
-        panel_embed = _build_reaction_role_embed(
+        g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
+        v2_panel = ReactionRolePanelV2View(
+            roles_list,
             title=제목,
             description=설명,
-            roles_list=roles_list,
             mode=mode_val,
-            guild=guild
+            guild_name=guild.name,
+            guild_icon_url=g_icon_url,
+            show_role_list=True,
         )
-        persistent_view = PersistentReactionRoleView(roles_list)
 
         try:
-            panel_msg = await 채널.send(embed=panel_embed, view=persistent_view)
+            panel_msg = await 채널.send(view=v2_panel)
         except Exception as e:
             await core.safe_edit_response(interaction, content=f"❌ 메시지 발행 실패: `{e}`")
             return

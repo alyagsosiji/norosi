@@ -644,48 +644,46 @@ class MusicScheduleHubView(core.SafeView):
 # 💿 커스텀 음악 플레이리스트 (유튜브 / 스포티파이 / 사운드클라우드 선택 & 공유 시스템)
 # ==========================================
 class PlaylistCreateEditModal(core.SafeModal):
-    pl_name = discord.ui.TextInput(
-        label="플레이리스트 이름",
-        placeholder="예: 새벽 감성 코딩 플리, 프로세카 명곡 모음",
-        required=True,
-        max_length=50
-    )
-    pl_platform = discord.ui.TextInput(
-        label="기본 스트리밍 플랫폼 (유튜브 / 스포티파이 / 사운드클라우드)",
-        placeholder="유튜브, 스포티파이, 사운드클라우드 중 하나 입력",
-        default="유튜브",
-        required=True,
-        max_length=25
-    )
-    pl_emoji = discord.ui.TextInput(
-        label="대표 이모지 (선택)",
-        placeholder="예: 🎧, 🌙, 🔥, 🌸, 🎸",
-        default="🎧",
-        required=False,
-        max_length=8
-    )
-    pl_desc = discord.ui.TextInput(
-        label="플레이리스트 한줄 소개 / 분위기",
-        placeholder="예: 밤에 집중할 때 듣기 좋은 띵곡 리스트 ✨",
-        required=False,
-        max_length=120
-    )
-
     def __init__(self, studio_view: "PlaylistStudioView", is_edit: bool = False, parent_message: Optional[discord.Message] = None):
         super().__init__(title="✏️ 플레이리스트 정보 수정" if is_edit else "📁 새 음악 플레이리스트 만들기")
         self.studio_view = studio_view
         self.is_edit = is_edit
         self.parent_message = parent_message or getattr(studio_view, "message", None)
-        if is_edit:
-            cur_pl = studio_view.get_current_playlist()
-            self.pl_name.default = cur_pl.get("name", "나만의 대표 플레이리스트")
-            plat_ko = {"YouTube": "유튜브", "Spotify": "스포티파이", "SoundCloud": "사운드클라우드"}.get(cur_pl.get("platform", "YouTube"), "유튜브")
-            self.pl_platform.default = plat_ko
-            self.pl_emoji.default = cur_pl.get("emoji", "🎧")
-            self.pl_desc.default = cur_pl.get("desc", "")
-        else:
-            cur_plat = studio_view.get_current_playlist().get("platform", "YouTube")
-            self.pl_platform.default = {"YouTube": "유튜브", "Spotify": "스포티파이", "SoundCloud": "사운드클라우드"}.get(cur_plat, "유튜브")
+        cur_pl = studio_view.get_current_playlist()
+        cur_plat = cur_pl.get("platform", "YouTube")
+        if cur_plat not in ("YouTube", "Spotify", "SoundCloud"):
+            cur_plat = "YouTube"
+
+        self.pl_name = discord.ui.TextInput(
+            placeholder="예: 새벽 감성 코딩 플리, 프로세카 명곡 모음",
+            default=(cur_pl.get("name", "나만의 대표 플레이리스트") if is_edit else None),
+            required=True,
+            max_length=50,
+        )
+        self.pl_platform = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="▶️ YouTube (유튜브)", value="YouTube", default=(cur_plat == "YouTube")),
+                discord.RadioGroupOption(label="🟢 Spotify (스포티파이)", value="Spotify", default=(cur_plat == "Spotify")),
+                discord.RadioGroupOption(label="🟠 SoundCloud (사운드클라우드)", value="SoundCloud", default=(cur_plat == "SoundCloud")),
+            ],
+        )
+        self.pl_emoji = discord.ui.TextInput(
+            placeholder="예: 🎧, 🌙, 🔥, 🌸, 🎸",
+            default=(cur_pl.get("emoji", "🎧") if is_edit else "🎧"),
+            required=False,
+            max_length=8,
+        )
+        self.pl_desc = discord.ui.TextInput(
+            placeholder="예: 밤에 집중할 때 듣기 좋은 띵곡 리스트 ✨",
+            default=(cur_pl.get("desc", "") if is_edit else None),
+            required=False,
+            max_length=120,
+        )
+        self.add_item(discord.ui.Label(text="플레이리스트 이름", component=self.pl_name))
+        self.add_item(discord.ui.Label(text="기본 스트리밍 플랫폼", component=self.pl_platform))
+        self.add_item(discord.ui.Label(text="대표 이모지 (선택)", component=self.pl_emoji))
+        self.add_item(discord.ui.Label(text="플레이리스트 한줄 소개 / 분위기", component=self.pl_desc))
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
@@ -694,7 +692,7 @@ class PlaylistCreateEditModal(core.SafeModal):
         cur_pl_id = self.studio_view.current_pl_id
 
         clean_name = self.pl_name.value.strip() or "나만의 플레이리스트"
-        clean_plat = _parse_platform_input(self.pl_platform.value, "YouTube")
+        clean_plat = _parse_platform_input(self.pl_platform.value or "YouTube", "YouTube")
         clean_emoji = (self.pl_emoji.value or "🎧").strip()[:8] or "🎧"
         clean_desc = (self.pl_desc.value or "나만의 감성 음악 플레이리스트 ✨").strip()
         today_s = core.get_today_str()
@@ -754,38 +752,41 @@ class PlaylistCreateEditModal(core.SafeModal):
 
 
 class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새 곡 추가"):
-    track_input = discord.ui.TextInput(
-        label="곡 제목 또는 스트리밍 링크(URL)",
-        placeholder="예: 군청찬가, YOASOBI - 아이돌, 또는 유튜브/스포티파이/사클 링크",
-        required=True,
-        max_length=200
-    )
-    artist_input = discord.ui.TextInput(
-        label="아티스트 / 가수명 (선택 · 링크 입력 시 생략 가능)",
-        placeholder="예: Eve, 25시 나이트 코드에서, IU",
-        required=False,
-        max_length=80
-    )
-    platform_input = discord.ui.TextInput(
-        label="플랫폼 선택 (유튜브 / 스포티파이 / 사운드클라우드)",
-        placeholder="유튜브, 스포티파이, 사운드클라우드 중 하나 입력",
-        default="유튜브",
-        required=True,
-        max_length=25
-    )
-    memo_input = discord.ui.TextInput(
-        label="곡 한줄 메모 / 추천 코멘트 (선택)",
-        placeholder="예: 도입부 피아노가 너무 좋은 띵곡!",
-        required=False,
-        max_length=100
-    )
-
     def __init__(self, studio_view: "PlaylistStudioView", parent_message: Optional[discord.Message] = None):
         super().__init__()
         self.studio_view = studio_view
         self.parent_message = parent_message or getattr(studio_view, "message", None)
         cur_plat = studio_view.get_current_playlist().get("platform", "YouTube")
-        self.platform_input.default = {"YouTube": "유튜브", "Spotify": "스포티파이", "SoundCloud": "사운드클라우드"}.get(cur_plat, "유튜브")
+        if cur_plat not in ("YouTube", "Spotify", "SoundCloud"):
+            cur_plat = "YouTube"
+
+        self.track_input = discord.ui.TextInput(
+            placeholder="예: 군청찬가, YOASOBI - 아이돌, 또는 유튜브/스포티파이/사클 링크",
+            required=True,
+            max_length=200,
+        )
+        self.artist_input = discord.ui.TextInput(
+            placeholder="예: Eve, 25시 나이트 코드에서, IU",
+            required=False,
+            max_length=80,
+        )
+        self.platform_input = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="▶️ YouTube (유튜브)", value="YouTube", default=(cur_plat == "YouTube")),
+                discord.RadioGroupOption(label="🟢 Spotify (스포티파이)", value="Spotify", default=(cur_plat == "Spotify")),
+                discord.RadioGroupOption(label="🟠 SoundCloud (사운드클라우드)", value="SoundCloud", default=(cur_plat == "SoundCloud")),
+            ],
+        )
+        self.memo_input = discord.ui.TextInput(
+            placeholder="예: 도입부 피아노가 너무 좋은 띵곡!",
+            required=False,
+            max_length=100,
+        )
+        self.add_item(discord.ui.Label(text="곡 제목 또는 스트리밍 링크(URL)", component=self.track_input))
+        self.add_item(discord.ui.Label(text="아티스트 / 가수명 (선택)", component=self.artist_input))
+        self.add_item(discord.ui.Label(text="플랫폼 선택", component=self.platform_input))
+        self.add_item(discord.ui.Label(text="곡 한줄 메모 / 추천 코멘트 (선택)", component=self.memo_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
@@ -858,7 +859,7 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
             return
 
         cur_pl = self.studio_view.get_current_playlist()
-        chosen_plat = _parse_platform_input(self.platform_input.value, cur_pl.get("platform", "YouTube"))
+        chosen_plat = _parse_platform_input(self.platform_input.value or cur_pl.get("platform", "YouTube"), cur_pl.get("platform", "YouTube"))
 
         resolved_track = await core.resolve_playlist_track(
             raw_val,
@@ -906,31 +907,30 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
 
 
 class PlaylistImportUrlModal(core.SafeModal, title="🔗 플리 링크로 통째로 가져오기"):
-    url_input = discord.ui.TextInput(
-        label="유튜브 / 스포티파이 / 사운드클라우드 플리 링크",
-        placeholder="https://www.youtube.com/playlist?list=... 또는 https://open.spotify.com/playlist/...",
-        required=True,
-        max_length=300
-    )
-    custom_name = discord.ui.TextInput(
-        label="새 플레이리스트 이름 (선택 · 비워두면 링크 제목)",
-        placeholder="예: 2026 팝 명곡 모음 (기존 플리에 추가 시 비워두기)",
-        required=False,
-        max_length=50
-    )
-    mode_input = discord.ui.TextInput(
-        label="가져오기 방식 (1: 새 플리로 생성 / 2: 현재 플리에 추가)",
-        placeholder="1 또는 2 입력 (기본: 1 - 새 플레이리스트로 자동 생성)",
-        default="1",
-        required=False,
-        max_length=5
-    )
-
     def __init__(self, studio_view: "PlaylistStudioView", parent_message: Optional[discord.Message] = None, default_mode: str = "1"):
         super().__init__()
         self.studio_view = studio_view
         self.parent_message = parent_message or getattr(studio_view, "message", None)
-        self.mode_input.default = default_mode
+        self.url_input = discord.ui.TextInput(
+            placeholder="https://www.youtube.com/playlist?list=... 또는 https://open.spotify.com/playlist/...",
+            required=True,
+            max_length=300,
+        )
+        self.custom_name = discord.ui.TextInput(
+            placeholder="예: 2026 팝 명곡 모음 (기존 플리에 추가 시 비워두기)",
+            required=False,
+            max_length=50,
+        )
+        self.mode_input = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="📁 새 플레이리스트로 자동 생성", value="1", default=(default_mode != "2")),
+                discord.RadioGroupOption(label="➕ 현재 플레이리스트에 수록곡 추가", value="2", default=(default_mode == "2")),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="유튜브 / 스포티파이 / 사운드클라우드 링크", component=self.url_input))
+        self.add_item(discord.ui.Label(text="새 플레이리스트 이름 (선택)", component=self.custom_name))
+        self.add_item(discord.ui.Label(text="가져오기 방식", component=self.mode_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)

@@ -478,79 +478,41 @@ class ServerLogSubEventSelect(discord.ui.Select):
 
 
 class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고리 감사 로그 설정"):
-    mod_admin_input = discord.ui.TextInput(
-        label="🛡️ Mod/Admin (경고, 뮤트, 킥, 밴, 닉네임) (O/X)",
-        placeholder="입력: O (활성) 또는 X (비활성)",
-        default="O",
-        required=True,
-        max_length=5
-    )
-    messages_input = discord.ui.TextInput(
-        label="💬 Messages (삭제, 수정, 대량삭제) (O/X)",
-        placeholder="입력: O (활성) 또는 X (비활성)",
-        default="O",
-        required=True,
-        max_length=5
-    )
-    members_input = discord.ui.TextInput(
-        label="👥 Members (입퇴장, 차단, 역할부여/제거) (O/X)",
-        placeholder="입력: O (활성) 또는 X (비활성)",
-        default="O",
-        required=True,
-        max_length=5
-    )
-    voice_input = discord.ui.TextInput(
-        label="🔊 Voice (음성 입장, 퇴장, 이동) (O/X)",
-        placeholder="입력: O (활성) 또는 X (비활성)",
-        default="O",
-        required=True,
-        max_length=5
-    )
-    infra_input = discord.ui.TextInput(
-        label="📢/🛡️/🌐 채널·역할·서버 (O/X 또는 O/O/O)",
-        placeholder="예: O (일괄 활성), X (일괄 비활성), 또는 O/O/X",
-        default="O/O/O",
-        required=True,
-        max_length=15
-    )
-
     def __init__(self, parent_view, guild_cfg: dict):
         super().__init__()
         self.parent_view = parent_view
-        events = guild_cfg.get("events", {})
-        self.mod_admin_input.default = "O" if events.get("mod_admin", True) else "X"
-        self.messages_input.default = "O" if events.get("messages", True) else "X"
-        self.members_input.default = "O" if events.get("members", True) else "X"
-        self.voice_input.default = "O" if events.get("voice", True) else "X"
-        c_flag = "O" if events.get("channels", True) else "X"
-        r_flag = "O" if events.get("roles", True) else "X"
-        s_flag = "O" if events.get("server", True) else "X"
-        self.infra_input.default = f"{c_flag}/{r_flag}/{s_flag}"
-
-    def _parse_bool(self, val: str) -> bool:
-        v = (val or "").strip().upper()
-        return v in ("O", "ON", "Y", "YES", "TRUE", "1", "ㅇ", "예")
+        events = guild_cfg.get("events", {}) if isinstance(guild_cfg, dict) else {}
+        self.events_group = discord.ui.CheckboxGroup(
+            required=False,
+            options=[
+                discord.CheckboxGroupOption(label="🛡️ Mod/Admin (경고, 뮤트, 킥, 밴, 닉네임)", value="mod_admin", default=bool(events.get("mod_admin", True))),
+                discord.CheckboxGroupOption(label="💬 Messages (삭제, 수정, 대량삭제)", value="messages", default=bool(events.get("messages", True))),
+                discord.CheckboxGroupOption(label="👥 Members (입퇴장, 차단, 역할부여/제거)", value="members", default=bool(events.get("members", True))),
+                discord.CheckboxGroupOption(label="🔊 Voice (음성 입장, 퇴장, 이동)", value="voice", default=bool(events.get("voice", True))),
+                discord.CheckboxGroupOption(label="📢 Channels (채널 생성·삭제·수정)", value="channels", default=bool(events.get("channels", True))),
+                discord.CheckboxGroupOption(label="🎭 Roles (역할 생성·삭제·권한 수정)", value="roles", default=bool(events.get("roles", True))),
+                discord.CheckboxGroupOption(label="🌐 Server (서버 설정·이모지·초대)", value="server", default=bool(events.get("server", True))),
+            ],
+        )
+        self.add_item(discord.ui.TextDisplay("체크된 카테고리의 서버 감사 로그만 기록됩니다. 원하는 항목을 자유롭게 켜거나 꺼 주세요."))
+        self.add_item(discord.ui.Label(
+            text="감사 로그 7대 카테고리 활성화 선택",
+            component=self.events_group,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         if not _has_log_admin_perm(interaction):
             await core.safe_send_response(interaction, "❌ 서버 관리자(Administrator)만 변경할 수 있습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        mod_val = self._parse_bool(self.mod_admin_input.value)
-        msg_val = self._parse_bool(self.messages_input.value)
-        mem_val = self._parse_bool(self.members_input.value)
-        voice_val = self._parse_bool(self.voice_input.value)
-        infra_raw = (self.infra_input.value or "").strip()
-        parts = [p.strip() for p in re.split(r"[/,\s]+", infra_raw) if p.strip()]
-        if len(parts) >= 3:
-            chan_val = self._parse_bool(parts[0])
-            role_val = self._parse_bool(parts[1])
-            srv_val = self._parse_bool(parts[2])
-        else:
-            all_infra = self._parse_bool(infra_raw)
-            chan_val = all_infra
-            role_val = all_infra
-            srv_val = all_infra
+        selected = set(self.events_group.values or [])
+        mod_val = "mod_admin" in selected
+        msg_val = "messages" in selected
+        mem_val = "members" in selected
+        voice_val = "voice" in selected
+        chan_val = "channels" in selected
+        role_val = "roles" in selected
+        srv_val = "server" in selected
 
         def _save_modal_cfg() -> dict:
             with core._DATA_LOCK:
@@ -5169,45 +5131,94 @@ class AnnouncementEditModal(core.SafeModal):
         self.parent_view = parent_view
 
         self.title_input = discord.ui.TextInput(
-            label="공지 제목",
             placeholder="공지사항의 핵심 제목을 입력하세요",
             default=current_title,
             min_length=2,
             max_length=100,
-            required=True
+            required=True,
         )
         self.content_input = discord.ui.TextInput(
-            label="공지 본문 내용 (마크다운 지원)",
             style=discord.TextStyle.paragraph,
             placeholder="공지할 내용을 작성하세요. (줄바꿈, **굵게**, > 인용구 등 마크다운 지원)",
             default=current_content,
             min_length=5,
             max_length=3500,
-            required=True
+            required=True,
+        )
+        self.banner_upload = discord.ui.FileUpload(
+            required=False,
+            max_values=1,
         )
         self.banner_input = discord.ui.TextInput(
-            label="배너 이미지 링크 URL (선택)",
             placeholder="예: https://... 이미지 URL (미입력 가능)",
             default=current_banner or "",
             required=False,
-            max_length=500
+            max_length=500,
         )
-        self.add_item(self.title_input)
-        self.add_item(self.content_input)
-        self.add_item(self.banner_input)
+        self.add_item(discord.ui.Label(text="공지 제목", component=self.title_input))
+        self.add_item(discord.ui.Label(text="공지 본문 내용 (마크다운 지원)", component=self.content_input))
+        self.add_item(discord.ui.Label(
+            text="배너 이미지 직접 업로드 (선택)",
+            description="이미지를 직접 첨부하거나 아래 URL을 입력하세요",
+            component=self.banner_upload,
+        ))
+        self.add_item(discord.ui.Label(text="또는 배너 이미지 링크 URL (선택)", component=self.banner_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         self.parent_view.title = self.title_input.value.strip()
         self.parent_view.content = self.content_input.value.strip()
-        banner_val = self.banner_input.value.strip() if self.banner_input.value else None
-        self.parent_view.banner_url = banner_val
+        uploaded = list(self.banner_upload.values or [])
+        if uploaded:
+            self.parent_view.banner_url = getattr(uploaded[0], "url", None)
+        else:
+            self.parent_view.banner_url = self.banner_input.value.strip() if self.banner_input.value else None
         self.parent_view._refresh_components()
 
-        await core.safe_edit_response(interaction, 
+        await core.safe_edit_response(
+            interaction,
             content=self.parent_view.build_preview_content(),
             embed=self.parent_view.build_embed(),
-            view=self.parent_view
+            view=self.parent_view,
         )
+
+
+class AnnouncementV2View(core.SafeLayoutView):
+    """Discord Components V2 공지사항 카드 (MediaGallery 배너 지원)"""
+
+    def __init__(
+        self,
+        title: str = "공지사항",
+        content: str = "",
+        *,
+        badge_label: str = "📢 공지",
+        accent_color: int | discord.Color = 0x00CCDD,
+        guild_name: str = "",
+        guild_icon_url: Optional[str] = None,
+        author_name: str = "",
+        banner_url: Optional[str] = None,
+        mention_content: Optional[str] = None,
+    ):
+        items: list[discord.ui.Item] = []
+        if mention_content:
+            items.append(discord.ui.TextDisplay(str(mention_content)))
+        header_md = f"## {badge_label} {str(title or '공지사항')[:120]}".strip()
+        if guild_icon_url:
+            items.append(discord.ui.Section(
+                discord.ui.TextDisplay(header_md),
+                accessory=discord.ui.Thumbnail(str(guild_icon_url)),
+            ))
+        else:
+            items.append(discord.ui.TextDisplay(header_md))
+        items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        items.append(discord.ui.TextDisplay(str(content or "-")[:3200]))
+        if isinstance(banner_url, str) and banner_url.startswith(("http://", "https://", "attachment://")):
+            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(banner_url)))
+        footer_parts = [p for p in (f"작성: {author_name}" if author_name else "", guild_name) if p]
+        if footer_parts:
+            items.append(discord.ui.TextDisplay(f"-# {' · '.join(footer_parts)}"))
+
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Container(*items, accent_color=accent_color))
 
 
 class AnnouncementPreviewView(core.SafeView):
@@ -5430,10 +5441,24 @@ class AnnouncementPreviewView(core.SafeView):
             mention_content = "@here"
 
         embed = self.build_embed()
+        badge_tuple = ANNOUNCEMENT_BADGES.get(self.badge_key, ANNOUNCEMENT_BADGES["normal"])
+        badge_lbl = f"{badge_tuple[0]} {badge_tuple[2]}".strip() if isinstance(badge_tuple, tuple) and len(badge_tuple) >= 3 else "📢 일반 공지"
+        g_icon_url = getattr(getattr(self.guild, "icon", None), "url", None) if self.guild else None
+        author_nm = getattr(self.author, "display_name", "") if self.author else ""
+        v2_view = AnnouncementV2View(
+            title=self.title,
+            content=self.content,
+            badge_label=badge_lbl,
+            accent_color=getattr(embed, "color", None) or 0x00CCDD,
+            guild_name=getattr(self.guild, "name", "") if self.guild else "",
+            guild_icon_url=g_icon_url,
+            author_name=author_nm,
+            banner_url=self.banner_url,
+            mention_content=mention_content,
+        )
         try:
             sent_msg = await target_ch.send(
-                content=mention_content,
-                embed=embed,
+                view=v2_view,
                 allowed_mentions=discord.AllowedMentions(everyone=bool(mention_content), roles=False, users=False),
             )
             for item in self.children:

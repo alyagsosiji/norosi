@@ -3934,57 +3934,61 @@ class FishingPokedexMilestoneView(core.SafeView):
 # 8. 주말 낚시 대회 & 계절 한정 어종 토너먼트 View (#8)
 # ==========================================
 class FishingTournamentStartModal(core.SafeModal, title="🏆 커스텀 낚시 대회 개최 설정"):
-    mode_input = discord.ui.TextInput(
-        label="대회 종목 (계절 / 최장어 / 중량)",
-        placeholder="계절 (또는 최장어, 중량 입력)",
-        default="계절",
-        required=True,
-        max_length=20,
-    )
-    habitat_input = discord.ui.TextInput(
-        label="대상 수역 (전체 / 호수 / 강 / 바다)",
-        placeholder="전체 (또는 호수, 강, 바다 입력)",
-        default="전체",
-        required=True,
-        max_length=20,
-    )
-    duration_input = discord.ui.TextInput(
-        label="진행 시간 (분 단위, 10~1440분)",
-        placeholder="예: 60 (1시간)",
-        default="60",
-        required=True,
-        max_length=6,
-    )
-    title_input = discord.ui.TextInput(
-        label="대회 이름 (비워두면 자동 생성)",
-        placeholder="예: 주말 밤 대물 낚시 토너먼트!",
-        required=False,
-        max_length=60,
-    )
-
     def __init__(self, parent_view: Optional["FishingTournamentView"] = None, guild_id: int = 0):
         super().__init__()
         self.parent_view = parent_view
         self.guild_id = int(guild_id or (parent_view.guild_id if parent_view else 0))
+        self.mode_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="🌸 계절 포인트 대회", value="seasonal_pts", default=True),
+                discord.RadioGroupOption(label="📏 최장어 (최대 길이) 대회", value="max_cm"),
+                discord.RadioGroupOption(label="⚖️ 총 중량 (kg 합산) 대회", value="total_kg"),
+            ],
+        )
+        self.habitat_select = discord.ui.Select(
+            required=True,
+            options=[
+                discord.SelectOption(label="🌐 전체 수역", value="all", default=True),
+                discord.SelectOption(label="🏞️ 호수", value="lake"),
+                discord.SelectOption(label="🌊 강", value="river"),
+                discord.SelectOption(label="🏖️ 바다", value="sea"),
+            ],
+        )
+        self.duration_select = discord.ui.Select(
+            required=True,
+            options=[
+                discord.SelectOption(label="10분", value="10"),
+                discord.SelectOption(label="30분", value="30"),
+                discord.SelectOption(label="60분 (1시간)", value="60", default=True),
+                discord.SelectOption(label="180분 (3시간)", value="180"),
+                discord.SelectOption(label="360분 (6시간)", value="360"),
+                discord.SelectOption(label="720분 (12시간)", value="720"),
+                discord.SelectOption(label="1440분 (24시간)", value="1440"),
+            ],
+        )
+        self.title_input = discord.ui.TextInput(
+            placeholder="예: 주말 밤 대물 낚시 토너먼트!",
+            required=False,
+            max_length=60,
+        )
+        self.add_item(discord.ui.Label(text="대회 종목", component=self.mode_radio))
+        self.add_item(discord.ui.Label(text="대상 수역", component=self.habitat_select))
+        self.add_item(discord.ui.Label(text="진행 시간", component=self.duration_select))
+        self.add_item(discord.ui.Label(text="대회 이름 (선택 · 비우면 자동 생성)", component=self.title_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         gid = self.guild_id or interaction.guild_id or 0
-        m_raw = (self.mode_input.value or "").strip().lower()
-        if any(k in m_raw for k in ("최장", "길이", "cm", "max")):
-            mode_val = "max_cm"
-        elif any(k in m_raw for k in ("중량", "무게", "kg", "total")):
-            mode_val = "total_kg"
-        else:
+        mode_val = self.mode_radio.value or "seasonal_pts"
+        if mode_val not in ("seasonal_pts", "max_cm", "total_kg"):
             mode_val = "seasonal_pts"
-
-        h_raw = (self.habitat_input.value or "").strip().lower()
-        hab_map = {"호수": "lake", "lake": "lake", "강": "river", "river": "river", "바다": "sea", "sea": "sea"}
-        hab_val = hab_map.get(h_raw, "all")
-
+        hab_val = self.habitat_select.values[0] if self.habitat_select.values else "all"
+        if hab_val not in ("all", "lake", "river", "sea"):
+            hab_val = "all"
         try:
-            dur_val = max(10, min(1440, int((self.duration_input.value or "60").strip())))
-        except ValueError:
+            dur_val = max(10, min(1440, int(self.duration_select.values[0] if self.duration_select.values else 60)))
+        except (TypeError, ValueError):
             dur_val = 60
 
         ok, msg, _ = await asyncio.to_thread(

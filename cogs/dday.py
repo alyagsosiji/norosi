@@ -1022,32 +1022,29 @@ class TodoTrackerView(core.SafeView):
 
 
 class RecurringTodoAddModal(core.SafeModal, title="🔁 반복 할 일 루틴 등록"):
-    task_input = discord.ui.TextInput(
-        label="반복할 목표 내용",
-        placeholder="예: 영단어 30개 암기, 물 2L 마시기, 스트레칭 10분",
-        required=True,
-        max_length=80,
-    )
-    schedule_input = discord.ui.TextInput(
-        label="반복 주기 (매일 / 평일 / 주말)",
-        placeholder="매일 (기본값) · 평일 · 주말 중 입력",
-        default="매일",
-        required=True,
-        max_length=10,
-    )
-
     def __init__(self, manage_view: "RecurringTodoManageView"):
         super().__init__()
         self.manage_view = manage_view
+        self.task_input = discord.ui.TextInput(
+            placeholder="예: 영단어 30개 암기, 물 2L 마시기, 스트레칭 10분",
+            required=True,
+            max_length=80,
+        )
+        self.schedule_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="📅 매일", value="daily", default=True),
+                discord.RadioGroupOption(label="💼 평일 (월~금)", value="weekday"),
+                discord.RadioGroupOption(label="🌿 주말 (토~일)", value="weekend"),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="반복할 목표 내용", component=self.task_input))
+        self.add_item(discord.ui.Label(text="반복 주기", component=self.schedule_radio))
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
-        raw_sched = str(self.schedule_input.value or "매일").strip().lower()
-        if "평일" in raw_sched or "weekday" in raw_sched:
-            sched = "weekday"
-        elif "주말" in raw_sched or "weekend" in raw_sched:
-            sched = "weekend"
-        else:
+        sched = self.schedule_radio.value or "daily"
+        if sched not in ("daily", "weekday", "weekend"):
             sched = "daily"
         ok, msg, new_rec = await asyncio.to_thread(
             core.add_user_recurring_todo, interaction.user.id, str(self.task_input.value or ""), sched, interaction.user.display_name
@@ -1638,52 +1635,51 @@ def _has_dday_manage_perm(interaction: discord.Interaction) -> bool:
 # D-Day 은하수 잔디 막대 그래프 대시보드 (/디데이목록) Modal & View
 # ==========================================
 class DDayQuickAddModal(core.SafeModal, title="📅 새 D-Day & 전광판 채널 등록"):
-    d_name = discord.ui.TextInput(
-        label="D-Day 일정 이름",
-        placeholder="예: 기말고사, 프로세카 애니버서리, 프로젝트 마감",
-        required=True,
-        max_length=50
-    )
-    d_date = discord.ui.TextInput(
-        label="목표 날짜 (YYYY-MM-DD)",
-        placeholder="예: 2026-12-25",
-        required=True,
-        max_length=10
-    )
-    d_emoji = discord.ui.TextInput(
-        label="대표 이모지 (기본: 🌠)",
-        placeholder="예: 🌠, 🔥, 🎶, 🎯",
-        required=False,
-        default="🌠",
-        max_length=5
-    )
-    d_plus_one = discord.ui.TextInput(
-        label="지나간 날짜 +1일 / 매년반복 옵션 (선택)",
-        placeholder="+1일 계산 시 '+1', 매년 반복 시 '반복' 입력 (예: +1 반복)",
-        required=False,
-        max_length=20
-    )
-    d_channel_opt = discord.ui.TextInput(
-        label="전광판 음성채널 자동 생성 여부 (예/아니오)",
-        placeholder="기본 '예' (채널 생성을 원치 않으면 '아니오' 입력)",
-        default="예",
-        required=False,
-        max_length=10
-    )
-
     def __init__(self, parent_view):
         super().__init__()
         self.board_view = parent_view
+        self.d_name = discord.ui.TextInput(
+            placeholder="예: 기말고사, 프로세카 애니버서리, 프로젝트 마감",
+            required=True,
+            max_length=50,
+        )
+        self.d_date = discord.ui.TextInput(
+            placeholder="예: 2026-12-25",
+            required=True,
+            max_length=10,
+        )
+        self.d_emoji = discord.ui.TextInput(
+            placeholder="예: 🌠, 🔥, 🎶, 🎯",
+            required=False,
+            default="🌠",
+            max_length=5,
+        )
+        self.d_options = discord.ui.CheckboxGroup(
+            required=False,
+            options=[
+                discord.CheckboxGroupOption(label="지나간 날짜 +1일 (D+1 기준)", value="plus_one"),
+                discord.CheckboxGroupOption(label="매년 자동 반복", value="repeat"),
+            ],
+        )
+        self.d_make_channel = discord.ui.Checkbox(default=True)
+        self.add_item(discord.ui.Label(text="D-Day 일정 이름", component=self.d_name))
+        self.add_item(discord.ui.Label(text="목표 날짜 (YYYY-MM-DD)", component=self.d_date))
+        self.add_item(discord.ui.Label(text="대표 이모지 (선택)", component=self.d_emoji))
+        self.add_item(discord.ui.Label(text="일정 계산 옵션 (선택)", component=self.d_options))
+        self.add_item(discord.ui.Label(
+            text="전광판 음성채널 자동 생성",
+            description="체크 시 실시간 카운트다운 음성채널을 함께 만듭니다",
+            component=self.d_make_channel,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         name_val = self.d_name.value.strip()
         target_val = self.d_date.value.strip()
         emoji_val = (self.d_emoji.value.strip() or "🌠")
-        opt_raw = (self.d_plus_one.value or "").strip().lower()
-        plus_one_val = any(k in opt_raw for k in ("+1", "예", "y", "yes", "true", "적용"))
-        repeat_val = any(k in opt_raw for k in ("반복", "매년", "repeat", "annual"))
-        ch_raw = (self.d_channel_opt.value or "예").strip().lower()
-        want_channel = ch_raw not in ("아니오", "n", "no", "false", "0", "끄기", "안함")
+        opts = set(self.d_options.values or [])
+        plus_one_val = "plus_one" in opts
+        repeat_val = "repeat" in opts
+        want_channel = bool(self.d_make_channel.value)
 
         try:
             datetime.datetime.strptime(target_val, "%Y-%m-%d")
@@ -2658,34 +2654,42 @@ class DDayListBoardView(core.SafeView):
 # 비밀 디데이 & 파트너 인터랙티브 모달/허브 뷰
 # ==========================================
 class SecretDDayAddModal(core.SafeModal, title="🔒 비밀 디데이 & 타임캡슐 등록"):
-    s_name = discord.ui.TextInput(label="비밀 디데이 이름", placeholder="예: 자격증 합격 발표, 나만의 목표일", required=True, max_length=50)
-    s_date = discord.ui.TextInput(label="목표 날짜 (YYYY-MM-DD)", placeholder="예: 2026-12-25", required=True, max_length=10)
-    s_memo = discord.ui.TextInput(
-        label="타임캡슐 메시지 (당일 오전 9시 DM 발송)",
-        style=discord.TextStyle.paragraph,
-        placeholder="목표일 아침의 나에게 보낼 응원이나 다짐을 적어보세요!",
-        required=False,
-        max_length=300
-    )
-    s_plus_one = discord.ui.TextInput(
-        label="지나간 날짜 +1일 계산 (날짜가 지난 경우 전용)",
-        placeholder="이미 지난 날짜에 +1일 적용 시 '+1' 또는 '예' 입력 (미입력 시 미적용)",
-        required=False,
-        max_length=10
-    )
-
     def __init__(self, hub_view, existing_name: str | None = None, existing_info: dict | None = None):
         super().__init__(title="✏️ 비밀 디데이 & 타임캡슐 수정" if existing_name else "🔒 비밀 디데이 & 타임캡슐 등록")
         self.hub_view = hub_view
         self.orig_name = existing_name
-        if existing_name:
-            self.s_name.default = existing_name[:50]
-        if isinstance(existing_info, dict):
-            self.s_date.default = str(existing_info.get("date", ""))[:10]
-            if existing_info.get("memo"):
-                self.s_memo.default = str(existing_info["memo"])[:300]
-            if existing_info.get("plus_one"):
-                self.s_plus_one.default = "+1"
+        info_d = existing_info if isinstance(existing_info, dict) else {}
+        self.s_name = discord.ui.TextInput(
+            placeholder="예: 자격증 합격 발표, 나만의 목표일",
+            default=(existing_name[:50] if existing_name else None),
+            required=True,
+            max_length=50,
+        )
+        self.s_date = discord.ui.TextInput(
+            placeholder="예: 2026-12-25",
+            default=(str(info_d.get("date", ""))[:10] if info_d.get("date") else None),
+            required=True,
+            max_length=10,
+        )
+        self.s_memo = discord.ui.TextInput(
+            style=discord.TextStyle.paragraph,
+            placeholder="목표일 아침의 나에게 보낼 응원이나 다짐을 적어보세요!",
+            default=(str(info_d["memo"])[:300] if info_d.get("memo") else None),
+            required=False,
+            max_length=300,
+        )
+        self.s_plus_one = discord.ui.Checkbox(default=bool(info_d.get("plus_one", False)))
+        self.add_item(discord.ui.Label(text="비밀 디데이 이름", component=self.s_name))
+        self.add_item(discord.ui.Label(text="목표 날짜 (YYYY-MM-DD)", component=self.s_date))
+        self.add_item(discord.ui.Label(
+            text="타임캡슐 메시지 (당일 오전 9시 DM 발송)",
+            component=self.s_memo,
+        ))
+        self.add_item(discord.ui.Label(
+            text="지나간 날짜 +1일 계산 (D+1 기준)",
+            description="이미 지난 날짜인 경우 체크 시 +1일로 계산합니다",
+            component=self.s_plus_one,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         d_val = self.s_date.value.strip()
@@ -2695,7 +2699,7 @@ class SecretDDayAddModal(core.SafeModal, title="🔒 비밀 디데이 & 타임�
             await core.safe_send_response(interaction, "❌ 날짜 형식은 `YYYY-MM-DD`로 입력해 주세요.", ephemeral=True)
             return
 
-        plus_one_val = core.parse_dday_plus_one_flag(self.s_plus_one.value)
+        plus_one_val = bool(self.s_plus_one.value)
 
         await core.safe_defer(interaction)
         u_key = str(self.hub_view.user.id)
@@ -2858,18 +2862,27 @@ class SecretDDayHubView(core.SafeView):
 
 
 class PartnerDDayAddModal(core.SafeModal, title="💖 파트너 공동 D-Day 추가"):
-    p_name = discord.ui.TextInput(label="공동 D-Day 일정 이름", placeholder="예: 100일 기념일, 함께 여행 가는 날", required=True, max_length=50)
-    p_date = discord.ui.TextInput(label="목표 날짜 (YYYY-MM-DD)", placeholder="예: 2026-12-25", required=True, max_length=10)
-    p_plus_one = discord.ui.TextInput(
-        label="지나간 날짜 +1일 계산 (날짜가 지난 경우 전용)",
-        placeholder="이미 지난 날짜에 +1일 적용 시 '+1' 또는 '예' 입력 (미입력 시 미적용)",
-        required=False,
-        max_length=10
-    )
-
     def __init__(self, hub_view):
         super().__init__()
         self.hub_view = hub_view
+        self.p_name = discord.ui.TextInput(
+            placeholder="예: 100일 기념일, 함께 여행 가는 날",
+            required=True,
+            max_length=50,
+        )
+        self.p_date = discord.ui.TextInput(
+            placeholder="예: 2026-12-25",
+            required=True,
+            max_length=10,
+        )
+        self.p_plus_one = discord.ui.Checkbox(default=False)
+        self.add_item(discord.ui.Label(text="공동 D-Day 일정 이름", component=self.p_name))
+        self.add_item(discord.ui.Label(text="목표 날짜 (YYYY-MM-DD)", component=self.p_date))
+        self.add_item(discord.ui.Label(
+            text="지나간 날짜 +1일 계산 (D+1 기준)",
+            description="이미 지난 날짜인 경우 체크 시 +1일로 계산합니다",
+            component=self.p_plus_one,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         d_val = self.p_date.value.strip()
@@ -2879,7 +2892,7 @@ class PartnerDDayAddModal(core.SafeModal, title="💖 파트너 공동 D-Day 추
             await core.safe_send_response(interaction, "❌ 날짜 형식은 `YYYY-MM-DD`로 입력해 주세요.", ephemeral=True)
             return
 
-        plus_one_val = core.parse_dday_plus_one_flag(self.p_plus_one.value)
+        plus_one_val = bool(self.p_plus_one.value)
 
         await core.safe_defer(interaction)
         pair_key = core.get_partner_pair_key(self.hub_view.user.id, self.hub_view.partner_id)
@@ -4859,19 +4872,6 @@ class DDayCog(commands.Cog):
 # 생일 등록 모달 & 전광판 뷰 (/생일등록)
 # ==========================================
 class BirthdayRegisterModal(core.SafeModal, title="🎂 이 서버 내 생일 등록/수정"):
-    mm_dd_input = discord.ui.TextInput(
-        label="생일 월-일 입력 (MM-DD 형식)",
-        placeholder="예: 02-10, 08-31, 12-25",
-        required=True,
-        max_length=5
-    )
-    memo_input = discord.ui.TextInput(
-        label="이 서버 생일 한줄 소원 / 메모 (선택)",
-        placeholder="예: 당일 자정에 축하해 주세요! 🎉",
-        required=False,
-        max_length=60
-    )
-
     def __init__(
         self,
         board_view: "BirthdayBoardView | None" = None,
@@ -4883,17 +4883,42 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 이 서버 내 생일 �
         self.board_view = board_view
         self._guild = guild
         self._public_board_message = public_board_message
+        default_mmdd = None
+        default_memo = None
         if isinstance(existing_bday, dict):
             try:
                 em = int(existing_bday.get("month", 0) or 0)
                 ed = int(existing_bday.get("day", 0) or 0)
                 if 1 <= em <= 12 and 1 <= ed <= 31:
-                    self.mm_dd_input.default = f"{em:02d}-{ed:02d}"
+                    default_mmdd = f"{em:02d}-{ed:02d}"
             except (TypeError, ValueError):
                 pass
             prev_memo = str(existing_bday.get("memo") or "").strip()
             if prev_memo:
-                self.memo_input.default = prev_memo[:60]
+                default_memo = prev_memo[:60]
+
+        self.mm_dd_input = discord.ui.TextInput(
+            placeholder="예: 02-10, 08-31, 12-25",
+            default=default_mmdd,
+            required=True,
+            max_length=5,
+        )
+        self.memo_input = discord.ui.TextInput(
+            placeholder="예: 당일 자정에 축하해 주세요! 🎉",
+            default=default_memo,
+            required=False,
+            max_length=60,
+        )
+        self.add_item(discord.ui.TextDisplay("🎂 생일은 **이 서버 전용**으로 등록됩니다. MM-DD 형식으로 입력해 주세요."))
+        self.add_item(discord.ui.Label(
+            text="생일 월-일 입력 (MM-DD)",
+            description="예: 02-10, 08-31, 12-25",
+            component=self.mm_dd_input,
+        ))
+        self.add_item(discord.ui.Label(
+            text="이 서버 생일 한줄 소원 / 메모 (선택)",
+            component=self.memo_input,
+        ))
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild or self._guild or (self.board_view.guild if self.board_view is not None else None)
@@ -5913,22 +5938,34 @@ async def refresh_posted_birthday_boards(bot, guild_id: int | None = None) -> in
 # 개인 스마트 알리미 모달 & 허브 뷰 (/알림예약)
 # ==========================================
 class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
-    time_input = discord.ui.TextInput(
-        label="알림 받을 시간 (자연어 또는 시각)",
-        placeholder="예: 30분 뒤, 1시간 20분 후, 15:30, 오후 8시",
-        required=True,
-        max_length=30
-    )
-    content_input = discord.ui.TextInput(
-        label="알림 내용 메모",
-        placeholder="예: 라면 불 끄기, 프로세카 협력 라이브, 약 챙겨 먹기",
-        required=True,
-        max_length=150
-    )
-
     def __init__(self, hub_view: "ReminderHubView"):
         super().__init__()
         self.hub_view = hub_view
+        self.time_input = discord.ui.TextInput(
+            placeholder="예: 30분 뒤, 1시간 20분 후, 15:30, 오후 8시",
+            required=True,
+            max_length=30,
+        )
+        self.content_input = discord.ui.TextInput(
+            placeholder="예: 라면 불 끄기, 프로세카 협력 라이브, 약 챙겨 먹기",
+            required=True,
+            max_length=150,
+        )
+        self.mode_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="🔔 채널 + DM 동시 알림 (기본)", value="both", default=True),
+                discord.RadioGroupOption(label="🔒 개인 DM으로만 조용히 받기", value="dm"),
+                discord.RadioGroupOption(label="📢 현재 채널 멘션으로만 받기", value="channel"),
+            ],
+        )
+        self.add_item(discord.ui.Label(
+            text="알림 받을 시간",
+            description="예: 30분 뒤, 1시간 20분 후, 15:30, 오후 8시",
+            component=self.time_input,
+        ))
+        self.add_item(discord.ui.Label(text="알림 내용 메모", component=self.content_input))
+        self.add_item(discord.ui.Label(text="알림 수신 방식", component=self.mode_radio))
 
     async def on_submit(self, interaction: discord.Interaction):
         target_dt, parsed_msg = core.parse_natural_reminder_time(self.time_input.value)
@@ -5938,6 +5975,9 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
 
         await core.safe_defer(interaction, ephemeral=True)
         rem_id = f"rem_{uuid.uuid4().hex[:8]}"
+        selected_mode = self.mode_radio.value or "both"
+        if selected_mode not in ("both", "dm", "channel"):
+            selected_mode = "both"
 
         def _add_modal_rem() -> dict:
             with core._DATA_LOCK:
@@ -5955,7 +5995,7 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
                     "content": self.content_input.value.strip()[:200],
                     "trigger_ts": target_dt.timestamp(),
                     "trigger_str": target_dt.strftime("%Y-%m-%d %H:%M:%S KST"),
-                    "mode": "both",
+                    "mode": selected_mode,
                     "created_at": core.get_now_datetime_str()
                 })
                 core.save_data(data)

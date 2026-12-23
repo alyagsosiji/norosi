@@ -1987,57 +1987,61 @@ GAME_EMOJIS = {
 
 
 class RecruitEditModal(core.SafeModal, title="✏️ 파티 모집 정보 수정"):
-    game_input = discord.ui.TextInput(
-        label="게임 종목",
-        placeholder="예: 프로세카, 롤, 발로란트, 스팀 협동 등",
-        min_length=1,
-        max_length=40,
-        required=True
-    )
-    capacity_input = discord.ui.TextInput(
-        label="모집 총 인원수 (방장 포함 2~20명)",
-        placeholder="숫자 입력 (예: 5 또는 5명)",
-        min_length=1,
-        max_length=10,
-        required=True
-    )
-    goal_input = discord.ui.TextInput(
-        label="파티 목표 / 모드",
-        placeholder="예: 즐겜/친목, 랭크 승급, 협력 라이브 S랭크 등",
-        min_length=1,
-        max_length=60,
-        required=True
-    )
-    departure_input = discord.ui.TextInput(
-        label="출발 예정 시간 (선택)",
-        placeholder="예: 지금 바로 출발 / 10분 뒤 / 22:00",
-        required=False,
-        max_length=50
-    )
-    memo_input = discord.ui.TextInput(
-        label="방 번호 / 룸 코드 및 안내 메모 (선택)",
-        placeholder="예: 룸코드 12345 / 디코 마이크 필수",
-        style=discord.TextStyle.paragraph,
-        required=False,
-        max_length=300
-    )
-
     def __init__(self, lobby_view: "RecruitLobbyView"):
         super().__init__()
         self.lobby_view = lobby_view
-        self.game_input.default = (lobby_view.game or "")[:40]
-        self.capacity_input.default = str(lobby_view.capacity)
-        self.goal_input.default = (lobby_view.goal or "")[:60]
-        self.departure_input.default = (lobby_view.departure_time or "")[:50]
-        self.memo_input.default = (
+        cur_cap = int(lobby_view.capacity or 5)
+        cap_choices = sorted({2, 3, 4, 5, 6, 8, 10, 12, 16, 20, max(2, min(20, cur_cap))})
+        self.game_input = discord.ui.TextInput(
+            placeholder="예: 프로세카, 롤, 발로란트, 스팀 협동 등",
+            default=(lobby_view.game or "")[:40],
+            min_length=1,
+            max_length=40,
+            required=True,
+        )
+        self.capacity_select = discord.ui.Select(
+            required=True,
+            options=[
+                discord.SelectOption(label=f"{n}명", value=str(n), default=(n == cur_cap))
+                for n in cap_choices
+            ],
+        )
+        self.goal_input = discord.ui.TextInput(
+            placeholder="예: 즐겜/친목, 랭크 승급, 협력 라이브 S랭크 등",
+            default=(lobby_view.goal or "")[:60],
+            min_length=1,
+            max_length=60,
+            required=True,
+        )
+        self.departure_input = discord.ui.TextInput(
+            placeholder="예: 지금 바로 출발 / 10분 뒤 / 22:00",
+            default=(lobby_view.departure_time or "")[:50],
+            required=False,
+            max_length=50,
+        )
+        memo_default = (
             f"방코드: {lobby_view.room_code}\n{lobby_view.memo or ''}".strip()
             if lobby_view.room_code else (lobby_view.memo or "")
         )[:300]
+        self.memo_input = discord.ui.TextInput(
+            placeholder="예: 룸코드 12345 / 디코 마이크 필수",
+            style=discord.TextStyle.paragraph,
+            default=memo_default,
+            required=False,
+            max_length=300,
+        )
+        self.add_item(discord.ui.Label(text="게임 종목", component=self.game_input))
+        self.add_item(discord.ui.Label(text="모집 총 인원수 (방장 포함)", component=self.capacity_select))
+        self.add_item(discord.ui.Label(text="파티 목표 / 모드", component=self.goal_input))
+        self.add_item(discord.ui.Label(text="출발 예정 시간 (선택)", component=self.departure_input))
+        self.add_item(discord.ui.Label(text="방 번호 / 룸 코드 및 안내 메모 (선택)", component=self.memo_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         lv = self.lobby_view
-        m_num = re.search(r"\d+", self.capacity_input.value or "")
-        raw_cap = int(m_num.group(0)) if m_num else lv.capacity
+        try:
+            raw_cap = int(self.capacity_select.values[0] if self.capacity_select.values else lv.capacity)
+        except (TypeError, ValueError):
+            raw_cap = lv.capacity
         new_cap = max(len(lv.members), 2, min(20, raw_cap))
 
         lv.game = self.game_input.value.strip() or lv.game
@@ -2388,55 +2392,70 @@ class RecruitLobbyView(core.SafeView):
 # ==========================================
 # /모집 직접 작성 팝업 모달 (선택 목록 없이 자유 작성)
 # ==========================================
+_RECRUIT_VOICE_LABELS: dict[str, str] = {
+    "free": "🎧 음성채팅 자유",
+    "required": "🎙️ 마이크 필수",
+    "none": "🔇 마이크 X · 채팅 위주",
+}
+
+
 class RecruitModal(core.SafeModal, title="🎮 파티 / 팀원 모집 작성"):
-    game_input = discord.ui.TextInput(
-        label="게임 종목",
-        placeholder="예: 프로세카, 롤, 발로란트, 스팀 협동, 마인크래프트 등",
-        min_length=1,
-        max_length=40,
-        required=True
-    )
-    capacity_input = discord.ui.TextInput(
-        label="모집 총 인원수 (방장 포함 2~20명)",
-        placeholder="숫자 입력 (예: 5 또는 5명, 기본값: 5)",
-        default="5",
-        min_length=1,
-        max_length=10,
-        required=True
-    )
-    goal_input = discord.ui.TextInput(
-        label="파티 목표 / 모드",
-        placeholder="예: 즐겜/친목, 랭크 티어 승급, 협력 라이브 S랭크, 풀콤작 등",
-        default="즐겜 / 친목",
-        min_length=1,
-        max_length=60,
-        required=True
-    )
-    departure_input = discord.ui.TextInput(
-        label="출발 예정 시간 (선택)",
-        placeholder="예: 지금 바로 출발 / 10분 뒤 / 22:00 (기본: 충원 즉시 출발)",
-        required=False,
-        max_length=50
-    )
-    memo_input = discord.ui.TextInput(
-        label="방 번호 / 룸 코드 및 안내 메모 (선택)",
-        placeholder="예: 룸코드 12345 / 디코 마이크 필수 / 편하게 오세요",
-        style=discord.TextStyle.paragraph,
-        required=False,
-        max_length=300
-    )
+    def __init__(self):
+        super().__init__()
+        self.game_input = discord.ui.TextInput(
+            placeholder="예: 프로세카, 롤, 발로란트, 스팀 협동, 마인크래프트 등",
+            min_length=1,
+            max_length=40,
+            required=True,
+        )
+        self.capacity_select = discord.ui.Select(
+            required=True,
+            options=[
+                discord.SelectOption(label=f"{n}명", value=str(n), default=(n == 5))
+                for n in (2, 3, 4, 5, 6, 8, 10, 12, 16, 20)
+            ],
+        )
+        self.goal_input = discord.ui.TextInput(
+            placeholder="예: 즐겜/친목, 랭크 티어 승급, 협력 라이브 S랭크, 풀콤작 등",
+            default="즐겜 / 친목",
+            min_length=1,
+            max_length=60,
+            required=True,
+        )
+        self.voice_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="🎧 음성채팅 자유", value="free", default=True),
+                discord.RadioGroupOption(label="🎙️ 마이크 필수", value="required"),
+                discord.RadioGroupOption(label="🔇 마이크 X · 채팅 위주", value="none"),
+            ],
+        )
+        self.memo_input = discord.ui.TextInput(
+            placeholder="예: 지금 바로 출발 / 룸코드 12345 / 편하게 오세요",
+            style=discord.TextStyle.paragraph,
+            required=False,
+            max_length=300,
+        )
+        self.add_item(discord.ui.Label(text="게임 종목", component=self.game_input))
+        self.add_item(discord.ui.Label(text="모집 총 인원수 (방장 포함)", component=self.capacity_select))
+        self.add_item(discord.ui.Label(text="파티 목표 / 모드", component=self.goal_input))
+        self.add_item(discord.ui.Label(text="음성 채팅 여부", component=self.voice_radio))
+        self.add_item(discord.ui.Label(text="출발 시간 · 룸코드 · 메모 (선택)", component=self.memo_input))
 
     async def on_submit(self, interaction: discord.Interaction):
-        m_num = re.search(r"\d+", self.capacity_input.value or "")
-        if m_num:
-            capacity = max(2, min(20, int(m_num.group(0))))
-        else:
+        raw_cap = self.capacity_select.values[0] if self.capacity_select.values else "5"
+        try:
+            capacity = max(2, min(20, int(raw_cap)))
+        except (TypeError, ValueError):
             capacity = 5
 
         game_val = self.game_input.value.strip() or "게임"
         goal_val = self.goal_input.value.strip() or "즐겜 / 친목"
-        departure_val = self.departure_input.value.strip() if self.departure_input.value and self.departure_input.value.strip() else None
-        memo_val = self.memo_input.value.strip() if self.memo_input.value and self.memo_input.value.strip() else None
+        voice_key = self.voice_radio.value or "free"
+        voice_lbl = _RECRUIT_VOICE_LABELS.get(voice_key, "")
+        raw_memo = (self.memo_input.value or "").strip()
+        memo_parts = [p for p in (voice_lbl, raw_memo) if p]
+        memo_val = " | ".join(memo_parts) if memo_parts else None
 
         view = RecruitLobbyView(
             host=interaction.user,
@@ -2444,8 +2463,8 @@ class RecruitModal(core.SafeModal, title="🎮 파티 / 팀원 모집 작성"):
             capacity=capacity,
             goal=goal_val,
             room_code=None,
-            departure_time=departure_val,
-            memo=memo_val
+            departure_time=None,
+            memo=memo_val,
         )
         msg_obj = await core.safe_send_response(interaction, embed=view.build_embed(), view=view)
         try:
@@ -2537,26 +2556,22 @@ def build_sponsor_hall_of_fame_embed(bot_user: Optional[discord.abc.User] = None
 
 
 class SupporterHallOfFameModal(core.SafeModal, title="✍️ 명예 서포터 전당 메시지 & 공개 설정"):
-    public_input = discord.ui.TextInput(
-        label="명예 서포터 전당 공개 여부 ('공개' 또는 '비공개')",
-        placeholder="공개 (비공개 입력 시 명예의 전당 리스트에서 이름이 숨겨집니다)",
-        default="공개",
-        required=True,
-        max_length=10,
-    )
-    msg_input = discord.ui.TextInput(
-        label="명예의 전당 한 줄 응원 메시지 (최대 60자)",
-        placeholder="예: 세카이와 함께하는 봉화 봇 항상 응원합니다! ('초기화' 입력 시 기본 문구)",
-        required=False,
-        max_length=60,
-    )
-
     def __init__(self, sponsor_view: "SponsorView", cur_status: dict):
         super().__init__()
         self.sponsor_view = sponsor_view
-        self.public_input.default = "공개" if cur_status.get("hall_of_fame_public", True) else "비공개"
-        if cur_status.get("hall_of_fame_msg"):
-            self.msg_input.default = str(cur_status["hall_of_fame_msg"])[:60]
+        self.public_checkbox = discord.ui.Checkbox(default=bool(cur_status.get("hall_of_fame_public", True)))
+        self.msg_input = discord.ui.TextInput(
+            placeholder="예: 세카이와 함께하는 봉화 봇 항상 응원합니다! ('초기화' 입력 시 기본 문구)",
+            default=(str(cur_status["hall_of_fame_msg"])[:60] if cur_status.get("hall_of_fame_msg") else None),
+            required=False,
+            max_length=60,
+        )
+        self.add_item(discord.ui.Label(
+            text="명예 서포터 전당 공개 등재",
+            description="체크 해제 시 전당 리스트에서 이름이 숨겨집니다",
+            component=self.public_checkbox,
+        ))
+        self.add_item(discord.ui.Label(text="명예의 전당 한 줄 응원 메시지 (최대 60자)", component=self.msg_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         st = await asyncio.to_thread(core.get_user_supporter_status, interaction.user.id)
@@ -2567,8 +2582,7 @@ class SupporterHallOfFameModal(core.SafeModal, title="✍️ 명예 서포터 �
                 ephemeral=True,
             )
             return
-        raw_pub = (self.public_input.value or "공개").strip().lower()
-        is_pub = raw_pub not in ("비공개", "off", "false", "숨김", "no", "0")
+        is_pub = bool(self.public_checkbox.value)
         raw_msg = (self.msg_input.value or "").strip()
         updated = await asyncio.to_thread(
             core.set_supporter_hall_of_fame_pref,
@@ -5795,43 +5809,35 @@ class WordChainGameView(core.SafeView):
 
 
 class WordChainCustomSetupModal(core.SafeModal, title="⚙️ 끝말잇기 맞춤 설정 (유저대결 / 시작단어)"):
-    opp_input = discord.ui.TextInput(
-        label="대결할 상대 멤버 (닉네임/ID/멘션, 비우면 AI 봇 대결)",
-        placeholder="예: @홍길동 또는 홍길동 (비워두면 세카이 AI 봇과 1:1 대결)",
-        required=False,
-        max_length=50,
-    )
-    word_input = discord.ui.TextInput(
-        label="첫 시작 단어 (2글자 이상 한글 표준 명사)",
-        placeholder="예: 세카이, 별자리, 음악 (비워두면 랜덤 제시)",
-        required=False,
-        max_length=15,
-    )
-
     def __init__(self, game_view: Optional[WordChainGameView] = None):
         super().__init__()
         self.game_view = game_view
+        self.opp_select = discord.ui.UserSelect(
+            required=False,
+            max_values=1,
+            placeholder="비워두면 세카이 AI 봇과 1:1 대결",
+        )
+        self.word_input = discord.ui.TextInput(
+            placeholder="예: 세카이, 별자리, 음악 (비워두면 랜덤 제시)",
+            required=False,
+            max_length=15,
+        )
+        self.add_item(discord.ui.Label(text="대결할 상대 멤버 (선택)", component=self.opp_select))
+        self.add_item(discord.ui.Label(text="첫 시작 단어 (2글자 이상 한글 표준 명사)", component=self.word_input))
 
     async def on_submit(self, interaction: discord.Interaction):
-        opp_raw = (self.opp_input.value or "").strip()
+        sel_users = list(self.opp_select.values or [])
         w_raw = (self.word_input.value or "").strip()
 
         target_member = None
-        if opp_raw and interaction.guild:
-            clean_id = opp_raw.strip("<@!>")
-            if clean_id.isdigit():
-                target_member = interaction.guild.get_member(int(clean_id))
+        if sel_users and interaction.guild:
+            u_obj = sel_users[0]
+            target_member = u_obj if isinstance(u_obj, discord.Member) else interaction.guild.get_member(int(u_obj.id))
             if target_member is None:
-                q_low = opp_raw.lower()
-                target_member = next(
-                    (
-                        m for m in interaction.guild.members
-                        if not m.bot and (q_low in m.display_name.lower() or q_low in m.name.lower())
-                    ),
-                    None,
-                )
-            if target_member is None:
-                await core.safe_send_response(interaction, f"❌ 서버에서 `{opp_raw}` 멤버를 찾을 수 없습니다.", ephemeral=True)
+                await core.safe_send_response(interaction, "❌ 서버에서 선택한 멤버를 찾을 수 없습니다.", ephemeral=True)
+                return
+            if getattr(target_member, "bot", False):
+                await core.safe_send_response(interaction, "❌ 봇 계정은 상대로 선택할 수 없습니다. (비워두면 세카이 AI 봇과 대결합니다)", ephemeral=True)
                 return
             if target_member.id == interaction.user.id:
                 await core.safe_send_response(interaction, "❌ 자기 자신과는 대결할 수 없습니다! (비워두면 AI 봇과 대결합니다)", ephemeral=True)
@@ -5989,23 +5995,26 @@ class RussianRouletteView(core.SafeView):
 
 
 class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 탄환 수 설정"):
-    bullets_input = discord.ui.TextInput(
-        label="장전할 탄환 개수 (1 ~ 5발, 기본 1발)",
-        placeholder="예: 1, 2, 3",
-        default="1",
-        required=True,
-        max_length=2,
-    )
-
     def __init__(self, parent_view: Optional[RussianRouletteView] = None):
         super().__init__()
         self.parent_view = parent_view
+        self.bullets_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="1발 (생존율 83.3%)", value="1", default=True),
+                discord.RadioGroupOption(label="2발 (생존율 66.7%)", value="2"),
+                discord.RadioGroupOption(label="3발 (생존율 50.0%)", value="3"),
+                discord.RadioGroupOption(label="4발 (생존율 33.3%)", value="4"),
+                discord.RadioGroupOption(label="5발 (생존율 16.7%)", value="5"),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="장전할 탄환 개수", component=self.bullets_radio))
 
     async def on_submit(self, interaction: discord.Interaction):
         try:
-            b_cnt = max(1, min(5, int(self.bullets_input.value.strip())))
-        except ValueError:
-            await core.safe_send_response(interaction, "❌ 탄환 수(1~5)는 숫자로만 입력해 주세요.", ephemeral=True)
+            b_cnt = max(1, min(5, int(self.bullets_radio.value or 1)))
+        except (TypeError, ValueError):
+            await core.safe_send_response(interaction, "❌ 탄환 수(1~5)는 숫자로만 선택해 주세요.", ephemeral=True)
             return
 
         await core.safe_defer(interaction)
@@ -6395,6 +6404,39 @@ def build_suggestion_result_embed(entry: dict) -> discord.Embed:
     return embed
 
 
+class SuggestionResultV2View(core.SafeLayoutView):
+    """Discord Components V2 건의 접수 영수증 카드"""
+
+    def __init__(self, entry: Optional[dict[str, Any]] = None):
+        rec = entry if isinstance(entry, dict) else {}
+        cat_key = str(rec.get("category") or "feature")
+        cat_meta = SUGGESTION_CATEGORIES.get(cat_key, SUGGESTION_CATEGORIES["feature"])
+        mode_lbl = "익명" if rec.get("is_anonymous", True) else "계정 공개"
+        reply_method = rec.get("reply_method") or ("dm" if not rec.get("is_anonymous", True) and not rec.get("reply_email") else "email")
+        reply_txt = "봇 개인 DM" if reply_method == "dm" else f"이메일 (`{rec.get('reply_email') or '-'}`)"
+        sugg_id = rec.get("id") or "-"
+        sugg_title = str(rec.get("title") or "건의")[:100]
+        sugg_body = str(rec.get("content") or "-")[:1000]
+
+        items: List[discord.ui.Item] = [
+            discord.ui.TextDisplay(
+                f"## {cat_meta.get('emoji', '📝')} 건의 접수 완료 — {sugg_title}\n"
+                f"• **접수 번호:** `{sugg_id}`\n"
+                f"• **유형 · 공개:** {cat_meta.get('label', '건의')} · `{mode_lbl}`\n"
+                f"• **회신 방식:** {reply_txt}"
+            ),
+            discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
+            discord.ui.TextDisplay(f"**내용 요약**\n>>> {sugg_body}"),
+        ]
+        media_url = rec.get("attachment_url")
+        if isinstance(media_url, str) and media_url.startswith("https://"):
+            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(media_url)))
+        items.append(discord.ui.TextDisplay("-# 운영진이 확인 후 안내해 드릴게요. 소중한 의견 감사합니다!"))
+
+        super().__init__(timeout=None)
+        self.add_item(discord.ui.Container(*items, accent_color=0x38BDF8))
+
+
 class SuggestionSubmitModal(core.SafeModal):
     def __init__(
         self,
@@ -6417,7 +6459,6 @@ class SuggestionSubmitModal(core.SafeModal):
         self.attachment_name = attachment_name
 
         self.sugg_title = discord.ui.TextInput(
-            label="건의 제목",
             placeholder="예: 음악 추천 기능에 J-POP / 보컬로이드 태그 추가",
             default=(initial_title or "")[:80],
             min_length=2,
@@ -6426,12 +6467,13 @@ class SuggestionSubmitModal(core.SafeModal):
         )
         if is_anonymous:
             email_label = "회신받을 본인 이메일 (필수)"
-            email_ph = "예: name@email.com (익명 건의는 이메일을 적어야 답장을 받을 수 있어요)"
+            email_desc = "익명 건의는 이메일을 적어야 답장을 받을 수 있어요"
+            email_ph = "예: name@email.com"
         else:
-            email_label = "회신받을 본인 이메일 (필수 · DM 시 'DM' 입력)"
-            email_ph = "예: name@email.com (메일 대신 'DM' 입력 시 봇 DM 수신 허용 필수)"
+            email_label = "회신받을 이메일 · DM 시 'DM' (필수)"
+            email_desc = "메일 주소 또는 'DM' 입력 (봇 DM 수신 허용 필수)"
+            email_ph = "예: name@email.com 또는 DM"
         self.sugg_email = discord.ui.TextInput(
-            label=email_label,
             placeholder=email_ph,
             default=(initial_email or "")[:120],
             min_length=2,
@@ -6439,7 +6481,6 @@ class SuggestionSubmitModal(core.SafeModal):
             required=True,
         )
         self.sugg_content = discord.ui.TextInput(
-            label="상세 건의 내용",
             style=discord.TextStyle.paragraph,
             placeholder="건의 사항이나 버그 내용을 입력해 주세요.",
             default=(initial_content or "")[:1500],
@@ -6447,17 +6488,29 @@ class SuggestionSubmitModal(core.SafeModal):
             max_length=1500,
             required=True,
         )
+        self.sugg_file_upload = discord.ui.FileUpload(
+            required=False,
+            max_values=1,
+        )
         self.sugg_media_url = discord.ui.TextInput(
-            label="참고 이미지 URL (선택)",
             placeholder="예: https://cdn.discordapp.com/...",
             default=attachment_url or "",
             required=False,
             max_length=500,
         )
-        self.add_item(self.sugg_title)
-        self.add_item(self.sugg_email)
-        self.add_item(self.sugg_content)
-        self.add_item(self.sugg_media_url)
+        self.add_item(discord.ui.Label(text="건의 제목", component=self.sugg_title))
+        self.add_item(discord.ui.Label(
+            text=email_label,
+            description=email_desc,
+            component=self.sugg_email,
+        ))
+        self.add_item(discord.ui.Label(text="상세 건의 내용", component=self.sugg_content))
+        self.add_item(discord.ui.Label(
+            text="참고 이미지 / 파일 첨부 (선택)",
+            description="스크린샷을 바로 업로드할 수 있어요",
+            component=self.sugg_file_upload,
+        ))
+        self.add_item(discord.ui.Label(text="또는 참고 이미지 URL (선택)", component=self.sugg_media_url))
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
@@ -6480,29 +6533,35 @@ class SuggestionSubmitModal(core.SafeModal):
             await interaction.followup.send(rate_msg, ephemeral=True)
             return
 
-        raw_media = (self.sugg_media_url.value or "").strip()
+        uploaded_atts = list(self.sugg_file_upload.values or [])
         final_media_url = self.attachment_url
-        if not final_media_url and raw_media:
-            from urllib.parse import urlparse
-            parsed = urlparse(raw_media)
-            host = (parsed.hostname or "").lower()
-            trusted_hosts = (
-                "cdn.discordapp.com",
-                "media.discordapp.net",
-                "i.imgur.com",
-                "imgur.com",
-                "github.com",
-                "raw.githubusercontent.com",
-            )
-            if parsed.scheme != "https" or not any(host == th or host.endswith("." + th) for th in trusted_hosts):
-                await interaction.followup.send(
-                    "🔒 보안상 외부 이미지 링크는 **Discord(`cdn.discordapp.com`), Imgur(`i.imgur.com`), GitHub** 의 `https://` 링크만 첨부할 수 있습니다.",
-                    ephemeral=True,
+        final_media_name = self.attachment_name
+        if uploaded_atts:
+            att = uploaded_atts[0]
+            final_media_url = getattr(att, "url", None)
+            final_media_name = getattr(att, "filename", None) or "첨부 이미지"
+        else:
+            raw_media = (self.sugg_media_url.value or "").strip()
+            if not final_media_url and raw_media:
+                from urllib.parse import urlparse
+                parsed = urlparse(raw_media)
+                host = (parsed.hostname or "").lower()
+                trusted_hosts = (
+                    "cdn.discordapp.com",
+                    "media.discordapp.net",
+                    "i.imgur.com",
+                    "imgur.com",
+                    "github.com",
+                    "raw.githubusercontent.com",
                 )
-                return
-            final_media_url = raw_media
-
-        final_media_name = self.attachment_name or ("첨부 이미지" if final_media_url else None)
+                if parsed.scheme != "https" or not any(host == th or host.endswith("." + th) for th in trusted_hosts):
+                    await interaction.followup.send(
+                        "🔒 보안상 외부 이미지 링크는 **Discord(`cdn.discordapp.com`), Imgur(`i.imgur.com`), GitHub** 의 `https://` 링크만 첨부할 수 있습니다.",
+                        ephemeral=True,
+                    )
+                    return
+                final_media_url = raw_media
+            final_media_name = final_media_name or ("첨부 이미지" if final_media_url else None)
 
         allowed_consume, consume_msg = await asyncio.to_thread(
             _check_and_consume_suggestion_rate,
@@ -6527,8 +6586,7 @@ class SuggestionSubmitModal(core.SafeModal):
             reply_email=norm_email,
             reply_method=reply_method,
         )
-        embed = build_suggestion_result_embed(entry)
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await interaction.followup.send(view=SuggestionResultV2View(entry), ephemeral=True)
 
 
 class SuggestionTypeSelectView(core.SafeView):
