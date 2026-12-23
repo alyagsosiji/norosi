@@ -5505,8 +5505,78 @@ hydrate_proseka_kr_cache_from_disk()
 load_proseka_costumes_db()
 
 
+def format_proseka_card_source(card: dict) -> str:
+    """프로세카 카드 객체로부터 일관된 출처 라벨([한정/통상] ★ [제목])을 생성합니다."""
+    if not isinstance(card, dict):
+        return "세카이 인사 보이스"
+    limit_lbl = str(card.get("limit_label") or "통상").strip()
+    rarity_lbl = str(card.get("rarity_label") or "").strip()
+    prefix = str(card.get("prefix") or "기본").strip()
+    parts = [f"[{limit_lbl}]"]
+    if rarity_lbl:
+        parts.append(rarity_lbl)
+    parts.append(f"[{prefix}]")
+    return " ".join(parts)
+
+
+def build_proseka_quote_from_card(card: dict, *, quote_pool: Optional[list] = None) -> dict:
+    """특정 카드 객체에 정확히 일치하는 대사·출처·카드 메타를 생성합니다.
+    카드에 고유 가챠 대사(gachaPhrase)가 있으면 해당 대사+카드 출처를 사용하고,
+    없으면 동일 캐릭터의 일반 세카이 보이스 대사(quote_matches_card=False)를 매칭해
+    다른 카드의 대사나 출처가 섞이는 불일치를 원천 차단합니다."""
+    char_id = card.get("char_id")
+    cinfo = CHARACTER_MAP.get(char_id, {})
+    char_name = str(card.get("char_name") or cinfo.get("name") or "세카이 멤버")
+    unit = str(card.get("effective_unit") or card.get("unit") or cinfo.get("unit") or "")
+
+    raw_phrase = (card.get("gachaPhrase") or "").strip()
+    clean_phrase = _RE_WHITESPACE.sub(" ", raw_phrase) if raw_phrase and raw_phrase != "-" else ""
+    if clean_phrase:
+        return {
+            "char_id": char_id,
+            "char_name": char_name,
+            "unit": unit,
+            "quote": clean_phrase,
+            "source": format_proseka_card_source(card),
+            "card": card,
+            "quote_matches_card": True,
+        }
+
+    pool = quote_pool if quote_pool is not None else (PROSEKA_KR_QUOTES if PROSEKA_KR_QUOTES else build_fallback_proseka_quotes())
+    general_pool = [
+        q for q in pool
+        if isinstance(q, dict)
+        and q.get("card") is None
+        and (
+            (char_id is not None and q.get("char_id") == char_id)
+            or (char_name and q.get("char_name") == char_name)
+        )
+    ]
+    if general_pool:
+        g_q = random.choice(general_pool)
+        return {
+            "char_id": char_id if char_id is not None else g_q.get("char_id"),
+            "char_name": char_name,
+            "unit": unit or str(g_q.get("unit") or ""),
+            "quote": str(g_q.get("quote") or DEFAULT_CHARACTER_QUOTES.get(char_id, "오늘도 세카이에서 멋진 하루 보내!")),
+            "source": str(g_q.get("source") or "세카이 홈 보이스 대사"),
+            "card": card,
+            "quote_matches_card": False,
+        }
+
+    return {
+        "char_id": char_id,
+        "char_name": char_name,
+        "unit": unit,
+        "quote": DEFAULT_CHARACTER_QUOTES.get(char_id, "오늘도 세카이에서 멋진 하루 보내!"),
+        "source": "세카이 인사 보이스",
+        "card": card,
+        "quote_matches_card": False,
+    }
+
+
 def get_random_proseka_quote(preferred_oshi: str = None, preferred_card: dict = None) -> dict:
-    """한섭 DB에서 대사를 추출하여 반환 (오시 설정 시 50% 확률로 오시 대사 우선 매칭, 착용 의상 카드 지정 시 해당 카드 우선)"""
+    """한섭 DB에서 대사를 추출하여 반환 (오시 설정 시 50% 확률로 오시 대사 우선 매칭, 착용 의상 카드 지정 시 해당 카드의 대사·출처·일러를 함께 일치시켜 반환)"""
     pool = PROSEKA_KR_QUOTES if PROSEKA_KR_QUOTES else build_fallback_proseka_quotes()
     chosen = None
 
@@ -5519,18 +5589,34 @@ def get_random_proseka_quote(preferred_oshi: str = None, preferred_card: dict = 
         chosen = random.choice(pool)
 
     result = dict(chosen)
-    if preferred_card and preferred_oshi and result.get("char_name") == preferred_oshi:
-        result["card"] = preferred_card
-    elif not result.get("card") and PROSEKA_KR_CARDS:
-        char_id = result.get("char_id")
-        char_cards = [
-            c for c in PROSEKA_KR_CARDS
-            if c.get("char_id") == char_id and c.get("star_num", 1) >= 3
-        ]
-        if not char_cards:
-            char_cards = [c for c in PROSEKA_KR_CARDS if c.get("char_id") == char_id]
-        if char_cards:
-            result["card"] = random.choice(char_cards)
+    if (
+        isinstance(preferred_card, dict)
+        and preferred_oshi
+        and result.get("char_name") == preferred_oshi
+        and (
+            preferred_card.get("char_name") == preferred_oshi
+            or CHARACTER_MAP.get(preferred_card.get("char_id"), {}).get("name") == preferred_oshi
+        )
+    ):
+        # 착용 의상 카드(preferred_card)를 사용할 때 다른 카드의 대사/출처와 어긋나지 않도록
+        # 반드시 해당 카드 자체의 대사·출처(없으면 동일 캐릭터 일반 보이스)로 일괄 동기화합니다.
+        return build_proseka_quote_from_card(preferred_card, quote_pool=pool)
+
+    if isinstance(result.get("card"), dict):
+        result["source"] = format_proseka_card_source(result["card"])
+        result["quote_matches_card"] = True
+    else:
+        result["quote_matches_card"] = False
+        if PROSEKA_KR_CARDS:
+            char_id = result.get("char_id")
+            char_cards = [
+                c for c in PROSEKA_KR_CARDS
+                if c.get("char_id") == char_id and c.get("star_num", 1) >= 3
+            ]
+            if not char_cards:
+                char_cards = [c for c in PROSEKA_KR_CARDS if c.get("char_id") == char_id]
+            if char_cards:
+                result["card"] = random.choice(char_cards)
 
     return result
 

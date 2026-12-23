@@ -30,7 +30,7 @@ from cogs.help import build_help_embed, HelpCategoryView
 # 출석 완료 임베드 생성 헬퍼, 월간 출석 캘린더 뷰 & 바로가기 뷰
 # ==========================================
 def _build_attendance_card_candidates(quote_info: dict, max_candidates: int = 3) -> list[dict]:
-    """출석체크 일러스트 조회용 카드 후보 목록을 생성 (동일 캐릭터 중복 에셋 제외, 최대 max_candidates장)."""
+    """출석체크 일러스트 조회용 카드 후보 목록을 생성 (동일 캐릭터 중복 에셋 제외, 대사 보유 카드 우선, 최대 max_candidates장)."""
     candidates: list[dict] = []
     seen_assets: set[str] = set()
 
@@ -49,8 +49,10 @@ def _build_attendance_card_candidates(quote_info: dict, max_candidates: int = 3)
         char_id = quote_info.get("char_id")
 
     if char_id is not None and core.PROSEKA_KR_CARDS:
-        high_tier: list[dict] = []
-        low_tier: list[dict] = []
+        high_phrase: list[dict] = []
+        low_phrase: list[dict] = []
+        high_plain: list[dict] = []
+        low_plain: list[dict] = []
         for c in core.PROSEKA_KR_CARDS:
             if not isinstance(c, dict) or c.get("char_id") != char_id:
                 continue
@@ -62,18 +64,36 @@ def _build_attendance_card_candidates(quote_info: dict, max_candidates: int = 3)
                 star_num = int(c.get("star_num") or 1)
             except (TypeError, ValueError):
                 star_num = 1
-            if star_num >= 3:
-                high_tier.append(c)
+            gp = (c.get("gachaPhrase") or "").strip()
+            has_phrase = bool(gp and gp != "-")
+            if has_phrase and star_num >= 3:
+                high_phrase.append(c)
+            elif has_phrase:
+                low_phrase.append(c)
+            elif star_num >= 3:
+                high_plain.append(c)
             else:
-                low_tier.append(c)
-        random.shuffle(high_tier)
-        random.shuffle(low_tier)
-        for c in (*high_tier, *low_tier):
+                low_plain.append(c)
+        for bucket in (high_phrase, low_phrase, high_plain, low_plain):
+            random.shuffle(bucket)
+        for c in (*high_phrase, *low_phrase, *high_plain, *low_plain):
             candidates.append(c)
             if len(candidates) >= max_candidates:
                 break
 
     return candidates
+
+
+def _is_same_attendance_card(c1: dict | None, c2: dict | None) -> bool:
+    if c1 is c2:
+        return True
+    if not isinstance(c1, dict) or not isinstance(c2, dict):
+        return False
+    if c1.get("id") is not None and c2.get("id") is not None:
+        return str(c1.get("id")) == str(c2.get("id"))
+    a1 = core._resolve_card_asset_name(c1)
+    a2 = core._resolve_card_asset_name(c2)
+    return bool(a1 and a2 and a1 == a2)
 
 
 async def execute_and_build_attendance_response(interaction: discord.Interaction, bot_instance):
@@ -144,15 +164,58 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
         oshi_char_id = next((cid for cid, info in core.CHARACTER_MAP.items() if info["name"] == oshi_name), None)
         if oshi_char_id:
             oshi_cos = core.get_user_equipped_costume(guild_id, user_id, oshi_char_id)
-            if oshi_cos and oshi_cos.get("card_id") and oshi_cos.get("card_id") > 0:
-                if oshi_cos.get("origin_char_id") == oshi_char_id:
-                    preferred_card = next((c for c in core.PROSEKA_KR_CARDS if c.get("id") == oshi_cos["card_id"]), None)
-                else:
-                    preferred_card = next((c for c in core.PROSEKA_KR_CARDS if c.get("char_id") == oshi_char_id and c.get("rarity_type") == "rarity_4"), None)
+            if (
+                oshi_cos
+                and oshi_cos.get("card_id")
+                and oshi_cos.get("card_id") > 0
+                and oshi_cos.get("origin_char_id") == oshi_char_id
+            ):
+                preferred_card = next(
+                    (c for c in core.PROSEKA_KR_CARDS if c.get("id") == oshi_cos["card_id"] and c.get("char_id") == oshi_char_id),
+                    None,
+                )
 
-    quote_info = core.get_random_proseka_quote(preferred_oshi=oshi_name, preferred_card=preferred_card)
-    is_oshi_match = (oshi_name and quote_info.get("char_name") == oshi_name)
+    quote_info = dict(core.get_random_proseka_quote(preferred_oshi=oshi_name, preferred_card=preferred_card))
+    primary_card = quote_info.get("card") if isinstance(quote_info.get("card"), dict) else None
+
+    # 일러스트를 먼저 확정하여, 1순위 카드 이미지 조회 실패로 대체 카드로 폴백되더라도
+    # 대사·카드 출처·일러스트가 항상 100% 일치하도록 동기화합니다.
+    candidates = _build_attendance_card_candidates(quote_info, max_candidates=3)
+    selected_card: dict | None = None
+    attached_file: discord.File | None = None
+    verified_image_url: str | None = None
+
+    for cand in candidates:
+        img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, cand, "auto")
+        if img_bytes and filename:
+            selected_card = cand
+            attached_file = discord.File(io.BytesIO(img_bytes), filename=filename)
+            break
+
+    if selected_card is None:
+        for cand in candidates:
+            verified_url = core.get_verified_proseka_card_image_url(cand, "auto")
+            if verified_url:
+                selected_card = cand
+                verified_image_url = verified_url
+                break
+
+    if selected_card is not None and not _is_same_attendance_card(primary_card, selected_card):
+        if quote_info.get("quote_matches_card", primary_card is not None):
+            quote_info = core.build_proseka_quote_from_card(selected_card)
+        else:
+            quote_info["card"] = selected_card
+
+    is_oshi_match = bool(oshi_name and quote_info.get("char_name") == oshi_name)
     oshi_badge = " 💖 **[내 오시 등장!]**" if is_oshi_match else ""
+
+    if selected_card is not None and quote_info.get("quote_matches_card") is False:
+        source_line = (
+            f"└ 🏷️ 대사 출처: `{quote_info['source']}` · "
+            f"🖼️ 일러스트: `{core.format_proseka_card_source(selected_card)}`"
+        )
+    else:
+        source_line = f"└ 🏷️ 출처: `{quote_info['source']}`"
 
     milestone_banner = ""
     if newly_claimed:
@@ -169,7 +232,7 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
         description=(
             f"💬 **오늘의 세카이 메시지** — **{quote_info['char_name']}** ({quote_info['unit']}){oshi_badge}\n"
             f"> **\"{quote_info['quote']}\"**\n"
-            f"└ 🏷️ 출처: `{quote_info['source']}`"
+            f"{source_line}"
             f"{milestone_banner}"
         ),
         color=discord.Color.from_rgb(255, 105, 180) if is_oshi_match else discord.Color.from_rgb(0, 204, 221),
@@ -206,19 +269,12 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
     )
     embed.set_footer(text="각 서버별 1일 1회 출석 가능 (매일 00:00 KST 초기화)")
 
-    candidates = _build_attendance_card_candidates(quote_info, max_candidates=3)
-    for cand in candidates:
-        img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, cand, "auto")
-        if img_bytes and filename:
-            file = discord.File(io.BytesIO(img_bytes), filename=filename)
-            embed.set_image(url=f"attachment://{filename}")
-            return embed, file, quick_view
+    if attached_file is not None:
+        embed.set_image(url=f"attachment://{attached_file.filename}")
+        return embed, attached_file, quick_view
 
-    for cand in candidates:
-        verified_url = core.get_verified_proseka_card_image_url(cand, "auto")
-        if verified_url:
-            embed.set_image(url=verified_url)
-            break
+    if verified_image_url:
+        embed.set_image(url=verified_image_url)
 
     return embed, None, quick_view
 

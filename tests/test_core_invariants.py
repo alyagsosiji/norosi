@@ -9474,6 +9474,164 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_check())
 
+    def test_attendance_illustration_quote_and_source_consistency(self):
+        """Verify attendance check-in illustration always matches dialogue and card source
+        across preferred_card (equipped costume), CDN fallback card swaps, and general voice lines."""
+        import asyncio
+        import types
+        from unittest.mock import MagicMock, patch
+        import core
+        from cogs import dday
+
+        card_a = {
+            "id": 910001,
+            "char_id": 21,
+            "char_name": "하츠네 미쿠",
+            "unit": "VIRTUAL SINGER",
+            "effective_unit": "VIRTUAL SINGER",
+            "rarity_type": "rarity_4",
+            "rarity_label": "★★★★",
+            "star_num": 4,
+            "prefix": "별빛 스테이지",
+            "limit_label": "한정",
+            "assetbundleName": "res021_test_a",
+            "gachaPhrase": "별빛 아래서 함께 노래하자!",
+        }
+        card_b = {
+            "id": 910002,
+            "char_id": 21,
+            "char_name": "하츠네 미쿠",
+            "unit": "VIRTUAL SINGER",
+            "effective_unit": "VIRTUAL SINGER",
+            "rarity_type": "rarity_4",
+            "rarity_label": "★★★★",
+            "star_num": 4,
+            "prefix": "새벽의 멜로디",
+            "limit_label": "통상",
+            "assetbundleName": "res021_test_b",
+            "gachaPhrase": "새벽 공기에 울리는 멜로디야!",
+        }
+        card_no_phrase = {
+            "id": 910003,
+            "char_id": 21,
+            "char_name": "하츠네 미쿠",
+            "unit": "VIRTUAL SINGER",
+            "effective_unit": "VIRTUAL SINGER",
+            "rarity_type": "rarity_2",
+            "rarity_label": "★★",
+            "star_num": 2,
+            "prefix": "세카이의 기본 의상",
+            "limit_label": "통상",
+            "assetbundleName": "res021_test_c",
+            "gachaPhrase": "",
+        }
+        quotes_pool = [
+            {
+                "char_id": 21,
+                "char_name": "하츠네 미쿠",
+                "unit": "VIRTUAL SINGER",
+                "quote": card_b["gachaPhrase"],
+                "source": core.format_proseka_card_source(card_b),
+                "card": card_b,
+            },
+            {
+                "char_id": 21,
+                "char_name": "하츠네 미쿠",
+                "unit": "VIRTUAL SINGER",
+                "quote": "세카이 홈에 잘 왔어!",
+                "source": "세카이 홈 보이스 대사",
+                "card": None,
+            },
+        ]
+
+        orig_cards = list(core.PROSEKA_KR_CARDS)
+        orig_quotes = list(core.PROSEKA_KR_QUOTES)
+        cleanup = self._setup_temp_env()
+        try:
+            core.PROSEKA_KR_CARDS[:] = [card_a, card_b, card_no_phrase]
+            core.PROSEKA_KR_QUOTES[:] = [quotes_pool[0]]
+
+            # 1) Oshi + preferred_card with gachaPhrase: must NOT mix card_b's quote/source with card_a's art
+            with patch("random.random", return_value=0.0):
+                q1 = core.get_random_proseka_quote(preferred_oshi="하츠네 미쿠", preferred_card=card_a)
+            self.assertEqual(q1["card"]["id"], card_a["id"])
+            self.assertEqual(q1["quote"], card_a["gachaPhrase"])
+            self.assertEqual(q1["source"], "[한정] ★★★★ [별빛 스테이지]")
+            self.assertTrue(q1["quote_matches_card"])
+
+            # 2) Oshi + preferred_card WITHOUT gachaPhrase: must fall back to general voice line (never card_b's quote/source)
+            core.PROSEKA_KR_QUOTES[:] = quotes_pool
+            with patch("random.random", return_value=0.0):
+                q2 = core.get_random_proseka_quote(preferred_oshi="하츠네 미쿠", preferred_card=card_no_phrase)
+            self.assertEqual(q2["card"]["id"], card_no_phrase["id"])
+            self.assertNotEqual(q2["quote"], card_b["gachaPhrase"])
+            self.assertEqual(q2["source"], "세카이 홈 보이스 대사")
+            self.assertFalse(q2["quote_matches_card"])
+
+            # 3) CDN fallback from card_a -> card_b inside execute_and_build_attendance_response must sync embed text to card_b
+            async def _run_fallback_check():
+                img_bytes = b"\xff\xd8\xff\xe0" + b"\x00" * 1200
+
+                def _fetch_only_b(card, mode="auto"):
+                    if card.get("id") == card_b["id"]:
+                        return img_bytes, "card_910002_normal.jpg"
+                    return None, None
+
+                inter1 = types.SimpleNamespace(
+                    guild_id=401,
+                    guild=types.SimpleNamespace(id=401, name="일치테스트서버1"),
+                    user=types.SimpleNamespace(
+                        id=777001,
+                        display_name="출석테스터",
+                        display_avatar=types.SimpleNamespace(url="https://example.com/u.png"),
+                    ),
+                )
+                card_a_quote = core.build_proseka_quote_from_card(card_a)
+                with (
+                    patch.object(core, "get_random_proseka_quote", return_value=card_a_quote),
+                    patch.object(core, "fetch_proseka_card_image_bytes", side_effect=_fetch_only_b),
+                ):
+                    emb1, file1, _ = await dday.execute_and_build_attendance_response(inter1, MagicMock())
+                self.assertIsNotNone(file1)
+                self.assertEqual(emb1.image.url, "attachment://card_910002_normal.jpg")
+                self.assertIn(card_b["gachaPhrase"], emb1.description)
+                self.assertIn("[통상] ★★★★ [새벽의 멜로디]", emb1.description)
+                self.assertNotIn("별빛 스테이지", emb1.description)
+
+                # 4) General voice line + card illustration explicitly labels both dialogue source and illustration card
+                inter2 = types.SimpleNamespace(
+                    guild_id=402,
+                    guild=types.SimpleNamespace(id=402, name="일치테스트서버2"),
+                    user=types.SimpleNamespace(
+                        id=777001,
+                        display_name="출석테스터",
+                        display_avatar=types.SimpleNamespace(url="https://example.com/u.png"),
+                    ),
+                )
+                general_q = {
+                    "char_id": 21,
+                    "char_name": "하츠네 미쿠",
+                    "unit": "VIRTUAL SINGER",
+                    "quote": "세카이 홈에 잘 왔어!",
+                    "source": "세카이 홈 보이스 대사",
+                    "card": card_b,
+                    "quote_matches_card": False,
+                }
+                with (
+                    patch.object(core, "get_random_proseka_quote", return_value=general_q),
+                    patch.object(core, "fetch_proseka_card_image_bytes", side_effect=_fetch_only_b),
+                ):
+                    emb2, file2, _ = await dday.execute_and_build_attendance_response(inter2, MagicMock())
+                self.assertIsNotNone(file2)
+                self.assertIn("세카이 홈 보이스 대사", emb2.description)
+                self.assertIn("🖼️ 일러스트: `[통상] ★★★★ [새벽의 멜로디]`", emb2.description)
+
+            asyncio.run(_run_fallback_check())
+        finally:
+            core.PROSEKA_KR_CARDS[:] = orig_cards
+            core.PROSEKA_KR_QUOTES[:] = orig_quotes
+            cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()
