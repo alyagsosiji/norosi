@@ -413,6 +413,7 @@ async def is_bot_owner_interaction(interaction: discord.Interaction) -> bool:
                     return True
             except Exception:
                 pass
+            return False
         is_owner_fn = getattr(client, "is_owner", None)
         if callable(is_owner_fn):
             try:
@@ -670,6 +671,38 @@ async def safe_defer(interaction: discord.Interaction, ephemeral: bool = False, 
         except Exception:
             return False
     return True
+
+
+async def safe_send_modal(interaction: discord.Interaction, modal: discord.ui.Modal) -> bool:
+    """
+    모달 전송 시 디스코드 3초 토큰 만료(10062) 및 중복 응답(40060/InteractionResponded) 예외를
+    안전하게 방어하는 공통 헬퍼.
+    반환값: 모달이 정상 전송되었으면 True, 만료/중복 응답으로 무시되었으면 False.
+    """
+    if not interaction:
+        return False
+    if getattr(interaction, "_norosi_expired_10062", False):
+        return False
+    resp = getattr(interaction, "response", None)
+    if resp is None or resp.is_done():
+        return False
+    try:
+        await resp.send_modal(modal)
+        return True
+    except (discord.InteractionResponded, discord.HTTPException) as e:
+        err_code = getattr(e, "code", None)
+        modal_name = type(modal).__name__
+        if isinstance(e, discord.InteractionResponded) or err_code == 40060:
+            print(f"ℹ️ [중복 응답 모달 무시(40060)] {modal_name}: 이미 처리된 인터랙션입니다.", flush=True)
+            return False
+        if err_code == 10062:
+            try:
+                interaction._norosi_expired_10062 = True
+            except Exception:
+                pass
+            print(f"ℹ️ [만료 인터랙션 모달 무시(10062)] {modal_name}: 디스코드 3초 응답 제한이 초과되었습니다.", flush=True)
+            return False
+        raise
 
 
 def is_layout_view(view: Any) -> bool:
@@ -1832,32 +1865,35 @@ class SafeView(discord.ui.View):
             self.message = interaction.message
         uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
         gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)
-        is_owner = await is_bot_owner_interaction(interaction)
-        if not is_owner:
-            if is_user_blacklisted(uid) or (gid and is_guild_blacklisted(gid)):
-                await safe_send_response(
-                    interaction,
-                    "🚫 운영 정책에 따라 현재 봇 이용이 제한되어 있어요.\n-# 문의가 필요하시면 서버 관리자 또는 봇 운영진에게 알려주세요.",
-                    ephemeral=True,
-                )
-                return False
-            client = getattr(interaction, "client", None)
-            if getattr(client, "_hot_reload_in_progress", False):
-                await safe_send_response(
-                    interaction,
-                    "🚧 **봇 기능을 새로 반영하는 중이에요!**\n-# 5초 정도 뒤에 버튼을 다시 눌러 주세요.",
-                    ephemeral=True,
-                )
-                return False
-            maint = get_maintenance_mode()
-            if maint.get("enabled"):
-                await safe_send_response(
-                    interaction,
-                    build_maintenance_block_message(maint),
-                    ephemeral=True,
-                )
-                return False
-        return True
+        client = getattr(interaction, "client", None)
+        blacklisted = is_user_blacklisted(uid) or (bool(gid) and is_guild_blacklisted(gid))
+        hot_reloading = bool(getattr(client, "_hot_reload_in_progress", False))
+        maint = get_maintenance_mode()
+        maint_enabled = bool(maint.get("enabled"))
+        if not (blacklisted or hot_reloading or maint_enabled):
+            return True
+        if await is_bot_owner_interaction(interaction):
+            return True
+        if blacklisted:
+            await safe_send_response(
+                interaction,
+                "🚫 운영 정책에 따라 현재 봇 이용이 제한되어 있어요.\n-# 문의가 필요하시면 서버 관리자 또는 봇 운영진에게 알려주세요.",
+                ephemeral=True,
+            )
+            return False
+        if hot_reloading:
+            await safe_send_response(
+                interaction,
+                "🚧 **봇 기능을 새로 반영하는 중이에요!**\n-# 5초 정도 뒤에 버튼을 다시 눌러 주세요.",
+                ephemeral=True,
+            )
+            return False
+        await safe_send_response(
+            interaction,
+            build_maintenance_block_message(maint),
+            ephemeral=True,
+        )
+        return False
 
     def get_action_lock(self) -> asyncio.Lock:
         """뷰 단위 연타(더블클릭) 중복 실행을 방지하기 위한 asyncio.Lock을 반환합니다."""
@@ -1894,6 +1930,17 @@ class SafeView(discord.ui.View):
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item):
         import traceback
         item_label = getattr(item, "custom_id", None) or getattr(item, "label", None) or type(item).__name__
+        err_code = getattr(error, "code", None)
+        if isinstance(error, discord.HTTPException) and err_code == 10062:
+            try:
+                interaction._norosi_expired_10062 = True
+            except Exception:
+                pass
+            print(f"ℹ️ [만료 인터랙션 무시(10062)] {type(self).__name__}.{item_label}: 디스코드 응답 제한(3초)이 초과된 요청입니다.", flush=True)
+            return
+        if isinstance(error, discord.InteractionResponded) or (isinstance(error, discord.HTTPException) and err_code == 40060):
+            print(f"ℹ️ [중복 응답 무시(40060)] {type(self).__name__}.{item_label}: 이미 처리된 인터랙션입니다.", flush=True)
+            return
         print(f"⚠️ [UI View 버튼 오류] {type(self).__name__}.{item_label}: {type(error).__name__}: {error}", flush=True)
         traceback.print_exc()
         if isinstance(error, discord.Forbidden):
@@ -2014,32 +2061,35 @@ class SafeLayoutView(discord.ui.LayoutView):
             self.message = interaction.message
         uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
         gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)
-        is_owner = await is_bot_owner_interaction(interaction)
-        if not is_owner:
-            if is_user_blacklisted(uid) or (gid and is_guild_blacklisted(gid)):
-                await safe_send_response(
-                    interaction,
-                    "🚫 운영 정책에 따라 현재 봇 이용이 제한되어 있어요.\n-# 문의가 필요하시면 서버 관리자 또는 봇 운영진에게 알려주세요.",
-                    ephemeral=True,
-                )
-                return False
-            client = getattr(interaction, "client", None)
-            if getattr(client, "_hot_reload_in_progress", False):
-                await safe_send_response(
-                    interaction,
-                    "🚧 **봇 기능을 새로 반영하는 중이에요!**\n-# 5초 정도 뒤에 버튼을 다시 눌러 주세요.",
-                    ephemeral=True,
-                )
-                return False
-            maint = get_maintenance_mode()
-            if maint.get("enabled"):
-                await safe_send_response(
-                    interaction,
-                    build_maintenance_block_message(maint),
-                    ephemeral=True,
-                )
-                return False
-        return True
+        client = getattr(interaction, "client", None)
+        blacklisted = is_user_blacklisted(uid) or (bool(gid) and is_guild_blacklisted(gid))
+        hot_reloading = bool(getattr(client, "_hot_reload_in_progress", False))
+        maint = get_maintenance_mode()
+        maint_enabled = bool(maint.get("enabled"))
+        if not (blacklisted or hot_reloading or maint_enabled):
+            return True
+        if await is_bot_owner_interaction(interaction):
+            return True
+        if blacklisted:
+            await safe_send_response(
+                interaction,
+                "🚫 운영 정책에 따라 현재 봇 이용이 제한되어 있어요.\n-# 문의가 필요하시면 서버 관리자 또는 봇 운영진에게 알려주세요.",
+                ephemeral=True,
+            )
+            return False
+        if hot_reloading:
+            await safe_send_response(
+                interaction,
+                "🚧 **봇 기능을 새로 반영하는 중이에요!**\n-# 5초 정도 뒤에 버튼을 다시 눌러 주세요.",
+                ephemeral=True,
+            )
+            return False
+        await safe_send_response(
+            interaction,
+            build_maintenance_block_message(maint),
+            ephemeral=True,
+        )
+        return False
 
     def get_action_lock(self) -> asyncio.Lock:
         lock = getattr(self, "_action_lock", None)
@@ -2074,6 +2124,17 @@ class SafeLayoutView(discord.ui.LayoutView):
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item):
         import traceback
         item_label = getattr(item, "custom_id", None) or getattr(item, "label", None) or type(item).__name__
+        err_code = getattr(error, "code", None)
+        if isinstance(error, discord.HTTPException) and err_code == 10062:
+            try:
+                interaction._norosi_expired_10062 = True
+            except Exception:
+                pass
+            print(f"ℹ️ [만료 인터랙션 무시(10062)] {type(self).__name__}.{item_label}: 디스코드 응답 제한(3초)이 초과된 요청입니다.", flush=True)
+            return
+        if isinstance(error, discord.InteractionResponded) or (isinstance(error, discord.HTTPException) and err_code == 40060):
+            print(f"ℹ️ [중복 응답 무시(40060)] {type(self).__name__}.{item_label}: 이미 처리된 인터랙션입니다.", flush=True)
+            return
         print(f"⚠️ [UI LayoutView 버튼 오류] {type(self).__name__}.{item_label}: {type(error).__name__}: {error}", flush=True)
         traceback.print_exc()
         if isinstance(error, discord.Forbidden):
@@ -3945,34 +4006,48 @@ class SafeModal(discord.ui.Modal):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
         gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)
-        is_owner = await is_bot_owner_interaction(interaction)
-        if not is_owner:
-            if is_user_blacklisted(uid) or (gid and is_guild_blacklisted(gid)):
-                await safe_send_response(
-                    interaction,
-                    "🚫 운영 정책 위반으로 봇 이용이 제한된 계정 또는 서버입니다.",
-                    ephemeral=True,
-                )
-                return False
-            client = getattr(interaction, "client", None)
-            if getattr(client, "_hot_reload_in_progress", False):
-                await safe_send_response(
-                    interaction,
-                    "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 제출해 주세요!",
-                    ephemeral=True,
-                )
-                return False
-            maint = get_maintenance_mode()
-            if maint.get("enabled"):
-                await safe_send_response(
-                    interaction,
-                    build_maintenance_block_message(maint),
-                    ephemeral=True,
-                )
-                return False
-        return True
+        client = getattr(interaction, "client", None)
+        blacklisted = is_user_blacklisted(uid) or (bool(gid) and is_guild_blacklisted(gid))
+        hot_reloading = bool(getattr(client, "_hot_reload_in_progress", False))
+        maint = get_maintenance_mode()
+        maint_enabled = bool(maint.get("enabled"))
+        if not (blacklisted or hot_reloading or maint_enabled):
+            return True
+        if await is_bot_owner_interaction(interaction):
+            return True
+        if blacklisted:
+            await safe_send_response(
+                interaction,
+                "🚫 운영 정책 위반으로 봇 이용이 제한된 계정 또는 서버입니다.",
+                ephemeral=True,
+            )
+            return False
+        if hot_reloading:
+            await safe_send_response(
+                interaction,
+                "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 제출해 주세요!",
+                ephemeral=True,
+            )
+            return False
+        await safe_send_response(
+            interaction,
+            build_maintenance_block_message(maint),
+            ephemeral=True,
+        )
+        return False
 
     async def on_error(self, interaction: discord.Interaction, error: Exception):
+        err_code = getattr(error, "code", None)
+        if isinstance(error, discord.HTTPException) and err_code == 10062:
+            try:
+                interaction._norosi_expired_10062 = True
+            except Exception:
+                pass
+            print(f"ℹ️ [만료 모달 인터랙션 무시(10062)] {type(self).__name__}: 디스코드 응답 제한이 초과된 요청입니다.", flush=True)
+            return
+        if isinstance(error, discord.InteractionResponded) or (isinstance(error, discord.HTTPException) and err_code == 40060):
+            print(f"ℹ️ [중복 모달 응답 무시(40060)] {type(self).__name__}: 이미 처리된 인터랙션입니다.", flush=True)
+            return
         print(f"⚠️ [UI Modal 입력 오류]: {error}", flush=True)
         if isinstance(error, discord.Forbidden):
             msg = "❌ 봇에 이 작업을 수행할 채널/서버 권한이 부족합니다."

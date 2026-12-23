@@ -9395,6 +9395,85 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_check_race_safety())
 
+    def test_safe_send_modal_and_interaction_check_fast_path(self):
+        """Verify core.safe_send_modal handles 10062/40060 safely, re-raises real errors,
+        SafeView.interaction_check avoids unnecessary async owner calls on normal clicks,
+        and SafeView/SafeModal on_error suppresses expired 10062 without wasted followups."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, patch
+        import discord
+        import core
+
+        async def _check():
+            class _FakeHTTP(discord.NotFound):
+                def __init__(self, code):
+                    Exception.__init__(self, f"err {code}")
+                    self.code = code
+
+            class _DummyModal(core.SafeModal, title="테스트 모달"):
+                pass
+
+            # 1) safe_send_modal catches 10062 and marks _norosi_expired_10062
+            inter_10062 = types.SimpleNamespace(
+                response=types.SimpleNamespace(
+                    is_done=lambda: False,
+                    send_modal=AsyncMock(side_effect=_FakeHTTP(10062)),
+                )
+            )
+            ok_10062 = await core.safe_send_modal(inter_10062, _DummyModal())
+            self.assertFalse(ok_10062)
+            self.assertTrue(getattr(inter_10062, "_norosi_expired_10062", False))
+
+            # 2) safe_send_modal catches 40060 without raising
+            inter_40060 = types.SimpleNamespace(
+                response=types.SimpleNamespace(
+                    is_done=lambda: False,
+                    send_modal=AsyncMock(side_effect=_FakeHTTP(40060)),
+                )
+            )
+            self.assertFalse(await core.safe_send_modal(inter_40060, _DummyModal()))
+
+            # 3) safe_send_modal re-raises genuine schema errors (e.g. 50035)
+            inter_50035 = types.SimpleNamespace(
+                response=types.SimpleNamespace(
+                    is_done=lambda: False,
+                    send_modal=AsyncMock(side_effect=_FakeHTTP(50035)),
+                )
+            )
+            with self.assertRaises(discord.HTTPException):
+                await core.safe_send_modal(inter_50035, _DummyModal())
+
+            # 4) SafeView.interaction_check fast path skips is_bot_owner_interaction when no block flags are active
+            class _FastView(core.SafeView):
+                pass
+
+            v = _FastView()
+            normal_inter = types.SimpleNamespace(
+                user=types.SimpleNamespace(id=123456),
+                guild_id=987654,
+                guild=types.SimpleNamespace(id=987654),
+                message=None,
+                client=types.SimpleNamespace(_hot_reload_in_progress=False),
+            )
+            with (
+                patch.object(core, "is_user_blacklisted", return_value=False),
+                patch.object(core, "is_guild_blacklisted", return_value=False),
+                patch.object(core, "get_maintenance_mode", return_value={"enabled": False}),
+                patch.object(core, "is_bot_owner_interaction", new=AsyncMock(return_value=False)) as owner_mock,
+            ):
+                self.assertTrue(await v.interaction_check(normal_inter))
+                owner_mock.assert_not_awaited()
+
+            # 5) SafeView.on_error suppresses 10062 without calling safe_send_response
+            with patch.object(core, "safe_send_response", new=AsyncMock()) as send_mock:
+                err_inter = types.SimpleNamespace()
+                await v.on_error(err_inter, _FakeHTTP(10062), types.SimpleNamespace(custom_id="test_btn", label="곡추가"))
+                self.assertTrue(getattr(err_inter, "_norosi_expired_10062", False))
+                send_mock.assert_not_awaited()
+
+        asyncio.run(_check())
+
 
 if __name__ == "__main__":
     unittest.main()

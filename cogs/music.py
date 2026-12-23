@@ -5832,7 +5832,7 @@ class PlaylistStudioView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 플레이리스트 소유자 본인만 곡을 추가할 수 있습니다.", ephemeral=True)
             return
         self.message = interaction.message
-        await interaction.response.send_modal(PlaylistAddTrackModal(self, parent_message=interaction.message))
+        await core.safe_send_modal(interaction, PlaylistAddTrackModal(self, parent_message=interaction.message))
 
     @discord.ui.button(label="보관함", style=discord.ButtonStyle.secondary, row=3)
     async def import_liked_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5867,7 +5867,7 @@ class PlaylistStudioView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 본인만 새 플레이리스트를 만들 수 있습니다.", ephemeral=True)
             return
         self.message = interaction.message
-        await interaction.response.send_modal(PlaylistCreateEditModal(self, is_edit=False, parent_message=interaction.message))
+        await core.safe_send_modal(interaction, PlaylistCreateEditModal(self, is_edit=False, parent_message=interaction.message))
 
     @discord.ui.button(label="수정", style=discord.ButtonStyle.secondary, row=3)
     async def edit_pl_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5875,7 +5875,7 @@ class PlaylistStudioView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 플레이리스트 소유자 본인만 수정할 수 있습니다.", ephemeral=True)
             return
         self.message = interaction.message
-        await interaction.response.send_modal(PlaylistCreateEditModal(self, is_edit=True, parent_message=interaction.message))
+        await core.safe_send_modal(interaction, PlaylistCreateEditModal(self, is_edit=True, parent_message=interaction.message))
 
     @discord.ui.button(label="삭제", style=discord.ButtonStyle.danger, row=3)
     async def delete_pl_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5969,7 +5969,7 @@ class PlaylistStudioView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 플레이리스트 소유자 본인만 이용할 수 있습니다.", ephemeral=True)
             return
         self.message = interaction.message
-        await interaction.response.send_modal(PlaylistImportUrlModal(self, parent_message=interaction.message))
+        await core.safe_send_modal(interaction, PlaylistImportUrlModal(self, parent_message=interaction.message))
 
     @discord.ui.button(label="편집도구", style=discord.ButtonStyle.secondary, row=4)
     async def convenience_tools_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

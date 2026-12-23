@@ -1354,19 +1354,21 @@ class NorosiBot(commands.Bot):
                         for _ in range(200):
                             self._handled_interaction_ids.popitem(last=False)
 
-            # 2. 점검 모드 및 실시간 핫리로드 가드 (봇 주인은 항상 통과)
+            # 2. 점검 모드 및 실시간 핫리로드 가드 (봇 주인은 항상 통과; 정상 상태에서는 즉시 통과)
             try:
-                is_owner = await self.is_bot_owner_user(interaction.user)
-                if not is_owner:
-                    if getattr(self, "_hot_reload_in_progress", False):
-                        await core.safe_send_response(
-                            interaction,
-                            "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 버튼을 눌러 주세요!",
-                            ephemeral=True,
-                        )
-                        return
-                    maint = core.get_maintenance_mode()
-                    if maint.get("enabled"):
+                hot_reloading = bool(getattr(self, "_hot_reload_in_progress", False))
+                maint = core.get_maintenance_mode()
+                maint_enabled = bool(maint.get("enabled"))
+                if hot_reloading or maint_enabled:
+                    is_owner = await self.is_bot_owner_user(interaction.user)
+                    if not is_owner:
+                        if hot_reloading:
+                            await core.safe_send_response(
+                                interaction,
+                                "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 버튼을 눌러 주세요!",
+                                ephemeral=True,
+                            )
+                            return
                         await core.safe_send_response(
                             interaction,
                             core.build_maintenance_block_message(maint),
@@ -1573,8 +1575,16 @@ class NorosiBot(commands.Bot):
                                 try:
                                     await target_item.callback(interaction)
                                 except Exception as cb_err:
-                                    if isinstance(cb_err, discord.HTTPException) and getattr(cb_err, "code", None) == 40060:
+                                    cb_code = getattr(cb_err, "code", None)
+                                    if isinstance(cb_err, discord.InteractionResponded) or (isinstance(cb_err, discord.HTTPException) and cb_code == 40060):
                                         print(f"ℹ️ [중복 응답 무시(40060)] {view_name}.{item_name}: 이미 처리된 인터랙션입니다.", flush=True)
+                                        return
+                                    if isinstance(cb_err, discord.HTTPException) and cb_code == 10062:
+                                        try:
+                                            interaction._norosi_expired_10062 = True
+                                        except Exception:
+                                            pass
+                                        print(f"ℹ️ [만료 인터랙션 무시(10062)] {view_name}.{item_name}: 디스코드 응답 제한(3초)이 초과된 요청입니다.", flush=True)
                                         return
                                     core.record_runtime_error(f"{view_name}.{item_name}", cb_err)
                                     print(f"⚠️ [norosi 버튼 콜백 실행 예외] {view_name}.{item_name}: {type(cb_err).__name__}: {cb_err}", flush=True)
