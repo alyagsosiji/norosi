@@ -172,7 +172,7 @@ class ProfileCardView(core.SafeView):
             )
             view = TitleStudioView(interaction.user, gid, stats=stats)
             embed = view.build_embed()
-            await interaction.followup.send(embed=embed, view=view)
+            await core.send_v2(interaction.followup, embed=embed, view=view)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 칭호·테마 스튜디오를 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
 
@@ -235,7 +235,7 @@ class ProfileCardView(core.SafeView):
             gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
             view = routine.ShowcaseView(target, gid)
             embed = view.build_embed()
-            await interaction.followup.send(embed=embed, view=view)
+            await core.send_v2(interaction.followup, embed=embed, view=view)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 수집품 쇼케이스 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
@@ -289,9 +289,9 @@ class ProfileCardView(core.SafeView):
             if png_buf is not None:
                 file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
                 cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
-                await interaction.followup.send(embed=cuff_embed, file=file)
+                await core.send_v2(interaction.followup, embed=cuff_embed, file=file)
             else:
-                await interaction.followup.send(embed=cuff_embed)
+                await core.send_v2(interaction.followup, embed=cuff_embed)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 프로세카 커스텀 명함 생성 중 오류가 발생했습니다: {e}", ephemeral=True)
 
@@ -334,7 +334,7 @@ class ProfileCardView(core.SafeView):
             data = await asyncio.to_thread(core.load_data)
             report = economy_core.build_gacha_report_stats(data, gid, target.id, target.display_name)
             rv = GachaReportView(target, gid, report=report)
-            await interaction.followup.send(embed=rv.build_embed(), view=rv, ephemeral=True)
+            await core.send_v2(interaction.followup, embed=rv.build_embed(), view=rv, ephemeral=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 가챠 성적표 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
 
@@ -361,7 +361,7 @@ class ProfileCardView(core.SafeView):
                 parent_card_view=self,
                 parent_message=interaction.message,
             )
-            await interaction.followup.send(embed=cv.build_embed(), view=cv, ephemeral=True)
+            await core.send_v2(interaction.followup, embed=cv.build_embed(), view=cv, ephemeral=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 카드 커스텀 화면을 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
 
@@ -587,9 +587,9 @@ class ProfileCardCustomView(core.SafeView):
             if png_buf is not None:
                 file = discord.File(fp=png_buf, filename="profile_card.png")
                 embed.set_image(url="attachment://profile_card.png")
-                await self.parent_message.edit(embed=embed, attachments=[file], view=self.parent_card_view)
+                await core.edit_v2(self.parent_message, embed=embed, attachments=[file], view=self.parent_card_view)
             else:
-                await self.parent_message.edit(embed=embed, view=self.parent_card_view)
+                await core.edit_v2(self.parent_message, embed=embed, view=self.parent_card_view)
             return True
         except Exception:
             return False
@@ -952,9 +952,9 @@ class TitleStudioView(core.SafeView):
         if png_buf is not None:
             file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
             cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
-            await interaction.followup.send(embed=cuff_embed, file=file)
+            await core.send_v2(interaction.followup, embed=cuff_embed, file=file)
         else:
-            await interaction.followup.send(embed=cuff_embed)
+            await core.send_v2(interaction.followup, embed=cuff_embed)
 
     async def _on_open_lottery(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
@@ -962,7 +962,7 @@ class TitleStudioView(core.SafeView):
         gid = self.guild_id or (interaction.guild_id or 0)
         ov = await asyncio.to_thread(economy_core.get_lottery_overview, target.id)
         lot_view = LotteryStudioView(target, gid, overview=ov)
-        msg = await interaction.followup.send(embed=lot_view.build_embed(), view=lot_view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=lot_view.build_embed(), view=lot_view, wait=True)
         lot_view.message = msg
 
     async def _on_refresh(self, interaction: discord.Interaction):
@@ -1190,7 +1190,7 @@ class LotteryStudioView(core.SafeView):
         await core.safe_defer(interaction)
         from cogs import routine
         v = routine.CurrencyExchangeView(interaction.user, self.guild_id or interaction.guild_id or 0)
-        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="🏷️ 칭호 상점", style=discord.ButtonStyle.secondary, row=1)
     async def btn_open_titles(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1198,7 +1198,7 @@ class LotteryStudioView(core.SafeView):
         gid = self.guild_id or interaction.guild_id or 0
         st = await asyncio.to_thread(economy_core.get_title_shop_state, gid, interaction.user.id, interaction.user.display_name)
         v = TitleStudioView(interaction.user, gid, stats=st)
-        await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
 
 
 # ==========================================
@@ -1311,7 +1311,7 @@ class EconomyLeaderboardView(core.SafeView):
         from cogs import routine
         gid = self.guild_id or (interaction.guild_id or 0)
         v = routine.CurrencyExchangeView(interaction.user, gid)
-        await interaction.followup.send(embed=v.build_embed(), view=v, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, ephemeral=True, wait=True)
 
 
 # ==========================================
@@ -1370,7 +1370,7 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 프로
             timestamp=datetime.datetime.now(core.KST),
         )
         embed.set_footer(text="수수료 5% · 일일 한도 5,000💎")
-        await interaction.followup.send(embed=embed)
+        await core.send_v2(interaction.followup, embed=embed)
 
     @app_commands.command(name="칭호", description="🏷️ 칭호 상점 및 배지 쇼케이스를 엽니다.")
     async def eco_titles(self, interaction: discord.Interaction):
@@ -1382,7 +1382,7 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 프로
             interaction.user.display_name,
         )
         view = TitleStudioView(interaction.user, interaction.guild_id or 0, stats=stats)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="복권", description="🎟️ 매주 월요일 추첨되는 주간 행운 추첨에 응모하고 결과를 확인합니다.")
@@ -1390,7 +1390,7 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 프로
         await core.safe_defer(interaction)
         ov = await asyncio.to_thread(economy_core.get_lottery_overview, interaction.user.id)
         view = LotteryStudioView(interaction.user, interaction.guild_id or 0, overview=ov)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="랭킹", description="🏦 전 서버 통합 크리스탈 · 낚시 골드 · 통합 순자산 랭킹을 확인합니다.")
@@ -1399,7 +1399,7 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 프로
         guild_id = interaction.guild_id or 0
         lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, guild_id)
         view = EconomyLeaderboardView(interaction.user, guild_id, "net_worth", lb=lb)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
 

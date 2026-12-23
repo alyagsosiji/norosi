@@ -16,7 +16,8 @@ import datetime
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from collections import OrderedDict
-from typing import Optional, Any, Callable, Awaitable
+from typing import Optional, Any, Callable, Awaitable, Sequence
+import types
 import inspect
 import urllib.request
 import urllib.parse
@@ -686,6 +687,335 @@ def is_layout_view(view: Any) -> bool:
     return False
 
 
+def is_v2_message(msg: Any) -> bool:
+    """메시지의 flags.components_v2(구형 테스트 별칭 is_components_v2 포함)가 명시적 True인지 판별합니다."""
+    if msg is None:
+        return False
+    flags = getattr(msg, "flags", None)
+    if flags is not None:
+        if getattr(flags, "components_v2", None) is True or getattr(flags, "is_components_v2", None) is True:
+            return True
+    return False
+
+
+def _extract_filenames_from_files(file: Any = None, files: Any = None, attachments: Any = None) -> list[str]:
+    names: list[str] = []
+    _MISSING = discord.utils.MISSING
+    if file not in (None, _MISSING):
+        fn = getattr(file, "filename", None)
+        if fn:
+            names.append(str(fn))
+    if files not in (None, _MISSING):
+        for f in files:
+            fn = getattr(f, "filename", None)
+            if fn:
+                names.append(str(fn))
+    if attachments not in (None, _MISSING):
+        for a in attachments:
+            fn = getattr(a, "filename", None)
+            if fn:
+                names.append(str(fn))
+    return names
+
+
+def build_v2_send_kwargs(
+    *,
+    content: Any = None,
+    embed: Any = None,
+    embeds: Any = None,
+    view: Any = None,
+    file: Any = None,
+    files: Any = None,
+    allowed_mentions: Any = None,
+    ephemeral: Any = discord.utils.MISSING,
+    wait: Any = discord.utils.MISSING,
+    delete_after: Any = discord.utils.MISSING,
+    reference: Any = discord.utils.MISSING,
+    mention_author: Any = discord.utils.MISSING,
+    silent: Any = discord.utils.MISSING,
+    suppress_embeds: Any = discord.utils.MISSING,
+    legacy_v1: bool = False,
+    **extra: Any,
+) -> dict[str, Any]:
+    """메시지 전송 인자를 Discord Components V2 규격 kwargs 딕셔너리로 정규화합니다."""
+    _MISSING = discord.utils.MISSING
+    if isinstance(embed, str) and content is None:
+        content = embed
+        embed = None
+    elif isinstance(content, discord.Embed) and embed is None:
+        embed = content
+        content = None
+
+    safe_content = redact_secrets(content) if isinstance(content, str) else content
+    emb_list: list[discord.Embed] = []
+    if embeds not in (None, _MISSING):
+        emb_list = [e for e in embeds if isinstance(e, discord.Embed)]
+    elif embed not in (None, _MISSING) and isinstance(embed, discord.Embed):
+        emb_list = [embed]
+
+    kwargs: dict[str, Any] = dict(extra)
+    if file not in (None, _MISSING):
+        kwargs["file"] = file
+    if files not in (None, _MISSING):
+        kwargs["files"] = files
+    if allowed_mentions not in (None, _MISSING):
+        kwargs["allowed_mentions"] = allowed_mentions
+    if ephemeral is not _MISSING:
+        kwargs["ephemeral"] = ephemeral
+    if wait is not _MISSING:
+        kwargs["wait"] = wait
+    if delete_after is not _MISSING:
+        kwargs["delete_after"] = delete_after
+    if reference not in (None, _MISSING):
+        kwargs["reference"] = reference
+    if mention_author is not _MISSING:
+        kwargs["mention_author"] = mention_author
+    if silent is not _MISSING:
+        kwargs["silent"] = silent
+
+    if legacy_v1:
+        if embeds not in (None, _MISSING):
+            kwargs["embeds"] = embeds
+        elif embed not in (None, _MISSING):
+            kwargs["embed"] = embed
+        if safe_content is not None:
+            kwargs["content"] = safe_content
+        if view is not None:
+            kwargs["view"] = view
+        if suppress_embeds is not _MISSING:
+            kwargs["suppress_embeds"] = suppress_embeds
+        return kwargs
+
+    file_names = _extract_filenames_from_files(file=file, files=files)
+    is_v2_out = False
+
+    if isinstance(view, SafeView) and (emb_list or safe_content is not None or file_names):
+        view.bind_v2_payload(embeds=emb_list, content=safe_content, file_filenames=file_names)
+        kwargs["view"] = view
+        is_v2_out = True
+    elif is_layout_view(view):
+        kwargs["view"] = view
+        is_v2_out = True
+    elif view is None and emb_list:
+        raw_comps = build_v2_components_from_payload(
+            emb_list,
+            content=safe_content,
+            file_filenames=file_names,
+        )
+        kwargs["view"] = _V2EmbedCardView(raw_comps)
+        is_v2_out = True
+    else:
+        if safe_content is not None:
+            kwargs["content"] = safe_content
+        if view is not None:
+            kwargs["view"] = view
+        if suppress_embeds is not _MISSING:
+            kwargs["suppress_embeds"] = suppress_embeds
+
+    if is_v2_out:
+        kwargs.pop("suppress_embeds", None)
+    return kwargs
+
+
+def build_v2_edit_kwargs(
+    *,
+    content: Any = discord.utils.MISSING,
+    embed: Any = discord.utils.MISSING,
+    embeds: Any = discord.utils.MISSING,
+    view: Any = discord.utils.MISSING,
+    attachments: Any = discord.utils.MISSING,
+    existing_msg: Any = None,
+    synced_view: Any = None,
+    legacy_v1: bool = False,
+    **extra: Any,
+) -> dict[str, Any]:
+    """메시지 수정 인자를 Discord Components V2 규격 kwargs 딕셔너리로 정규화합니다."""
+    _MISSING = discord.utils.MISSING
+    if isinstance(embed, str) and content is _MISSING:
+        content = embed
+        embed = _MISSING
+    elif isinstance(content, discord.Embed) and embed is _MISSING:
+        embed = content
+        content = _MISSING
+
+    kwargs: dict[str, Any] = dict(extra)
+    if attachments is not _MISSING:
+        kwargs["attachments"] = attachments
+
+    if legacy_v1:
+        if embeds is not _MISSING:
+            kwargs["embeds"] = embeds
+        elif embed is not _MISSING:
+            kwargs["embed"] = embed
+        if content is not _MISSING:
+            kwargs["content"] = redact_secrets(content) if isinstance(content, str) else content
+        if view is not _MISSING:
+            kwargs["view"] = view
+        return kwargs
+
+    is_existing_v2 = is_v2_message(existing_msg)
+    needs_v1_clear = (
+        (existing_msg is not None)
+        and (not is_existing_v2)
+        and bool(getattr(existing_msg, "content", None) or getattr(existing_msg, "embeds", None))
+    )
+
+    emb_list: list[discord.Embed] = []
+    has_embed_arg = (embeds is not _MISSING and bool(embeds)) or (embed is not _MISSING and isinstance(embed, discord.Embed))
+    if embeds not in (_MISSING, None):
+        emb_list = [e for e in embeds if isinstance(e, discord.Embed)]
+    elif embed not in (_MISSING, None) and isinstance(embed, discord.Embed):
+        emb_list = [embed]
+
+    if content is _MISSING or content is None:
+        text_content = None
+    else:
+        text_content = redact_secrets(content) if isinstance(content, str) else str(content)
+    has_text_arg = bool(text_content is not None and str(text_content).strip() != "")
+    att_filenames = _extract_filenames_from_files(attachments=attachments) if attachments not in (_MISSING, None) else []
+
+    def _apply_v1_clear() -> None:
+        if needs_v1_clear:
+            kwargs["content"] = None
+            kwargs["embeds"] = []
+        else:
+            kwargs.pop("content", None)
+            kwargs.pop("embed", None)
+            kwargs.pop("embeds", None)
+
+    if view is not _MISSING and isinstance(view, SafeView) and (has_embed_arg or has_text_arg or is_existing_v2 or bool(getattr(view, "_v2_payload", None))):
+        revive_view_if_stopped(view)
+        if has_embed_arg or has_text_arg or not getattr(view, "_v2_payload", None):
+            view.bind_v2_payload(embeds=emb_list, content=text_content, file_filenames=att_filenames)
+        kwargs["view"] = view
+        _apply_v1_clear()
+        return kwargs
+
+    if view is not _MISSING and is_layout_view(view):
+        revive_view_if_stopped(view)
+        kwargs["view"] = view
+        _apply_v1_clear()
+        return kwargs
+
+    if view is _MISSING and (has_embed_arg or (is_existing_v2 and has_text_arg)):
+        if isinstance(synced_view, SafeView):
+            revive_view_if_stopped(synced_view)
+            synced_view.bind_v2_payload(embeds=emb_list, content=text_content, file_filenames=att_filenames)
+            kwargs["view"] = synced_view
+        else:
+            raw_comps = build_v2_components_from_payload(
+                emb_list,
+                content=text_content,
+                file_filenames=att_filenames,
+            )
+            kwargs["view"] = _V2EmbedCardView(raw_comps)
+        _apply_v1_clear()
+        return kwargs
+
+    if view is None and (has_embed_arg or (is_existing_v2 and has_text_arg)):
+        raw_comps = build_v2_components_from_payload(
+            emb_list,
+            content=text_content,
+            file_filenames=att_filenames,
+        )
+        kwargs["view"] = _V2EmbedCardView(raw_comps)
+        _apply_v1_clear()
+        return kwargs
+
+    # V2가 아닌 일반 텍스트 전용 수정 또는 view 제거
+    if embeds is not _MISSING and not is_existing_v2:
+        kwargs["embeds"] = embeds
+    elif embed is not _MISSING and not is_existing_v2:
+        kwargs["embed"] = embed
+    if content is not _MISSING and not is_existing_v2:
+        kwargs["content"] = text_content
+    if view is not _MISSING:
+        if view is not None:
+            revive_view_if_stopped(view)
+        kwargs["view"] = view
+    return kwargs
+
+
+async def send_v2(
+    target: Any,
+    content: Any = None,
+    *,
+    embed: Any = None,
+    embeds: Any = None,
+    view: Any = None,
+    file: Any = None,
+    files: Any = None,
+    **kwargs: Any,
+) -> Any:
+    """임의의 전송 대상(채널/유저/followup/ctx)에 Components V2 규격으로 메시지를 안전하게 전송합니다."""
+    v2_kw = build_v2_send_kwargs(
+        content=content,
+        embed=embed,
+        embeds=embeds,
+        view=view,
+        file=file,
+        files=files,
+        **kwargs,
+    )
+    is_async_fn = (
+        inspect.iscoroutinefunction(target)
+        or inspect.ismethod(target)
+        or inspect.isfunction(target)
+        or type(target).__name__ == "AsyncMock"
+    )
+    if is_async_fn:
+        sent = await target(**v2_kw)
+    elif hasattr(target, "send") and callable(target.send):
+        sent = await target.send(**v2_kw)
+    elif callable(target):
+        sent = await target(**v2_kw)
+    else:
+        return None
+    out_view = v2_kw.get("view")
+    if out_view is not None and sent is not None and hasattr(out_view, "message") and getattr(out_view, "message", None) is None:
+        if isinstance(sent, discord.Message):
+            out_view.message = sent
+        elif getattr(sent, "resource", None) is not None and isinstance(sent.resource, discord.Message):
+            out_view.message = sent.resource
+    return sent
+
+
+async def edit_v2(
+    target: Any,
+    *,
+    content: Any = discord.utils.MISSING,
+    embed: Any = discord.utils.MISSING,
+    embeds: Any = discord.utils.MISSING,
+    view: Any = discord.utils.MISSING,
+    attachments: Any = discord.utils.MISSING,
+    **kwargs: Any,
+) -> Any:
+    """임의의 메시지/edit_original_response 대상에 Components V2 규격으로 메시지를 수정합니다."""
+    is_async_fn = (
+        inspect.iscoroutinefunction(target)
+        or inspect.ismethod(target)
+        or inspect.isfunction(target)
+        or type(target).__name__ == "AsyncMock"
+    )
+    existing_msg = None if is_async_fn else target
+    v2_kw = build_v2_edit_kwargs(
+        content=content,
+        embed=embed,
+        embeds=embeds,
+        view=view,
+        attachments=attachments,
+        existing_msg=existing_msg,
+        **kwargs,
+    )
+    if is_async_fn:
+        return await target(**v2_kw)
+    if hasattr(target, "edit") and callable(target.edit):
+        return await target.edit(**v2_kw)
+    if callable(target):
+        return await target(**v2_kw)
+    return None
+
+
 async def safe_send_response(
     interaction: discord.Interaction,
     embed=None,
@@ -695,54 +1025,43 @@ async def safe_send_response(
     view=None,
     ephemeral=False,
     allowed_mentions=None,
+    *,
+    embeds=None,
+    legacy_v1: bool = False,
 ):
     """
     interaction 수신/지연(defer) 상태에 맞춰 followup.send 또는 response.send_message를 안전하게 선택하여 전송합니다.
-    embed 파라미터에 문자열(str)이 위치인자로 전달된 경우 자동으로 content로 정규화하여
-    'str' object has no attribute 'to_dict' 오류를 원천 차단합니다.
-    Components V2 LayoutView 전송 시 Discord 규격(IS_COMPONENTS_V2)에 맞춰 embed/content를 제외합니다.
+    기본적으로 Embed/View 응답을 Discord Components V2 규격으로 변환해 전송합니다(legacy_v1=True로 예외 허용).
     이미 승인(acknowledged)된 인터랙션에 대해서도 40060 예외를 완벽 방어하여 followup으로 자동 전송합니다.
     """
     if not interaction:
         return None
-    if isinstance(embed, str) and content is None:
-        content = embed
-        embed = None
-    elif isinstance(content, discord.Embed) and embed is None:
-        embed = content
-        content = None
-
-    _is_v2 = is_layout_view(view)
-    kwargs = {}
-    if not _is_v2:
-        if embed is not None:
-            kwargs["embed"] = embed
-        if content is not None:
-            kwargs["content"] = redact_secrets(content) if isinstance(content, str) else content
-    if file is not None:
-        kwargs["file"] = file
-    if files is not None:
-        kwargs["files"] = files
-    if view is not None:
-        kwargs["view"] = view
-    if allowed_mentions is not None:
-        kwargs["allowed_mentions"] = allowed_mentions
-    kwargs["ephemeral"] = ephemeral
+    kwargs = build_v2_send_kwargs(
+        content=content,
+        embed=embed,
+        embeds=embeds,
+        view=view,
+        file=file,
+        files=files,
+        allowed_mentions=allowed_mentions,
+        ephemeral=ephemeral,
+        legacy_v1=legacy_v1,
+    )
+    out_view = kwargs.get("view")
 
     followup_kwargs = dict(kwargs)
-    if view is not None:
+    if out_view is not None:
         followup_kwargs["wait"] = True
 
     def _bind_view_msg(sent):
-        if view is not None and sent is not None and hasattr(view, "message") and getattr(view, "message", None) is None:
+        if out_view is not None and sent is not None and hasattr(out_view, "message") and getattr(out_view, "message", None) is None:
             if isinstance(sent, discord.Message):
-                view.message = sent
+                out_view.message = sent
             elif getattr(sent, "resource", None) is not None and isinstance(sent.resource, discord.Message):
-                view.message = sent.resource
+                out_view.message = sent.resource
         return sent
 
     if getattr(interaction, "_norosi_expired_10062", False):
-        # 3초 토큰이 만료된 경우(10062) 공개 응답은 채널 직접 전송으로 폴백
         if not ephemeral:
             ch = getattr(interaction, "channel", None)
             if ch is not None and hasattr(ch, "send"):
@@ -820,7 +1139,6 @@ def revive_view_if_stopped(view: Any) -> None:
             if hasattr(view, attr_name):
                 setattr(view, attr_name, new_fut)
 
-        # 만약 위 속성들이 아직 없거나 __dict__ 키로만 존재하는 경우 대비
         if view.is_finished() and hasattr(view, "__dict__"):
             for k in list(view.__dict__.keys()):
                 if k.endswith("__stopped"):
@@ -838,39 +1156,46 @@ async def safe_edit_response(
     raise_on_error: bool = False,
     *,
     embeds=discord.utils.MISSING,
+    legacy_v1: bool = False,
 ):
     """
     interaction 수신/지연(defer) 상태에 맞춰 response.edit_message 또는 edit_original_response / message.edit를
-    안전하게 선택하여 실행합니다. 이미 승인된 경우(40060), 3초 인터랙션 토큰 만료(10062), 15분 웹훅 만료 시에도 대응합니다.
-    embed/embeds/content/view/attachments에 명시적으로 None(또는 [])을 전달하면 해당 요소를 실제로 제거/초기화합니다.
+    안전하게 선택하여 실행합니다. 기본적으로 Embed/View 수정을 Discord Components V2 규격으로 변환합니다.
     """
     _MISSING = discord.utils.MISSING
-    _is_v2 = (view is not _MISSING) and is_layout_view(view)
-    kwargs = {}
-    if embeds is not _MISSING and (not _is_v2 or not embeds):
-        kwargs["embeds"] = embeds
-    elif embed is not _MISSING and (not _is_v2 or embed is None):
-        kwargs["embed"] = embed
-    if content is not _MISSING and (not _is_v2 or content is None):
-        kwargs["content"] = redact_secrets(content) if isinstance(content, str) else content
-    if view is not _MISSING:
-        revive_view_if_stopped(view)
-        kwargs["view"] = view
-    if attachments is not _MISSING:
-        kwargs["attachments"] = attachments
-
     msg = getattr(interaction, "message", None) if interaction else None
     is_eph_msg = bool(getattr(getattr(msg, "flags", None), "ephemeral", False))
 
+    synced_view = None
+    if view is _MISSING and msg is not None:
+        try:
+            vs = getattr(getattr(interaction, "_state", None), "_view_store", None)
+            if vs is not None:
+                synced_view = getattr(vs, "_synced_message_views", {}).get(msg.id)
+        except Exception:
+            synced_view = None
+
+    kwargs = build_v2_edit_kwargs(
+        content=content,
+        embed=embed,
+        embeds=embeds,
+        view=view,
+        attachments=attachments,
+        existing_msg=msg,
+        synced_view=synced_view,
+        legacy_v1=legacy_v1,
+    )
+    out_view = kwargs.get("view", _MISSING)
+
     def _supersede_old_view(target_msg: Any = None):
-        if view is _MISSING or (view is not None and not isinstance(view, (discord.ui.View, discord.ui.LayoutView))):
+        if out_view is _MISSING or (out_view is not None and not isinstance(out_view, (discord.ui.View, discord.ui.LayoutView))):
             return
         try:
             vs = getattr(getattr(interaction, "_state", None), "_view_store", None)
             mid = getattr(target_msg, "id", None) or getattr(msg, "id", None)
             if vs is not None and mid is not None:
                 old_v = getattr(vs, "_synced_message_views", {}).get(mid)
-                if old_v is not None and old_v is not view:
+                if old_v is not None and old_v is not out_view:
                     old_v._norosi_superseded = True
                     try:
                         vs.remove_view(old_v)
@@ -883,27 +1208,27 @@ async def safe_edit_response(
         except Exception:
             pass
 
-    if view is not _MISSING and (view is None or isinstance(view, (discord.ui.View, discord.ui.LayoutView))):
+    if out_view is not _MISSING and (out_view is None or isinstance(out_view, (discord.ui.View, discord.ui.LayoutView))):
         _supersede_old_view(msg)
 
     def _sync_edited_view(edited_msg: Any = None):
         target_msg = edited_msg if edited_msg is not None else msg
-        if view is not _MISSING and isinstance(view, (discord.ui.View, discord.ui.LayoutView)):
-            revive_view_if_stopped(view)
+        if out_view is not _MISSING and isinstance(out_view, (discord.ui.View, discord.ui.LayoutView)):
+            revive_view_if_stopped(out_view)
             _supersede_old_view(target_msg)
-            if target_msg is not None and getattr(view, "message", None) is None:
+            if target_msg is not None and getattr(out_view, "message", None) is None:
                 try:
-                    view.message = target_msg
+                    out_view.message = target_msg
                 except Exception:
                     pass
             try:
                 vs = getattr(getattr(interaction, "_state", None), "_view_store", None)
                 if vs is not None:
                     mid = getattr(target_msg, "id", None) or getattr(msg, "id", None)
-                    vs.add_view(view, mid)
+                    vs.add_view(out_view, mid)
             except Exception:
                 pass
-        elif view is None:
+        elif out_view is None:
             _supersede_old_view(target_msg)
         return edited_msg
 
@@ -931,8 +1256,6 @@ async def safe_edit_response(
                 raise
         raise RuntimeError("No non-ephemeral message to fallback edit")
 
-    # safe_defer 단계에서 이미 10062(Unknown interaction)로 토큰 만료가 감지된 경우,
-    # 불필요한 response.edit_message 404 왕복 없이 즉시 채널 메시지 직접 수정 폴백 실행
     if interaction and getattr(interaction, "_norosi_expired_10062", False):
         try:
             return await _fallback_msg_edit()
@@ -1264,11 +1587,45 @@ class SafeView(discord.ui.View):
             ]
         return out
 
+    def bind_v2_payload(
+        self,
+        *,
+        embeds: Optional[Sequence[discord.Embed]] = None,
+        content: Optional[str] = None,
+        file_filenames: Optional[Sequence[str]] = None,
+    ) -> None:
+        self._v2_payload = {
+            "embeds": [e for e in (embeds or []) if isinstance(e, discord.Embed)],
+            "content": content,
+            "file_filenames": [str(f) for f in (file_filenames or []) if f],
+        }
+
+    def clear_v2_payload(self) -> None:
+        self._v2_payload = None
+
+    def has_components_v2(self) -> bool:
+        return bool(getattr(self, "_v2_payload", None)) or super().has_components_v2()
+
     def to_components(self):
         for child in list(getattr(self, "children", [])):
             self._sanitize_ui_item(child)
             self._fold_unicode_button_emoji(child)
-        return self._reflow_mobile_component_rows(super().to_components())
+        action_rows = self._reflow_mobile_component_rows(super().to_components())
+        v2p = getattr(self, "_v2_payload", None)
+        if not v2p:
+            return action_rows
+        if hasattr(self, "_build_v2_custom_components"):
+            custom = self._build_v2_custom_components(
+                v2p["embeds"], v2p["content"], v2p["file_filenames"], action_rows
+            )
+            if custom:
+                return _compact_v2_components(custom, max_total=40)
+        return build_v2_components_from_payload(
+            v2p["embeds"],
+            content=v2p["content"],
+            file_filenames=v2p["file_filenames"],
+            action_row_dicts=action_rows,
+        )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         """버튼/드롭다운 조작 시 뷰가 붙어 있는 메시지와 최근 인터랙션을 기억하고 블랙리스트·점검 모드를 검사합니다 (봇 주인은 항상 통과)."""
@@ -1625,6 +1982,447 @@ def extract_message_text(msg: Any) -> str:
     return "\n\n".join(p for p in collected if p)
 
 
+def _is_valid_v2_media_url(url: Any) -> bool:
+    return isinstance(url, str) and url.strip().startswith(("http://", "https://", "attachment://"))
+
+
+def _count_v2_components(nodes: Any) -> int:
+    """Discord Components V2 40-컴포넌트 한도 기준으로 'type' 키를 가진 모든 컴포넌트 노드를 재귀 합산합니다."""
+    if nodes is None:
+        return 0
+    if isinstance(nodes, (list, tuple)):
+        return sum(_count_v2_components(n) for n in nodes)
+    if not isinstance(nodes, dict):
+        return 0
+    total = 1 if "type" in nodes else 0
+    if isinstance(nodes.get("accessory"), dict):
+        total += _count_v2_components(nodes["accessory"])
+    if isinstance(nodes.get("components"), list):
+        total += _count_v2_components(nodes["components"])
+    return total
+
+
+def _compact_v2_components(top_nodes: list[dict], max_total: int = 40) -> list[dict]:
+    """V2 컴포넌트 트리가 max_total(Discord 40개 제한)을 넘으면 구분선 제거 → 텍스트 병합 → 컨테이너 병합 순으로 축약합니다."""
+    nodes = [n for n in (top_nodes or []) if isinstance(n, dict)]
+    if _count_v2_components(nodes) <= max_total:
+        return nodes
+
+    # Pass 1: Container 내부 Separator(type 14) 제거
+    for n in nodes:
+        if n.get("type") == 17 and isinstance(n.get("components"), list):
+            new_kids: list[dict] = []
+            for ch in n["components"]:
+                if ch.get("type") == 14 and _count_v2_components(nodes) > max_total:
+                    continue
+                new_kids.append(ch)
+            n["components"] = new_kids
+            if _count_v2_components(nodes) <= max_total:
+                return nodes
+
+    # Pass 2: Container 내부 인접 TextDisplay(type 10) 병합
+    for n in nodes:
+        if n.get("type") == 17 and isinstance(n.get("components"), list):
+            while _count_v2_components(nodes) > max_total:
+                kids = n["components"]
+                merged = False
+                for i in range(len(kids) - 1):
+                    if kids[i].get("type") == 10 and kids[i + 1].get("type") == 10:
+                        combined = f"{kids[i].get('content', '')}\n\n{kids[i + 1].get('content', '')}".strip()[:3900]
+                        kids[i] = {"type": 10, "content": combined}
+                        kids.pop(i + 1)
+                        merged = True
+                        break
+                if not merged:
+                    break
+            if _count_v2_components(nodes) <= max_total:
+                return nodes
+
+    # Pass 3: 여러 Container가 있는 경우 뒤쪽 Container 텍스트를 첫 Container로 병합
+    while _count_v2_components(nodes) > max_total:
+        c_idxs = [i for i, n in enumerate(nodes) if n.get("type") == 17]
+        if len(c_idxs) < 2:
+            break
+        first_c = nodes[c_idxs[0]]
+        last_c = nodes.pop(c_idxs[-1])
+        first_kids = first_c.setdefault("components", [])
+        extra_texts: list[str] = []
+        extra_media: list[dict] = []
+        for ch in (last_c.get("components") or []):
+            t = ch.get("type")
+            if t == 10 and ch.get("content"):
+                extra_texts.append(str(ch["content"]))
+            elif t == 9:
+                for sub in (ch.get("components") or []):
+                    if sub.get("type") == 10 and sub.get("content"):
+                        extra_texts.append(str(sub["content"]))
+            elif t == 12 and isinstance(ch.get("items"), list):
+                extra_media.extend(ch["items"])
+        if extra_texts:
+            joined = "\n\n".join(extra_texts).strip()
+            td_idx = next((i for i, k in enumerate(first_kids) if k.get("type") == 10), None)
+            if td_idx is not None:
+                merged_txt = f"{first_kids[td_idx].get('content', '')}\n\n{joined}".strip()[:3900]
+                first_kids[td_idx] = {"type": 10, "content": merged_txt}
+            elif len(joined) > 0:
+                first_kids.insert(0, {"type": 10, "content": joined[:3900]})
+        if extra_media:
+            mg_idx = next((i for i, k in enumerate(first_kids) if k.get("type") == 12), None)
+            if mg_idx is not None:
+                existing_items = first_kids[mg_idx].setdefault("items", [])
+                for it in extra_media:
+                    if len(existing_items) < 10:
+                        existing_items.append(it)
+            else:
+                first_kids.append({"type": 12, "items": extra_media[:10]})
+
+    # 최후 방어선: 여전히 40개 초과이면 Separator 및 끝쪽 TextDisplay 정리
+    if _count_v2_components(nodes) > max_total:
+        for n in nodes:
+            if n.get("type") == 17 and isinstance(n.get("components"), list):
+                n["components"] = [k for k in n["components"] if k.get("type") != 14]
+        while _count_v2_components(nodes) > max_total:
+            trimmed = False
+            for n in reversed(nodes):
+                if n.get("type") == 17 and isinstance(n.get("components"), list):
+                    kids = n["components"]
+                    td_idxs = [i for i, k in enumerate(kids) if k.get("type") == 10]
+                    if len(td_idxs) >= 2:
+                        last_i = td_idxs[-1]
+                        prev_i = td_idxs[-2]
+                        kids[prev_i]["content"] = f"{kids[prev_i].get('content', '')}\n\n{kids[last_i].get('content', '')}".strip()[:3900]
+                        kids.pop(last_i)
+                        trimmed = True
+                        break
+            if not trimmed:
+                break
+    return nodes
+
+
+def _normalize_color_int(color_val: Any, default: int = 0x5865F2) -> int:
+    if isinstance(color_val, discord.Color):
+        return int(color_val.value)
+    if isinstance(color_val, int) and not isinstance(color_val, bool):
+        return max(0, min(0xFFFFFF, color_val))
+    return default
+
+
+def _split_md_chunks(text: str, limit: int = 1800) -> list[str]:
+    if not text:
+        return []
+    if len(text) <= limit:
+        return [text]
+    chunks: list[str] = []
+    cur = ""
+    for part in text.split("\n\n"):
+        cand = f"{cur}\n\n{part}".strip() if cur else part
+        if len(cand) <= limit:
+            cur = cand
+        else:
+            if cur:
+                chunks.append(cur)
+            if len(part) <= limit:
+                cur = part
+            else:
+                for i in range(0, len(part), limit):
+                    chunks.append(part[i:i + limit])
+                cur = ""
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def build_v2_components_from_payload(
+    embeds: Sequence[discord.Embed] = (),
+    *,
+    content: Optional[str] = None,
+    file_filenames: Sequence[str] = (),
+    action_row_dicts: Sequence[dict] = (),
+    accent_color: Optional[int | discord.Color] = None,
+) -> list[dict]:
+    """임의의 Embed 리스트·본문·첨부파일·ActionRow 딕셔너리를 Discord Components V2 컨테이너 트리로 변환합니다."""
+    remaining_budget = 3900
+    referenced_attachments: set[str] = set()
+    _IMG_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+    def _clip(text: str, cap: int = 2000) -> str:
+        nonlocal remaining_budget
+        if not text or remaining_budget <= 0:
+            return ""
+        s = str(text)
+        if not s.strip():
+            return ""
+        allow = min(cap, remaining_budget)
+        out = s[:allow].rstrip() if len(s) > allow else s
+        if not out.strip():
+            return ""
+        remaining_budget -= len(out)
+        return out
+
+    def _track_url(url: str) -> None:
+        if isinstance(url, str) and url.startswith("attachment://"):
+            referenced_attachments.add(url[len("attachment://"):])
+
+    action_rows = [
+        dict(r) for r in (action_row_dicts or [])
+        if isinstance(r, dict) and r.get("components")
+    ]
+    emb_list = [e for e in (embeds or []) if isinstance(e, discord.Embed)]
+    clean_files = [str(f).strip() for f in (file_filenames or []) if f and str(f).strip()]
+    clean_content = str(content).strip() if isinstance(content, str) and content.strip() else ""
+
+    containers: list[dict] = []
+    top_prefix: list[dict] = []
+
+    if clean_content and emb_list:
+        c_clipped = _clip(clean_content, 800)
+        if c_clipped:
+            top_prefix.append({"type": 10, "content": c_clipped})
+
+    for idx, emb in enumerate(emb_list):
+        is_first = idx == 0
+        is_last = idx == len(emb_list) - 1
+        c_items: list[dict] = []
+        media_urls: list[str] = []
+
+        if is_first and accent_color is not None:
+            c_color = _normalize_color_int(accent_color)
+        elif getattr(emb, "color", None) is not None:
+            c_color = _normalize_color_int(emb.color)
+        else:
+            c_color = 0x5865F2
+
+        header_parts: list[str] = []
+        author_obj = getattr(emb, "author", None)
+        author_name = str(getattr(author_obj, "name", "") or "").strip() if author_obj else ""
+        if author_name:
+            author_url = getattr(author_obj, "url", None)
+            if isinstance(author_url, str) and author_url.startswith(("http://", "https://")):
+                header_parts.append(f"-# [{author_name}]({author_url})")
+            else:
+                header_parts.append(f"-# {author_name}")
+
+        emb_title = str(getattr(emb, "title", "") or "").strip()
+        if emb_title:
+            emb_url = getattr(emb, "url", None)
+            if isinstance(emb_url, str) and emb_url.startswith(("http://", "https://")):
+                header_parts.append(f"## [{emb_title}]({emb_url})")
+            else:
+                header_parts.append(f"## {emb_title}")
+
+        emb_desc = str(getattr(emb, "description", "") or "").strip()
+        if emb_desc:
+            header_parts.append(emb_desc)
+
+        header_md = _clip("\n".join(header_parts), 2000)
+        thumb_url = getattr(getattr(emb, "thumbnail", None), "url", None)
+        has_valid_thumb = _is_valid_v2_media_url(thumb_url)
+
+        if header_md:
+            if has_valid_thumb:
+                t_url = str(thumb_url).strip()
+                _track_url(t_url)
+                c_items.append({
+                    "type": 9,
+                    "components": [{"type": 10, "content": header_md}],
+                    "accessory": {"type": 11, "spoiler": False, "media": {"url": t_url}, "description": None},
+                })
+            else:
+                c_items.append({"type": 10, "content": header_md})
+        elif has_valid_thumb:
+            t_url = str(thumb_url).strip()
+            _track_url(t_url)
+            media_urls.append(t_url)
+
+        fields = list(getattr(emb, "fields", None) or [])
+        if fields:
+            field_blocks: list[str] = []
+            for f in fields:
+                fname = str(getattr(f, "name", "") or "").strip()
+                fval = str(getattr(f, "value", "") or "").strip()
+                if fname in ("\u200b", "\u200c", "\u200d"):
+                    fname = ""
+                if fval in ("\u200b", "\u200c", "\u200d"):
+                    fval = ""
+                if fname and fval:
+                    field_blocks.append(f"**{fname}**\n{fval}")
+                elif fval:
+                    field_blocks.append(fval)
+                elif fname:
+                    field_blocks.append(f"**{fname}**")
+            if field_blocks:
+                raw_fields_md = "\n\n".join(field_blocks)
+                chunks = _split_md_chunks(raw_fields_md, 1800)
+                added_sep = False
+                for ch_txt in chunks:
+                    fc = _clip(ch_txt, 1800)
+                    if not fc:
+                        break
+                    if c_items and not added_sep:
+                        c_items.append({"type": 14, "divider": True, "spacing": 1})
+                        added_sep = True
+                    c_items.append({"type": 10, "content": fc})
+
+        img_url = getattr(getattr(emb, "image", None), "url", None)
+        if _is_valid_v2_media_url(img_url):
+            i_url = str(img_url).strip()
+            _track_url(i_url)
+            if i_url not in media_urls:
+                media_urls.append(i_url)
+
+        if is_last and clean_files:
+            for fn in clean_files:
+                if fn in referenced_attachments:
+                    continue
+                att_url = f"attachment://{fn}"
+                if fn.lower().endswith(_IMG_EXTS):
+                    if att_url not in media_urls:
+                        media_urls.append(att_url)
+                        referenced_attachments.add(fn)
+                else:
+                    c_items.append({"type": 13, "file": {"url": att_url}, "spoiler": False})
+                    referenced_attachments.add(fn)
+
+        if media_urls:
+            c_items.append({
+                "type": 12,
+                "items": [{"media": {"url": u}, "spoiler": False} for u in media_urls[:10]],
+            })
+
+        footer_parts: list[str] = []
+        footer_txt = str(getattr(getattr(emb, "footer", None), "text", "") or "").strip()
+        if footer_txt:
+            footer_parts.append(footer_txt)
+        ts_val = getattr(emb, "timestamp", None)
+        if isinstance(ts_val, datetime.datetime):
+            footer_parts.append(f"<t:{int(ts_val.timestamp())}:f>")
+        if footer_parts:
+            f_clipped = _clip(f"-# {' · '.join(footer_parts)}", 300)
+            if f_clipped:
+                c_items.append({"type": 10, "content": f_clipped})
+
+        if not c_items:
+            c_items.append({"type": 10, "content": "·"})
+
+        containers.append({
+            "type": 17,
+            "accent_color": c_color,
+            "spoiler": False,
+            "components": c_items,
+        })
+
+    if not containers:
+        c_items = []
+        media_urls = []
+        if clean_content:
+            c_clipped = _clip(clean_content, 2000)
+            if c_clipped:
+                c_items.append({"type": 10, "content": c_clipped})
+        for fn in clean_files:
+            if fn in referenced_attachments:
+                continue
+            att_url = f"attachment://{fn}"
+            if fn.lower().endswith(_IMG_EXTS):
+                media_urls.append(att_url)
+            else:
+                c_items.append({"type": 13, "file": {"url": att_url}, "spoiler": False})
+            referenced_attachments.add(fn)
+        if media_urls:
+            c_items.append({
+                "type": 12,
+                "items": [{"media": {"url": u}, "spoiler": False} for u in media_urls[:10]],
+            })
+        if action_rows:
+            if c_items:
+                c_items.append({"type": 14, "divider": True, "spacing": 1})
+            c_items.extend(action_rows[:5])
+        if not c_items:
+            c_items.append({"type": 10, "content": "·"})
+        result = [{
+            "type": 17,
+            "accent_color": _normalize_color_int(accent_color),
+            "spoiler": False,
+            "components": c_items,
+        }]
+    else:
+        if len(containers) == 1 and action_rows:
+            containers[0]["components"].append({"type": 14, "divider": True, "spacing": 1})
+            containers[0]["components"].extend(action_rows[:5])
+            result = top_prefix + containers
+        elif action_rows:
+            result = top_prefix + containers + action_rows[:5]
+        else:
+            result = top_prefix + containers
+
+    return _compact_v2_components(result, max_total=40)
+
+
+class _V2EmbedCardView(SafeLayoutView):
+    """버튼 없는 Embed/텍스트 전용 Components V2 응답을 감싸는 경량 LayoutView"""
+
+    def __init__(self, components: Optional[list[dict]] = None):
+        super().__init__(timeout=None)
+        if components:
+            self._raw_components = list(components)
+        else:
+            self._raw_components = [{
+                "type": 17,
+                "accent_color": 0x5865F2,
+                "spoiler": False,
+                "components": [{"type": 10, "content": "·"}],
+            }]
+
+    def has_components_v2(self) -> bool:
+        return True
+
+    def is_dispatchable(self) -> bool:
+        return False
+
+    def to_components(self) -> list[dict]:
+        return list(self._raw_components)
+
+
+def build_v2_layout_from_embeds(
+    embeds: Sequence[discord.Embed],
+    *,
+    content: Optional[str] = None,
+    extra_media_urls: Optional[list[str]] = None,
+    file_filenames: Optional[list[str]] = None,
+    action_rows: Optional[list[discord.ui.ActionRow]] = None,
+    accent_color: Optional[int | discord.Color] = None,
+) -> SafeLayoutView:
+    """Embed 리스트를 Discord Components V2 SafeLayoutView(Container)로 변환합니다."""
+    emb_list = [e for e in (embeds or []) if isinstance(e, discord.Embed)]
+    f_names = list(file_filenames or [])
+    ar_dicts = [ar.to_component_dict() for ar in (action_rows or [])]
+    raw_comps = build_v2_components_from_payload(
+        emb_list,
+        content=content,
+        file_filenames=f_names,
+        action_row_dicts=ar_dicts,
+        accent_color=accent_color,
+    )
+    if extra_media_urls:
+        valid_extra = [str(u).strip() for u in extra_media_urls if _is_valid_v2_media_url(u)]
+        if valid_extra:
+            first_c = next((n for n in raw_comps if n.get("type") == 17), None)
+            if first_c is not None:
+                kids = first_c.setdefault("components", [])
+                mg = next((k for k in kids if k.get("type") == 12), None)
+                if mg is not None:
+                    items_list = mg.setdefault("items", [])
+                    for u in valid_extra:
+                        if len(items_list) < 10:
+                            items_list.append({"media": {"url": u}, "spoiler": False})
+                else:
+                    kids.append({
+                        "type": 12,
+                        "items": [{"media": {"url": u}, "spoiler": False} for u in valid_extra[:10]],
+                    })
+            raw_comps = _compact_v2_components(raw_comps, max_total=40)
+    return _V2EmbedCardView(raw_comps)
+
+
 def build_v2_layout_from_embed(
     embed: Optional[discord.Embed],
     *,
@@ -1635,87 +2433,15 @@ def build_v2_layout_from_embed(
     accent_color: Optional[int | discord.Color] = None,
 ) -> SafeLayoutView:
     """임의의 discord.Embed를 Discord Components V2 SafeLayoutView(Container)로 변환합니다."""
-    items: list[discord.ui.Item] = []
-    remaining_budget = 3900
-
-    def _clip(text: str, cap: int = 2000) -> str:
-        nonlocal remaining_budget
-        if not text or remaining_budget <= 0:
-            return ""
-        allow = min(cap, remaining_budget)
-        out = text[:allow]
-        remaining_budget -= len(out)
-        return out
-
-    if content:
-        c_txt = _clip(str(content), 600)
-        if c_txt:
-            items.append(discord.ui.TextDisplay(c_txt))
-
-    eff_color = accent_color
-    if embed is not None:
-        if eff_color is None and getattr(embed, "color", None) is not None:
-            eff_color = embed.color
-        header_parts: list[str] = []
-        if getattr(embed, "title", None):
-            header_parts.append(f"## {embed.title}")
-        if getattr(embed, "description", None):
-            header_parts.append(str(embed.description))
-        header_md = _clip("\n".join(header_parts), 2000)
-        thumb_url = getattr(getattr(embed, "thumbnail", None), "url", None)
-        if header_md:
-            if thumb_url:
-                items.append(discord.ui.Section(
-                    discord.ui.TextDisplay(header_md),
-                    accessory=discord.ui.Thumbnail(str(thumb_url)),
-                ))
-            else:
-                items.append(discord.ui.TextDisplay(header_md))
-
-        fields = list(getattr(embed, "fields", None) or [])
-        if fields:
-            field_blocks = [f"**{getattr(f, 'name', '')}**\n{getattr(f, 'value', '')}".strip() for f in fields]
-            fields_md = _clip("\n\n".join(b for b in field_blocks if b), 1800)
-            if fields_md:
-                items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-                items.append(discord.ui.TextDisplay(fields_md))
-
-        media_urls: list[str] = []
-        img_url = getattr(getattr(embed, "image", None), "url", None)
-        if img_url:
-            media_urls.append(str(img_url))
-        for u in (extra_media_urls or []):
-            if u:
-                media_urls.append(str(u))
-        if media_urls:
-            items.append(discord.ui.MediaGallery(*(discord.MediaGalleryItem(u) for u in media_urls[:10])))
-    elif extra_media_urls:
-        media_urls = [str(u) for u in extra_media_urls if u][:10]
-        if media_urls:
-            items.append(discord.ui.MediaGallery(*(discord.MediaGalleryItem(u) for u in media_urls)))
-
-    for fn in [f for f in (file_filenames or []) if f][:3]:
-        items.append(discord.ui.File(f"attachment://{fn}"))
-
-    if embed is not None:
-        footer_txt = getattr(getattr(embed, "footer", None), "text", None)
-        if footer_txt:
-            f_clipped = _clip(f"-# {footer_txt}", 300)
-            if f_clipped:
-                items.append(discord.ui.TextDisplay(f_clipped))
-
-    if action_rows:
-        items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-        for ar in action_rows[:4]:
-            if len(items) < 38:
-                items.append(ar)
-
-    if not items:
-        items.append(discord.ui.TextDisplay(" "))
-
-    lv = SafeLayoutView(timeout=None)
-    lv.add_item(discord.ui.Container(*items, accent_color=eff_color or 0x5865F2))
-    return lv
+    emb_list = [embed] if isinstance(embed, discord.Embed) else []
+    return build_v2_layout_from_embeds(
+        emb_list,
+        content=content,
+        extra_media_urls=extra_media_urls,
+        file_filenames=file_filenames,
+        action_rows=action_rows,
+        accent_color=accent_color,
+    )
 
 
 def sync_page_number_buttons(
@@ -1989,16 +2715,17 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
         inst = view_cls(**kwargs)
         if interaction.message:
             inst.message = interaction.message
+            compat_inter = wrap_v2_compat_interaction(interaction)
             view_name = getattr(view_cls, "__name__", str(view_cls))
             if hasattr(inst, "_restore_from_message"):
                 try:
-                    inst._restore_from_message(interaction)
+                    inst._restore_from_message(compat_inter)
                 except Exception as restore_err:
                     record_runtime_error(f"{view_name}._restore_from_message", restore_err)
                     print(f"⚠️ [SafeView 상태 복원 예외] {view_name}._restore_from_message: {restore_err}", flush=True)
             else:
                 try:
-                    _auto_restore_view_state(inst, interaction)
+                    _auto_restore_view_state(inst, compat_inter)
                 except Exception as auto_err:
                     record_runtime_error(f"{view_name}._auto_restore", auto_err)
                     print(f"⚠️ [SafeView 자동 복원 예외] {view_name}: {auto_err}", flush=True)
@@ -2011,17 +2738,230 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
 _RE_PAGE_NUM_P = re.compile(r"(\d+)p")
 _RE_PAGE_SLASH = re.compile(r"(\d+)\s*/\s*(\d+)")
 _RE_WHITESPACE = re.compile(r"\s+")
+_RE_MD_LINK_TEXT = re.compile(r"\[(.+?)\]\(https?://[^)]+\)")
+
+
+def reconstruct_compat_embed_from_v2(msg: Any) -> Optional[discord.Embed]:
+    """Components V2 메시지의 TextDisplay/MediaGallery 트리에서 기존 _restore_from_message 호환용 Embed를 복원합니다."""
+    if msg is None:
+        return None
+    raw_text = extract_message_text(msg)
+    if not raw_text:
+        return None
+    lines = raw_text.splitlines()
+    title = ""
+    footer_text = ""
+    body_lines: list[str] = []
+
+    first_nonempty = next((i for i, ln in enumerate(lines) if ln.strip()), None)
+    last_nonempty = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip()), None)
+
+    for idx, ln in enumerate(lines):
+        stripped = ln.strip()
+        if idx == first_nonempty and stripped.startswith("## "):
+            t_raw = stripped[3:].strip()
+            title = _RE_MD_LINK_TEXT.sub(r"\1", t_raw)
+            continue
+        if idx == last_nonempty and stripped.startswith("-# "):
+            footer_text = stripped[3:].strip()
+            continue
+        body_lines.append(ln)
+
+    body_text = "\n".join(body_lines).strip()
+    emb = discord.Embed(title=title or None, description=body_text or None)
+    if footer_text:
+        emb.set_footer(text=footer_text)
+
+    # '**필드명**\n값' 블록을 fields로도 복원
+    if body_text:
+        for block in re.split(r"\n{2,}", body_text):
+            m_fld = re.match(r"^\*\*(.+?)\*\*\n([\s\S]+)$", block.strip())
+            if m_fld:
+                f_name = m_fld.group(1).strip()
+                f_val = m_fld.group(2).strip()
+                if f_name and f_val and len(emb.fields) < 25:
+                    emb.add_field(name=f_name[:256], value=f_val[:1024], inline=False)
+    return emb
+
+
+def flatten_v2_action_rows(msg: Any) -> list[Any]:
+    """Components V2 트리 안의 모든 ActionRow(및 Section의 Button accessory)를 1차원 row 리스트로 평탄화합니다."""
+    if msg is None:
+        return []
+    rows: list[Any] = []
+    seen_ids: set[int] = set()
+
+    def _is_interactive_node(n: Any) -> bool:
+        if isinstance(n, dict):
+            return n.get("type") in (2, 3, 5, 6, 7, 8)
+        t = getattr(n, "type", None)
+        if t in (
+            discord.ComponentType.button,
+            discord.ComponentType.select,
+            discord.ComponentType.user_select,
+            discord.ComponentType.role_select,
+            discord.ComponentType.mentionable_select,
+            discord.ComponentType.channel_select,
+        ):
+            return True
+        return isinstance(
+            n,
+            (
+                discord.ui.Button,
+                discord.ui.Select,
+                discord.ui.UserSelect,
+                discord.ui.RoleSelect,
+                discord.ui.ChannelSelect,
+                discord.ui.MentionableSelect,
+            ),
+        )
+
+    def _walk(node: Any) -> None:
+        if node is None:
+            return
+        if isinstance(node, (list, tuple)):
+            for it in node:
+                _walk(it)
+            return
+        nid = id(node)
+        if nid in seen_ids:
+            return
+        seen_ids.add(nid)
+
+        if isinstance(node, dict):
+            ntype = node.get("type")
+            if ntype == 1:
+                children = [_dict_comp_to_ns(c) for c in (node.get("components") or [])]
+                rows.append(types.SimpleNamespace(children=children))
+                return
+            acc = node.get("accessory")
+            if isinstance(acc, dict) and acc.get("type") == 2:
+                rows.append(types.SimpleNamespace(children=[_dict_comp_to_ns(acc)]))
+            for c in (node.get("components") or []):
+                _walk(c)
+            return
+
+        ctype = getattr(node, "type", None)
+        if ctype == discord.ComponentType.action_row or isinstance(node, discord.ui.ActionRow):
+            kids = getattr(node, "children", None) or getattr(node, "components", None) or []
+            rows.append(types.SimpleNamespace(children=list(kids)))
+            return
+        acc = getattr(node, "accessory", None)
+        if acc is not None and _is_interactive_node(acc):
+            rows.append(types.SimpleNamespace(children=[acc]))
+        kids = getattr(node, "children", None) or getattr(node, "components", None) or []
+        if kids and any(_is_interactive_node(k) or hasattr(k, "custom_id") for k in kids):
+            rows.append(types.SimpleNamespace(children=list(kids)))
+            return
+        if kids:
+            _walk(kids)
+
+    def _dict_comp_to_ns(d: Any) -> Any:
+        if not isinstance(d, dict):
+            return d
+        opts = [
+            types.SimpleNamespace(
+                label=o.get("label", ""),
+                value=o.get("value", ""),
+                default=bool(o.get("default", False)),
+            )
+            for o in (d.get("options") or [])
+            if isinstance(o, dict)
+        ]
+        return types.SimpleNamespace(
+            type=d.get("type"),
+            custom_id=d.get("custom_id", ""),
+            label=d.get("label", ""),
+            disabled=bool(d.get("disabled", False)),
+            style=d.get("style"),
+            options=opts,
+        )
+
+    _walk(getattr(msg, "components", None) or [])
+    return rows
+
+
+class _V2CompatMessageProxy:
+    """V2 메시지를 기존 V1 embed/components 기반 _restore_from_message에 투명하게 연결하는 프록시"""
+
+    def __init__(self, msg: Any):
+        self._msg = msg
+        raw_embeds = getattr(msg, "embeds", None) or []
+        if raw_embeds:
+            self._embeds = list(raw_embeds)
+        else:
+            compat_emb = reconstruct_compat_embed_from_v2(msg)
+            self._embeds = [compat_emb] if compat_emb is not None else []
+        self._components = flatten_v2_action_rows(msg)
+
+    @property
+    def embeds(self) -> list[Any]:
+        return self._embeds
+
+    @property
+    def components(self) -> list[Any]:
+        return self._components
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._msg, name)
+
+
+class _V2CompatInteractionProxy:
+    """interaction.message만 _V2CompatMessageProxy로 감싸는 경량 프록시"""
+
+    def __init__(self, interaction: Any, msg_proxy: _V2CompatMessageProxy):
+        self._interaction = interaction
+        self._msg_proxy = msg_proxy
+
+    @property
+    def message(self) -> _V2CompatMessageProxy:
+        return self._msg_proxy
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._interaction, name)
+
+
+def wrap_v2_compat_interaction(interaction: Any) -> Any:
+    """V2 메시지면 _V2CompatInteractionProxy로 감싸고, 이미 V1이면 원본 인터랙션을 반환합니다."""
+    if interaction is None:
+        return None
+    msg = getattr(interaction, "message", None)
+    if msg is None:
+        return interaction
+    if getattr(msg, "embeds", None):
+        return interaction
+    comps = getattr(msg, "components", None) or []
+    if not comps:
+        return interaction
+    is_v2_flag = is_v2_message(msg)
+    has_v2_node = is_v2_flag or any(
+        (isinstance(c, dict) and c.get("type") in (9, 10, 12, 13, 14, 17))
+        or getattr(c, "type", None) in (
+            discord.ComponentType.section,
+            discord.ComponentType.text_display,
+            discord.ComponentType.media_gallery,
+            discord.ComponentType.file,
+            discord.ComponentType.separator,
+            discord.ComponentType.container,
+        )
+        for c in comps
+    )
+    if not has_v2_node:
+        return interaction
+    return _V2CompatInteractionProxy(interaction, _V2CompatMessageProxy(msg))
 
 
 def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -> None:
-    """커스텀 _restore_from_message가 없는 View에 대해 메시지 임베드/컴포넌트로부터 페이지·필터 상태를 자동 복원합니다."""
+    """커스텀 _restore_from_message가 없는 View에 대해 메시지 임베드/컴포넌트(V1/V2 공통)로부터 페이지·필터 상태를 자동 복원합니다."""
     msg = getattr(interaction, "message", None)
     if not msg:
         return
 
+    flat_rows = flatten_v2_action_rows(msg) or (getattr(msg, "components", []) or [])
+
     # 1. 활성 페이지 번호 버튼(:pnum: 또는 ● Np 또는 📄 X/Y) 또는 임베드 페이지 표기로부터 page / current_page 복원
     restored_page_0: Optional[int] = None
-    for row in getattr(msg, "components", []) or []:
+    for row in flat_rows:
         for comp in getattr(row, "children", []) or []:
             cid = getattr(comp, "custom_id", "") or ""
             lbl = getattr(comp, "label", "") or ""
@@ -2039,10 +2979,12 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
         if restored_page_0 is not None:
             break
 
-    if restored_page_0 is None and getattr(msg, "embeds", None):
-        emb = msg.embeds[0]
+    raw_embeds = getattr(msg, "embeds", None) or []
+    emb = raw_embeds[0] if raw_embeds else reconstruct_compat_embed_from_v2(msg)
+    if restored_page_0 is None and emb is not None:
         blob_parts = [
             getattr(emb, "title", "") or "",
+            getattr(emb, "description", "") or "",
             getattr(getattr(emb, "footer", None), "text", "") or "",
         ]
         for fld in getattr(emb, "fields", []) or []:
@@ -2069,7 +3011,7 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
                 break
 
     # 2. Select 컴포넌트의 default=True 옵션 복원
-    for row in getattr(msg, "components", []) or []:
+    for row in flat_rows:
         for comp in getattr(row, "children", []) or []:
             opts = getattr(comp, "options", None)
             if not opts:

@@ -997,7 +997,7 @@ class LifeDashboardView(core.SafeView):
             life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
         v = FarmView(interaction.user, gid, overview=ov)
-        msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
     @discord.ui.button(label="🤝 공동 농장", style=discord.ButtonStyle.primary, row=0)
@@ -1008,7 +1008,7 @@ class LifeDashboardView(core.SafeView):
             life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
         v = CommunityFarmView(interaction.user, interaction.guild, overview=ov)
-        msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
     @discord.ui.button(label="🐾 펫", style=discord.ButtonStyle.primary, row=0)
@@ -1019,7 +1019,7 @@ class LifeDashboardView(core.SafeView):
             life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
         v = PetCareView(interaction.user, gid, overview=ov)
-        msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
     @discord.ui.button(label="🍳 요리 & 버프", style=discord.ButtonStyle.secondary, row=1)
@@ -1030,7 +1030,7 @@ class LifeDashboardView(core.SafeView):
             life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
         v = CookingView(interaction.user, gid, overview=ov)
-        msg = await interaction.followup.send(embed=v.build_embed(), view=v, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
         v.message = msg
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
@@ -1059,7 +1059,7 @@ class LifeGroupCog(commands.GroupCog, name="생활", description="🌾 개인 �
             life_core.get_life_overview, interaction.guild_id or 0, interaction.user.id, interaction.user.display_name
         )
         view = LifeDashboardView(interaction.user, interaction.guild, overview=ov)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="농장", description="🌾 나만의 개인 밭에 씨앗을 심고 물주기·비료·수확·판매를 진행합니다.")
@@ -1070,7 +1070,7 @@ class LifeGroupCog(commands.GroupCog, name="생활", description="🌾 개인 �
             life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
         view = FarmView(interaction.user, gid, overview=ov)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="공동농장", description="🤝 서버 전체 유저와 함께 가꾸는 서버 공동 농장(Lv.1~10 · 일일 배당 · 공용 버프)을 엽니다.")
@@ -1080,7 +1080,7 @@ class LifeGroupCog(commands.GroupCog, name="생활", description="🌾 개인 �
             life_core.get_life_overview, interaction.guild_id or 0, interaction.user.id, interaction.user.display_name
         )
         view = CommunityFarmView(interaction.user, interaction.guild, overview=ov)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="펫", description="🐾 6종의 펫을 입양·육성하고 낚시 및 출석체크 패시브 버프를 받습니다.")
@@ -1091,7 +1091,7 @@ class LifeGroupCog(commands.GroupCog, name="생활", description="🌾 개인 �
             life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
         view = PetCareView(interaction.user, gid, overview=ov)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="요리", description="🍳 미잠금 ★1~2 물고기와 농작물로 요리를 만들어 낚시/출석 버프를 얻습니다.")
@@ -1102,7 +1102,7 @@ class LifeGroupCog(commands.GroupCog, name="생활", description="🌾 개인 �
             life_core.get_life_overview, gid, interaction.user.id, interaction.user.display_name
         )
         view = CookingView(interaction.user, gid, overview=ov)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="버프", description="⚡ 현재 나에게 적용 중인 펫 · 공동 농장 · 요리 통합 버프를 확인합니다.")
@@ -1124,7 +1124,7 @@ class LifeGroupCog(commands.GroupCog, name="생활", description="🌾 개인 �
             color=0xF59E0B,
             timestamp=datetime.datetime.now(core.KST),
         )
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
 
 
 class LifeStandaloneCog(commands.Cog):

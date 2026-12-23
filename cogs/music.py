@@ -166,7 +166,7 @@ class MusicRecommendView(core.SafeView):
         liked_raw = core.safe_get_dict(data, "user_profiles", u_key).get("liked_music")
         liked_list = [m for m in liked_raw if isinstance(m, dict)] if isinstance(liked_raw, list) else []
         view = MusicLibraryPaginationView(f"❤️ {interaction.user.display_name}님의 나만의 음악 보관함", liked_list, items_per_page=5, owner_id=interaction.user.id)
-        await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
 
 
 class MusicLibraryPaginationView(core.SafeView):
@@ -738,7 +738,7 @@ class PlaylistCreateEditModal(core.SafeModal):
         self.studio_view.data = fresh_data
         if self.parent_message:
             try:
-                await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.edit_v2(self.parent_message, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
         else:
@@ -841,7 +841,7 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
             self.studio_view.current_page = max(0, (trk_cnt - 1) // self.studio_view.items_per_page)
             if self.parent_message:
                 try:
-                    await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
+                    await core.edit_v2(self.parent_message, embed=self.studio_view.build_embed(), view=self.studio_view)
                 except Exception:
                     pass
             else:
@@ -889,7 +889,7 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
         self.studio_view.current_page = max(0, (trk_cnt - 1) // self.studio_view.items_per_page)
         if self.parent_message:
             try:
-                await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.edit_v2(self.parent_message, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
         else:
@@ -988,7 +988,7 @@ class PlaylistImportUrlModal(core.SafeModal, title="🔗 플리 링크로 통째
 
         if self.parent_message:
             try:
-                await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.edit_v2(self.parent_message, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
         else:
@@ -1740,7 +1740,7 @@ class GuildVoicePlaylistPlayer:
                 ),
                 color=0xE67E22
             )
-            await self.text_channel.send(embed=embed)
+            await core.send_v2(self.text_channel, embed=embed)
         except Exception:
             pass
 
@@ -2014,7 +2014,7 @@ class GuildVoicePlaylistPlayer:
             return
         try:
             ctrl_view = VoicePlayerControlView(self)
-            await self.control_message.edit(embed=ctrl_view.build_embed(), view=ctrl_view)
+            await core.edit_v2(self.control_message, embed=ctrl_view.build_embed(), view=ctrl_view)
         except Exception:
             pass
 
@@ -2521,7 +2521,7 @@ async def start_voice_playlist_from_interaction(
         return
 
     ctrl_view = VoicePlayerControlView(player)
-    sent_msg = await interaction.followup.send(content=msg, embed=ctrl_view.build_embed(), view=ctrl_view, wait=True)
+    sent_msg = await core.send_v2(interaction.followup, content=msg, embed=ctrl_view.build_embed(), view=ctrl_view, wait=True)
     player.control_message = sent_msg
     if getattr(sent_msg, "id", None):
         player._last_control_message_id = int(sent_msg.id)
@@ -2566,7 +2566,7 @@ async def start_voice_playlist_from_context(
         return
 
     ctrl_view = VoicePlayerControlView(player)
-    sent_msg = await ctx.send(content=msg, embed=ctrl_view.build_embed(), view=ctrl_view)
+    sent_msg = await core.send_v2(ctx, content=msg, embed=ctrl_view.build_embed(), view=ctrl_view)
     player.control_message = sent_msg
     if getattr(sent_msg, "id", None):
         player._last_control_message_id = int(sent_msg.id)
@@ -2929,7 +2929,7 @@ async def open_mood_radio_from_interaction(
     view = MoodRadioView(user=interaction.user, guild=interaction.guild, selected_mood=initial_mood)
     embed = view.build_embed()
     if interaction.response.is_done():
-        await interaction.followup.send(embed=embed, view=view, ephemeral=ephemeral, wait=True)
+        await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=ephemeral, wait=True)
     else:
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=ephemeral)
 
@@ -2994,7 +2994,7 @@ class PlaylistReorderModal(core.SafeModal, title="🔢 곡 순번 변경 (자동
         self.studio_view.current_page = idx_to // self.studio_view.items_per_page
         if self.parent_message:
             try:
-                await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.edit_v2(self.parent_message, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
         else:
@@ -3068,7 +3068,7 @@ class PlaylistBulkAddModal(core.SafeModal, title="📋 여러 곡 한꺼번에 �
         self.studio_view.current_page = max(0, (total_cnt - 1) // self.studio_view.items_per_page)
         if self.parent_message:
             try:
-                await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.edit_v2(self.parent_message, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
         else:
@@ -3181,7 +3181,7 @@ async def _mutate_owner_target_playlist(
     target_msg = parent_message or getattr(studio_view, "message", None)
     if target_msg:
         try:
-            await target_msg.edit(embed=studio_view.build_embed(), view=studio_view)
+            await core.edit_v2(target_msg, embed=studio_view.build_embed(), view=studio_view)
         except Exception:
             pass
     return res
@@ -3739,7 +3739,7 @@ class PlaylistConvenienceView(core.SafeView):
         target_msg = self.parent_message or getattr(self.studio_view, "message", None)
         if target_msg:
             try:
-                await target_msg.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.edit_v2(target_msg, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
         await core.safe_edit_response(interaction, content=f"📄 `{new_pl_copy['emoji']} {new_pl_copy['name']}` 복제 완료! ({len(new_pl_copy.get('tracks', []))}곡 복제)\n*(스튜디오가 복제된 플레이리스트로 자동 전환되었습니다)*",
@@ -3908,7 +3908,7 @@ class PlaylistTrackDetailView(core.SafeView):
             self.parent_studio.current_page = new_idx // self.parent_studio.items_per_page
             if self.parent_message:
                 try:
-                    await self.parent_message.edit(embed=self.parent_studio.build_embed(), view=self.parent_studio)
+                    await core.edit_v2(self.parent_message, embed=self.parent_studio.build_embed(), view=self.parent_studio)
                 except Exception:
                     pass
 
@@ -3962,7 +3962,7 @@ class PlaylistTrackDetailView(core.SafeView):
                 self.parent_studio.current_page = self.parent_studio.max_page
             if self.parent_message:
                 try:
-                    await self.parent_message.edit(embed=self.parent_studio.build_embed(), view=self.parent_studio)
+                    await core.edit_v2(self.parent_message, embed=self.parent_studio.build_embed(), view=self.parent_studio)
                 except Exception:
                     pass
 
@@ -4048,7 +4048,7 @@ class ImportLikedMusicView(core.SafeView):
 
         if self.parent_message:
             try:
-                await self.parent_message.edit(embed=self.studio_view.build_embed(), view=self.studio_view)
+                await core.edit_v2(self.parent_message, embed=self.studio_view.build_embed(), view=self.studio_view)
             except Exception:
                 pass
 
@@ -4431,7 +4431,7 @@ class SharedPlaylistView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
         studio = PlaylistStudioView(interaction.user, interaction.user, data)
-        await interaction.followup.send(embed=studio.build_embed(), view=studio, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=studio.build_embed(), view=studio, ephemeral=True, wait=True)
 
 
 class PlaylistStudioView(core.SafeView):
@@ -4910,14 +4910,12 @@ class PlaylistStudioView(core.SafeView):
             pass
 
         if interaction.channel:
-            await interaction.channel.send(
-                content=f"🎧 {interaction.user.mention}님이 나만의 커스텀 플레이리스트 `{cur_pl.get('emoji', '🎧')} {cur_pl.get('name')}` 플레이리스트를 공유했습니다!",
+            await core.send_v2(interaction.channel, content=f"🎧 {interaction.user.mention}님이 나만의 커스텀 플레이리스트 `{cur_pl.get('emoji', '🎧')} {cur_pl.get('name')}` 플레이리스트를 공유했습니다!",
                 embed=shared_embed,
-                view=shared_view
-            )
+                view=shared_view)
             await interaction.followup.send("✅ 현재 채널에 플레이리스트를 멋지게 공유했습니다!", ephemeral=True)
         else:
-            await interaction.followup.send(embed=shared_embed, view=shared_view, wait=True)
+            await core.send_v2(interaction.followup, embed=shared_embed, view=shared_view, wait=True)
 
     @discord.ui.button(label="URL", style=discord.ButtonStyle.secondary, row=4)
     async def import_url_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5199,12 +5197,10 @@ class MusicCog(commands.Cog):
                         return
                     _, msg_247 = await player.set_stay_247(True)
                     ctrl_view = VoicePlayerControlView(player)
-                    sent_msg = await interaction.followup.send(
-                        content=f"{start_msg}\n{msg_247}",
+                    sent_msg = await core.send_v2(interaction.followup, content=f"{start_msg}\n{msg_247}",
                         embed=ctrl_view.build_embed(),
                         view=ctrl_view,
-                        wait=True,
-                    )
+                        wait=True,)
                     player.control_message = sent_msg
                     if getattr(sent_msg, "id", None):
                         player._last_control_message_id = int(sent_msg.id)
@@ -5304,12 +5300,10 @@ class MusicCog(commands.Cog):
             studio = PlaylistStudioView(interaction.user, target_user, fresh_data, initial_pl_id=imp_pl_id)
             embed = studio.build_embed()
             embed.set_author(name=f"🎉 플레이리스트 일괄 가져오기 완료! ({meta['platform']})", icon_url=getattr(getattr(target_user, "display_avatar", None), "url", None))
-            sent_msg = await interaction.followup.send(
-                content=f"🎉 **{action_msg}**\n하단의 **`[🔊 음성채널 순차 자동재생]`** 버튼을 눌러 바로 감상하실 수 있습니다 ✨",
+            sent_msg = await core.send_v2(interaction.followup, content=f"🎉 **{action_msg}**\n하단의 **`[🔊 음성채널 순차 자동재생]`** 버튼을 눌러 바로 감상하실 수 있습니다 ✨",
                 embed=embed,
                 view=studio,
-                wait=True
-            )
+                wait=True)
             studio.message = sent_msg
             return
 
@@ -5352,11 +5346,9 @@ class MusicCog(commands.Cog):
         elif mode == "add_track" and target_user.id == interaction.user.id:
             if not 곡제목또는링크 or not 곡제목또는링크.strip():
                 studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl_id)
-                await interaction.followup.send(
-                    "ℹ️ 추가할 곡 제목이 입력되지 않아 플레이리스트를 열었습니다.",
+                await core.send_v2(interaction.followup, "ℹ️ 추가할 곡 제목이 입력되지 않아 플레이리스트를 열었습니다.",
                     embed=studio.build_embed(),
-                    view=studio, wait=True
-                )
+                    view=studio, wait=True)
                 return
             if len(selected_pl_snap.get("tracks", [])) >= 100:
                 await interaction.followup.send("❌ 하나의 플레이리스트에는 최대 **100곡**까지만 담을 수 있습니다.", ephemeral=True)
@@ -5429,12 +5421,10 @@ class MusicCog(commands.Cog):
                     )
                     return
                 studio = PlaylistStudioView(interaction.user, target_user, fresh_data, initial_pl_id=del_pl_id)
-                await interaction.followup.send(
-                    f"✅ `{d_emoji} {d_name}`에서 **{len(removed)}곡**을 삭제했습니다!\n"
+                await core.send_v2(interaction.followup, f"✅ `{d_emoji} {d_name}`에서 **{len(removed)}곡**을 삭제했습니다!\n"
                     f"{_format_removed_preview(removed)}",
                     embed=studio.build_embed(),
-                    view=studio, wait=True
-                )
+                    view=studio, wait=True)
                 return
             else:
                 studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl_id)
@@ -5456,24 +5446,20 @@ class MusicCog(commands.Cog):
             fresh_data, s_pl_id, shared_pl_copy = s_res
             if not share_ok:
                 studio = PlaylistStudioView(interaction.user, target_user, fresh_data, initial_pl_id=s_pl_id)
-                await interaction.followup.send(
-                    "⚠️ 아직 플레이리스트에 담긴 곡이 없습니다! 먼저 **`[➕ 곡 추가]`** 버튼으로 곡을 담은 뒤 공유해 보세요.",
+                await core.send_v2(interaction.followup, "⚠️ 아직 플레이리스트에 담긴 곡이 없습니다! 먼저 **`[➕ 곡 추가]`** 버튼으로 곡을 담은 뒤 공유해 보세요.",
                     embed=studio.build_embed(),
-                    view=studio, wait=True
-                )
+                    view=studio, wait=True)
                 return
             shared_view = SharedPlaylistView(target_user, shared_pl_copy)
-            await interaction.followup.send(
-                content=f"🎧 {interaction.user.mention}님이 플레이리스트 `{shared_pl_copy.get('emoji', '🎧')} {shared_pl_copy.get('name')}` 플레이리스트를 공유했습니다!",
+            await core.send_v2(interaction.followup, content=f"🎧 {interaction.user.mention}님이 플레이리스트 `{shared_pl_copy.get('emoji', '🎧')} {shared_pl_copy.get('name')}` 플레이리스트를 공유했습니다!",
                 embed=shared_view.build_embed(),
-                view=shared_view, wait=True
-            )
+                view=shared_view, wait=True)
             return
 
         studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl_id)
         if mode == "add_track" and 곡제목또는링크:
             studio.current_page = max(0, (selected_pl_track_count - 1) // studio.items_per_page)
-        sent_msg = await interaction.followup.send(embed=studio.build_embed(), view=studio, wait=True)
+        sent_msg = await core.send_v2(interaction.followup, embed=studio.build_embed(), view=studio, wait=True)
         studio.message = sent_msg
 
     @app_commands.command(name="플리가져오기", description="유튜브·스포티파이·사운드클라우드 플레이리스트 링크를 입력하면 통째로 나만의 플레이리스트로 변환합니다.")
@@ -5548,12 +5534,10 @@ class MusicCog(commands.Cog):
         studio = PlaylistStudioView(interaction.user, interaction.user, fresh_data, initial_pl_id=target_pl_id)
         embed = studio.build_embed()
         embed.set_author(name=f"🎉 플레이리스트 일괄 가져오기 완료! ({meta['platform']})", icon_url=interaction.user.display_avatar.url)
-        sent = await interaction.followup.send(
-            content=f"🎉 **{action_msg}**\n하단의 **`[🔊 음성채널 순차 자동재생]`** 버튼을 눌러 음성채널에서 바로 감상하실 수 있습니다 ✨",
+        sent = await core.send_v2(interaction.followup, content=f"🎉 **{action_msg}**\n하단의 **`[🔊 음성채널 순차 자동재생]`** 버튼을 눌러 음성채널에서 바로 감상하실 수 있습니다 ✨",
             embed=embed,
             view=studio,
-            wait=True
-        )
+            wait=True)
         studio.message = sent
 
     @app_commands.command(name="플리곡삭제", description="내 플레이리스트에서 원하는 곡을 선택하거나 번호(예: 3 / 1,4,7 / 10-15) 또는 제목으로 삭제합니다.")
@@ -5724,11 +5708,9 @@ class MusicCog(commands.Cog):
                 return
             t_pl_id, total_cnt, action_msg, fresh_data = res
             studio = PlaylistStudioView(interaction.user, interaction.user, fresh_data, initial_pl_id=t_pl_id)
-            await interaction.followup.send(
-                content=f"🎉 **{action_msg}** (총 {total_cnt}곡 수록)",
+            await core.send_v2(interaction.followup, content=f"🎉 **{action_msg}** (총 {total_cnt}곡 수록)",
                 embed=studio.build_embed(),
-                view=studio, wait=True
-            )
+                view=studio, wait=True)
             return
 
         ro_data = core.get_cached_data_ro()
@@ -5777,12 +5759,10 @@ class MusicCog(commands.Cog):
         p_meta = core.PLAYLIST_PLATFORMS.get(t_plat, core.PLAYLIST_PLATFORMS["YouTube"])
 
         dup_note = " *(중복 곡)*" if is_dup else ""
-        await interaction.followup.send(
-            content=f"✅ {p_meta['emoji']} `{t_emoji} {t_name}`의 **#{track_cnt}번째 곡**으로 추가되었습니다!{dup_note}\n"
+        await core.send_v2(interaction.followup, content=f"✅ {p_meta['emoji']} `{t_emoji} {t_name}`의 **#{track_cnt}번째 곡**으로 추가되었습니다!{dup_note}\n"
                     f"🎵 **{resolved.get('title', '제목 없음')}** — `{resolved.get('artist', '-')}`",
             embed=studio.build_embed(),
-            view=studio, wait=True
-        )
+            view=studio, wait=True)
 
     @app_commands.command(name="플리목록", description="플레이리스트 목록과 수록곡 현황을 확인합니다.")
     @app_commands.describe(유저="플레이리스트 목록을 확인할 유저 (미지정 시 본인)")
@@ -5859,7 +5839,7 @@ class MusicCog(commands.Cog):
             data = core.get_cached_data_ro()
             schedules = list(data.get("music_schedules") or [])
             hub_view = MusicScheduleHubView(schedules, target_ch, interaction.guild)
-            await interaction.followup.send(embed=hub_view.build_embed(), view=hub_view, wait=True)
+            await core.send_v2(interaction.followup, embed=hub_view.build_embed(), view=hub_view, wait=True)
             return
 
         if mode == "add":
@@ -5867,11 +5847,9 @@ class MusicCog(commands.Cog):
                 data = core.get_cached_data_ro()
                 schedules = list(data.get("music_schedules") or [])
                 hub_view = MusicScheduleHubView(schedules, target_ch, interaction.guild)
-                await interaction.followup.send(
-                    "ℹ️ `시간(HH:MM)`이 입력되지 않아 타이머 관리 보드를 열었습니다. **`[➕ 새 알림 타이머 추가]`** 버튼을 눌러보세요!",
+                await core.send_v2(interaction.followup, "ℹ️ `시간(HH:MM)`이 입력되지 않아 타이머 관리 보드를 열었습니다. **`[➕ 새 알림 타이머 추가]`** 버튼을 눌러보세요!",
                     embed=hub_view.build_embed(),
-                    view=hub_view, wait=True
-                )
+                    view=hub_view, wait=True)
                 return
             clean_time = _normalize_music_time_str(시간)
             if not clean_time:
@@ -5898,14 +5876,14 @@ class MusicCog(commands.Cog):
             hub_view = MusicScheduleHubView(schedules, target_ch, interaction.guild)
             embed = hub_view.build_embed()
             embed.title = f"✅ 새 음악 타이머 등록 완료 (`{clean_time}` — {이름})"
-            await interaction.followup.send(embed=embed, view=hub_view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, view=hub_view, wait=True)
 
         elif mode == "delete":
             if not 삭제할알림:
                 data = core.get_cached_data_ro()
                 schedules = list(data.get("music_schedules") or [])
                 hub_view = MusicScheduleHubView(schedules, target_ch, interaction.guild)
-                await interaction.followup.send("ℹ️ 아래 드롭다운 메뉴에서 삭제할 음악 알림을 선택해 주세요.", embed=hub_view.build_embed(), view=hub_view, wait=True)
+                await core.send_v2(interaction.followup, "ℹ️ 아래 드롭다운 메뉴에서 삭제할 음악 알림을 선택해 주세요.", embed=hub_view.build_embed(), view=hub_view, wait=True)
                 return
 
             def _del_sched(data: dict) -> tuple[bool, list]:
@@ -5924,7 +5902,7 @@ class MusicCog(commands.Cog):
                 await interaction.followup.send("❌ 현재 서버에서 해당 알림을 찾을 수 없습니다.", ephemeral=True)
                 return
             hub_view = MusicScheduleHubView(updated_schedules, target_ch, interaction.guild)
-            await interaction.followup.send("🗑️ 선택한 음악 알림 타이머가 삭제되었습니다.", embed=hub_view.build_embed(), view=hub_view, wait=True)
+            await core.send_v2(interaction.followup, "🗑️ 선택한 음악 알림 타이머가 삭제되었습니다.", embed=hub_view.build_embed(), view=hub_view, wait=True)
 
     @app_commands.command(name="음악추천설정", description="매일 오전 7시 음악 추천을 받을 채널과 조건을 설정합니다.")
     @app_commands.default_permissions(manage_guild=True)
@@ -6011,7 +5989,7 @@ class MusicCog(commands.Cog):
             return
 
         embed, view = self.bot.build_music_embed_and_view(track_info, prefs, is_morning=False)
-        await interaction.followup.send(embed=embed, view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
 
     @app_commands.command(name="내음악보관함", description="추천 음악에서 하트(❤️)를 눌러 보관함에 담은 곡들을 확인하고 셔플로 뽑아 듣습니다.")
     async def my_music_library_cmd(self, interaction: discord.Interaction):
@@ -6022,7 +6000,7 @@ class MusicCog(commands.Cog):
         liked_list = [m for m in liked_raw if isinstance(m, dict)] if isinstance(liked_raw, list) else []
 
         view = MusicLibraryPaginationView(f"❤️ {interaction.user.display_name}님의 나만의 음악 보관함", liked_list, items_per_page=5, owner_id=interaction.user.id)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="오디오테스트", description="음성채널에 접속하여 봇의 오디오 출력, DAVE 암호화 및 비프음(소리)을 즉시 점검합니다.")
     async def audio_test_cmd(self, interaction: discord.Interaction):
@@ -6202,7 +6180,7 @@ class MusicCog(commands.Cog):
             inline=False
         )
         embed.set_footer(text="5.0초 후 테스트 톤이 종료됩니다.")
-        await interaction.followup.send(embed=embed)
+        await core.send_v2(interaction.followup, embed=embed)
 
     @app_commands.command(name="헤드셋", description="봇의 헤드셋 끄기(청각 차단 / deafen) 상태를 켜거나 끕니다.")
     @app_commands.describe(모드="설정할 헤드셋 모드 ('토글', '끄기', '켜기' 중 선택)")

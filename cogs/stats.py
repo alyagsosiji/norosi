@@ -2149,6 +2149,44 @@ class RecruitLobbyView(core.SafeView):
         self.depart_btn.disabled = False
         self.cancel_btn.disabled = False
 
+    def _build_v2_custom_components(self, embeds, content, file_filenames, action_rows):
+        target_cid = getattr(getattr(self, "join_btn", None), "custom_id", "") or ""
+        btn_dict = None
+        rem_rows = []
+        for row in (action_rows or []):
+            kept = []
+            for comp in (row.get("components") or []):
+                if btn_dict is None and target_cid and comp.get("custom_id") == target_cid:
+                    btn_dict = dict(comp)
+                else:
+                    kept.append(comp)
+            if kept:
+                rem_rows.append({"type": 1, "components": kept})
+        base = core.build_v2_components_from_payload(
+            embeds,
+            content=content,
+            file_filenames=file_filenames,
+            action_row_dicts=rem_rows,
+        )
+        if btn_dict and base:
+            c0 = next((n for n in base if n.get("type") == 17), None)
+            if c0 and isinstance(c0.get("components"), list):
+                kids = c0["components"]
+                if kids and kids[0].get("type") == 10:
+                    kids[0] = {
+                        "type": 9,
+                        "components": [kids[0]],
+                        "accessory": btn_dict,
+                    }
+                else:
+                    title_txt = f"🎮 [{self.game}] 파티 모집 ({len(self.members)}/{self.capacity}명)"
+                    kids.insert(0, {
+                        "type": 9,
+                        "components": [{"type": 10, "content": title_txt}],
+                        "accessory": btn_dict,
+                    })
+        return base
+
     def _get_game_style(self):
         clean_g = self.game.lower()
         for k, v in GAME_EMOJIS.items():
@@ -2704,7 +2742,7 @@ async def _send_supporter_welcome_dm(bot, user_id: int, status: dict) -> bool:
             timestamp=datetime.datetime.now(core.KST),
         )
         dm_embed.set_footer(text="팀 봉화 (소유주 : 아시) • 모든 후원 혜택은 밸런스에 영향을 주지 않는 100% 치장 전용입니다.")
-        await user_obj.send(embed=dm_embed)
+        await core.send_v2(user_obj, embed=dm_embed)
         return True
     except Exception:
         return False
@@ -3793,7 +3831,7 @@ class BotStatusRefreshView(core.SafeView):
         import bot as _bot_mod
         v_embed, v_info = await _bot_mod.build_git_version_embed_and_info()
         v_view = _bot_mod.OwnerVersionUpdateView(has_pending=(v_info.get("behind_cnt", 0) > 0))
-        await interaction.followup.send(embed=v_embed, view=v_view, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=v_embed, view=v_view, ephemeral=True)
 
 
 class StatsCog(commands.Cog):
@@ -4223,13 +4261,13 @@ class StatsCog(commands.Cog):
         sent_msg = None
         if files:
             try:
-                sent_msg = await interaction.followup.send(embed=embed, files=files, view=view, wait=True)
+                sent_msg = await core.send_v2(interaction.followup, embed=embed, files=files, view=view, wait=True)
             except Exception as send_err:
                 print(f"⚠️ [stats] 랭크 카드 첨부 전송 실패 (임베드 폴백): {send_err}", flush=True)
                 fallback_embed = view.build_embed(has_card_image=False)
-                sent_msg = await interaction.followup.send(embed=fallback_embed, view=view, wait=True)
+                sent_msg = await core.send_v2(interaction.followup, embed=fallback_embed, view=view, wait=True)
         else:
-            sent_msg = await interaction.followup.send(embed=embed, view=view, wait=True)
+            sent_msg = await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         if sent_msg is not None:
             view.message = sent_msg
 
@@ -4263,7 +4301,7 @@ class StatsCog(commands.Cog):
 
         view = ServerStatsDashboardView(interaction.guild, data, tf, mode, user=interaction.user)
         embed = view.build_embed()
-        await interaction.followup.send(embed=embed, view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
 
     @staticmethod
     def _collect_host_metrics_sync() -> dict:
@@ -4865,7 +4903,7 @@ class StatsCog(commands.Cog):
         selected_mode = "summary" if (버전 and 버전.value == "summary") else "detailed"
         embed = await self._build_bot_status_embed(interaction.user.display_name, mode=selected_mode)
         view = BotStatusRefreshView(self, interaction.user.id, mode=selected_mode)
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True)
 
     @commands.command(name="봇상태")
     async def prefix_bot_status(self, ctx: commands.Context, mode_arg: Optional[str] = None):
@@ -4877,7 +4915,7 @@ class StatsCog(commands.Cog):
         selected_mode = "summary" if norm in ("요약", "간단", "간략", "summary", "short", "compact", "s") else "detailed"
         embed = await self._build_bot_status_embed(ctx.author.display_name, mode=selected_mode)
         view = BotStatusRefreshView(self, ctx.author.id, mode=selected_mode)
-        await ctx.send(embed=embed, view=view)
+        await core.send_v2(ctx, embed=embed, view=view)
 
     @app_commands.command(name="후원", description="💖 팀 봉화 (소유주 : 아시) 후원 안내 및 후원자 전용 치장 혜택·법적 고지를 확인합니다.")
     async def sponsor_cmd(self, interaction: discord.Interaction):
@@ -5003,7 +5041,7 @@ class StatsCog(commands.Cog):
             notice_msg = f"✅ <@{target_uid}> (`{target_uid}`) 님에 대한 **`{mapped}`** 처리가 완료되었습니다."
         view = SupporterManageView(self.bot, ctx.author.id, target_user_id=target_uid)
         embed = await asyncio.to_thread(view.build_embed, notice_msg)
-        await ctx.send(embed=embed, view=view)
+        await core.send_v2(ctx, embed=embed, view=view)
 
     @app_commands.command(name="초대", description="🤖 norosi 봇 초대 링크와 서포트 서버 안내를 확인합니다.")
     async def invite_cmd(self, interaction: discord.Interaction):
@@ -5062,11 +5100,9 @@ class StatsCog(commands.Cog):
         data = await asyncio.to_thread(core.load_data)
         live_bonus = self._get_live_user_msg_bonus(interaction.guild_id or 0, target.id)
         embed = build_user_profile_embed(interaction, target, data, live_msg_bonus=live_bonus)
-        await interaction.followup.send(
-            embed=embed,
+        await core.send_v2(interaction.followup, embed=embed,
             view=UserProfileInspectView(interaction.user.id, target_user=target),
-            wait=True,
-        )
+            wait=True,)
 
     # ==========================================
     # 카테고리 4 - 2: /날씨 (실시간 기상 & 미세먼지 & 시간별 강수 예보)
@@ -5085,7 +5121,7 @@ class StatsCog(commands.Cog):
             return
 
         view = WeatherRefreshView(지역, w_info, user=interaction.user)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     # ==========================================
     # 카테고리 1 - 2: /끝말잇기 (실시간 끝말잇기 배틀 — 두음법칙 완벽 적용)
@@ -5115,7 +5151,7 @@ class StatsCog(commands.Cog):
             first_word = random.choice(["세카이", "음악", "별자리", "피아노", "출석", "콘서트", "하늘", "무지개", "기차", "바다"])
 
         view = WordChainGameView(interaction.user, 상대유저, first_word)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     # ==========================================
     # 카테고리 1 - 3: /러시안룰렛
@@ -5132,7 +5168,7 @@ class StatsCog(commands.Cog):
     ):
         await core.safe_defer(interaction, ephemeral=False)
         view = RussianRouletteView(interaction.user, bullets=실탄수, bet_crystals=0)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     # ==========================================
     # 카테고리 1 - 1: /건의
@@ -5207,7 +5243,7 @@ class StatsCog(commands.Cog):
                 reply_method=reply_method,
             )
             embed = build_suggestion_result_embed(entry)
-            await interaction.followup.send(embed=embed, ephemeral=True)
+            await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
             return
 
         # 2. 유형·제목·내용·이메일 중 하나라도 입력되었으면 작성 창을 바로 열어(기존 입력 자동 채움) 편의성 극대화
@@ -5354,7 +5390,7 @@ class StatsCog(commands.Cog):
                 color=discord.Color.from_rgb(0, 204, 221),
                 timestamp=now_kst
             )
-            await interaction.followup.send(embed=embed, file=file, ephemeral=True)
+            await core.send_v2(interaction.followup, embed=embed, file=file, ephemeral=True)
 
         else:
             # 봇 DB 전체 백업 (락 보호 스냅샷 + 워커 스레드 직렬화)
@@ -5391,7 +5427,7 @@ class StatsCog(commands.Cog):
                 color=discord.Color.green(),
                 timestamp=now_kst
             )
-            await interaction.followup.send(embed=embed, file=file, ephemeral=True)
+            await core.send_v2(interaction.followup, embed=embed, file=file, ephemeral=True)
 
     # ==========================================
     # /모집: 프로세카 및 모든 게임 올인원 파티 모집 (직접 작성 모달 & 자유 입력)
@@ -6024,7 +6060,7 @@ class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 탄�
         if can_replace:
             await core.safe_edit_response(interaction, embed=new_view.build_embed(), view=new_view)
         else:
-            await interaction.followup.send(embed=new_view.build_embed(), view=new_view)
+            await core.send_v2(interaction.followup, embed=new_view.build_embed(), view=new_view)
 
 
 # ==========================================
@@ -6176,7 +6212,7 @@ class SuggestionOwnerReplyModal(core.SafeModal):
         )
         reply_emb.set_footer(text="추가 문의는 /건의 또는 공식 서포트 서버(/초대)를 이용해 주세요.")
         try:
-            await target_user.send(embed=reply_emb)
+            await core.send_v2(target_user, embed=reply_emb)
         except discord.Forbidden:
             email_hint = f"\n• **작성된 회신 이메일:** `{self.reply_view.reply_email}`" if self.reply_view.reply_email else ""
             await interaction.followup.send(
@@ -6360,7 +6396,7 @@ async def save_and_notify_suggestion(
                     if (not is_anonymous and getattr(user, "id", 0))
                     else None
                 )
-                await owner.send(embed=owner_embed, view=reply_view)
+                await core.send_v2(owner, embed=owner_embed, view=reply_view)
         except Exception as e:
             print(f"ℹ️ 봇 소유자 건의 알림 DM 전송 생략: {e}", flush=True)
 

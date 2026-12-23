@@ -274,7 +274,7 @@ async def send_hsr_warp_result(
                 pass
         else:
             try:
-                intro_msg = await interaction.followup.send(embed=intro_embed, wait=True)
+                intro_msg = await core.send_v2(interaction.followup, embed=intro_embed, wait=True)
             except Exception:
                 intro_msg = None
         img_results, det_results, grid_buf, _ = await asyncio.gather(img_coro, det_coro, grid_coro, asyncio.sleep(3.5))
@@ -388,7 +388,7 @@ async def send_hsr_warp_result(
 
     if intro_msg is not None:
         try:
-            await intro_msg.edit(embeds=embeds, attachments=files, view=view)
+            await core.edit_v2(intro_msg, embeds=embeds, attachments=files, view=view)
             return
         except Exception:
             try:
@@ -398,14 +398,14 @@ async def send_hsr_warp_result(
 
     try:
         if files:
-            await interaction.followup.send(embeds=embeds, files=files, view=view, wait=True)
+            await core.send_v2(interaction.followup, embeds=embeds, files=files, view=view, wait=True)
         else:
-            await interaction.followup.send(embeds=embeds, view=view, wait=True)
+            await core.send_v2(interaction.followup, embeds=embeds, view=view, wait=True)
     except discord.HTTPException:
         main_embed.set_image(url=None)
         for sp_e, sp_it in splash_pairs:
             sp_e.set_image(url=hsr_core.get_hsr_primary_image_url(sp_it, True))
-        await interaction.followup.send(embeds=embeds, view=view, wait=True)
+        await core.send_v2(interaction.followup, embeds=embeds, view=view, wait=True)
 
 
 # ==========================================
@@ -2558,7 +2558,7 @@ class HSRProfileEditModal(core.SafeModal, title="✏️ 스타레일 개척자 �
         emb = _build_hsr_profile_embed(interaction.user, u_data)
         if interaction.message is not None:
             try:
-                await interaction.message.edit(embed=emb, view=self.parent_view)
+                await core.edit_v2(interaction.message, embed=emb, view=self.parent_view)
             except Exception:
                 pass
         msg = "✅ 스타레일 개척자 프로필이 업데이트되었습니다!"
@@ -2873,7 +2873,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         u_data, warn_note = await asyncio.to_thread(_update_and_load)
         emb = _build_hsr_profile_embed(target, u_data)
         view = HSRProfileView(guild_id, target)
-        await interaction.followup.send(embed=emb, view=view)
+        await core.send_v2(interaction.followup, embed=emb, view=view)
         if warn_note:
             await interaction.followup.send(warn_note, ephemeral=True)
 
@@ -2994,7 +2994,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
             ),
             color=discord.Color.from_rgb(174, 114, 255),
         )
-        await interaction.followup.send(embed=emb, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=emb, ephemeral=True)
 
     @app_commands.command(name="서버초기화", description="🧹 [봇 주인 전용] 전 서버 통합 스타레일 워프/보관함 데이터를 초기화합니다")
     async def reset_guild_cmd(self, interaction: discord.Interaction):

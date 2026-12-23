@@ -387,10 +387,8 @@ async def _perform_close_ticket(
         log_ch = guild.get_channel(int(log_cid))
         if log_ch and hasattr(log_ch, "send"):
             try:
-                await log_ch.send(
-                    embed=archive_embed,
-                    file=discord.File(io.BytesIO(raw_bytes), filename=filename),
-                )
+                await core.send_v2(log_ch, embed=archive_embed,
+                    file=discord.File(io.BytesIO(raw_bytes), filename=filename),)
             except Exception as le:
                 print(f"⚠️ [티켓 로그 채널 전송 실패] {le}", flush=True)
 
@@ -476,7 +474,7 @@ async def _backup_open_ticket_before_delete(guild, channel, rec: dict, actor):
             color=0xEF4444,
             timestamp=datetime.datetime.now(core.KST),
         )
-        await log_ch.send(embed=log_embed, file=discord.File(io.BytesIO(txt_buf.getvalue()), filename=filename))
+        await core.send_v2(log_ch, embed=log_embed, file=discord.File(io.BytesIO(txt_buf.getvalue()), filename=filename))
     except Exception:
         pass
 
@@ -531,7 +529,7 @@ async def _handle_ticket_claim(interaction: discord.Interaction, view: Any) -> N
         cfg = ticket_core.get_ticket_config(interaction.guild.id)
         is_v2_msg = bool(
             core.is_layout_view(view)
-            or getattr(getattr(getattr(interaction, "message", None), "flags", None), "is_components_v2", False)
+            or core.is_v2_message(getattr(interaction, "message", None))
         )
         if is_v2_msg:
             opener_m = await _resolve_member_for_ticket(interaction.guild, int(rec.get("opener_id", 0) or 0))
@@ -1000,7 +998,7 @@ class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 
             if panel_ch and hasattr(panel_ch, "fetch_message"):
                 try:
                     panel_msg = await panel_ch.fetch_message(int(panel_msg_id))
-                    is_v2_panel = bool(getattr(getattr(panel_msg, "flags", None), "is_components_v2", False))
+                    is_v2_panel = core.is_v2_message(panel_msg)
                     if is_v2_panel:
                         g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
                         await panel_msg.edit(view=TicketPanelV2View(
@@ -1020,7 +1018,7 @@ class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 
         if self.config_view is not None and getattr(self.config_view, "message", None) is not None:
             try:
                 embed = _build_ticket_config_embed(cfg, guild)
-                await self.config_view.message.edit(embed=embed, view=self.config_view)
+                await core.edit_v2(self.config_view.message, embed=embed, view=self.config_view)
             except Exception:
                 pass
 
@@ -1624,7 +1622,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             cfg = ticket_core.get_ticket_config(interaction.guild.id)
         embed = _build_ticket_config_embed(cfg, interaction.guild)
         view = TicketConfigRoleView(guild_id=interaction.guild.id, author_id=interaction.user.id)
-        sent_msg = await interaction.followup.send(content=warn_msg, embed=embed, view=view, ephemeral=True, wait=True)
+        sent_msg = await core.send_v2(interaction.followup, content=warn_msg, embed=embed, view=view, ephemeral=True, wait=True)
         view.message = sent_msg
 
     @app_commands.command(name="패널생성", description="[관리자] 1:1 문의 티켓 패널을 지정 채널에 생성합니다.")
@@ -1882,7 +1880,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             color=0x38BDF8,
             timestamp=datetime.datetime.now(core.KST),
         )
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
 
 
 class TicketStandaloneCog(commands.Cog):

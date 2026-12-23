@@ -2989,7 +2989,7 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
 
         view = EmojiUpscaleConfigView(bot=self.bot, guild_id=interaction.guild.id)
         emb = build_emoji_upscale_embed(interaction.guild, interaction.channel, enabled)
-        await interaction.followup.send(embed=emb, view=view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=emb, view=view, ephemeral=True, wait=True)
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(EmojiUpscaleCog(bot))

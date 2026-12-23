@@ -311,13 +311,13 @@ class AttendanceCalendarView(core.SafeView):
         self.check_now_btn.disabled = True
         self.check_now_btn.label = "✅ 출석 완료"
         try:
-            await interaction.message.edit(embed=self.build_embed(), view=self)
+            await core.edit_v2(interaction.message, embed=self.build_embed(), view=self)
         except Exception:
             pass
         if file:
-            await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, file=file, view=view, wait=True)
         else:
-            await interaction.followup.send(embed=embed, view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
 
     @discord.ui.button(label="🏆 출석랭킹", style=discord.ButtonStyle.secondary, row=0)
     async def rank_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -325,7 +325,7 @@ class AttendanceCalendarView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         init_scope = "guild" if interaction.guild else "global"
         view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="📖 카드도감", style=discord.ButtonStyle.success, row=1)
     async def pokedex_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -333,7 +333,7 @@ class AttendanceCalendarView(core.SafeView):
         guild_id = interaction.guild_id or 0
         stats = await asyncio.to_thread(core.get_card_pokedex_stats, guild_id, interaction.user.id)
         view = CardPokedexView(interaction.user, stats, guild_id=guild_id)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_cal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -385,7 +385,7 @@ class AttendanceQuickActionView(core.SafeView):
             interaction.user.display_name
         )
         view = AttendanceCalendarView(self.bot_instance, interaction.user, cal_info)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="☀️ 일일 루틴", style=discord.ButtonStyle.success, row=0)
     async def open_daily_routine(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -396,7 +396,7 @@ class AttendanceQuickActionView(core.SafeView):
         gid = interaction.guild_id or 0
         view = routine_cog.DailyRoutineHubView(self.bot_instance or interaction.client, interaction.user, gid)
         await view.reload()
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @discord.ui.button(label="🏆 출석랭킹", style=discord.ButtonStyle.secondary, row=0)
@@ -407,7 +407,7 @@ class AttendanceQuickActionView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         init_scope = "guild" if interaction.guild else "global"
         view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="🌱 오늘목표", style=discord.ButtonStyle.secondary, row=0)
     async def open_todo_grass(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -422,7 +422,7 @@ class AttendanceQuickActionView(core.SafeView):
 
         profile = await core.async_mutate_data(_ensure_todo)
         view = TodoTrackerView(interaction.user, profile)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="📖 카드도감", style=discord.ButtonStyle.secondary, row=1)
     async def open_pokedex(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -432,7 +432,7 @@ class AttendanceQuickActionView(core.SafeView):
         guild_id = interaction.guild_id or 0
         stats = await asyncio.to_thread(core.get_card_pokedex_stats, guild_id, interaction.user.id)
         view = CardPokedexView(interaction.user, stats, guild_id=guild_id)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="🎟️ 주간추첨", style=discord.ButtonStyle.primary, row=1)
     async def open_weekly_lottery(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -440,7 +440,7 @@ class AttendanceQuickActionView(core.SafeView):
         import cogs.economy as econ_cog
         gid = interaction.guild_id or 0
         view = econ_cog.LotteryStudioView(interaction.user, gid)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="🌾 내 농장", style=discord.ButtonStyle.success, row=1)
     async def open_my_farm(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -450,7 +450,7 @@ class AttendanceQuickActionView(core.SafeView):
         import cogs.life as life_cog
         gid = interaction.guild_id or 0
         view = life_cog.FarmView(interaction.user, gid)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="⚙️ /설정", style=discord.ButtonStyle.secondary, row=1)
     async def open_quick_menu(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -464,13 +464,13 @@ class AttendanceQuickActionView(core.SafeView):
                 guild=interaction.guild,
                 data=data,
             )
-            msg = await interaction.followup.send(embed=dash_view.build_embed(), view=dash_view, ephemeral=True, wait=True)
+            msg = await core.send_v2(interaction.followup, embed=dash_view.build_embed(), view=dash_view, ephemeral=True, wait=True)
             dash_view.message = msg
             return
         except Exception:
             pass
         menu_view = QuickMenuHubView(self.bot_instance, interaction.user, interaction.guild, data)
-        msg = await interaction.followup.send(embed=menu_view.build_embed(), view=menu_view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=menu_view.build_embed(), view=menu_view, ephemeral=True, wait=True)
         menu_view.message = msg
 
 
@@ -531,9 +531,9 @@ class CommandRemoteSelect(discord.ui.Select):
             await core.safe_defer(interaction)
             embed, file, view = await execute_and_build_attendance_response(interaction, self.bot_instance)
             if file:
-                await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
+                await core.send_v2(interaction.followup, embed=embed, file=file, view=view, wait=True)
             else:
-                await interaction.followup.send(embed=embed, view=view, wait=True)
+                await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         elif val == "att_calendar":
             await core.safe_defer(interaction)
             guild_id = interaction.guild_id or 0
@@ -546,13 +546,13 @@ class CommandRemoteSelect(discord.ui.Select):
                 interaction.user.display_name
             )
             view = AttendanceCalendarView(self.bot_instance, interaction.user, cal_info)
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         elif val == "att_rank":
             await core.safe_defer(interaction)
             data = await asyncio.to_thread(core.load_data)
             init_scope = "guild" if interaction.guild else "global"
             view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         elif val == "todo":
             await core.safe_defer(interaction)
 
@@ -563,13 +563,13 @@ class CommandRemoteSelect(discord.ui.Select):
 
             profile = await core.async_mutate_data(_ensure_todo)
             view = TodoTrackerView(interaction.user, profile)
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         elif val == "forecast":
             await core.safe_defer(interaction)
             now = datetime.datetime.now(core.KST)
             view = EventForecastView(interaction.user, now.year, now.month)
             embed = await asyncio.to_thread(view.build_embed)
-            await interaction.followup.send(embed=embed, view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         elif val in ("genshin_10", "genshin_wish"):
             import cogs.genshin as genshin_mod
             pv = genshin_mod.GenshinPullAgainView(interaction.user, banner_key="char1", skip_anim=False, practice=False, last_count=10)
@@ -610,7 +610,7 @@ class CommandRemoteSelect(discord.ui.Select):
                     g_lines.append(f"• **{g_name}** (종료: `{g_end_dt}`)")
                 embed.add_field(name=f"🎰 현재 진행 중인 가챠 배너 ({len(gachas)}개)", value="\n".join(g_lines), inline=False)
             action_view = EventInfoView(self.bot_instance, interaction.user)
-            await interaction.followup.send(embed=embed, view=action_view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, view=action_view, wait=True)
         elif val in ("pull_1", "pull_10"):
             count = 1 if val == "pull_1" else 10
             repull_view = GachaPullAgainView(interaction.user, guild_id=interaction.guild_id or 0)
@@ -625,7 +625,7 @@ class CommandRemoteSelect(discord.ui.Select):
             await core.safe_defer(interaction)
             from cogs.fishing import FishingRankingView
             view = FishingRankingView(interaction.user, guild_id=interaction.guild_id or 0)
-            msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         elif val == "my_chars":
             await core.safe_defer(interaction)
@@ -633,13 +633,13 @@ class CommandRemoteSelect(discord.ui.Select):
             u_key = str(interaction.user.id)
             user_cards_dict = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
             view = MyInventoryView(interaction.user, list(user_cards_dict.values()), items_per_page=10, guild_id=interaction.guild_id or 0)
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         elif val == "pokedex":
             await core.safe_defer(interaction)
             guild_id = interaction.guild_id or 0
             stats = await asyncio.to_thread(core.get_card_pokedex_stats, guild_id, interaction.user.id)
             view = CardPokedexView(interaction.user, stats, guild_id=guild_id)
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         elif val == "dup_convert":
             await core.safe_defer(interaction, ephemeral=True)
             guild_id = interaction.guild_id or 0
@@ -649,15 +649,15 @@ class CommandRemoteSelect(discord.ui.Select):
         elif val == "wardrobe":
             await core.safe_defer(interaction)
             view = CharacterCostumeWardrobeView(interaction.user, guild_id=interaction.guild_id or 0)
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         elif val == "master_rank":
             await core.safe_defer(interaction)
             view = MasterRankView(interaction.user, guild_id=interaction.guild_id or 0)
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         elif val == "sekai_live":
             await core.safe_defer(interaction)
             view = SekaiLiveView(interaction.user, guild_id=interaction.guild_id or 0)
-            await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         elif val == "profile":
             gacha_cog = self.bot_instance.get_cog("GachaCog")
             if gacha_cog:
@@ -679,7 +679,7 @@ class CommandRemoteSelect(discord.ui.Select):
                 await interaction.followup.send(f"❌ **음악 추천 실패:** {error}", ephemeral=True)
                 return
             embed, view = self.bot_instance.build_music_embed_and_view(track_info, prefs, is_morning=False)
-            await interaction.followup.send(embed=embed, view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         elif val == "music_vault":
             music_cog = self.bot_instance.get_cog("MusicCog")
             if music_cog:
@@ -688,7 +688,7 @@ class CommandRemoteSelect(discord.ui.Select):
             await core.safe_defer(interaction)
             data = await asyncio.to_thread(core.load_data)
             studio = PlaylistStudioView(interaction.user, interaction.user, data)
-            await interaction.followup.send(embed=studio.build_embed(), view=studio, wait=True)
+            await core.send_v2(interaction.followup, embed=studio.build_embed(), view=studio, wait=True)
         elif val == "dday_list":
             dday_cog = self.bot_instance.get_cog("DDayCog")
             if dday_cog:
@@ -714,12 +714,12 @@ class CommandRemoteSelect(discord.ui.Select):
             send_kw: dict = {"embed": embed, "view": view, "wait": True}
             if banner_file is not None:
                 send_kw["file"] = banner_file
-            await interaction.followup.send(**send_kw)
+            await core.send_v2(interaction.followup, **send_kw)
         elif val == "reminder":
             await core.safe_defer(interaction, ephemeral=True)
             data = await asyncio.to_thread(core.load_data)
             view = ReminderHubView(interaction.user, interaction.channel_id, interaction.guild_id, data)
-            await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         elif val == "weather":
             stats_cog = self.bot_instance.get_cog("StatsCog")
             if stats_cog:
@@ -746,7 +746,7 @@ class CommandRemoteSelect(discord.ui.Select):
             u_key = str(interaction.user.id)
             prof = core.ensure_user_profile(data, u_key, interaction.user.display_name)
             view = SecretDDayHubView(interaction.user, core.as_dict(prof.get("secret_ddays")))
-            await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         elif val == "partner":
             dday_cog = self.bot_instance.get_cog("DDayCog")
             if dday_cog:
@@ -1005,7 +1005,7 @@ class TodoTrackerView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         rec = core.get_user_recurring_todos(data, interaction.user.id)
         rv = RecurringTodoManageView(interaction.user, rec, parent_todo_view=self, parent_message=interaction.message)
-        await interaction.followup.send(embed=rv.build_embed(), view=rv, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=rv.build_embed(), view=rv, ephemeral=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_todo_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1085,7 +1085,7 @@ class RecurringTodoManageView(core.SafeView):
             self.parent_todo_view.profile = core.ensure_user_profile(data, str(self.user.id), self.user.display_name)
             core.ensure_user_todo_today(self.parent_todo_view.profile)
             self.parent_todo_view.update_select_options()
-            await self.parent_message.edit(embed=self.parent_todo_view.build_embed(), view=self.parent_todo_view)
+            await core.edit_v2(self.parent_message, embed=self.parent_todo_view.build_embed(), view=self.parent_todo_view)
         except Exception:
             pass
 
@@ -1191,7 +1191,7 @@ class NotifyDndTimeModal(core.SafeModal, title="🌙 방해금지(DND) 시간 �
         self.parent_view.dnd = updated_dnd
         self.parent_view._rebuild()
         try:
-            await interaction.response.edit_message(embed=self.parent_view.build_embed(), view=self.parent_view)
+            await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
         except Exception:
             await core.safe_send_response(
                 interaction,
@@ -1747,7 +1747,7 @@ class DDayQuickAddModal(core.SafeModal, title="📅 새 D-Day & 전광판 채널
             msg = getattr(self.board_view, "message", None)
             if msg:
                 try:
-                    await msg.edit(embed=self.board_view.build_embed(), view=self.board_view)
+                    await core.edit_v2(msg, embed=self.board_view.build_embed(), view=self.board_view)
                 except Exception:
                     pass
             return
@@ -1926,7 +1926,7 @@ class DDayCategoryPickView(core.SafeView):
             if msg is not None:
                 emb_builder = getattr(self.parent_view, "build_current_embed", None) or getattr(self.parent_view, "build_embed", None)
                 if callable(emb_builder):
-                    await msg.edit(embed=emb_builder(), view=self.parent_view)
+                    await core.edit_v2(msg, embed=emb_builder(), view=self.parent_view)
         except Exception:
             pass
 
@@ -2353,11 +2353,9 @@ class DDayChannelSetupView(core.SafeView):
             parent_view=self,
             mode="attach",
         )
-        await interaction.followup.send(
-            embed=pick_view.build_embed(),
+        await core.send_v2(interaction.followup, embed=pick_view.build_embed(),
             view=pick_view,
-            ephemeral=True,
-        )
+            ephemeral=True,)
 
     async def _on_add_clicked(self, interaction: discord.Interaction):
         await interaction.response.send_modal(DDayQuickAddModal(self))
@@ -2392,7 +2390,7 @@ class DDayChannelSetupView(core.SafeView):
         await core.safe_defer(interaction)
         data = await asyncio.to_thread(core.load_data)
         view = DDayListBoardView(self.bot_instance or interaction.client, interaction.user, data, guild=interaction.guild)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
 
@@ -2619,7 +2617,7 @@ class DDayListBoardView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
         view = DDayChannelSetupView(self.bot_instance or interaction.client, interaction.user, interaction.guild, data)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @discord.ui.button(label="🗑️ 삭제", style=discord.ButtonStyle.danger, row=1)
@@ -2646,7 +2644,7 @@ class DDayListBoardView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         from cogs.dashboard import MasterDashboardView
         view = MasterDashboardView(self.bot_instance or interaction.client, interaction.user, interaction.guild, data)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
 
@@ -3042,7 +3040,7 @@ class PartnerHubView(core.SafeView):
                 shared_list.append(m)
 
         view = MusicLibraryPaginationView("💑 우리만의 공유 음악 보관함", shared_list, items_per_page=5)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.select(placeholder="🗑️ 삭제할 공동 D-Day 일정을 선택하세요...", row=1, options=[discord.SelectOption(label="선택", value="NONE")])
     async def del_dday_select(self, interaction: discord.Interaction, select: discord.ui.Select):
@@ -3282,7 +3280,7 @@ class DDayDeleteSelect(discord.ui.Select):
                 parent_msg = getattr(self.parent_board_view, "message", None)
                 if parent_msg is not None:
                     try:
-                        await parent_msg.edit(embed=self.parent_board_view.build_embed(), view=self.parent_board_view)
+                        await core.edit_v2(parent_msg, embed=self.parent_board_view.build_embed(), view=self.parent_board_view)
                     except Exception:
                         pass
 
@@ -3613,7 +3611,7 @@ class DDayCog(commands.Cog):
             color=core.get_embed_color(diff)
         )
         if not return_embed_only:
-            await interaction.followup.send(embed=embed)
+            await core.send_v2(interaction.followup, embed=embed)
         return embed
 
 
@@ -3630,9 +3628,9 @@ class DDayCog(commands.Cog):
         await core.safe_defer(interaction)
         embed, file, view = await execute_and_build_attendance_response(interaction, self.bot)
         if file:
-            await interaction.followup.send(embed=embed, file=file, view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, file=file, view=view, wait=True)
         else:
-            await interaction.followup.send(embed=embed, view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
 
     @app_commands.command(name="출석달력", description="이번 달 출석한 날짜를 시각적 캘린더로 확인하고 개근 보상 마일스톤(7/14/21/28일) 현황을 조회합니다.")
     @app_commands.describe(유저="(선택) 다른 유저의 이번 달 서버 출석 캘린더를 확인합니다.")
@@ -3649,7 +3647,7 @@ class DDayCog(commands.Cog):
             target_user.display_name
         )
         view = AttendanceCalendarView(self.bot, target_user, cal_info)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="출석랭킹", description="현재 서버 또는 전체 서버의 출석체크 순위(누적 출석일 / 연속 출석일)를 확인합니다.")
     @app_commands.describe(
@@ -3678,7 +3676,7 @@ class DDayCog(commands.Cog):
         init_sort = 기준.value if 기준 else "total"
 
         view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort=init_sort)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="오늘목표", description="오늘의 할 일(To-Do)을 체크하고 최근 7일간의 은하수 잔디(🌌🌠🌑)를 심습니다.")
     @app_commands.describe(
@@ -3703,7 +3701,7 @@ class DDayCog(commands.Cog):
 
         profile = await asyncio.to_thread(_load_or_add_todo)
         view = TodoTrackerView(interaction.user, profile)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
 
     @app_commands.command(name="알림설정", description="오전 9시 D-Day 알림을 받을 텍스트 채널과 디데이 채널이 생성될 기본 카테고리를 설정합니다.")
@@ -3822,7 +3820,7 @@ class DDayCog(commands.Cog):
 
         data = await asyncio.to_thread(core.load_data)
         view = DDayListBoardView(self.bot, interaction.user, data, guild=interaction.guild)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="지나간디데이", description="목표일이 지나 추억 보관소로 이동된 지난 D-Day 일정들을 모아봅니다.")
@@ -3835,7 +3833,7 @@ class DDayCog(commands.Cog):
 
         data = await asyncio.to_thread(core.load_data)
         view = DDayListBoardView(self.bot, interaction.user, data, guild=interaction.guild, initial_filter="past")
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="비밀디데이", description="나만 볼 수 있는 비밀 디데이와 타임캡슐(목표일 오전 9시 DM 발송)을 관리합니다.")
@@ -3873,14 +3871,12 @@ class DDayCog(commands.Cog):
             s_ddays = core.ensure_dict_path(profile, "secret_ddays")
             hub_view = SecretDDayHubView(interaction.user, s_ddays)
             if mode == "add":
-                await interaction.followup.send(
-                    "ℹ️ 아래 **`[➕ 비밀 디데이 & 타임캡슐 추가]`** 버튼을 눌러 간편하게 등록해 보세요!",
+                await core.send_v2(interaction.followup, "ℹ️ 아래 **`[➕ 비밀 디데이 & 타임캡슐 추가]`** 버튼을 눌러 간편하게 등록해 보세요!",
                     embed=hub_view.build_embed(),
                     view=hub_view,
-                    ephemeral=True, wait=True
-                )
+                    ephemeral=True, wait=True)
             else:
-                await interaction.followup.send(embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
+                await core.send_v2(interaction.followup, embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
             return
 
         if mode == "add":
@@ -3909,7 +3905,7 @@ class DDayCog(commands.Cog):
 
             s_ddays = await asyncio.to_thread(_add_secret_cmd)
             hub_view = SecretDDayHubView(interaction.user, s_ddays)
-            await interaction.followup.send(embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
+            await core.send_v2(interaction.followup, embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
 
         elif mode == "delete":
             def _del_secret_cmd() -> tuple[bool, dict]:
@@ -3926,9 +3922,9 @@ class DDayCog(commands.Cog):
             removed, s_ddays = await asyncio.to_thread(_del_secret_cmd)
             hub_view = SecretDDayHubView(interaction.user, s_ddays)
             if not removed:
-                await interaction.followup.send("ℹ️ 아래 드롭다운에서 삭제할 비밀 디데이를 선택해 주세요.", embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
+                await core.send_v2(interaction.followup, "ℹ️ 아래 드롭다운에서 삭제할 비밀 디데이를 선택해 주세요.", embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
                 return
-            await interaction.followup.send(f"🗑️ 비밀 디데이 **`{이름}`** 일정이 삭제되었습니다.", embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
+            await core.send_v2(interaction.followup, f"🗑️ 비밀 디데이 **`{이름}`** 일정이 삭제되었습니다.", embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
 
     @app_commands.command(name="디데이삭제", description="드롭다운 메뉴에서 일정을 선택해 삭제합니다. (생성된 디데이 채널도 함께 삭제됩니다)")
     async def delete_dday(self, interaction: discord.Interaction):
@@ -4250,7 +4246,7 @@ class DDayCog(commands.Cog):
                             timestamp=datetime.datetime.now(core.KST)
                         )
                         try:
-                            await interaction.channel.send(embed=start_embed)
+                            await core.send_v2(interaction.channel, embed=start_embed)
                         except Exception:
                             pass
 
@@ -4283,7 +4279,7 @@ class DDayCog(commands.Cog):
                                     break_prefs,
                                     custom_title=f"휴식 시간 힐링 추천 음악 ({cycle}세트 완료)"
                                 )
-                                await interaction.channel.send(content=break_msg, embed=m_embed, view=m_view)
+                                await core.send_v2(interaction.channel, content=break_msg, embed=m_embed, view=m_view)
                             else:
                                 await interaction.channel.send(content=break_msg)
                         except Exception:
@@ -4300,7 +4296,7 @@ class DDayCog(commands.Cog):
                         timestamp=datetime.datetime.now(core.KST)
                     )
                     try:
-                        await interaction.channel.send(embed=finish_embed)
+                        await core.send_v2(interaction.channel, embed=finish_embed)
                     except Exception:
                         pass
             except asyncio.CancelledError:
@@ -4528,7 +4524,7 @@ class DDayCog(commands.Cog):
                             timestamp=datetime.datetime.now(core.KST)
                         )
                         try:
-                            await interaction.channel.send(embed=cycle_embed)
+                            await core.send_v2(interaction.channel, embed=cycle_embed)
                         except Exception:
                             pass
 
@@ -4571,7 +4567,7 @@ class DDayCog(commands.Cog):
                                     break_prefs,
                                     custom_title=f"하드코어 스터디 휴식 힐링 음악 ({cycle}세트 완료)"
                                 )
-                                await interaction.channel.send(content=break_content, embed=m_embed, view=m_view)
+                                await core.send_v2(interaction.channel, content=break_content, embed=m_embed, view=m_view)
                             else:
                                 await interaction.channel.send(content=break_content)
                         except Exception:
@@ -4662,10 +4658,10 @@ class DDayCog(commands.Cog):
                 if interaction.channel:
                     try:
                         view = TodoTrackerView(interaction.user, profile)
-                        await interaction.channel.send(embed=finish_embed, view=view)
+                        await core.send_v2(interaction.channel, embed=finish_embed, view=view)
                     except Exception:
                         try:
-                            await interaction.channel.send(embed=finish_embed)
+                            await core.send_v2(interaction.channel, embed=finish_embed)
                         except Exception:
                             pass
 
@@ -4804,7 +4800,7 @@ class DDayCog(commands.Cog):
         send_kw: dict = {"embed": embed, "view": view, "wait": True}
         if banner_file is not None:
             send_kw["file"] = banner_file
-        await interaction.followup.send(**send_kw)
+        await core.send_v2(interaction.followup, **send_kw)
 
     # ==========================================
     # 카테고리 4 - 1: /알림예약 (개인 맞춤형 스마트 알리미)
@@ -4865,7 +4861,7 @@ class DDayCog(commands.Cog):
             data = await asyncio.to_thread(core.load_data)
 
         view = ReminderHubView(interaction.user, interaction.channel_id, interaction.guild_id, data)
-        await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
 
 
 # ==========================================
@@ -4978,7 +4974,7 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 이 서버 내 생일 �
             except Exception:
                 if interaction.message:
                     try:
-                        await interaction.message.edit(**edit_kw)
+                        await core.edit_v2(interaction.message, **edit_kw)
                     except Exception:
                         pass
         else:
@@ -4990,7 +4986,7 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 이 서버 내 생일 �
                     pub_kw: dict = {"embed": pub_embed, "view": PostedBirthdayBoardView()}
                     if pub_file is not None:
                         pub_kw["attachments"] = [pub_file]
-                    await target_msg.edit(**pub_kw)
+                    await core.edit_v2(target_msg, **pub_kw)
                     edited_public_msg_id = getattr(target_msg, "id", None)
                 except Exception:
                     pass
@@ -5299,7 +5295,7 @@ class BirthdayBoardView(core.SafeView):
                     edit_kw: dict = {"embed": embed, "view": self}
                     if banner_file is not None:
                         edit_kw["attachments"] = [banner_file]
-                    await interaction.message.edit(**edit_kw)
+                    await core.edit_v2(interaction.message, **edit_kw)
                 except Exception:
                     pass
             try:
@@ -5328,7 +5324,7 @@ class BirthdayBoardView(core.SafeView):
         send_kw: dict = {"embed": cd_embed, "view": cd_view, "ephemeral": True}
         if cd_file is not None:
             send_kw["file"] = cd_file
-        await interaction.followup.send(**send_kw)
+        await core.send_v2(interaction.followup, **send_kw)
 
     @discord.ui.button(label="🎨 테마 전환", style=discord.ButtonStyle.secondary, row=1)
     async def cycle_theme_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5423,7 +5419,7 @@ class BirthdayBoardView(core.SafeView):
         if banner_file is not None:
             send_kw["file"] = banner_file
         try:
-            msg = await channel.send(**send_kw)
+            msg = await core.send_v2(channel, **send_kw)
         except Exception as e:
             await interaction.followup.send(f"❌ 게시 실패 (봇의 메시지 전송/임베드 권한 확인): {e}", ephemeral=True)
             return
@@ -5698,6 +5694,43 @@ class PostedBirthdayBoardView(core.SafeView):
     def __init__(self):
         super().__init__(timeout=None)
 
+    def _build_v2_custom_components(self, embeds, content, file_filenames, action_rows):
+        target_cid = getattr(getattr(self, "register_my_bday_btn", None), "custom_id", "") or ""
+        btn_dict = None
+        rem_rows = []
+        for row in (action_rows or []):
+            kept = []
+            for comp in (row.get("components") or []):
+                if btn_dict is None and target_cid and comp.get("custom_id") == target_cid:
+                    btn_dict = dict(comp)
+                else:
+                    kept.append(comp)
+            if kept:
+                rem_rows.append({"type": 1, "components": kept})
+        base = core.build_v2_components_from_payload(
+            embeds,
+            content=content,
+            file_filenames=file_filenames,
+            action_row_dicts=rem_rows,
+        )
+        if btn_dict and base:
+            c0 = next((n for n in base if n.get("type") == 17), None)
+            if c0 and isinstance(c0.get("components"), list):
+                kids = c0["components"]
+                if kids and kids[0].get("type") == 10:
+                    kids[0] = {
+                        "type": 9,
+                        "components": [kids[0]],
+                        "accessory": btn_dict,
+                    }
+                else:
+                    kids.insert(0, {
+                        "type": 9,
+                        "components": [{"type": 10, "content": "## 🎂 서버 생일 게시판\n버튼을 눌러 생일을 등록하거나 관리하세요."}],
+                        "accessory": btn_dict,
+                    })
+        return base
+
     @discord.ui.button(
         label="🎂 내 생일 등록",
         style=discord.ButtonStyle.success,
@@ -5776,7 +5809,7 @@ class PostedBirthdayBoardView(core.SafeView):
                     edit_kw: dict = {"embed": pub_embed, "view": PostedBirthdayBoardView()}
                     if pub_file is not None:
                         edit_kw["attachments"] = [pub_file]
-                    await interaction.message.edit(**edit_kw)
+                    await core.edit_v2(interaction.message, **edit_kw)
                 except Exception:
                     pass
             await interaction.followup.send(
@@ -5846,7 +5879,7 @@ class PostedBirthdayBoardView(core.SafeView):
         send_kw: dict = {"embed": cd_embed, "view": cd_view, "ephemeral": True}
         if cd_file is not None:
             send_kw["file"] = cd_file
-        await interaction.followup.send(**send_kw)
+        await core.send_v2(interaction.followup, **send_kw)
 
     @discord.ui.button(
         label="🎨 테마 전환",
@@ -5916,7 +5949,7 @@ async def refresh_posted_birthday_boards(bot, guild_id: int | None = None) -> in
             edit_kw: dict = {"embed": embed, "view": PostedBirthdayBoardView()}
             if banner_file is not None:
                 edit_kw["attachments"] = [banner_file]
-            await msg.edit(**edit_kw)
+            await core.edit_v2(msg, **edit_kw)
             updated += 1
         except (discord.NotFound, discord.Forbidden):
             stale.append(g_key)
@@ -6129,7 +6162,7 @@ class ReminderHubView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         prefs = core.get_user_personal_notify_prefs(data, interaction.user.id)
         nv = PersonalNotifySettingsView(interaction.user, prefs=prefs)
-        await interaction.followup.send(embed=nv.build_embed(), view=nv, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=nv.build_embed(), view=nv, ephemeral=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_rem_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

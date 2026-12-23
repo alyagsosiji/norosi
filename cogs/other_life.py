@@ -366,7 +366,7 @@ class OtherLifeCollectionSearchModal(core.SafeModal, title="🔍 1,000종 엔딩
         except Exception:
             if pv.message is not None:
                 try:
-                    await pv.message.edit(embed=emb, view=pv)
+                    await core.edit_v2(pv.message, embed=emb, view=pv)
                 except Exception:
                     pass
             await core.safe_send_response(interaction, "🔍 검색 및 페이지 필터를 적용했습니다.", ephemeral=True)
@@ -1276,7 +1276,7 @@ class OtherLifeRankingView(core.SafeView):
         if is_owner:
             await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
         else:
-            msg = await interaction.followup.send(embed=gv.build_embed(), view=gv, ephemeral=True, wait=True)
+            msg = await core.send_v2(interaction.followup, embed=gv.build_embed(), view=gv, ephemeral=True, wait=True)
             gv.message = msg
 
 
@@ -1942,7 +1942,7 @@ class OtherLifeGameView(core.SafeView):
             other_life_core.get_season_challenge_status, self.guild_id, interaction.user.id, interaction.user.display_name
         )
         cv = OtherLifeSeasonChallengeView(interaction.user, self.guild_id, status=st)
-        await interaction.followup.send(embed=cv.build_embed(), view=cv, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=cv.build_embed(), view=cv, ephemeral=True)
 
     async def _on_request_reset(self, interaction: discord.Interaction):
         active = self.user_state.get("active_life") or {}
@@ -2071,7 +2071,7 @@ class OtherLifeSeasonChallengeView(core.SafeView):
         gv = OtherLifeGameView(interaction.user, gid, user_state=u_state, idle_logs=idle_logs)
         edited = await core.safe_edit_response(interaction, embed=gv.build_embed(), view=gv)
         if edited is None and interaction.message is None:
-            msg = await interaction.followup.send(embed=gv.build_embed(), view=gv, wait=True)
+            msg = await core.send_v2(interaction.followup, embed=gv.build_embed(), view=gv, wait=True)
             gv.message = msg
         else:
             gv.message = edited or interaction.message
@@ -2158,7 +2158,7 @@ class OtherLifeCog(
             view.status_msg = status_msg
         view._rebuild()
 
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="도감", description="📜 해금한 엔딩 도감과 인생 전기 기록을 봅니다.")
@@ -2169,7 +2169,7 @@ class OtherLifeCog(
             other_life_core.get_other_life_state, gid, interaction.user.id, interaction.user.display_name
         )
         view = OtherLifeCollectionView(interaction.user, gid, user_state=u_state)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="랭킹", description="🏆 서버 유저들의 타인의 삶 엔딩 수집 · 최고 점수 랭킹을 봅니다.")
@@ -2177,7 +2177,7 @@ class OtherLifeCog(
         await core.safe_defer(interaction)
         gid = interaction.guild_id or 0
         view = OtherLifeRankingView(interaction.user, gid)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
 

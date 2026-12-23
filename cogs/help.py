@@ -2080,7 +2080,7 @@ class HelpPageQuickOpenSelect(discord.ui.Select):
             if pages:
                 view.current_page = max(0, min(target_page, len(pages) - 1))
                 view.refresh_components()
-        msg = await interaction.followup.send(embed=view.build_current_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_current_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
 
@@ -2335,7 +2335,7 @@ class HelpCategoryView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         from cogs.dashboard import MasterDashboardView
         view = MasterDashboardView(bot_ref, interaction.user, interaction.guild, data)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
 
@@ -2386,7 +2386,7 @@ class HelpCog(commands.Cog):
             author=interaction.user,
             perm_filter="all",
         )
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True, wait=True)
 
 async def setup(bot: commands.Bot):
     bot.remove_command("help")

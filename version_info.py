@@ -12,6 +12,33 @@ VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
         "date": "2026-12-23",
+        "title": "전 패널·메시지 100% Discord Components V2 전면 전환 및 인라인 UX 업그레이드",
+        "user_notes": {
+            "added": [
+                "기존에 구형 임베드로 표시되던 **모든 인터랙티브 패널과 안내 카드**(전체 192개 뷰·470여 전송/수정 지점)를 **Discord Components V2** 컨테이너 레이아웃으로 100% 전환했어요.",
+                "**파티 모집(`/모집`)** 카드 상단에 **`🖐️ 파티 참가`** 버튼을, **서버 생일 게시판** 상단에 **`🎂 내 생일 등록`** 버튼을 본문 바로 옆 인라인 **`Section` 버튼**으로 배치해 한눈에 찾고 바로 누를 수 있어요.",
+            ],
+            "improved": [
+                "모든 카드에 `Container`·`Section`·`Thumbnail`·`MediaGallery`·`File`·`Separator`가 일관되게 적용되고, 40개 컴포넌트·3,900자 한도를 자동으로 축약·보호해 모바일과 PC 모두에서 깨짐 없이 깔끔하게 표시돼요.",
+                "봇 재시작이나 업데이트 뒤에도 기존 V1 메시지와 새 V2 메시지 모두에서 페이지·필터·탭 상태가 자동 복원되며, `무로시` 감사 로그·고정 메시지 웹훅은 기존대로 안정적으로 분리 전송돼요.",
+                "구형 메시지를 V2로 수정할 때 이전 임베드/본문을 자동 정리하고, 최신 디스코드 `components_v2` 플래그 규격을 정확히 준수하도록 다듬었어요.",
+            ],
+        },
+        "added": [
+            "core.py: is_v2_message(), _is_valid_v2_media_url(), _count_v2_components(), _compact_v2_components(), build_v2_components_from_payload(), _V2EmbedCardView, build_v2_layout_from_embeds(), build_v2_send_kwargs(), build_v2_edit_kwargs(), send_v2(), edit_v2()",
+            "core.py: SafeView.bind_v2_payload()/clear_v2_payload()/has_components_v2()/V2 to_components(), reconstruct_compat_embed_from_v2(), flatten_v2_action_rows(), _V2CompatMessageProxy, _V2CompatInteractionProxy, wrap_v2_compat_interaction()",
+            "cogs/stats.py / cogs/dday.py: RecruitLobbyView·PostedBirthdayBoardView _build_v2_custom_components()로 핵심 CTA 버튼 Section+Button 액세서리 승격",
+        ],
+        "improved": [
+            "bot.py 및 18개 Cog 전체: 비-웹훅 embed 전송/수정 470곳(및 생일 전광판 dict 언패킹 갱신 2곳) core.send_v2()/core.edit_v2()/core.safe_edit_response()/core.build_v2_send_kwargs() 전환",
+            "core.py: safe_send_response/safe_edit_response 기본 V2 직렬화, 재사용 SafeView 페이로드 재바인딩 우선순위 보정, AsyncMock callable 분기 보정, reconstruct_safe_view/_auto_restore_view_state V2 호환 프록시 연결",
+            "cogs/tickets.py: flags.components_v2 기준 core.is_v2_message() 통일",
+            "tests/test_core_invariants.py: 기존 V1 embed 단언 9건 V2 규격 갱신 + 40-컴포넌트/3900자 스트레스 테스트·전 SafeView(150+종) V2 직렬화·V2 상태 복원·V1→V2 수정 전환·인라인 Section+Button UX 회귀 테스트 추가",
+        ],
+    },
+    {
+        "commit": "f54e58e",
+        "date": "2026-12-23",
         "title": "전 기능 Discord 최신 컴포넌트(Components V2 · 신형 모달 91종) 전면 최신화",
         "user_notes": {
             "added": [

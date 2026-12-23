@@ -1504,7 +1504,7 @@ class GithubWebhookView(core.SafeView):
 
         content = self.role.mention if self.role else None
         try:
-            await self.channel.send(content=content, embed=sample_embed)
+            await core.send_v2(self.channel, content=content, embed=sample_embed)
             await core.safe_send_response(interaction, f"✅ {self.channel.mention} 채널로 **[🚀 업데이트 완료]** 테스트 알림이 성공적으로 발송되었습니다!", ephemeral=True)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 테스트 알림 발송 실패 (채널 메시지 전송 권한을 확인해 주세요): {e}", ephemeral=True)
@@ -2422,7 +2422,7 @@ class LoggerCog(commands.Cog):
 
         guild_cfg = await asyncio.to_thread(_save_log_cfg)
         hub_view = ServerLogHubView(interaction.guild, guild_cfg, selected_category=cat_val)
-        await interaction.followup.send(embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
 
     @app_commands.command(name="메시지삭제", description="[서버 관리자 전용] 채널 메시지를 조건별(유저, 봇, 미디어, 키워드)로 선택하여 일괄 삭제합니다.")
     @app_commands.describe(
@@ -2493,7 +2493,7 @@ class LoggerCog(commands.Cog):
             )
             embed.set_footer(text=f"실행 관리자: {interaction.user.display_name}")
 
-            await interaction.followup.send(embed=embed, ephemeral=True)
+            await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
         except discord.Forbidden:
             await interaction.followup.send("❌ 봇에게 `메시지 관리(Manage Messages)` 권한이 없어 메시지를 삭제할 수 없습니다.", ephemeral=True)
         except Exception as e:
@@ -2575,12 +2575,10 @@ class LoggerCog(commands.Cog):
             mention_mode=mention_mode,
             banner_url=banner_url
         )
-        await interaction.followup.send(
-            content=preview_view.build_preview_content(),
+        await core.send_v2(interaction.followup, content=preview_view.build_preview_content(),
             embed=preview_view.build_embed(),
             view=preview_view,
-            ephemeral=True, wait=True
-        )
+            ephemeral=True, wait=True)
 
     # ==========================================
     # 테마 5 - 4: /비활성유저조회 [서버 관리자 전용] (유령 멤버 탐지기)
@@ -2625,7 +2623,7 @@ class LoggerCog(commands.Cog):
             total_members=total_members
         )
         embed = view.build_embed()
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True, wait=True)
 
     async def _execute_github_webhook(
         self,

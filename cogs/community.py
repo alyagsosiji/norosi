@@ -458,7 +458,7 @@ async def _send_sticky_via_webhook(
                 timestamp=datetime.datetime.now(core.KST),
             )
             try:
-                await channel.send(embed=notice_embed)
+                await core.send_v2(channel, embed=notice_embed)
             except Exception:
                 pass
     return None, mode
@@ -769,28 +769,24 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
         if self.parent_view is not None:
             self.parent_view.cfg = cfg
             self.parent_view._refresh_components()
-            await interaction.followup.send(
-                content=(
+            await core.send_v2(interaction.followup, content=(
                     f"✅ {self.channel.mention} 채널에 전용 웹훅 **무로시** 명의로 **자동 고정 메시지**가 등록되어 하단에 게시되었습니다!\n"
                     f"• **갱신 조건:** {community_core.format_sticky_trigger_summary(cfg)} · "
                     f"**표시 형태:** {fmt_badge}"
                 ),
                 embed=self.parent_view.build_embed(),
                 view=self.parent_view,
-                ephemeral=True,
-            )
+                ephemeral=True,)
             return
 
         view = StickyDetailConfigView(interaction.user.id, interaction.guild, self.channel, cfg)
-        await interaction.followup.send(
-            content=(
+        await core.send_v2(interaction.followup, content=(
                 f"✅ {self.channel.mention} 채널에 전용 웹훅 **무로시** 명의로 **자동 고정 메시지**가 등록되어 하단에 게시되었습니다!\n"
                 f"아래 상세 설정 패널에서 **임베드 사용 여부·갱신 방식·메시지 개수·대기 시간(초)·색상**을 언제든 선택해 바꿀 수 있습니다."
             ),
             embed=view.build_embed(),
             view=view,
-            ephemeral=True,
-        )
+            ephemeral=True,)
 
 
 class StickyDetailConfigView(core.SafeView):
@@ -1335,7 +1331,7 @@ class RaidAlertControlView(core.SafeView):
                     color=discord.Color.green(),
                     timestamp=datetime.datetime.now(core.KST),
                 )
-                await interaction.message.edit(embed=done_embed, view=None)
+                await core.edit_v2(interaction.message, embed=done_embed, view=None)
             except Exception:
                 pass
         await interaction.followup.send(f"🔓 비상모드가 해제되었습니다{note}", ephemeral=True)
@@ -1367,7 +1363,7 @@ class RaidAlertControlView(core.SafeView):
             description="\n".join(lines),
             color=discord.Color.orange(),
         )
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
 
 
 class RaidThresholdModal(core.SafeModal, title="⚙️ 레이드 감지 기준 설정"):
@@ -1729,7 +1725,7 @@ class RelayWriteModal(core.SafeModal, title="✍️ 릴레이 소설 다음 줄 
             except Exception:
                 if interaction.message:
                     try:
-                        await interaction.message.edit(embed=completed_embed, view=None)
+                        await core.edit_v2(interaction.message, embed=completed_embed, view=None)
                     except Exception:
                         pass
             await interaction.followup.send(
@@ -1743,7 +1739,7 @@ class RelayWriteModal(core.SafeModal, title="✍️ 릴레이 소설 다음 줄 
             except Exception:
                 if interaction.message:
                     try:
-                        await interaction.message.edit(embed=active_embed, view=live_view)
+                        await core.edit_v2(interaction.message, embed=active_embed, view=live_view)
                     except Exception:
                         pass
             await interaction.followup.send(
@@ -1819,7 +1815,7 @@ class RelayNovelView(core.SafeView):
             description=full_txt,
             color=discord.Color.purple(),
         )
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
 
     @discord.ui.button(
         label="지금 완결하기",
@@ -1858,7 +1854,7 @@ class RelayNovelView(core.SafeView):
         completed_embed = _build_relay_completed_embed(completed)
         if interaction.message:
             try:
-                await interaction.message.edit(embed=completed_embed, view=None)
+                await core.edit_v2(interaction.message, embed=completed_embed, view=None)
             except Exception:
                 pass
         await interaction.followup.send(f"🏁 {interaction.user.mention}님이 **『{completed.get('title')}』** 릴레이 소설을 완결했습니다!")
@@ -2054,10 +2050,8 @@ class TempVoiceRenameModal(core.SafeModal, title="✏️ 임시 음성방 이름
         updated_room = await asyncio.to_thread(_update_name)
         if updated_room and interaction.message:
             try:
-                await interaction.message.edit(
-                    embed=_build_temp_voice_panel_embed(self.voice_channel, updated_room),
-                    view=TempVoiceControlView(ch_id),
-                )
+                await core.edit_v2(interaction.message, embed=_build_temp_voice_panel_embed(self.voice_channel, updated_room),
+                    view=TempVoiceControlView(ch_id),)
             except Exception:
                 pass
         await interaction.followup.send(f"✅ 음성방 이름 변경 완료: **`{new_name}`**", ephemeral=True)
@@ -2114,10 +2108,8 @@ class TempVoiceLimitModal(core.SafeModal, title="👥 음성방 최대 인원수
         updated_room = await asyncio.to_thread(_update_limit)
         if updated_room and interaction.message:
             try:
-                await interaction.message.edit(
-                    embed=_build_temp_voice_panel_embed(self.voice_channel, updated_room),
-                    view=TempVoiceControlView(ch_id),
-                )
+                await core.edit_v2(interaction.message, embed=_build_temp_voice_panel_embed(self.voice_channel, updated_room),
+                    view=TempVoiceControlView(ch_id),)
             except Exception:
                 pass
         limit_label = "무제한" if limit_val == 0 else f"최대 {limit_val}명"
@@ -2299,7 +2291,7 @@ class TempVoiceControlView(core.SafeView):
         updated_room = await asyncio.to_thread(_save_lock) or room
         if interaction.message:
             try:
-                await interaction.message.edit(embed=_build_temp_voice_panel_embed(vc, updated_room), view=self)
+                await core.edit_v2(interaction.message, embed=_build_temp_voice_panel_embed(vc, updated_room), view=self)
             except Exception:
                 pass
         state_msg = "🔒 **음성방이 잠겼습니다!** 이제 새로운 멤버가 임의로 들어올 수 없습니다." if new_locked else "🔓 **음성방 잠금이 해제되었습니다!**"
@@ -2359,7 +2351,7 @@ class TempVoiceControlView(core.SafeView):
         updated_room = await asyncio.to_thread(_save_hide) or room
         if interaction.message:
             try:
-                await interaction.message.edit(embed=_build_temp_voice_panel_embed(vc, updated_room), view=self)
+                await core.edit_v2(interaction.message, embed=_build_temp_voice_panel_embed(vc, updated_room), view=self)
             except Exception:
                 pass
         state_msg = "👻 **음성방이 숨김 처리되었습니다!**" if new_hidden else "👁️ **음성방 숨김이 해제되어 채널 목록에 공개됩니다!**"
@@ -2447,7 +2439,7 @@ class TempVoiceControlView(core.SafeView):
         updated_room = await asyncio.to_thread(_claim_owner) or room
         if interaction.message:
             try:
-                await interaction.message.edit(embed=_build_temp_voice_panel_embed(vc, updated_room), view=self)
+                await core.edit_v2(interaction.message, embed=_build_temp_voice_panel_embed(vc, updated_room), view=self)
             except Exception:
                 pass
         await interaction.followup.send(f"👑 {interaction.user.mention}님이 이 음성방의 **새 방장**이 되었습니다!", ephemeral=True)
@@ -3308,7 +3300,7 @@ class EventCreateModal(core.SafeModal, title="🗓️ 새 예약 이벤트 생�
 
         sent_msg = None
         try:
-            sent_msg = await self.target_channel.send(embed=rsvp_embed, view=rsvp_view)
+            sent_msg = await core.send_v2(self.target_channel, embed=rsvp_embed, view=rsvp_view)
         except Exception as e:
             await interaction.followup.send(f"❌ 채널에 이벤트 신청표를 게시하지 못했습니다: {e}", ephemeral=True)
             return
@@ -3482,7 +3474,7 @@ async def open_guild_event_hub_from_interaction(interaction: discord.Interaction
     view = EventHubView(guild=interaction.guild, user=interaction.user, events=events)
     embed = view.build_embed()
     if interaction.response.is_done():
-        await interaction.followup.send(embed=embed, view=view, ephemeral=ephemeral, wait=True)
+        await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=ephemeral, wait=True)
     else:
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=ephemeral)
 
@@ -4045,9 +4037,9 @@ class WelcomeConfigView(core.SafeView):
             has_banner_file=(file_obj is not None),
         )
         if file_obj:
-            await interaction.followup.send(content="🧪 **실제 입장 시 발송될 환영 카드 미리보기입니다:**", embed=preview_embed, file=file_obj, ephemeral=True)
+            await core.send_v2(interaction.followup, content="🧪 **실제 입장 시 발송될 환영 카드 미리보기입니다:**", embed=preview_embed, file=file_obj, ephemeral=True)
         else:
-            await interaction.followup.send(content="🧪 **실제 입장 시 발송될 환영 카드 미리보기입니다:**", embed=preview_embed, ephemeral=True)
+            await core.send_v2(interaction.followup, content="🧪 **실제 입장 시 발송될 환영 카드 미리보기입니다:**", embed=preview_embed, ephemeral=True)
 
     @discord.ui.button(label="작별확인", style=discord.ButtonStyle.secondary, row=4)
     async def preview_goodbye_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4084,9 +4076,9 @@ class WelcomeConfigView(core.SafeView):
             has_banner_file=(file_obj is not None),
         )
         if file_obj:
-            await interaction.followup.send(content="🚪 **실제 퇴장 시 발송될 작별 카드 미리보기입니다:**", embed=preview_embed, file=file_obj, ephemeral=True)
+            await core.send_v2(interaction.followup, content="🚪 **실제 퇴장 시 발송될 작별 카드 미리보기입니다:**", embed=preview_embed, file=file_obj, ephemeral=True)
         else:
-            await interaction.followup.send(content="🚪 **실제 퇴장 시 발송될 작별 카드 미리보기입니다:**", embed=preview_embed, ephemeral=True)
+            await core.send_v2(interaction.followup, content="🚪 **실제 퇴장 시 발송될 작별 카드 미리보기입니다:**", embed=preview_embed, ephemeral=True)
 
     @discord.ui.button(label="채널통일", style=discord.ButtonStyle.secondary, row=4)
     async def sync_channel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4265,7 +4257,7 @@ class CountdownCardView(core.SafeView):
             return
         if interaction.message:
             try:
-                await interaction.message.edit(embed=_build_countdown_card_embed(timer_obj), view=self)
+                await core.edit_v2(interaction.message, embed=_build_countdown_card_embed(timer_obj), view=self)
             except Exception:
                 pass
         if added:
@@ -4342,7 +4334,7 @@ class CountdownCardView(core.SafeView):
             return
         if interaction.message:
             try:
-                await interaction.message.edit(embed=_build_countdown_card_embed(timer_obj), view=self)
+                await core.edit_v2(interaction.message, embed=_build_countdown_card_embed(timer_obj), view=self)
             except Exception:
                 pass
         await interaction.followup.send(f"⏰ 목표 시각을 **10분 연장**했습니다! (<t:{timer_obj['target_ts']}:R>)", ephemeral=True)
@@ -4386,10 +4378,8 @@ class CountdownCardView(core.SafeView):
             return
         if interaction.message:
             try:
-                await interaction.message.edit(
-                    embed=_build_countdown_card_embed(timer_obj),
-                    view=CountdownCardView(timer_obj["timer_id"], disabled_all=True),
-                )
+                await core.edit_v2(interaction.message, embed=_build_countdown_card_embed(timer_obj),
+                    view=CountdownCardView(timer_obj["timer_id"], disabled_all=True),)
             except Exception:
                 pass
         await interaction.followup.send("🛑 카운트다운 타이머를 취소했습니다.", ephemeral=True)
@@ -4504,10 +4494,8 @@ class CountdownTimerManageSelect(discord.ui.Select):
             if isinstance(ch, discord.TextChannel) and msg_id:
                 try:
                     orig_msg = await ch.fetch_message(msg_id)
-                    await orig_msg.edit(
-                        embed=_build_countdown_card_embed(target_timer),
-                        view=CountdownCardView(target_timer["timer_id"], disabled_all=(action == "cancel")),
-                    )
+                    await core.edit_v2(orig_msg, embed=_build_countdown_card_embed(target_timer),
+                        view=CountdownCardView(target_timer["timer_id"], disabled_all=(action == "cancel")),)
                 except Exception:
                     pass
         await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
@@ -4597,7 +4585,7 @@ class CountdownCreateModal(core.SafeModal, title="⏳ 실시간 카운트다운 
         timer_rec = await asyncio.to_thread(_create_record)
         card_view = CountdownCardView(timer_rec["timer_id"])
         try:
-            sent_msg = await target_ch.send(embed=_build_countdown_card_embed(timer_rec), view=card_view)
+            sent_msg = await core.send_v2(target_ch, embed=_build_countdown_card_embed(timer_rec), view=card_view)
         except Exception as e:
             def _rollback_timer():
                 with core._DATA_LOCK:
@@ -4799,10 +4787,8 @@ class CountdownStudioView(core.SafeView):
             if isinstance(ch, discord.TextChannel) and msg_id:
                 try:
                     orig_msg = await ch.fetch_message(msg_id)
-                    await orig_msg.edit(
-                        embed=_build_countdown_card_embed(t),
-                        view=CountdownCardView(t["timer_id"], disabled_all=True),
-                    )
+                    await core.edit_v2(orig_msg, embed=_build_countdown_card_embed(t),
+                        view=CountdownCardView(t["timer_id"], disabled_all=True),)
                 except Exception:
                     pass
         self.active_timers = []
@@ -4922,10 +4908,8 @@ class CommunityCog(commands.Cog):
                 if msg_id:
                     try:
                         orig_msg = await ch.fetch_message(msg_id)
-                        await orig_msg.edit(
-                            embed=_build_countdown_card_embed(t),
-                            view=CountdownCardView(t["timer_id"], disabled_all=True),
-                        )
+                        await core.edit_v2(orig_msg, embed=_build_countdown_card_embed(t),
+                            view=CountdownCardView(t["timer_id"], disabled_all=True),)
                     except Exception:
                         pass
 
@@ -4955,11 +4939,9 @@ class CommunityCog(commands.Cog):
                     timestamp=datetime.datetime.now(core.KST),
                 )
                 try:
-                    await ch.send(
-                        content=ping_text or None,
+                    await core.send_v2(ch, content=ping_text or None,
                         embed=done_embed,
-                        allowed_mentions=discord.AllowedMentions(everyone=True, users=True, roles=True),
-                    )
+                        allowed_mentions=discord.AllowedMentions(everyone=True, users=True, roles=True),)
                 except Exception:
                     pass
         except Exception:
@@ -4999,7 +4981,7 @@ class CommunityCog(commands.Cog):
                     color = 0x2ECC71
                 embed = discord.Embed(title=title, description=desc, color=color, timestamp=datetime.datetime.now(core.KST))
                 try:
-                    await ch.send(content=mentions, embed=embed)
+                    await core.send_v2(ch, content=mentions, embed=embed)
                 except Exception:
                     pass
         except Exception:
@@ -5382,7 +5364,7 @@ class CommunityCog(commands.Cog):
             color=discord.Color.gold(),
         )
         embed.set_footer(text=footer_note)
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
 
     # ------------------------------------------
     # #12 SNS 링크 미리보기 & 추적 제거 커맨드
@@ -5396,7 +5378,7 @@ class CommunityCog(commands.Cog):
         data = await asyncio.to_thread(core.load_data)
         cfg = community_core.get_link_preview_config(data, interaction.guild.id)
         view = LinkPreviewConfigView(interaction.user.id, interaction.guild, cfg)
-        await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
 
     @link_group.command(name="채널제외", description="[관리자] 특정 채널에서 자동 링크 변환/정리 기능을 제외하거나 다시 포함합니다.")
     @app_commands.describe(채널="제외/포함할 텍스트 채널 (미입력 시 현재 채널)")
@@ -5448,7 +5430,7 @@ class CommunityCog(commands.Cog):
         data = await asyncio.to_thread(core.load_data)
         cfg = community_core.get_raid_defense_config(data, interaction.guild.id)
         view = RaidDefenseConfigView(interaction.user.id, interaction.guild, cfg)
-        await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
 
     @raid_group.command(name="발동", description="[관리자] 수동으로 즉시 서버 비상 방어(잠금) 모드를 발동합니다.")
     @app_commands.describe(사유="비상모드 발동 사유 (선택)")
@@ -5487,18 +5469,14 @@ class CommunityCog(commands.Cog):
         alert_ch = _resolve_raid_alert_channel(interaction.guild, cfg, data)
         if alert_ch and alert_ch.id != (interaction.channel.id if interaction.channel else 0):
             try:
-                await alert_ch.send(
-                    embed=self._build_raid_alert_embed(interaction.guild, cfg, invites_paused, recent_count=0),
-                    view=RaidAlertControlView(),
-                )
+                await core.send_v2(alert_ch, embed=self._build_raid_alert_embed(interaction.guild, cfg, invites_paused, recent_count=0),
+                    view=RaidAlertControlView(),)
             except Exception:
                 pass
-        await interaction.followup.send(
-            embed=self._build_raid_alert_embed(interaction.guild, cfg, invites_paused, recent_count=0),
+        await core.send_v2(interaction.followup, embed=self._build_raid_alert_embed(interaction.guild, cfg, invites_paused, recent_count=0),
             view=RaidAlertControlView(),
             ephemeral=True,
-            wait=True,
-        )
+            wait=True,)
 
     @raid_group.command(name="해제", description="[관리자] 발동 중인 서버 비상 방어 모드를 해제합니다.")
     async def raid_unlock_cmd(self, interaction: discord.Interaction):
@@ -5550,7 +5528,7 @@ class CommunityCog(commands.Cog):
         cfg = community_core.get_raid_defense_config(data, interaction.guild.id)
         view = RaidDefenseConfigView(interaction.user.id, interaction.guild, cfg)
         embed = view.build_embed()
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True, wait=True)
 
     # ------------------------------------------
     # #48 한 줄씩 이어 쓰는 릴레이 소설 커맨드
@@ -5615,7 +5593,7 @@ class CommunityCog(commands.Cog):
             await interaction.followup.send(f"⚠️ {msg}", ephemeral=True)
             return
 
-        sent = await interaction.followup.send(embed=_build_relay_active_embed(story), view=RelayNovelView(), wait=True)
+        sent = await core.send_v2(interaction.followup, embed=_build_relay_active_embed(story), view=RelayNovelView(), wait=True)
         if sent:
             def _set_msg_id():
                 with core._DATA_LOCK:
@@ -5643,7 +5621,7 @@ class CommunityCog(commands.Cog):
                 ephemeral=True,
             )
             return
-        sent = await interaction.followup.send(embed=_build_relay_active_embed(story), view=RelayNovelView(), wait=True)
+        sent = await core.send_v2(interaction.followup, embed=_build_relay_active_embed(story), view=RelayNovelView(), wait=True)
         if sent:
             def _update_msg_id():
                 with core._DATA_LOCK:
@@ -5667,7 +5645,7 @@ class CommunityCog(commands.Cog):
             await interaction.followup.send("📭 아직 완결된 릴레이 소설이 없습니다. `/설정` (`✍️ 한 줄 릴레이 소설`)에서 첫 작품을 만들어 보세요!", ephemeral=True)
             return
         view = RelayArchiveView(completed)
-        await interaction.followup.send(embed=_build_relay_completed_embed(completed[0]), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=_build_relay_completed_embed(completed[0]), view=view, wait=True)
 
     @relay_group.command(name="중단", description="[개설자/관리자] 현재 채널에서 진행 중인 릴레이 소설을 취소하고 중단합니다.")
     async def relay_cancel_cmd(self, interaction: discord.Interaction):
@@ -6193,7 +6171,7 @@ class CommunityCog(commands.Cog):
 
         if clean_embed is not None:
             try:
-                await message.reply(embed=clean_embed, view=LinkCleanupView(), mention_author=False)
+                await message.reply(**core.build_v2_send_kwargs(embed=clean_embed, view=LinkCleanupView(), mention_author=False))
             except Exception:
                 pass
             return
@@ -6435,9 +6413,9 @@ class CommunityCog(commands.Cog):
         )
         try:
             if file_obj:
-                await ch.send(content=member.mention, embed=embed, file=file_obj)
+                await core.send_v2(ch, content=member.mention, embed=embed, file=file_obj)
             else:
-                await ch.send(content=member.mention, embed=embed)
+                await core.send_v2(ch, content=member.mention, embed=embed)
         except Exception:
             pass
 
@@ -6487,9 +6465,9 @@ class CommunityCog(commands.Cog):
         )
         try:
             if file_obj:
-                await ch.send(embed=embed, file=file_obj)
+                await core.send_v2(ch, embed=embed, file=file_obj)
             else:
-                await ch.send(embed=embed)
+                await core.send_v2(ch, embed=embed)
         except Exception:
             pass
 
@@ -6581,10 +6559,8 @@ class CommunityCog(commands.Cog):
                         alert_ch = _resolve_raid_alert_channel(member.guild, saved_cfg, data)
                         if alert_ch:
                             try:
-                                await alert_ch.send(
-                                    embed=self._build_raid_alert_embed(member.guild, saved_cfg, paused_ok, recent_count=len(recent_ids)),
-                                    view=RaidAlertControlView(),
-                                )
+                                await core.send_v2(alert_ch, embed=self._build_raid_alert_embed(member.guild, saved_cfg, paused_ok, recent_count=len(recent_ids)),
+                                    view=RaidAlertControlView(),)
                             except Exception:
                                 pass
                     return
@@ -6620,7 +6596,7 @@ class CommunityCog(commands.Cog):
                                 color=discord.Color.orange(),
                                 timestamp=datetime.datetime.now(core.KST),
                             )
-                            await alert_ch.send(embed=warn_embed)
+                            await core.send_v2(alert_ch, embed=warn_embed)
                         except Exception:
                             pass
                     return
@@ -6666,11 +6642,9 @@ class CommunityCog(commands.Cog):
                 )
                 return
             await core.safe_defer(interaction)
-            await interaction.followup.send(
-                embed=_build_temp_voice_panel_embed(vc, room),
+            await core.send_v2(interaction.followup, embed=_build_temp_voice_panel_embed(vc, room),
                 view=TempVoiceControlView(vc.id),
-                wait=True,
-            )
+                wait=True,)
             return
 
         if not _is_strict_server_admin(interaction.user):
@@ -6686,7 +6660,7 @@ class CommunityCog(commands.Cog):
 
         await core.safe_defer(interaction, ephemeral=True)
         setup_view = TempVoiceSetupView(interaction.user.id, interaction.guild, cfg)
-        await interaction.followup.send(embed=setup_view.build_embed(), view=setup_view, ephemeral=True, wait=True)
+        await core.send_v2(interaction.followup, embed=setup_view.build_embed(), view=setup_view, ephemeral=True, wait=True)
 
     @commands.Cog.listener()
     async def on_voice_state_update(
@@ -6876,11 +6850,9 @@ class CommunityCog(commands.Cog):
 
                 # 음성 채널 내 텍스트 채팅에 방장 리모컨 카드 전송
                 try:
-                    panel_msg = await new_vc.send(
-                        content=f"👑 {member.mention}님의 전용 임시 음성방이 개설되었습니다! 아래 리모컨으로 방을 자유롭게 설정하세요.",
+                    panel_msg = await core.send_v2(new_vc, content=f"👑 {member.mention}님의 전용 임시 음성방이 개설되었습니다! 아래 리모컨으로 방을 자유롭게 설정하세요.",
                         embed=_build_temp_voice_panel_embed(new_vc, room_entry),
-                        view=TempVoiceControlView(new_vc.id),
-                    )
+                        view=TempVoiceControlView(new_vc.id),)
                     if panel_msg:
                         def _save_panel_msg_id():
                             with core._DATA_LOCK:

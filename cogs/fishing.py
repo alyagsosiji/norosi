@@ -170,14 +170,14 @@ async def _safe_update_message_or_interaction(
         for inc_att in ((True, False) if has_attachment else (False,)):
             kw = _build_kwargs(inc_att)
             try:
-                await message.edit(**kw)
+                await core.edit_v2(message, **kw)
                 return message
             except Exception as ex:
                 last_err = ex
                 ch = getattr(interaction, "channel", None) or getattr(message, "channel", None)
                 if ch is not None and hasattr(ch, "get_partial_message"):
                     try:
-                        await ch.get_partial_message(message.id).edit(**kw)
+                        await core.edit_v2(ch.get_partial_message(message.id), **kw)
                         return message
                     except Exception as p_ex:
                         last_err = p_ex
@@ -954,19 +954,17 @@ class FishingCastView(core.SafeView):
             if interaction is not None:
                 try:
                     if png_bytes is not None:
-                        sent = await interaction.followup.send(
-                            embed=embed,
+                        sent = await core.send_v2(interaction.followup, embed=embed,
                             file=discord.File(fp=io.BytesIO(png_bytes), filename="catch_card.png"),
                             view=self,
-                            wait=True,
-                        )
+                            wait=True,)
                     else:
-                        sent = await interaction.followup.send(embed=embed, view=self, wait=True)
+                        sent = await core.send_v2(interaction.followup, embed=embed, view=self, wait=True)
                     self.message = sent
                 except Exception:
                     try:
                         no_img = _strip_attachment_image(embed)
-                        sent = await interaction.followup.send(embed=no_img, view=self, wait=True)
+                        sent = await core.send_v2(interaction.followup, embed=no_img, view=self, wait=True)
                         self.message = sent
                     except Exception:
                         pass
@@ -1269,7 +1267,7 @@ class FishingCastView(core.SafeView):
             parent_message=interaction.message or self.message,
             is_owner=is_owner,
         )
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @discord.ui.button(label="◀", style=discord.ButtonStyle.secondary, disabled=True, row=3)
@@ -1387,7 +1385,7 @@ class FishingCastView(core.SafeView):
             fishing_core.get_user_fishing_summary, self.guild_id, self.user.id, self.user.display_name
         )
         view = FishingShopView(self.user, self.guild_id, summary=summary)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @discord.ui.button(label="가방", style=discord.ButtonStyle.secondary, row=4)
@@ -1397,7 +1395,7 @@ class FishingCastView(core.SafeView):
             fishing_core.get_user_fishing_summary, self.guild_id, self.user.id, self.user.display_name
         )
         view = FishingBagView(self.user, self.guild_id, summary=summary)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @discord.ui.button(label="도감", style=discord.ButtonStyle.secondary, row=4)
@@ -1407,7 +1405,7 @@ class FishingCastView(core.SafeView):
             fishing_core.get_fishing_pokedex_stats, self.guild_id, self.user.id
         )
         view = FishingPokedexView(self.user, self.guild_id, stats=stats)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @discord.ui.button(label="의뢰", style=discord.ButtonStyle.secondary, row=4)
@@ -1417,14 +1415,14 @@ class FishingCastView(core.SafeView):
             fishing_core.get_user_fishing_summary, self.guild_id, self.user.id, self.user.display_name
         )
         view = FishingQuestView(self.user, self.guild_id, summary=summary)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @discord.ui.button(label="랭킹", style=discord.ButtonStyle.secondary, row=4)
     async def btn_open_rank(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         view = FishingRankingView(self.user, self.guild_id)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
 
@@ -1454,12 +1452,10 @@ async def _return_to_fishing_cast(
         if interaction.message is not None:
             cast_view.message = interaction.message
             return
-    msg = await interaction.followup.send(
-        embed=emb,
+    msg = await core.send_v2(interaction.followup, embed=emb,
         view=cast_view,
         ephemeral=not replace_existing,
-        wait=True,
-    )
+        wait=True,)
     cast_view.message = msg
 
 
@@ -1672,7 +1668,7 @@ class FishingBannerView(core.SafeView):
     async def btn_open_market(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         mv = FishingMarketView(self.user, self.guild_id)
-        msg = await interaction.followup.send(embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
         mv.message = msg
 
     @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=1)
@@ -2242,7 +2238,7 @@ class FishingBagView(core.SafeView):
     async def btn_open_market(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         mv = FishingMarketView(self.user, self.guild_id)
-        msg = await interaction.followup.send(embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
         mv.message = msg
 
 
@@ -2944,14 +2940,12 @@ class FishingAquariumView(core.SafeView):
         png_bytes = await self._render_png_bytes()
         embed = self.build_embed(with_image=png_bytes is not None)
         if png_bytes is not None:
-            return await interaction.followup.send(
-                embed=embed,
+            return await core.send_v2(interaction.followup, embed=embed,
                 file=discord.File(fp=io.BytesIO(png_bytes), filename="aquarium.png"),
                 view=self,
                 ephemeral=ephemeral,
-                wait=True,
-            )
-        return await interaction.followup.send(embed=embed, view=self, ephemeral=ephemeral, wait=True)
+                wait=True,)
+        return await core.send_v2(interaction.followup, embed=embed, view=self, ephemeral=ephemeral, wait=True)
 
     async def update_with_png(self, interaction: discord.Interaction, message: Optional[discord.Message]):
         png_bytes = await self._render_png_bytes()
@@ -3053,7 +3047,7 @@ class FishingAquariumView(core.SafeView):
             fishing_core.get_user_fishing_summary, gid, interaction.user.id, interaction.user.display_name
         )
         bag_view = FishingBagView(interaction.user, gid, summary=summary)
-        await interaction.followup.send(embed=bag_view.build_embed(), view=bag_view, wait=True)
+        await core.send_v2(interaction.followup, embed=bag_view.build_embed(), view=bag_view, wait=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3468,7 +3462,7 @@ class FishingShopView(core.SafeView):
     async def btn_cat_market(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         mv = FishingMarketView(self.user, self.guild_id)
-        msg = await interaction.followup.send(embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
         mv.message = msg
 
     @discord.ui.button(label="↩️ 낚시터로", style=discord.ButtonStyle.secondary, row=3)
@@ -3761,7 +3755,7 @@ class FishingRankingView(core.SafeView):
         gid = self.guild_id or (interaction.guild_id or 0)
         status = await asyncio.to_thread(fishing_core.get_fishing_tournament_status, gid)
         view = FishingTournamentView(interaction.user, gid, status=status)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @discord.ui.button(label="↩️ 낚시터로 돌아가기", style=discord.ButtonStyle.secondary, row=2)
@@ -3849,7 +3843,7 @@ class FishingQuestView(core.SafeView):
             fishing_core.get_user_fishing_summary, gid, interaction.user.id, interaction.user.display_name
         )
         cast_view = FishingCastView(interaction.user, gid, summary=summary)
-        await interaction.followup.send(embed=cast_view.build_dashboard_embed(), view=cast_view, wait=True)
+        await core.send_v2(interaction.followup, embed=cast_view.build_dashboard_embed(), view=cast_view, wait=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3870,7 +3864,7 @@ class FishingQuestView(core.SafeView):
             fishing_core.get_fishing_pokedex_milestone_status, gid, interaction.user.id, interaction.user.display_name
         )
         mv = FishingPokedexMilestoneView(interaction.user, gid, status=st)
-        await interaction.followup.send(embed=mv.build_embed(), view=mv, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=mv.build_embed(), view=mv, ephemeral=True)
 
 
 class FishingPokedexMilestoneView(core.SafeView):
@@ -4227,7 +4221,7 @@ class FishingTournamentView(core.SafeView):
             habitat=req_hab,
         )
         cast_view = FishingCastView(interaction.user, guild_id=self.guild_id, summary=summary)
-        msg = await interaction.followup.send(embed=cast_view.build_dashboard_embed(), view=cast_view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=cast_view.build_dashboard_embed(), view=cast_view, wait=True)
         cast_view.message = msg
 
     @discord.ui.button(label="🏁 새 대회 개최", style=discord.ButtonStyle.primary, row=1)
@@ -4358,7 +4352,7 @@ class FishingMarketView(core.SafeView):
             fishing_core.get_user_fishing_summary, gid, interaction.user.id, interaction.user.display_name
         )
         bv = FishingBagView(interaction.user, gid, summary=summary)
-        msg = await interaction.followup.send(embed=bv.build_embed(), view=bv, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=bv.build_embed(), view=bv, ephemeral=True, wait=True)
         bv.message = msg
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
@@ -5188,7 +5182,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             spot_id=spot_val,
         )
         view = FishingCastView(interaction.user, guild_id=guild_id, summary=summary)
-        msg = await interaction.followup.send(embed=view.build_dashboard_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_dashboard_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="출조", description="🏞️ 호수·🌊 강·⚓ 바다·해금 특수터로 출조해 글로벌 어종 낚시 미니게임을 플레이합니다")
@@ -5252,7 +5246,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             interaction.user.display_name,
         )
         view = FishingBannerView(interaction.user, guild_id, summary=summary, is_owner=is_owner)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @app_commands.command(name="배너설정", description="🔒 [봇 주인 전용] 전 서버 낚시터 글로벌 배너(자동 로테이션·전천후·성급UP·대물변이)를 설정합니다")
@@ -5304,7 +5298,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             interaction.user.display_name,
         )
         view = FishingBannerView(interaction.user, guild_id, summary=summary, is_owner=True)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @app_commands.command(name="가방", description="🎒 잡은 물고기 보관함 조회 · 다중 선택 잠금/해제 · 실시간 시세 판매 · 스마트 정리 · 선물")
@@ -5338,7 +5332,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             fishing_core.get_user_fishing_summary, interaction.guild_id or 0, interaction.user.id, interaction.user.display_name
         )
         view = FishingBagView(interaction.user, interaction.guild_id or 0, hab, rar, summary=summary)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="도감", description=f"📖 호수·강·바다 {len(fishing_core.FISH_SPECIES_DB):,}종 글로벌 물고기 도감 · 금관/은관 · 변이 기록 확인")
@@ -5405,12 +5399,12 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
                 ),
                 color=rm["discord_color"],
             )
-            await interaction.followup.send(embed=embed)
+            await core.send_v2(interaction.followup, embed=embed)
             return
 
         tab_val = (탭.value if 탭 else ("all" if q_raw else "lake"))
         view = FishingPokedexView(interaction.user, guild_id, tab_val, stats=stats, search_query=q_raw)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="수족관", description="🐠 나만의 개인 어항 PNG 스냅샷 감상 · 먹이주기(+35%/성장) · 테마 꾸미기 · 수익 수확")
@@ -5447,14 +5441,14 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             fishing_core.get_user_fishing_summary, guild_id, interaction.user.id, interaction.user.display_name
         )
         view = FishingShopView(interaction.user, guild_id, cat, summary=summary)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @app_commands.command(name="시세", description="📈 3시간마다 변동되는 실시간 어시장 시세 & 오늘의 특가(×2.05) 매입 확인 및 즉시 판매")
     async def fishing_market_cmd(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         view = FishingMarketView(interaction.user, interaction.guild_id or 0)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="레이드", description="🐙 서버 멤버들과 협동해 거대 대어 보스(크라켄·메갈로돈·리바이어던)를 토벌하고 보상을 받습니다")
@@ -5463,7 +5457,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         guild_id = interaction.guild_id or 0
         status = await asyncio.to_thread(fishing_core.get_fishing_boss_status, guild_id)
         view = FishingBossRaidView(interaction.user, guild_id=guild_id, status=status)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="공방", description="🔨 장비 강화(+1~+10 · 파괴없음) · 소형어 분해 특제 생미끼 제작 · 수족관 테마 공방 열기")
@@ -5481,7 +5475,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             fishing_core.get_user_fishing_summary, guild_id, interaction.user.id, interaction.user.display_name
         )
         view = FishingShopView(interaction.user, guild_id, cat, summary=summary)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @app_commands.command(name="대결", description="⚔️ 채널에서 다른 멤버와 즉석 1:1 3라운드 대물 낚시 친선 대결을 신청합니다")
@@ -5502,12 +5496,10 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         await core.safe_defer(interaction)
         guild_id = interaction.guild_id or 0
         view = FishingDuelView(interaction.user, guild_id=guild_id, opponent=상대, wager=0)
-        msg = await interaction.followup.send(
-            content=f"⚔️ {상대.mention}님, {interaction.user.mention}님이 **1:1 대물 낚시 친선 대결**을 신청했습니다!",
+        msg = await core.send_v2(interaction.followup, content=f"⚔️ {상대.mention}님, {interaction.user.mention}님이 **1:1 대물 낚시 친선 대결**을 신청했습니다!",
             embed=view.build_embed(),
             view=view,
-            wait=True,
-        )
+            wait=True,)
         view.message = msg
 
     @app_commands.command(name="선물", description="🎁 내 낚시 가방에 있는 미잠금 물고기를 다른 멤버에게 선물합니다")
@@ -5525,7 +5517,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             fishing_core.get_user_fishing_summary, guild_id, interaction.user.id, interaction.user.display_name
         )
         view = FishingGiftView(interaction.user, guild_id=guild_id, receiver=유저, summary=summary)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @app_commands.command(name="랭킹", description="🏆 전 서버 통합 물고기 최대 길이(cm)·무게(kg)·도감 수집왕 순위 및 랭커 상세 정보 조회")
@@ -5572,7 +5564,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             search_query=q_val,
             selected_ranker_id=ranker_id,
         )
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="대회", description="🏅 주말 자동 낚시 토너먼트 · 커스텀 번개 대회 개최 · 계절 제철 어종 보너스 및 순위 확인")
@@ -5592,7 +5584,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         tab_val = 탭.value if 탭 else "live"
         status = await asyncio.to_thread(fishing_core.get_fishing_tournament_status, guild_id)
         view = FishingTournamentView(interaction.user, guild_id=guild_id, status=status, tab=tab_val)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="퀘스트", description="📜 매일 KST 00:00 갱신되는 일일 낚시 의뢰 3종 확인 및 골드+💎 크리스탈 보상 수령")
@@ -5603,7 +5595,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             fishing_core.get_user_fishing_summary, guild_id, interaction.user.id, interaction.user.display_name
         )
         view = FishingQuestView(interaction.user, guild_id, summary=summary)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
     @app_commands.command(name="프로필", description="🪪 낚시꾼 레벨·장비 강화·금관/변이·콤보·레이드·대결 전적 종합 프로필 조회")
@@ -5616,7 +5608,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
         guild_id = interaction.guild_id or 0
         embed = await asyncio.to_thread(_build_fishing_profile_embed, guild_id, target)
         view = FishingProfileView(guild_id, target)
-        await interaction.followup.send(embed=embed, view=view)
+        await core.send_v2(interaction.followup, embed=embed, view=view)
 
     @app_commands.command(name="환경", description="🌤️ 현재 KST 날씨 · 피딩타임 · 어시장 시세 · 서버 보스 레이드 · 추천 어종 예보")
     async def fishing_env_cmd(self, interaction: discord.Interaction):
@@ -5689,7 +5681,7 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             color=0x38BDF8,
             timestamp=datetime.datetime.now(core.KST),
         )
-        await interaction.followup.send(embed=embed)
+        await core.send_v2(interaction.followup, embed=embed)
 
 class FishingStandaloneCog(commands.Cog):
     """/낚시랭킹 · /낚시대회 슬래시 명령어 Cog"""
@@ -5726,7 +5718,7 @@ class FishingStandaloneCog(commands.Cog):
         mode_val = 기준.value if 기준 else "length"
         hab_val = 장소.value if 장소 else "all"
         view = FishingRankingView(interaction.user, guild_id=guild_id, mode=mode_val, habitat_filter=hab_val)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
     @app_commands.command(name="낚시대회", description="🏅 주말 자동 낚시 토너먼트 · 커스텀 번개 대회 개최 · 계절 제철 어종 보너스 및 순위 확인")
@@ -5746,7 +5738,7 @@ class FishingStandaloneCog(commands.Cog):
         tab_val = 탭.value if 탭 else "live"
         status = await asyncio.to_thread(fishing_core.get_fishing_tournament_status, guild_id)
         view = FishingTournamentView(interaction.user, guild_id=guild_id, status=status, tab=tab_val)
-        msg = await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         view.message = msg
 
 

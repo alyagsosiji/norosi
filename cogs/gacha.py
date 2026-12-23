@@ -742,12 +742,12 @@ async def send_gacha_pull_result(
                         pass
                 elif s_idx == 0:
                     try:
-                        intro_msg = await interaction.followup.send(embed=stage_embed, wait=True)
+                        intro_msg = await core.send_v2(interaction.followup, embed=stage_embed, wait=True)
                     except Exception:
                         intro_msg = None
                 elif intro_msg is not None:
                     try:
-                        await intro_msg.edit(embed=stage_embed)
+                        await core.edit_v2(intro_msg, embed=stage_embed)
                     except Exception:
                         pass
                 await asyncio.sleep(wait_sec)
@@ -803,7 +803,7 @@ async def send_gacha_pull_result(
 
     if intro_msg is not None:
         try:
-            await intro_msg.edit(embeds=embeds, attachments=_build_files(file_specs), view=view)
+            await core.edit_v2(intro_msg, embeds=embeds, attachments=_build_files(file_specs), view=view)
             return
         except Exception:
             try:
@@ -813,15 +813,15 @@ async def send_gacha_pull_result(
 
     try:
         if file_specs:
-            await interaction.followup.send(embeds=embeds, files=_build_files(file_specs), view=view, wait=True)
+            await core.send_v2(interaction.followup, embeds=embeds, files=_build_files(file_specs), view=view, wait=True)
         else:
-            await interaction.followup.send(embeds=embeds, view=view, wait=True)
+            await core.send_v2(interaction.followup, embeds=embeds, view=view, wait=True)
     except discord.HTTPException:
         if embeds:
             embeds[0].set_image(url=None)
         for c_emb, c, f_mode in card_embed_pairs:
             c_emb.set_image(url=core.get_proseka_card_image_url(c, f_mode))
-        await interaction.followup.send(embeds=embeds, view=view, wait=True)
+        await core.send_v2(interaction.followup, embeds=embeds, view=view, wait=True)
 
 
 class DuplicateConvertConfirmView(core.SafeView):
@@ -1330,10 +1330,8 @@ class DuplicateConvertConfirmView(core.SafeView):
                         c["count"] = 1
             if self.parent_inventory_message and self.parent_inventory_message != getattr(interaction, "message", None):
                 try:
-                    await self.parent_inventory_message.edit(
-                        embed=self.parent_inventory_view.build_embed(),
-                        view=self.parent_inventory_view
-                    )
+                    await core.edit_v2(self.parent_inventory_message, embed=self.parent_inventory_view.build_embed(),
+                        view=self.parent_inventory_view)
                 except Exception:
                     pass
 
@@ -1342,10 +1340,8 @@ class DuplicateConvertConfirmView(core.SafeView):
             self.parent_menu_view.data = await asyncio.to_thread(core.load_data)
             if self.parent_menu_message:
                 try:
-                    await self.parent_menu_message.edit(
-                        embed=self.parent_menu_view.build_embed(),
-                        view=self.parent_menu_view
-                    )
+                    await core.edit_v2(self.parent_menu_message, embed=self.parent_menu_view.build_embed(),
+                        view=self.parent_menu_view)
                 except Exception:
                     pass
 
@@ -2513,9 +2509,9 @@ class SimpleCardIllustToggleView(core.SafeView):
             if png_buf is not None:
                 file = discord.File(fp=png_buf, filename="proseka_custom_profile.png")
                 cuff_embed.set_image(url="attachment://proseka_custom_profile.png")
-                await interaction.followup.send(embed=cuff_embed, file=file)
+                await core.send_v2(interaction.followup, embed=cuff_embed, file=file)
             else:
-                await interaction.followup.send(embed=cuff_embed)
+                await core.send_v2(interaction.followup, embed=cuff_embed)
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 프로세카 커스텀 명함 생성 중 오류가 발생했습니다: {e}", ephemeral=True)
 
@@ -3237,12 +3233,12 @@ class GachaCeilingExchangeView(core.SafeView):
                 send_kw["view"] = cele_view
             try:
                 if cele_file is not None:
-                    await interaction.followup.send(file=cele_file, **send_kw)
+                    await core.send_v2(interaction.followup, file=cele_file, **send_kw)
                 else:
-                    await interaction.followup.send(**send_kw)
+                    await core.send_v2(interaction.followup, **send_kw)
             except discord.HTTPException:
                 cele_embed.set_image(url=core.get_proseka_card_image_url(card, "normal"))
-                await interaction.followup.send(**send_kw)
+                await core.send_v2(interaction.followup, **send_kw)
 
     @discord.ui.button(label="↩️ 돌아가기", style=discord.ButtonStyle.secondary, row=3)
     async def back_to_gacha_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3687,15 +3683,13 @@ class OwnerSelectTicketAmountModal(core.SafeModal, title="🎟️ [봇주 전용
         updated_panel = False
         if self.parent_view._last_interaction is not None:
             try:
-                await self.parent_view._last_interaction.edit_original_response(
-                    embed=self.parent_view.build_embed(), view=self.parent_view
-                )
+                await core.edit_v2(self.parent_view._last_interaction.edit_original_response, embed=self.parent_view.build_embed(), view=self.parent_view)
                 updated_panel = True
             except Exception:
                 pass
         if not updated_panel and self.parent_view.message is not None:
             try:
-                await self.parent_view.message.edit(embed=self.parent_view.build_embed(), view=self.parent_view)
+                await core.edit_v2(self.parent_view.message, embed=self.parent_view.build_embed(), view=self.parent_view)
             except Exception:
                 pass
         await interaction.followup.send(f"🎟️ **{t_user.display_name}** ({t_user.mention}) — {msg}", ephemeral=True)
@@ -5248,7 +5242,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
             )
             return
         try:
-            await interaction.channel.send(content=self.target.mention, embed=offer_embed, view=accept_view)
+            await core.send_v2(interaction.channel, content=self.target.mention, embed=offer_embed, view=accept_view)
         except Exception as e:
             await core.safe_send_response(
                 interaction,
@@ -5484,10 +5478,8 @@ class CardIllustToggleView(core.SafeView):
                 and getattr(self.parent_inventory_message, "id", None) != getattr(getattr(interaction, "message", None), "id", None)
             ):
                 try:
-                    await self.parent_inventory_message.edit(
-                        embed=self.parent_inventory_view.build_embed(),
-                        view=self.parent_inventory_view
-                    )
+                    await core.edit_v2(self.parent_inventory_message, embed=self.parent_inventory_view.build_embed(),
+                        view=self.parent_inventory_view)
                 except Exception:
                     pass
 
@@ -5530,16 +5522,14 @@ class CardIllustToggleView(core.SafeView):
                             and getattr(self.parent_inventory_message, "id", None) != getattr(getattr(interaction, "message", None), "id", None)
                         ):
                             try:
-                                await self.parent_inventory_message.edit(
-                                    embed=self.parent_inventory_view.build_embed(),
-                                    view=self.parent_inventory_view,
-                                )
+                                await core.edit_v2(self.parent_inventory_message, embed=self.parent_inventory_view.build_embed(),
+                                    view=self.parent_inventory_view,)
                             except Exception:
                                 pass
                     if interaction.message and not getattr(getattr(interaction.message, "flags", None), "ephemeral", False):
                         try:
                             embeds, files = await self.build_embeds_and_files()
-                            await interaction.message.edit(embeds=embeds, attachments=files, view=self)
+                            await core.edit_v2(interaction.message, embeds=embeds, attachments=files, view=self)
                         except Exception:
                             pass
         else:
@@ -7423,9 +7413,9 @@ class CardPokedexView(core.SafeView):
         if p_view is not None:
             send_kw["view"] = p_view
         if p_file is not None:
-            await interaction.followup.send(file=p_file, **send_kw)
+            await core.send_v2(interaction.followup, file=p_file, **send_kw)
         else:
-            await interaction.followup.send(**send_kw)
+            await core.send_v2(interaction.followup, **send_kw)
 
     @discord.ui.button(label="↩️ 가챠로 돌아가기", style=discord.ButtonStyle.secondary, row=3)
     async def back_to_gacha_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -7818,7 +7808,7 @@ class EventInfoView(core.SafeView):
         )
         embed.add_field(name=f"🌟 픽업 ★4 카드 ({len(labels)}종)", value=cards_txt[:1024], inline=False)
         embed.set_footer(text="프로세카 뽑기 및 확률표에 즉시 반영됩니다")
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
 
 
 class MasterRankView(core.SafeView):
@@ -8833,11 +8823,9 @@ class GachaCog(commands.Cog):
             )
             embed = sim_view.build_sim_embed(grid_fn if grid_bytes else None)
             if grid_bytes and grid_fn:
-                await interaction.followup.send(
-                    embed=embed, file=discord.File(io.BytesIO(grid_bytes), filename=grid_fn), view=sim_view, wait=True
-                )
+                await core.send_v2(interaction.followup, embed=embed, file=discord.File(io.BytesIO(grid_bytes), filename=grid_fn), view=sim_view, wait=True)
             else:
-                await interaction.followup.send(embed=embed, view=sim_view, wait=True)
+                await core.send_v2(interaction.followup, embed=embed, view=sim_view, wait=True)
             return
 
         if mode_val == "birthday_free":
@@ -8904,11 +8892,9 @@ class GachaCog(commands.Cog):
             )
             embed = destiny_view.build_destiny_embed(grid_fn if grid_bytes else None)
             if grid_bytes and grid_fn:
-                await interaction.followup.send(
-                    embed=embed, file=discord.File(io.BytesIO(grid_bytes), filename=grid_fn), view=destiny_view, wait=True
-                )
+                await core.send_v2(interaction.followup, embed=embed, file=discord.File(io.BytesIO(grid_bytes), filename=grid_fn), view=destiny_view, wait=True)
             else:
-                await interaction.followup.send(embed=embed, view=destiny_view, wait=True)
+                await core.send_v2(interaction.followup, embed=embed, view=destiny_view, wait=True)
             return
 
         can_pull, rem = check_and_update_gacha_cooldown(interaction.user.id, skip_anim=skip_anim)
@@ -8997,7 +8983,7 @@ class GachaCog(commands.Cog):
         prob_cards = core.calculate_card_probabilities(pickup_cfg, banner_type=banner_key)
 
         view = ProsekaRatePaginationView(prob_cards, pickup_cfg, items_per_page=5, banner_type=banner_key)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="내캐릭터", description="내가 뽑은 프로세카 캐릭터를 캐릭터별·유닛별로 확인하고 일러스트, 잠금(🔒), 중복 변환을 관리합니다.")
     @app_commands.describe(
@@ -9051,7 +9037,7 @@ class GachaCog(commands.Cog):
             initial_char_id=initial_char_id,
             viewer_id=interaction.user.id,
         )
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="카드도감", description="캐릭터별 수집률(%)과 아직 획득하지 못한 미보유 카드를 별도 탭으로 확인하는 전체 카드 도감을 엽니다.")
     @app_commands.describe(
@@ -9076,7 +9062,7 @@ class GachaCog(commands.Cog):
 
         stats = await asyncio.to_thread(core.get_card_pokedex_stats, guild_id, target_user.id)
         view = CardPokedexView(target_user, stats, guild_id=guild_id, initial_tab=tab_key, viewer_id=interaction.user.id)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="카드교환", description="크리스탈 100개를 사용하여 다른 유저와 보유 카드를 1:1로 교환합니다 (미입력 시 교환 장터 스튜디오 실행).")
     @app_commands.autocomplete(
@@ -9131,7 +9117,7 @@ class GachaCog(commands.Cog):
                 studio_view.selected_my_cid = 내카드
             if 상대카드 and 상대카드 in tgt_cards and not tgt_cards[상대카드].get("locked", False):
                 studio_view.selected_tgt_cid = 상대카드
-            await interaction.followup.send(embed=studio_view.build_embed(), view=studio_view, ephemeral=True, wait=True)
+            await core.send_v2(interaction.followup, embed=studio_view.build_embed(), view=studio_view, ephemeral=True, wait=True)
             return
 
         await core.safe_defer(interaction)
@@ -9203,7 +9189,7 @@ class GachaCog(commands.Cog):
         embed.set_thumbnail(url=core.get_proseka_card_image_url(my_c, "auto"))
         embed.set_footer(text=f"하단 [🖼️ 제공 카드] · [🖼️ 대상 카드] 버튼으로 양쪽 일러스트를 확인할 수 있습니다 • {core.ANTI_RMT_WARNING}")
         view = CardTradeAcceptView(interaction.guild_id or 0, interaction.user, 상대유저, my_c, tgt_c)
-        await interaction.followup.send(content=상대유저.mention, embed=embed, view=view, wait=True)
+        await core.send_v2(interaction.followup, content=상대유저.mention, embed=embed, view=view, wait=True)
 
     @app_commands.command(name="카드선물", description="크리스탈 50개를 사용하여 나의 파트너(짝꿍)에게 보유 카드를 선물합니다.")
     @app_commands.autocomplete(내카드=core.owned_card_autocomplete)
@@ -9268,10 +9254,10 @@ class GachaCog(commands.Cog):
         if img_bytes and filename:
             file = discord.File(io.BytesIO(img_bytes), filename=filename)
             embed.set_image(url=f"attachment://{filename}")
-            await interaction.followup.send(file=file, **send_kw)
+            await core.send_v2(interaction.followup, file=file, **send_kw)
         else:
             embed.set_image(url=core.get_proseka_card_image_url(gifted_c, "normal"))
-            await interaction.followup.send(**send_kw)
+            await core.send_v2(interaction.followup, **send_kw)
 
     @app_commands.command(name="이벤트", description="프로세카 한국 서버(KR) 또는 일본 서버(JP)의 실시간 이벤트 및 가챠 배너 정보를 확인합니다.")
     @app_commands.describe(서버="조회할 프로세카 서버를 선택하세요 (기본: 한국 서버)")
@@ -9329,9 +9315,9 @@ class GachaCog(commands.Cog):
         if info.get("banner_bytes") and info.get("banner_filename"):
             file = discord.File(io.BytesIO(info["banner_bytes"]), filename=info["banner_filename"])
             embed.set_image(url=f"attachment://{info['banner_filename']}")
-            await interaction.followup.send(embed=embed, file=file, view=action_view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, file=file, view=action_view, wait=True)
         else:
-            await interaction.followup.send(embed=embed, view=action_view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, view=action_view, wait=True)
 
     @app_commands.command(name="미래시", description="프로세카 한국 서버의 다가오는 이벤트 미래시 일정을 월별 달력과 상세 타임라인 카드로 확인합니다.")
     @app_commands.describe(
@@ -9451,12 +9437,12 @@ class GachaCog(commands.Cog):
         if img_bytes and filename:
             file = discord.File(io.BytesIO(img_bytes), filename=filename)
             embed.set_image(url=f"attachment://{filename}")
-            await interaction.followup.send(file=file, **send_kw)
+            await core.send_v2(interaction.followup, file=file, **send_kw)
         else:
             img_url = core.get_proseka_card_image_url(leader_card, "normal")
             if img_url and img_url.startswith(("http://", "https://")):
                 embed.set_image(url=img_url)
-            await interaction.followup.send(**send_kw)
+            await core.send_v2(interaction.followup, **send_kw)
 
     @app_commands.command(name="오시설정", description="내 프로필 카드에 표시할 최애(오시) 캐릭터를 설정합니다.")
     @app_commands.autocomplete(캐릭터=core.oshi_char_autocomplete)
@@ -9509,15 +9495,15 @@ class GachaCog(commands.Cog):
             if img_bytes and filename:
                 file = discord.File(io.BytesIO(img_bytes), filename=filename)
                 embed.set_image(url=f"attachment://{filename}")
-                await interaction.followup.send(file=file, **send_kw)
+                await core.send_v2(interaction.followup, file=file, **send_kw)
                 return
             img_url = core.get_proseka_card_image_url(rep_card, "normal")
             if img_url and img_url.startswith(("http://", "https://")):
                 embed.set_image(url=img_url)
-            await interaction.followup.send(**send_kw)
+            await core.send_v2(interaction.followup, **send_kw)
             return
 
-        await interaction.followup.send(embed=embed, view=prof_view)
+        await core.send_v2(interaction.followup, embed=embed, view=prof_view)
 
     @app_commands.command(name="가챠랭킹", description="전 서버 통합 수집률/★4 보유 순위 및 단일 10연차 최고 비틱 명예의 전당·픽업 로그를 확인합니다.")
     async def gacha_ranking_cmd(self, interaction: discord.Interaction):
@@ -9534,7 +9520,7 @@ class GachaCog(commands.Cog):
 
         guild_name = interaction.guild.name if interaction.guild else "서버"
         view = GachaRankingView(interaction.user, guild_name, total_db_cards, stats_list, hall_of_fame)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="픽업설정", description="[봇주인 전용] 현재 한섭 이벤트에 맞춰 픽업을 자동 연동하거나 유닛/캐릭터/배너/한정 여부를 직접 설정합니다.")
     @app_commands.autocomplete(캐릭터=core.proseka_char_autocomplete)
@@ -9939,7 +9925,7 @@ class GachaCog(commands.Cog):
             embed.add_field(name="🌟 달성 보너스", value="\n".join(milestones), inline=False)
         embed.set_thumbnail(url=core.get_proseka_card_image_url(target, "auto"))
         embed.set_footer(text=f"{interaction.user.display_name} • 보관함 및 프로필 카드에 즉시 반영됩니다")
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
 
     @app_commands.command(name="마이세카이", description="나만의 미니 룸 테마와 세카이 가구를 꾸미고 매일 출석체크 추가 크리스탈 이자(패시브 보너스)를 받습니다.")
     @app_commands.describe(유저="(선택) 다른 유저가 꾸민 마이세카이 미니 룸을 구경합니다.")
@@ -9948,7 +9934,7 @@ class GachaCog(commands.Cog):
         target_user = 유저 or interaction.user
         data = await asyncio.to_thread(core.load_data)
         view = MySekaiHubView(interaction.user, target_user, interaction.guild_id or 0, data)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="의상", description="캐릭터별 3D 의상을 착용하거나 뽑은 카드의 의상을 300 크리스탈로 제작하여 다른 캐릭터에게 입힙니다.")
     @app_commands.describe(캐릭터="(선택) 의상실을 열 캐릭터를 선택합니다.")
@@ -9962,7 +9948,7 @@ class GachaCog(commands.Cog):
                 initial_cid = matched_cid
 
         view = CharacterCostumeWardrobeView(interaction.user, guild_id=interaction.guild_id or 0, initial_char_id=initial_cid)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="마스터랭크", description="보유 카드의 마스터 랭크(0~5)를 한계 돌파하여 종합력을 올리고 MR.2에서 어나더 컬러·한정 헤어를 해금합니다.")
     @app_commands.describe(카드선택="(선택) 바로 선택할 보유 카드를 지정합니다.")
@@ -9976,7 +9962,7 @@ class GachaCog(commands.Cog):
             u_cards = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key, "cards")
             initial_cid, _ = self._find_user_card_by_query(u_cards, 카드선택)
         view = MasterRankView(interaction.user, guild_id=interaction.guild_id or 0, initial_card_id=initial_cid)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="라이브", description="편성한 5인 유닛 덱과 3D 의상 시너지로 세카이 라이브를 플레이하고 7회 스탬프 랠리 보상(💎)을 받습니다.")
     @app_commands.describe(곡="(선택) 플레이할 세카이 라이브 곡을 선택합니다.")
@@ -9988,7 +9974,7 @@ class GachaCog(commands.Cog):
         await core.safe_defer(interaction)
         song_id = 곡.value if 곡 else None
         view = SekaiLiveView(interaction.user, guild_id=interaction.guild_id or 0, initial_song_id=song_id)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="천장교환", description="가챠 배지 200개로 원하는 ★4 / 🎀생일 카드를 확정 교환하고 가챠 보너스 게이지를 확인합니다.")
     async def ceiling_exchange_cmd(self, interaction: discord.Interaction):
@@ -9996,7 +9982,7 @@ class GachaCog(commands.Cog):
             return
         await core.safe_defer(interaction)
         view = GachaCeilingExchangeView(interaction.user, guild_id=interaction.guild_id or 0)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="셀렉트리스트", description="봇주 지급 특수 티켓 1장으로 원하는 ★4 카드 10장을 골라 1장 확정 10연차를 실행합니다.")
     async def select_list_gacha_cmd(self, interaction: discord.Interaction):
@@ -10004,7 +9990,7 @@ class GachaCog(commands.Cog):
             return
         await core.safe_defer(interaction)
         view = SelectListGachaView(interaction.user, guild_id=interaction.guild_id or 0)
-        await interaction.followup.send(embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @app_commands.command(name="셀렉트티켓지급", description="[봇주인 전용] 특정 유저에게 셀렉트 리스트 가챠 특수 티켓을 지급·회수하거나 관리 패널을 엽니다.")
     @app_commands.describe(
@@ -10029,7 +10015,7 @@ class GachaCog(commands.Cog):
         if 유저 is None:
             await core.safe_defer(interaction, ephemeral=True)
             view = OwnerSelectTicketGrantView(interaction.user)
-            msg_obj = await interaction.followup.send(embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+            msg_obj = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
             view.message = msg_obj
             return
         if abs(수량) > 999:
@@ -10055,7 +10041,7 @@ class GachaCog(commands.Cog):
         if (사유 or "").strip():
             embed.add_field(name="📝 사유", value=f"> {사유.strip()[:100]}", inline=False)
         embed.set_footer(text="받은 티켓은 /설정 (🎮 미니게임 1p ➔ 🔮 가챠등록·천장·셀렉트)에서 즉시 사용할 수 있습니다")
-        await interaction.followup.send(embed=embed)
+        await core.send_v2(interaction.followup, embed=embed)
 
     @app_commands.command(name="캐릭터랭크", description="프로세카 26인 캐릭터 랭크(캐랭)와 칭호 깃발을 확인·장착하고 랭크업 보상(💎)을 수령합니다.")
     @app_commands.autocomplete(캐릭터=core.proseka_char_autocomplete)
@@ -10072,9 +10058,9 @@ class GachaCog(commands.Cog):
         view = CharacterRankView(interaction.user, guild_id=interaction.guild_id or 0, initial_char_id=init_cid)
         embed, file_obj = await view.build_embed_and_file()
         if file_obj:
-            await interaction.followup.send(embed=embed, file=file_obj, view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, file=file_obj, view=view, wait=True)
         else:
-            await interaction.followup.send(embed=embed, view=view, wait=True)
+            await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
 
 class MySekaiGreetingModal(core.SafeModal, title="🪧 마이세카이 방 한줄 소개글 변경"):
     greeting_input = discord.ui.TextInput(

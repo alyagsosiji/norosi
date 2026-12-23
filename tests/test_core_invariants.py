@@ -1851,9 +1851,12 @@ class TestCoreInvariants(unittest.TestCase):
                         await core.safe_defer(ret_inter)
                         await gacha.return_to_proseka_gacha_view(ret_inter, None, guild.id, u_owner)
                         self.assertTrue(ret_inter.edit_original_response.called)
-                        standby_emb = ret_inter.edit_original_response.call_args.kwargs["embeds"][0]
-                        self.assertIn(core.BANNER_CONFIGS[bkey]["name"], standby_emb.title)
-                        self.assertEqual(standby_emb.color, discord.Color.from_rgb(*core.BANNER_CONFIGS[bkey]["color"]))
+                        standby_view = ret_inter.edit_original_response.call_args.kwargs["view"]
+                        self.assertTrue(standby_view.has_components_v2())
+                        comps = standby_view.to_components()
+                        txt = core.extract_message_text(types.SimpleNamespace(embeds=[], components=comps))
+                        self.assertIn(core.BANNER_CONFIGS[bkey]["name"], txt)
+                        self.assertEqual(comps[0]["accent_color"], discord.Color.from_rgb(*core.BANNER_CONFIGS[bkey]["color"]).value)
                     d_b = core.load_data()
                     d_b.setdefault("gacha_pickup", {})["banner_type"] = "normal"
                     core.save_data(d_b)
@@ -2177,7 +2180,8 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                         await reset_fn(inter_blk)
                         self.assertTrue(inter_blk.response.send_message.called)
                         sent_kw = inter_blk.response.send_message.call_args.kwargs
-                        self.assertIsNone(sent_kw.get("view"))
+                        v_blk = sent_kw.get("view")
+                        self.assertTrue(v_blk is None or (core.is_layout_view(v_blk) and not v_blk.is_dispatchable()))
 
                     # ProsekaRegisterView with user=None works safely and defers first
                     reg_v = gacha.ProsekaRegisterView(None, guild_id=guild.id)
@@ -2806,20 +2810,33 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                     self.assertFalse(pv_restored_on.show_3star_illust)
                     self.assertTrue(tog_off_inter.edit_original_response.called)
                     edited_kw = tog_off_inter.edit_original_response.call_args.kwargs
-                    self.assertEqual(len(edited_kw["embeds"]), 1)
-                    self.assertNotIn(pv_restored_on.normal_illust_btn, edited_kw["view"].children)
+                    edited_view = edited_kw["view"]
+                    self.assertTrue(edited_view.has_components_v2())
+                    off_comps = edited_view.to_components()
+                    self.assertEqual(len([c for c in off_comps if c.get("type") == 17]), 1)
+                    self.assertNotIn(pv_restored_on.normal_illust_btn, edited_view.children)
 
-                    msg_off = _wrap_msg(edited_kw["embeds"], edited_kw["view"], interaction_user=u_owner)
+                    msg_off = types.SimpleNamespace(
+                        id=1,
+                        embeds=[],
+                        components=off_comps,
+                        flags=types.SimpleNamespace(components_v2=True),
+                        interaction_metadata=types.SimpleNamespace(user=u_owner),
+                    )
                     pv_restored_off = gacha.GachaPullAgainView(u_owner, guild_id=guild.id, show_3star_illust=True)
-                    pv_restored_off._restore_from_message(_make_interaction(u_owner, guild, client, msg_off))
+                    pv_restored_off._restore_from_message(
+                        core.wrap_v2_compat_interaction(_make_interaction(u_owner, guild, client, msg_off))
+                    )
                     self.assertFalse(pv_restored_off.show_3star_illust)
                     self.assertEqual(len(pv_restored_off.drawn_cards), 10)
                     tog_on_inter = _make_interaction(u_owner, guild, client, msg_off)
                     await pv_restored_off.toggle_3star_illust.callback(tog_on_inter)
                     self.assertTrue(pv_restored_off.show_3star_illust)
                     edited_on_kw = tog_on_inter.edit_original_response.call_args.kwargs
-                    self.assertEqual(len(edited_on_kw["embeds"]), 2)
-                    self.assertIn(pv_restored_off.normal_illust_btn, edited_on_kw["view"].children)
+                    edited_on_view = edited_on_kw["view"]
+                    self.assertTrue(edited_on_view.has_components_v2())
+                    self.assertEqual(len([c for c in edited_on_view.to_components() if c.get("type") == 17]), 2)
+                    self.assertIn(pv_restored_off.normal_illust_btn, edited_on_view.children)
 
                     # 3. Restore round-trips across all fixed Proseka views
                     # 3a) DuplicateConvertConfirmView (page 📄 2/N, filter R3_DOWN)
@@ -3487,13 +3504,22 @@ class TestFishingBanners(unittest.TestCase):
 
             def _assert_view_ui(view):
                 comps = view.to_components()
-                self.assertLessEqual(len(comps), 5)
-                for row in comps:
+                if getattr(view, "has_components_v2", None) and view.has_components_v2():
+                    self.assertLessEqual(core._count_v2_components(comps), 40)
+                    check_rows = [
+                        {"type": 1, "components": list(getattr(r, "children", []))}
+                        for r in core.flatten_v2_action_rows(types.SimpleNamespace(components=comps))
+                    ]
+                else:
+                    check_rows = comps
+                self.assertLessEqual(len(check_rows), 5)
+                for row in check_rows:
                     row_comps = row.get("components", []) if isinstance(row, dict) else getattr(row, "children", [])
                     width = sum(
                         5 if (
                             isinstance(c, discord.ui.Select)
                             or (isinstance(c, dict) and c.get("type", 2) in (3, 5, 6, 7, 8))
+                            or getattr(c, "type", None) in (3, 5, 6, 7, 8)
                         ) else 1
                         for c in row_comps
                     )
@@ -4046,11 +4072,16 @@ class TestFishingBanners(unittest.TestCase):
                     send_kw = owner_user.send.call_args.kwargs
                     self.assertIsInstance(send_kw["view"], stats.SuggestionOwnerReplyView)
 
-                    # Restore owner reply view from DM embed
-                    dm_emb = send_kw["embed"]
+                    # Restore owner reply view from V2 DM components
+                    self.assertTrue(send_kw["view"].has_components_v2())
+                    dm_v2_msg = types.SimpleNamespace(
+                        embeds=[],
+                        components=send_kw["view"].to_components(),
+                        flags=types.SimpleNamespace(components_v2=True),
+                    )
                     v_reply_recon = stats.SuggestionOwnerReplyView()
                     v_reply_recon._restore_from_message(
-                        types.SimpleNamespace(message=types.SimpleNamespace(embeds=[dm_emb]))
+                        core.wrap_v2_compat_interaction(types.SimpleNamespace(message=dm_v2_msg))
                     )
                     self.assertEqual(v_reply_recon.sugg_id, entry_pub["id"])
                     self.assertEqual(v_reply_recon.target_user_id, sender_user.id)
@@ -4071,7 +4102,9 @@ class TestFishingBanners(unittest.TestCase):
                     )
                     self.assertEqual(entry_anon["reply_email"], "anon@example.com")
                     self.assertEqual(entry_anon["reply_method"], "email")
-                    self.assertIsNone(owner_user.send.call_args.kwargs["view"])
+                    anon_v = owner_user.send.call_args.kwargs.get("view")
+                    self.assertNotIsInstance(anon_v, stats.SuggestionOwnerReplyView)
+                    self.assertTrue(anon_v is None or not anon_v.is_dispatchable())
 
             asyncio.run(_run())
         finally:
@@ -4132,8 +4165,10 @@ class TestFishingBanners(unittest.TestCase):
                     await cog.attendance_check_cmd.callback(cog, inter_on)
                 self.assertTrue(inter_on.followup.send.called)
                 fw_kw = inter_on.followup.send.call_args.kwargs
-                self.assertIn("출석체크 완료", fw_kw["embed"].title or "")
                 self.assertIsInstance(fw_kw["view"], dday.AttendanceQuickActionView)
+                self.assertTrue(fw_kw["view"].has_components_v2())
+                att_txt = core.extract_message_text(types.SimpleNamespace(embeds=[], components=fw_kw["view"].to_components()))
+                self.assertIn("출석체크 완료", att_txt)
 
                 # 3) Help embed displays 10 core commands including /출석체크 and /랭크
                 home_emb = help_mod.build_help_embed(category="all", page=0)
@@ -5371,8 +5406,10 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertEqual(refreshed_count, 1)
                 msg_100.edit.assert_awaited_once()
                 edit_kwargs = msg_100.edit.await_args.kwargs
+                import json as _json
                 self.assertIsInstance(edit_kwargs.get("view"), dday_cog.PostedBirthdayBoardView)
-                self.assertIn("🎂 내 생일 등록", edit_kwargs["embed"].description or "")
+                self.assertTrue(edit_kwargs["view"].has_components_v2())
+                self.assertIn("🎂 내 생일 등록", _json.dumps(edit_kwargs["view"].to_components(), ensure_ascii=False))
                 msg_200.edit.assert_not_called()
 
                 # 5b) PostedBirthdayBoardView persistent buttons, mobile width, modal register & 2-step delete
@@ -6676,18 +6713,21 @@ class TestFishingBanners(unittest.TestCase):
                 )
                 await cog.activity_rank_cmd.callback(cog, inter_a, 멤버=None, 보기=None)
                 self.assertTrue(inter_a.followup.send.called)
-                sent_emb = inter_a.followup.send.call_args.kwargs["embed"]
+                import json as _json
                 sent_view = inter_a.followup.send.call_args.kwargs["view"]
                 self.assertIsInstance(sent_view, stats.ActivityRankView)
-                self.assertIn("앨리스", sent_emb.title or "")
+                self.assertTrue(sent_view.has_components_v2())
+                sent_comps = sent_view.to_components()
+                sent_txt = core.extract_message_text(types.SimpleNamespace(embeds=[], components=sent_comps))
+                self.assertIn("앨리스", sent_txt)
                 sent_files = inter_a.followup.send.call_args.kwargs.get("files") or []
                 if sent_files:
-                    self.assertEqual(getattr(sent_emb.image, "url", None), "attachment://rank_card.png")
-                    self.assertIn("Lv.", sent_emb.description or "")
+                    self.assertIn("attachment://rank_card.png", _json.dumps(sent_comps, ensure_ascii=False))
+                    self.assertIn("Lv.", sent_txt)
                     fallback_emb = sent_view.build_embed(has_card_image=False)
                     self.assertIn("1회", str(fallback_emb.fields[0].value))
                 else:
-                    self.assertIn("1회", str(sent_emb.fields[0].value))
+                    self.assertIn("1회", sent_txt)
 
                 # 일반 유저 뷰에서는 profile / leaderboard 모드 모두 제외채널 설정 버튼이 숨겨짐
                 alice_cids = {getattr(c, "custom_id", None) for c in sent_view.children}
@@ -6781,7 +6821,11 @@ class TestFishingBanners(unittest.TestCase):
                     guild_id=guild.id,
                     user=m_alice,
                     client=fake_client,
-                    message=types.SimpleNamespace(embeds=[sent_emb], components=[]),
+                    message=types.SimpleNamespace(
+                        embeds=[],
+                        components=sent_comps,
+                        flags=types.SimpleNamespace(components_v2=True),
+                    ),
                 )
                 rebuilt = core.reconstruct_safe_view(stats.ActivityRankView, inter_restore)
                 self.assertIsNotNone(rebuilt)
@@ -7599,8 +7643,10 @@ class TestFishingBanners(unittest.TestCase):
                 await cog._execute_sticky_repost(ch_no_wh, 100, 702)
                 await cog._execute_sticky_repost(ch_no_wh, 100, 702)
                 self.assertEqual(ch_no_wh.send.await_count, 1)
-                notice_emb = ch_no_wh.send.call_args.kwargs["embed"]
-                self.assertEqual(notice_emb.title, "⚠️ 자동 고정 메시지 웹훅 권한 안내")
+                notice_v = ch_no_wh.send.call_args.kwargs["view"]
+                self.assertTrue(notice_v.has_components_v2())
+                notice_txt = core.extract_message_text(types.SimpleNamespace(embeds=[], components=notice_v.to_components()))
+                self.assertIn("⚠️ 자동 고정 메시지 웹훅 권한 안내", notice_txt)
                 self.assertEqual(community_core.get_sticky_config(core.load_data(), 100, 702)["last_message_id"], 20001)
 
                 await cog.on_webhooks_update(ch_no_wh)
@@ -7965,9 +8011,23 @@ class TestFishingBanners(unittest.TestCase):
             file_filenames=["sample.txt"],
         )
         self.assertTrue(core.is_layout_view(built_v2))
-        built_types = [type(c).__name__ for c in built_v2.walk_children()]
-        self.assertIn("MediaGallery", built_types)
-        self.assertIn("File", built_types)
+        built_comps = built_v2.to_components()
+
+        def _collect_built_types(nodes):
+            found = set()
+            for n in nodes:
+                if isinstance(n, dict):
+                    if "type" in n:
+                        found.add(n["type"])
+                    if isinstance(n.get("accessory"), dict):
+                        found.update(_collect_built_types([n["accessory"]]))
+                    if isinstance(n.get("components"), list):
+                        found.update(_collect_built_types(n["components"]))
+            return found
+
+        built_types = _collect_built_types(built_comps)
+        self.assertIn(12, built_types)
+        self.assertIn(13, built_types)
 
         class _LegacyTextModal(core.SafeModal, title="구형 모달 테스트"):
             legacy_field = discord.ui.TextInput(label="기존 입력창", placeholder="값", max_length=30)
@@ -8263,6 +8323,137 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertTrue(study_cb.call_args.kwargs["음성안내"])
                 self.assertFalse(study_cb.call_args.kwargs["자동음소거"])
                 self.assertEqual(study_cb.call_args.kwargs["목표시간"], 120)
+
+                # 4) V1->V2 stress test: 25 buttons + 25 fields + 5000 chars + 2 embeds + .png + .txt
+                import json as _json
+                big_e1 = discord.Embed(title="초대형 임베드 1", description="가" * 5000, color=0x10B981)
+                for fi in range(25):
+                    big_e1.add_field(name=f"필드 {fi}", value=f"값 {fi} " * 8)
+                big_e2 = discord.Embed(title="초대형 임베드 2", description="나" * 1000, color=0x6366F1)
+                big_rows = [
+                    {"type": 1, "components": [{"type": 2, "style": 2, "label": f"B{r*5+c}", "custom_id": f"cid_{r}_{c}"} for c in range(5)]}
+                    for r in range(5)
+                ]
+                stress_comps = core.build_v2_components_from_payload(
+                    [big_e1, big_e2],
+                    content="상단 안내 문구",
+                    file_filenames=["shot.png", "report.txt"],
+                    action_row_dicts=big_rows,
+                )
+                self.assertLessEqual(core._count_v2_components(stress_comps), 40)
+                stress_json = _json.dumps(stress_comps, ensure_ascii=False)
+                self.assertIn("attachment://shot.png", stress_json)
+                self.assertIn("attachment://report.txt", stress_json)
+                def _walk_td(nodes):
+                    for n in (nodes or []):
+                        if isinstance(n, dict):
+                            if n.get("type") == 10:
+                                yield n.get("content", "")
+                            yield from _walk_td(n.get("components"))
+                            if isinstance(n.get("accessory"), dict):
+                                yield from _walk_td([n["accessory"]])
+                td_list = list(_walk_td(stress_comps))
+                self.assertTrue(all(str(t).strip() != "" for t in td_list))
+                self.assertLessEqual(sum(len(str(t)) for t in td_list), 3900)
+
+                # 5) Every registered SafeView bound with a sample embed serializes valid V2 (<=40 components)
+                sample_emb = discord.Embed(title="검증 카드", description="모든 뷰 V2 직렬화 테스트", color=0x38BDF8)
+                sample_emb.add_field(name="항목", value="내용")
+                sample_emb.set_footer(text="푸터 텍스트")
+                checked_views = 0
+                for v_name, v_cls in sorted(core.SAFE_VIEW_REGISTRY.items()):
+                    if not isinstance(v_cls, type) or not issubclass(v_cls, core.SafeView) or v_cls is core.SafeView:
+                        continue
+                    v_inst = core.reconstruct_safe_view(v_cls, types.SimpleNamespace(
+                        user=types.SimpleNamespace(id=101, display_name="테스터", name="tester", mention="<@101>", display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png")),
+                        guild=guild,
+                        guild_id=100,
+                        channel=v2_ch,
+                        channel_id=555,
+                        client=MagicMock(),
+                        message=None,
+                        data={},
+                    ))
+                    if v_inst is None:
+                        continue
+                    v_inst.bind_v2_payload(embeds=[sample_emb])
+                    self.assertTrue(v_inst.has_components_v2(), f"{v_name}: missing V2 flag")
+                    v_comps = v_inst.to_components()
+                    self.assertLessEqual(core._count_v2_components(v_comps), 40, f"{v_name}: >40 V2 components")
+                    checked_views += 1
+                self.assertGreater(checked_views, 150)
+
+                # 6) _V2CompatMessageProxy round-trip restoration on V2 messages
+                dd_orig = dday_cog.DDayListBoardView(MagicMock(), types.SimpleNamespace(id=101, display_name="테스터"), {}, guild)
+                dd_orig.filter_mode = "urgent"
+                dd_orig.sort_mode = "percent"
+                dd_v2_comps = core.build_v2_components_from_payload(
+                    [discord.Embed(title="📅 D-Day 보드", description="테스트").set_footer(text="7일 이내 임박만 · 진행률 높은순")],
+                    action_row_dicts=dd_orig.to_components(),
+                )
+                dd_v2_msg = types.SimpleNamespace(
+                    id=9001, embeds=[], components=dd_v2_comps,
+                    flags=types.SimpleNamespace(components_v2=True),
+                    interaction_metadata=types.SimpleNamespace(user=types.SimpleNamespace(id=101, display_name="테스터")),
+                )
+                dd_rest = core.reconstruct_safe_view(
+                    dday_cog.DDayListBoardView,
+                    types.SimpleNamespace(
+                        user=types.SimpleNamespace(id=101, display_name="테스터"),
+                        guild=guild, guild_id=100, channel=v2_ch, channel_id=555,
+                        client=MagicMock(), message=dd_v2_msg, data={},
+                    ),
+                )
+                self.assertEqual(dd_rest.filter_mode, "urgent")
+                self.assertEqual(dd_rest.sort_mode, "percent")
+
+                sr_v2_comps = core.build_v2_components_from_payload(
+                    [discord.Embed(title="🔍 기능 검색 결과: 출석 (2건)", description="검색 결과")],
+                )
+                sr_v2_msg = types.SimpleNamespace(
+                    id=9002, embeds=[], components=sr_v2_comps,
+                    flags=types.SimpleNamespace(components_v2=True),
+                )
+                sr_view = dash_cog.DashboardSearchResultView(
+                    parent_view=dash_cog.MasterDashboardView(bot=MagicMock(), user=types.SimpleNamespace(id=101, display_name="테스터"), guild=guild, data={}),
+                    keyword="",
+                    matches=[],
+                )
+                sr_view._restore_from_message(core.wrap_v2_compat_interaction(types.SimpleNamespace(message=sr_v2_msg)))
+                self.assertEqual(sr_view.keyword, "출석")
+
+                # 7) V1->V2 edit transition clears legacy content/embeds, V2->V2 omits them, plain text view=None wraps cleanly
+                legacy_v1_msg = types.SimpleNamespace(id=9100, content="old", embeds=[discord.Embed(title="old")], flags=types.SimpleNamespace(components_v2=False))
+                tr_kw = core.build_v2_edit_kwargs(embed=discord.Embed(title="new"), existing_msg=legacy_v1_msg)
+                self.assertIsNone(tr_kw["content"])
+                self.assertEqual(tr_kw["embeds"], [])
+                self.assertTrue(core.is_layout_view(tr_kw["view"]))
+
+                already_v2_msg = types.SimpleNamespace(id=9101, content="", embeds=[], flags=types.SimpleNamespace(components_v2=True))
+                keep_kw = core.build_v2_edit_kwargs(embed=discord.Embed(title="new2"), existing_msg=already_v2_msg)
+                self.assertNotIn("content", keep_kw)
+                self.assertNotIn("embeds", keep_kw)
+                self.assertTrue(core.is_layout_view(keep_kw["view"]))
+
+                done_kw = core.build_v2_edit_kwargs(content="완료", view=None, existing_msg=already_v2_msg)
+                self.assertTrue(core.is_layout_view(done_kw["view"]))
+                self.assertFalse(done_kw["view"].is_dispatchable())
+                self.assertIn("완료", core.extract_message_text(types.SimpleNamespace(embeds=[], components=done_kw["view"].to_components())))
+
+                # 8) Flagship Section+Button accessory UX on RecruitLobbyView & PostedBirthdayBoardView
+                rl_v = stats_cog.RecruitLobbyView(game="프로세카", capacity=5, goal="자유")
+                rl_v.bind_v2_payload(embeds=[rl_v.build_embed()])
+                rl_comps = rl_v.to_components()
+                rl_first_kid = rl_comps[0]["components"][0]
+                self.assertEqual(rl_first_kid["type"], 9)
+                self.assertEqual(rl_first_kid["accessory"]["type"], 2)
+
+                pb_v = dday_cog.PostedBirthdayBoardView()
+                pb_v.bind_v2_payload(embeds=[discord.Embed(title="🎂 생일 게시판", description="등록해 보세요!")])
+                pb_comps = pb_v.to_components()
+                pb_first_kid = pb_comps[0]["components"][0]
+                self.assertEqual(pb_first_kid["type"], 9)
+                self.assertEqual(pb_first_kid["accessory"]["label"], "🎂 내 생일 등록")
 
             asyncio.run(_run())
         finally:

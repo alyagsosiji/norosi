@@ -417,11 +417,9 @@ class NorosiBot(commands.Bot):
                     if ch:
                         role_mention = f"<@&{role_id}>" if role_id else None
                         try:
-                            await ch.send(
-                                content=role_mention,
+                            await core.send_v2(ch, content=role_mention,
                                 embed=embed,
-                                allowed_mentions=discord.AllowedMentions(roles=True, everyone=False, users=False),
-                            )
+                                allowed_mentions=discord.AllowedMentions(roles=True, everyone=False, users=False),)
                         except Exception as send_err:
                             print(f"⚠️ [GitHub 웹훅 메시지 전송 예외] 채널 {cid}: {send_err}", flush=True)
 
@@ -947,7 +945,7 @@ class NorosiBot(commands.Bot):
             alert_targets = list({ch.id: ch for ch in (detailed_channels + summary_channels)}.values())
             for ch in alert_targets:
                 try:
-                    await ch.send(embed=crit_embed)
+                    await core.send_v2(ch, embed=crit_embed)
                 except Exception:
                     pass
 
@@ -1358,7 +1356,7 @@ class NorosiBot(commands.Bot):
                         from cogs.fishing import FishingMarketView
                         await core.safe_defer(interaction, ephemeral=True)
                         mv = FishingMarketView(interaction.user, interaction.guild_id or 0)
-                        msg = await interaction.followup.send(embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
+                        msg = await core.send_v2(interaction.followup, embed=mv.build_embed(), view=mv, ephemeral=True, wait=True)
                         mv.message = msg
                         return
                     except Exception as ex:
@@ -1520,16 +1518,13 @@ class NorosiBot(commands.Bot):
 
         # 3. 코드 반영 전 구버전 메시지(랜덤 hex custom_id) 지능형 매칭 및 복구
         if msg:
-            embed_text = ""
-            if msg.embeds:
-                emb = msg.embeds[0]
-                embed_text = f"{emb.title or ''} {emb.description or ''}"
+            embed_text = core.extract_message_text(msg)
 
             clicked_label = ""
             component_type = interaction.data.get("component_type", 2)
-            for row in getattr(msg, "components", []):
+            for row in core.flatten_v2_action_rows(msg):
                 for child in getattr(row, "children", []):
-                    if child.custom_id == custom_id:
+                    if getattr(child, "custom_id", None) == custom_id:
                         clicked_label = getattr(child, "label", "") or ""
                         break
 
@@ -1953,7 +1948,7 @@ class NorosiBot(commands.Bot):
             if _bot_avatar_url:
                 emb.set_thumbnail(url=_bot_avatar_url)
             emb.set_footer(text=core.FAN_SIMULATOR_DISCLAIMER)
-            await target_ch.send(embed=emb)
+            await core.send_v2(target_ch, embed=emb)
         except Exception as e:
             print(f"⚠️ [on_guild_join 안내 발송 예외] {e}", flush=True)
 
@@ -2244,14 +2239,14 @@ class NorosiBot(commands.Bot):
 
             if target_ch:
                 try:
-                    await target_ch.send(content=f"🎉 <@{uid}>님 생일 축하합니다!!", embed=bday_embed)
+                    await core.send_v2(target_ch, content=f"🎉 <@{uid}>님 생일 축하합니다!!", embed=bday_embed)
                 except Exception:
                     pass
             if item.get("dm_enabled", False):
                 try:
                     user_obj = self.get_user(uid) or await self.fetch_user(uid)
                     if user_obj:
-                        await user_obj.send(embed=bday_embed)
+                        await core.send_v2(user_obj, embed=bday_embed)
                 except Exception:
                     pass
 
@@ -2266,7 +2261,7 @@ class NorosiBot(commands.Bot):
                         timestamp=datetime.datetime.now(core.KST),
                     )
                     d1_emb.set_footer(text="개인 알림 설정에서 알림 수신 여부를 변경할 수 있습니다.")
-                    await user_obj.send(embed=d1_emb)
+                    await core.send_v2(user_obj, embed=d1_emb)
             except Exception:
                 pass
 
@@ -2306,13 +2301,13 @@ class NorosiBot(commands.Bot):
                             ch_obj = await self.resolve_channel(int(ch_val))
                             if ch_obj:
                                 try:
-                                    await ch_obj.send(embed=lot_embed)
+                                    await core.send_v2(ch_obj, embed=lot_embed)
                                     sent_lot_chs.add(int(ch_val))
                                 except Exception:
                                     pass
                     if not sent_lot_chs and alert_ch:
                         try:
-                            await alert_ch.send(embed=lot_embed)
+                            await core.send_v2(alert_ch, embed=lot_embed)
                         except Exception:
                             pass
                     # 당첨자 개인 DM 알림 (개인 알림 설정 lottery=True인 유저, DND면 지연 큐)
@@ -2341,7 +2336,7 @@ class NorosiBot(commands.Bot):
                                         timestamp=datetime.datetime.now(core.KST),
                                     )
                                     dm_lot.set_footer(text="개인 알림 설정에서 알림 수신 여부를 변경할 수 있습니다.")
-                                    await w_user.send(embed=dm_lot)
+                                    await core.send_v2(w_user, embed=dm_lot)
                             except Exception:
                                 pass
                         if deferred_lot_dms:
@@ -2427,7 +2422,7 @@ class NorosiBot(commands.Bot):
                 continue
             embed, view = self.build_music_embed_and_view(track_info, prefs, is_morning=True)
             try:
-                await channel.send("☀️ **좋은 아침입니다! 오늘의 추천 곡을 확인해 보세요.**", embed=embed, view=view)
+                await core.send_v2(channel, "☀️ **좋은 아침입니다! 오늘의 추천 곡을 확인해 보세요.**", embed=embed, view=view)
             except Exception:
                 pass
 
@@ -2483,7 +2478,7 @@ class NorosiBot(commands.Bot):
                         label = sched.get("name") or f"{now_hm} 맞춤 추천 음악"
                         embed, view = self.build_music_embed_and_view(track_info, custom_prefs, custom_title=label)
                         try:
-                            await channel.send(f"⏰ **`{label}` 시간이 되어 추천 곡이 도착했습니다!**", embed=embed, view=view)
+                            await core.send_v2(channel, f"⏰ **`{label}` 시간이 되어 추천 곡이 도착했습니다!**", embed=embed, view=view)
                         except Exception:
                             pass
                 sent_schedule_keys.add((sched.get("name"), sched.get("time"), sched.get("channel_id")))
@@ -2527,7 +2522,7 @@ class NorosiBot(commands.Bot):
                     try:
                         u_obj = self.get_user(uid) or await self.fetch_user(uid)
                         if u_obj:
-                            await u_obj.send(content=f"🔔 <@{uid}>님, 예약하신 알림이 도착했습니다!", embed=rem_embed)
+                            await core.send_v2(u_obj, content=f"🔔 <@{uid}>님, 예약하신 알림이 도착했습니다!", embed=rem_embed)
                             sent_dm = True
                     except Exception:
                         pass
@@ -2538,7 +2533,7 @@ class NorosiBot(commands.Bot):
                         ch_obj = await self.resolve_channel(ch_id)
                         if ch_obj:
                             try:
-                                await ch_obj.send(content=f"🔔 <@{uid}>님, 예약하신 알림이 도착했습니다!", embed=rem_embed)
+                                await core.send_v2(ch_obj, content=f"🔔 <@{uid}>님, 예약하신 알림이 도착했습니다!", embed=rem_embed)
                             except Exception:
                                 pass
 
@@ -2830,7 +2825,7 @@ class NorosiBot(commands.Bot):
                     )
                     if dm_item.get("footer"):
                         g_emb.set_footer(text=str(dm_item["footer"])[:200])
-                    await u_obj.send(embed=g_emb)
+                    await core.send_v2(u_obj, embed=g_emb)
                     await asyncio.sleep(0.25)
             except Exception:
                 pass
@@ -2847,7 +2842,7 @@ class NorosiBot(commands.Bot):
                         timestamp=now,
                     )
                     f_emb.set_footer(text="개인 알림 설정에서 알림 수신 여부를 변경할 수 있습니다.")
-                    await u_obj.send(embed=f_emb)
+                    await core.send_v2(u_obj, embed=f_emb)
                     await asyncio.sleep(0.25)
             except Exception:
                 pass
@@ -2864,7 +2859,7 @@ class NorosiBot(commands.Bot):
                         timestamp=now,
                     )
                     a_emb.set_footer(text="개인 알림 설정에서 알림 수신 여부를 변경할 수 있습니다.")
-                    await u_obj.send(embed=a_emb)
+                    await core.send_v2(u_obj, embed=a_emb)
                     await asyncio.sleep(0.25)
             except Exception:
                 pass
@@ -2950,7 +2945,7 @@ class NorosiBot(commands.Bot):
                                 color=discord.Color.from_rgb(255, 105, 180),
                                 timestamp=datetime.datetime.now(core.KST)
                             )
-                            await target_user.send(embed=dm_embed)
+                            await core.send_v2(target_user, embed=dm_embed)
                             notified_secrets.append((u_key, s_name))
                             dm_updated = True
                     except Exception as e:
@@ -2991,7 +2986,7 @@ class NorosiBot(commands.Bot):
                                     color=discord.Color.from_rgb(255, 105, 180),
                                     timestamp=datetime.datetime.now(core.KST)
                                 )
-                                await u_obj.send(embed=p_embed)
+                                await core.send_v2(u_obj, embed=p_embed)
                         except Exception:
                             pass
                     notified_partners.append((pair_key, p_dday_name))
@@ -3106,7 +3101,7 @@ class NorosiBot(commands.Bot):
 
             embed.color = core.get_embed_color(min_diff if upcoming_lines else -1)
             try:
-                await channel.send(embed=embed)
+                await core.send_v2(channel, embed=embed)
             except Exception as e:
                 print(f"⚠️ 오전 9시 D-Day 알림 전송 오류 (채널 {alert_ch_id}): {e}", flush=True)
 
@@ -3163,7 +3158,7 @@ class NorosiBot(commands.Bot):
                 for f in getattr(embed, "fields", []) or []:
                     f.name = core.redact_secrets(f.name)[:256]
                     f.value = core.redact_secrets(f.value)[:1024]
-            await message.channel.send(content=safe_txt, embed=embed, allowed_mentions=allowed_none)
+            await core.send_v2(message.channel, content=safe_txt, embed=embed, allowed_mentions=allowed_none)
 
         parts = (raw_text or "").strip().split(None, 1)
         if not parts:
@@ -3651,7 +3646,7 @@ async def set_terminal_log_channel_slash(
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST)
         )
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
         print(f"✅ [System] VM 터미널 실시간 로그 수신 채널이 #{채널.name} (ID: {채널.id}, 모드: {parsed_mode}, 서버: {interaction.guild})로 지정되었습니다. (총 {total_ch_cnt}개 서버 동시 전송)", flush=True)
 
 
@@ -3749,7 +3744,7 @@ async def set_bot_banner_slash(
                 timestamp=datetime.datetime.now(core.KST)
             )
             embed.set_footer(text=f"[봇주 전용] 요청자: {interaction.user.display_name}")
-            await interaction.followup.send(embed=embed, ephemeral=True)
+            await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
             print(f"🖼️ [BotBanner] {interaction.user}에 의해 봇 프로필 배너가 초기화되었습니다.", flush=True)
             return
 
@@ -3773,7 +3768,7 @@ async def set_bot_banner_slash(
             if current_banner:
                 embed.set_image(url=current_banner)
             embed.set_footer(text="[봇주 전용] 권장 크기: 680x240px 이상 · PNG/JPG/GIF/WEBP")
-            await interaction.followup.send(embed=embed, ephemeral=True)
+            await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
             return
 
         if 이미지 is not None:
@@ -3803,7 +3798,7 @@ async def set_bot_banner_slash(
         if new_banner_url:
             embed.set_image(url=new_banner_url)
         embed.set_footer(text=f"[봇주 전용] 변경자: {interaction.user.display_name}")
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
         print(f"🖼️ [BotBanner] {interaction.user}에 의해 봇 프로필 배너가 변경되었습니다.", flush=True)
 
     except ValueError as ve:
@@ -3863,7 +3858,7 @@ class SyncControlView(core.SafeView):
                 timestamp=datetime.datetime.now(core.KST)
             )
             embed.set_footer(text=f"[봇주 전용] 실행자: {interaction.user.display_name}")
-            await interaction.followup.send(embed=embed)
+            await core.send_v2(interaction.followup, embed=embed)
         except Exception as e:
             await interaction.followup.send(f"⚠️ 즉시 동기화 오류: `{e}`", ephemeral=True)
 
@@ -3887,7 +3882,7 @@ class SyncControlView(core.SafeView):
                 timestamp=datetime.datetime.now(core.KST)
             )
             embed.set_footer(text=f"[봇주 전용] 실행자: {interaction.user.display_name}")
-            await interaction.followup.send(embed=embed)
+            await core.send_v2(interaction.followup, embed=embed)
         except Exception as e:
             await interaction.followup.send(f"⚠️ 글로벌 동기화 오류: `{e}`", ephemeral=True)
 
@@ -3924,7 +3919,7 @@ class SyncControlView(core.SafeView):
                 timestamp=datetime.datetime.now(core.KST)
             )
             embed.set_footer(text=f"[봇주 전용] 실행자: {interaction.user.display_name}")
-            await interaction.followup.send(embed=embed)
+            await core.send_v2(interaction.followup, embed=embed)
         except Exception as e:
             await interaction.followup.send(f"⚠️ 동기화 처리 중 오류: `{e}`", ephemeral=True)
 
@@ -3976,7 +3971,7 @@ class SyncControlView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST)
         )
         embed.set_footer(text=f"[봇주 전용] 실행자: {interaction.user.display_name}")
-        await interaction.followup.send(embed=embed)
+        await core.send_v2(interaction.followup, embed=embed)
 
 
 def _format_commit_lines_highlighted(raw_lines: list[str], repo_url: str = "", limit: int = 10) -> str:
@@ -4644,7 +4639,7 @@ class OwnerVersionChangelogView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         emb, info = await build_git_version_embed_and_info()
         v = OwnerVersionUpdateView(has_pending=(info.get("behind_cnt", 0) > 0))
-        await interaction.followup.send(embed=emb, view=v, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=emb, view=v, ephemeral=True)
 
 
 @bot.command(name="버전")
@@ -4662,7 +4657,7 @@ async def version_changelog_command(ctx: commands.Context, target_commit: Option
                 init_idx = i
                 break
     view = OwnerVersionChangelogView(entries=entries, head_sha=head_sha, repo_url=repo_url, index=init_idx)
-    await ctx.send(embed=view.build_embed(), view=view)
+    await core.send_v2(ctx, embed=view.build_embed(), view=view)
 
 
 def _humanize_changelog_line(raw: str) -> str:
@@ -6185,7 +6180,7 @@ class OwnerPrefixHelpView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         embed, info = await build_git_version_embed_and_info()
         view = OwnerVersionUpdateView(has_pending=(info.get("behind_cnt", 0) > 0))
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True)
 
 
 @bot.command(name="도움말", aliases=["주인도움말", "봇주도움말", "오너도움말", "명령어", "ownerhelp"])
@@ -6200,7 +6195,7 @@ async def owner_prefix_help_command(ctx: commands.Context, *, query: str = ""):
     target_cat = resolve_owner_prefix_help_category(query)
     view = OwnerPrefixHelpView(category=target_cat)
     embed = await asyncio.to_thread(build_owner_prefix_help_embed, target_cat, (query or "").strip())
-    await ctx.send(embed=embed, view=view)
+    await core.send_v2(ctx, embed=embed, view=view)
 
 
 @bot.command(name="운영리포트", aliases=["사용량", "운영통계", "운영", "운영콘솔"])
@@ -6212,7 +6207,7 @@ async def owner_ops_report_command(ctx: commands.Context):
     data = await asyncio.to_thread(core.load_data)
     report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
     view = OwnerOpsConsoleView(report=report)
-    await ctx.send(embed=build_owner_ops_report_embed(report), view=view)
+    await core.send_v2(ctx, embed=build_owner_ops_report_embed(report), view=view)
 
 
 @bot.command(name="점검", aliases=["점검모드"])
@@ -6499,7 +6494,7 @@ async def current_version_command(ctx: commands.Context):
         return
     embed, info = await build_git_version_embed_and_info()
     view = OwnerVersionUpdateView(has_pending=(info.get("behind_cnt", 0) > 0))
-    await ctx.send(embed=embed, view=view)
+    await core.send_v2(ctx, embed=embed, view=view)
 
 
 @bot.command(name="업데이트")
@@ -6517,7 +6512,7 @@ async def apply_github_updates_command(ctx: commands.Context, *args):
         for child in view.children:
             if hasattr(child, "disabled"):
                 child.disabled = True
-    await status_msg.edit(content=None, embed=embed, view=view)
+    await core.edit_v2(status_msg, content=None, embed=embed, view=view)
     if need_restart:
         await bot.prepare_for_shutdown_or_restart(close_web=True)
         await asyncio.sleep(1.5)
@@ -6627,7 +6622,7 @@ async def sync_guild_command(ctx: commands.Context, *args):
             timestamp=datetime.datetime.now(core.KST)
         )
         embed.set_footer(text=f"[봇주 전용] norosi Sync Engine  ·  실행자: {ctx.author.display_name}")
-        await status_msg.edit(content=None, embed=embed, view=view)
+        await core.edit_v2(status_msg, content=None, embed=embed, view=view)
         view.message = status_msg
     except Exception as e:
         await status_msg.edit(content=f"⚠️ 동기화 처리 중 오류가 발생했습니다: `{e}`")

@@ -544,10 +544,8 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
         except Exception:
             if getattr(self.builder_view, "message", None):
                 try:
-                    await self.builder_view.message.edit(
-                        embed=self.builder_view.build_builder_embed(),
-                        view=self.builder_view
-                    )
+                    await core.edit_v2(self.builder_view.message, embed=self.builder_view.build_builder_embed(),
+                        view=self.builder_view)
                 except Exception:
                     pass
             await core.safe_send_response(
