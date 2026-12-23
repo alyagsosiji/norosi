@@ -1258,12 +1258,16 @@ class JitterFreeAudioBuffer(discord.AudioSource):
         if not self._first_read_done:
             self._first_read_done = True
             self._ready.wait(timeout=0.35)
+            if self._stopped.is_set():
+                return b""
         try:
             chunk = self.queue.get(timeout=0.2)
+            if self._stopped.is_set() or not chunk:
+                return b""
             self._empty_reads = 0
             return chunk
         except queue.Empty:
-            if self._eof.is_set():
+            if self._stopped.is_set() or self._eof.is_set():
                 return b""
             self._empty_reads += 1
             if self._empty_reads >= 500:
@@ -1280,16 +1284,21 @@ class JitterFreeAudioBuffer(discord.AudioSource):
 
     def cleanup(self):
         self._stopped.set()
+        self._eof.set()
         self._ready.set()
-        try:
-            self.original.cleanup()
-        except Exception:
-            pass
         while not self.queue.empty():
             try:
                 self.queue.get_nowait()
             except Exception:
                 break
+        try:
+            self.queue.put_nowait(b"")
+        except Exception:
+            pass
+        try:
+            self.original.cleanup()
+        except Exception:
+            pass
 
 
 # ==========================================
@@ -1957,6 +1966,54 @@ class GuildVoicePlaylistPlayer:
 
             return False, f"음성채널 연결 실패: {err_str}"
 
+    async def _stop_voice_playback_safely(self, vc, my_gen: int, timeout: float = 1.5) -> bool:
+        """기존 음성 송출(AudioPlayer)이 완전히 종료될 때까지 안전하게 중지·대기합니다."""
+        if vc is None:
+            return True
+
+        def _is_vc_busy() -> bool:
+            try:
+                if vc.is_playing() or vc.is_paused():
+                    return True
+            except Exception:
+                pass
+            player_thread = getattr(vc, "_player", None)
+            if player_thread is not None:
+                is_alive_fn = getattr(player_thread, "is_alive", None)
+                if callable(is_alive_fn):
+                    try:
+                        if is_alive_fn() is True:
+                            return True
+                    except Exception:
+                        pass
+            return False
+
+        if not _is_vc_busy():
+            return True
+
+        self._stop_requested = True
+        try:
+            vc.stop()
+        except Exception:
+            pass
+
+        deadline = time.monotonic() + max(0.1, float(timeout))
+        while _is_vc_busy() and time.monotonic() < deadline:
+            await asyncio.sleep(0.04)
+            if my_gen != self._play_generation:
+                return False
+            try:
+                if vc.is_playing() or vc.is_paused():
+                    vc.stop()
+            except Exception:
+                pass
+
+        await asyncio.sleep(0.03)
+        if my_gen == self._play_generation:
+            self._stop_requested = False
+            return not _is_vc_busy()
+        return False
+
     async def start_playlist(
         self,
         voice_channel: discord.abc.Connectable,
@@ -1971,33 +2028,48 @@ class GuildVoicePlaylistPlayer:
         if not tracks:
             return False, "플레이리스트에 수록된 곡이 없습니다! 먼저 곡을 추가해 주세요."
 
-        target_deaf = self.deaf_mode if preserve_deaf else True
-        ok, err_msg = await self.ensure_connected(voice_channel, self_deaf=target_deaf)
-        if not ok:
-            return False, err_msg
-
-        self.text_channel = text_channel
-        self._last_voice_channel_id = getattr(voice_channel, "id", None) or self._last_voice_channel_id
-        if text_channel is not None and getattr(text_channel, "id", None):
-            self._last_text_channel_id = int(text_channel.id)
-        self.playlist_owner_id = int(getattr(owner, "id", 0) or 0)
-        self.playlist_owner_name = str(getattr(owner, "display_name", None) or getattr(owner, "name", "") or "유저")
-        self.playlist_id = str(playlist_data.get("id", "pl_default"))
-        self.playlist_name = str(playlist_data.get("name", "플레이리스트"))
-        self.playlist_emoji = str(playlist_data.get("emoji", "🎧"))
-        self.playlist_platform = str(playlist_data.get("platform", "YouTube"))
-        self.tracks = tracks
-        self.current_index = max(0, min(int(start_index or 0), len(tracks) - 1))
-        self._stop_requested = False
-        self._reconnect_failures = 0
-        self._next_retry_at = 0.0
-        if self.stay_247 and self.loop_mode == "off":
-            self.loop_mode = "all"
+        # 진행 중인 이전 트랙 해석/전환을 즉시 무효화한 뒤 직렬화 락으로 진입하여 동시 vc.play 충돌 차단
         self._play_generation += 1
+        req_gen = self._play_generation
 
-        await self._play_current_index(initial=True)
-        self._schedule_persist_247()
-        return True, f"🔊 **{ getattr(voice_channel, 'name', '음성채널') }**에서 **`{self.playlist_emoji} {self.playlist_name}`** ({len(tracks)}곡) 순번 자동재생을 시작합니다!"
+        async with self._skip_lock:
+            if req_gen != self._play_generation:
+                if self._stop_requested:
+                    return False, "재생이 중지되었습니다."
+                return True, f"🔊 **{getattr(voice_channel, 'name', '음성채널')}**에서 최신 재생 요청으로 전환되었습니다."
+
+            target_deaf = self.deaf_mode if preserve_deaf else True
+            ok, err_msg = await self.ensure_connected(voice_channel, self_deaf=target_deaf)
+            if not ok:
+                return False, err_msg
+
+            if req_gen != self._play_generation:
+                if self._stop_requested:
+                    return False, "재생이 중지되었습니다."
+                return True, f"🔊 **{getattr(voice_channel, 'name', '음성채널')}**에서 최신 재생 요청으로 전환되었습니다."
+
+            self.text_channel = text_channel
+            self._last_voice_channel_id = getattr(voice_channel, "id", None) or self._last_voice_channel_id
+            if text_channel is not None and getattr(text_channel, "id", None):
+                self._last_text_channel_id = int(text_channel.id)
+            self.playlist_owner_id = int(getattr(owner, "id", 0) or 0)
+            self.playlist_owner_name = str(getattr(owner, "display_name", None) or getattr(owner, "name", "") or "유저")
+            self.playlist_id = str(playlist_data.get("id", "pl_default"))
+            self.playlist_name = str(playlist_data.get("name", "플레이리스트"))
+            self.playlist_emoji = str(playlist_data.get("emoji", "🎧"))
+            self.playlist_platform = str(playlist_data.get("platform", "YouTube"))
+            self.tracks = tracks
+            self.current_index = max(0, min(int(start_index or 0), len(tracks) - 1))
+            self._stop_requested = False
+            self._reconnect_failures = 0
+            self._next_retry_at = 0.0
+            if self.stay_247 and self.loop_mode == "off":
+                self.loop_mode = "all"
+            self._play_generation += 1
+
+            await self._play_current_index(initial=True)
+            self._schedule_persist_247()
+            return True, f"🔊 **{getattr(voice_channel, 'name', '음성채널')}**에서 **`{self.playlist_emoji} {self.playlist_name}`** ({len(tracks)}곡) 순번 자동재생을 시작합니다!"
 
     async def restore_from_247_config(self, cfg: dict) -> tuple[bool, str]:
         """저장된 24/7 상주 설정으로부터 원래 재생 중이던 플레이리스트와 순번을 자동 복구합니다."""
@@ -2251,16 +2323,11 @@ class GuildVoicePlaylistPlayer:
                 options=out_opts
             )
 
-        # 이미 재생 중이면 내부 stop 플래그를 잠시 보호하며 교체
-        if vc.is_playing() or vc.is_paused():
-            self._stop_requested = True
-            vc.stop()
-            await asyncio.sleep(0.15)
-            if my_gen == self._play_generation:
-                self._stop_requested = False
+        # 이미 재생 중이면 내부 stop 플래그를 보호하며 AudioPlayer 완전 종료까지 안전 대기
+        await self._stop_voice_playback_safely(vc, my_gen, timeout=1.5)
 
         # 재생 준비 도중 스킵이나 정지 지시가 있었다면 중단
-        if my_gen != self._play_generation or self._stop_requested:
+        if my_gen != self._play_generation or self._stop_requested or not vc.is_connected():
             try:
                 source.cleanup()
             except Exception:
@@ -2273,6 +2340,14 @@ class GuildVoicePlaylistPlayer:
                 await vc.ws.speak(discord.SpeakingState.voice)
         except Exception:
             pass
+
+        # 발화 상태 대기 직후에도 세대/중지/연결 상태 재확인
+        if my_gen != self._play_generation or self._stop_requested or not vc.is_connected():
+            try:
+                source.cleanup()
+            except Exception:
+                pass
+            return
 
         def _after_track(play_error: Optional[Exception]):
             # 이전 재생 세대의 콜백이거나 중지 상태면 즉시 무시
@@ -2288,7 +2363,38 @@ class GuildVoicePlaylistPlayer:
                 lambda: asyncio.create_task(self._on_track_finished(my_gen))
             )
 
-        vc.play(source, after=_after_track)
+        try:
+            vc.play(source, after=_after_track)
+        except discord.ClientException as play_exc:
+            if "Already playing" not in str(play_exc):
+                try:
+                    source.cleanup()
+                except Exception:
+                    pass
+                raise
+            # 이전 AudioPlayer 스레드 종료가 지연된 경우 안전 중지 후 1회 재시도
+            await self._stop_voice_playback_safely(vc, my_gen, timeout=1.5)
+            if my_gen != self._play_generation or self._stop_requested or not vc.is_connected():
+                try:
+                    source.cleanup()
+                except Exception:
+                    pass
+                return
+            try:
+                vc.play(source, after=_after_track)
+            except Exception:
+                try:
+                    source.cleanup()
+                except Exception:
+                    pass
+                raise
+        except Exception:
+            try:
+                source.cleanup()
+            except Exception:
+                pass
+            raise
+
         self._schedule_persist_247()
         self._schedule_prefetch_next(my_gen)
         self._ensure_live_panel_task()
@@ -7047,25 +7153,28 @@ class MusicCog(commands.Cog):
         source, engine_name = get_test_beep_source()
         source_vol = source if source.is_opus() else discord.PCMVolumeTransformer(source, volume=1.3)
 
-        if vc.is_playing() or vc.is_paused():
-            player._stop_requested = True
-            vc.stop()
-            await asyncio.sleep(0.15)
-            player._stop_requested = False
-
-        try:
-            if hasattr(vc, "ws") and vc.ws:
-                await vc.ws.speak(discord.SpeakingState.voice)
-            await asyncio.sleep(0.3)
-        except Exception:
-            pass
-
         play_error_box = []
         def _after(err):
             if err:
                 play_error_box.append(str(err))
 
-        vc.play(source_vol, after=_after)
+        player._play_generation += 1
+        test_gen = player._play_generation
+        async with player._skip_lock:
+            await player._stop_voice_playback_safely(vc, test_gen, timeout=1.5)
+            try:
+                if hasattr(vc, "ws") and vc.ws:
+                    await vc.ws.speak(discord.SpeakingState.voice)
+                await asyncio.sleep(0.3)
+            except Exception:
+                pass
+            try:
+                vc.play(source_vol, after=_after)
+            except discord.ClientException as test_play_exc:
+                if "Already playing" not in str(test_play_exc):
+                    raise
+                await player._stop_voice_playback_safely(vc, test_gen, timeout=1.5)
+                vc.play(source_vol, after=_after)
 
         # 0.6초 대기 후 백그라운드 AudioPlayer 스레드가 정상 재생 중인지 검증
         await asyncio.sleep(0.6)

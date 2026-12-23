@@ -9230,6 +9230,171 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_check_music_player_and_views())
 
+    def test_music_voice_play_race_and_already_playing_recovery(self):
+        """Verify concurrent start_playlist calls, slow AudioPlayer stop teardown,
+        transient Already-playing ClientException retry, and JitterFreeAudioBuffer instant wake-up."""
+        import asyncio
+        import threading
+        import time
+        import types
+        from unittest.mock import patch
+        import discord
+        import core
+        from cogs import music as music_cog
+
+        # 1. JitterFreeAudioBuffer.cleanup() must wake blocked read() immediately (<< 200ms)
+        release_evt = threading.Event()
+
+        class _SlowRawSource:
+            def __init__(self):
+                self.cleaned = False
+
+            def read(self):
+                release_evt.wait(timeout=1.0)
+                return b""
+
+            def cleanup(self):
+                self.cleaned = True
+                release_evt.set()
+
+        raw_src = _SlowRawSource()
+        buf = music_cog.JitterFreeAudioBuffer(raw_src, prefetch_frames=5, max_frames=20)
+        read_done = {}
+
+        def _reader():
+            t0 = time.monotonic()
+            read_done["data"] = buf.read()
+            read_done["dt"] = time.monotonic() - t0
+
+        rt = threading.Thread(target=_reader, daemon=True)
+        rt.start()
+        time.sleep(0.03)
+        buf.cleanup()
+        rt.join(timeout=0.5)
+        self.assertFalse(rt.is_alive())
+        self.assertEqual(read_done.get("data"), b"")
+        self.assertLess(read_done.get("dt", 1.0), 0.18)
+        self.assertTrue(raw_src.cleaned)
+
+        # 2. GuildVoicePlaylistPlayer concurrent start_playlist + slow vc.stop() + retry recovery
+        async def _check_race_safety():
+            loop = asyncio.get_running_loop()
+
+            class _FakePlayerThread:
+                def __init__(self):
+                    self._alive = True
+
+                def is_alive(self):
+                    return self._alive
+
+            class _FakeSource:
+                def __init__(self, *args, **kwargs):
+                    self.cleaned = False
+
+                def cleanup(self):
+                    self.cleaned = True
+
+            class _FakeVoiceClient:
+                def __init__(self):
+                    self.connected = True
+                    self.playing = True
+                    self.paused = False
+                    self._player = _FakePlayerThread()
+                    self.stop_calls = 0
+                    self.play_calls = 0
+                    self.fail_first_play_with_already = True
+                    self.channel = types.SimpleNamespace(id=777, name="음악방", mention="<#777>")
+                    self.ws = None
+
+                def is_connected(self):
+                    return self.connected
+
+                def is_playing(self):
+                    return self.playing
+
+                def is_paused(self):
+                    return self.paused
+
+                def stop(self):
+                    self.stop_calls += 1
+                    # Simulate slow AudioPlayer teardown taking ~120ms after stop()
+                    def _finish_stop():
+                        self.playing = False
+                        self.paused = False
+                        if self._player is not None:
+                            self._player._alive = False
+                            self._player = None
+
+                    loop.call_later(0.12, _finish_stop)
+
+                def play(self, source, after=None):
+                    if self.playing or (self._player is not None and self._player.is_alive()):
+                        raise discord.ClientException("Already playing audio.")
+                    if self.fail_first_play_with_already:
+                        self.fail_first_play_with_already = False
+                        self.playing = True
+                        self._player = _FakePlayerThread()
+                        raise discord.ClientException("Already playing audio.")
+                    self.play_calls += 1
+                    self.playing = True
+                    self._player = _FakePlayerThread()
+
+            fake_vc = _FakeVoiceClient()
+            fake_guild = types.SimpleNamespace(id=556677, name="레이스서버", voice_client=fake_vc)
+            fake_bot = types.SimpleNamespace(loop=loop)
+            player = music_cog.GuildVoicePlaylistPlayer(fake_bot, fake_guild)
+
+            async def _fake_ensure_connected(vc_ch, self_deaf=True):
+                await asyncio.sleep(0.02)
+                return True, "연결 성공"
+
+            async def _fake_resolve(track, bypass_cache=False):
+                await asyncio.sleep(0.03)
+                return {"stream_url": "https://cdn.example.com/test.webm", "title": track["title"], "duration": 120}, None
+
+            owner = types.SimpleNamespace(id=42, display_name="테스터", name="테스터")
+            pl_a = {
+                "id": "pl_a",
+                "name": "플리A",
+                "emoji": "🎵",
+                "platform": "YouTube",
+                "tracks": [{"id": "a1", "title": "Song A", "artist": "Art A", "url": "https://youtu.be/aaaaaaaaaaa"}],
+            }
+            pl_b = {
+                "id": "pl_b",
+                "name": "플리B",
+                "emoji": "🎶",
+                "platform": "YouTube",
+                "tracks": [{"id": "b1", "title": "Song B", "artist": "Art B", "url": "https://youtu.be/bbbbbbbbbbb"}],
+            }
+
+            with (
+                patch.object(player, "ensure_connected", side_effect=_fake_ensure_connected),
+                patch.object(core, "resolve_voice_stream", side_effect=_fake_resolve),
+                patch.object(core, "get_ffmpeg_executable", return_value="ffmpeg"),
+                patch.object(core, "ensure_opus_loaded", return_value=True),
+                patch.object(discord, "FFmpegPCMAudio", side_effect=_FakeSource),
+                patch.object(discord, "PCMVolumeTransformer", side_effect=lambda src, volume=1.0: src),
+                patch.object(music_cog, "JitterFreeAudioBuffer", side_effect=lambda src, **kw: src),
+            ):
+                # Fire two overlapping start_playlist calls simultaneously (simulates button double-click)
+                res_a, res_b = await asyncio.gather(
+                    player.start_playlist(fake_vc.channel, None, owner, pl_a, start_index=0),
+                    player.start_playlist(fake_vc.channel, None, owner, pl_b, start_index=0),
+                )
+                self.assertTrue(res_a[0])
+                self.assertTrue(res_b[0])
+                self.assertGreaterEqual(fake_vc.stop_calls, 2)
+                self.assertGreaterEqual(fake_vc.play_calls, 1)
+                self.assertTrue(fake_vc.is_playing())
+                self.assertEqual(player.playlist_id, "pl_b")
+
+                # Clean up any background tasks created by playback
+                player._cancel_prefetch()
+                player._cancel_live_panel_task()
+
+        asyncio.run(_check_race_safety())
+
 
 if __name__ == "__main__":
     unittest.main()
