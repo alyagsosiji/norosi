@@ -123,6 +123,7 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
 
 class ProfileCardView(core.SafeView):
     """통합 PNG 프로필 카드 하단 빠른 액션 뷰"""
+    _v2_hero_cta = ("refresh_btn",)
 
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
         super().__init__(timeout=None)
@@ -521,6 +522,10 @@ class GachaReportView(core.SafeView):
 
 
 class ProfileCustomHexModal(core.SafeModal, title="🎨 프로필 카드 배경 HEX 색상 입력"):
+    _modal_intro = "나만의 프로필 카드 테마 색상을 HEX 코드로 직접 지정할 수 있습니다."
+    _modal_field_descriptions = {
+        "hex_input": "#을 포함한 6자리 색상 코드를 입력하세요. (예: #FF6B9D, #38BDF8)",
+    }
     hex_input = discord.ui.TextInput(
         label="6자리 HEX 색상 코드 (비우면 자동 색상)",
         placeholder="예: #FF7EB6 또는 38BDF8",
@@ -853,6 +858,7 @@ class ProfileThemeSelect(discord.ui.Select):
 
 
 class TitleStudioView(core.SafeView):
+    _v2_hero_cta = ("norosi:TitleStudioView:preview_card",)
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, stats: Optional[Dict[str, Any]] = None):
         super().__init__(timeout=300)
         self.user = user
@@ -1019,6 +1025,10 @@ class TitleStudioView(core.SafeView):
 # 2-A. 주간 행운 추첨 스튜디오 뷰
 # ==========================================
 class LotteryManualPickModal(core.SafeModal, title="🔢 주간 추첨 번호 선택 (1~20 중 4개)"):
+    _modal_intro = "1부터 20 사이의 중복 없는 숫자 4개를 골라 주간 행운 복권에 응모합니다."
+    _modal_field_descriptions = {
+        "nums_input": "띄어쓰기 또는 쉼표로 숫자 4개를 입력하세요. (예: 3 7 14 19)",
+    }
     nums_input = discord.ui.TextInput(
         label="1~20 사이의 중복 없는 숫자 4개 입력",
         placeholder="예: 3 7 12 19 (공백 또는 쉼표로 구분)",
@@ -1060,6 +1070,7 @@ class LotteryManualPickModal(core.SafeModal, title="🔢 주간 추첨 번호 �
 
 
 class LotteryStudioView(core.SafeView):
+    _v2_hero_cta = ("btn_auto_1",)
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,
@@ -1205,6 +1216,7 @@ class LotteryStudioView(core.SafeView):
 # 2. 통합 자산 랭킹 뷰
 # ==========================================
 class EconomyLeaderboardView(core.SafeView):
+    _v2_hero_cta = ("btn_refresh",)
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, mode: str = "net_worth", lb: Optional[Dict[str, Any]] = None):
         super().__init__(timeout=300)
         self.user = user

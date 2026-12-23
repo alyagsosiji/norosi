@@ -54,6 +54,7 @@ def _get_track_url_for_platform(trk: dict, plat: str) -> str:
 # 음악 추천 & 보관함 & 맞춤 타이머 모달/뷰 클래스
 # ==========================================
 class MusicRecommendView(core.SafeView):
+    _v2_hero_cta = ("shuffle_music",)
     def __init__(self, track_info, bot_instance, prefs, is_morning=False):
         super().__init__(timeout=3600)
         self.bot_instance = bot_instance
@@ -479,6 +480,12 @@ async def _is_bot_owner(bot: Optional[discord.Client], user: Optional[discord.ab
 
 
 class MusicScheduleAddModal(core.SafeModal, title="⏰ 새 맞춤 음악 추천 타이머 추가"):
+    _modal_intro = "매일 정해진 시각에 원하는 장르의 음악 추천 카드를 자동으로 전송하는 타이머를 등록합니다."
+    _modal_field_descriptions = {
+        "sched_time": "24시간제 HH:MM 형식으로 입력하세요. (예: 08:30, 22:00)",
+        "sched_name": "타이머 카드에 표시될 알림 제목입니다.",
+        "sched_genre": "추천받고 싶은 분위기나 장르 키워드 (예: 시티팝, 발라드, 보컬로이드)",
+    }
     sched_time = discord.ui.TextInput(
         label="추천받을 시간 (24시간제 HH:MM 또는 H:MM)",
         placeholder="예: 08:30, 9:00, 15:00, 22:30",
@@ -546,6 +553,7 @@ class MusicScheduleAddModal(core.SafeModal, title="⏰ 새 맞춤 음악 추천 
 
 
 class MusicScheduleHubView(core.SafeView):
+    _v2_hero_cta = ("add_btn",)
     """슬래시 인자 없이도 버튼과 모달로 음악 알림 타이머를 추가·삭제할 수 있는 관리 뷰 (현재 서버 타이머만 표시)"""
     def __init__(self, schedules: list, default_channel: discord.abc.GuildChannel, guild: discord.Guild = None):
         super().__init__(timeout=600)
@@ -2690,6 +2698,7 @@ MOOD_RADIO_MAP: dict[str, dict] = {st["key"]: st for st in MOOD_RADIO_STATIONS}
 
 
 class MoodRadioView(core.SafeView):
+    _v2_hero_cta = ("norosi:MoodRadioView:play",)
     """원클릭 분위기(무드) 음성 라디오 선택 & 즉시 스트리밍 컨트롤 뷰"""
 
     def __init__(
@@ -2935,6 +2944,11 @@ async def open_mood_radio_from_interaction(
 
 
 class PlaylistReorderModal(core.SafeModal, title="🔢 곡 순번 변경 (자동재생 순서 조정)"):
+    _modal_intro = "플레이리스트에서 특정 곡을 원하는 위치로 이동해 자동 재생 순서를 바꿉니다."
+    _modal_field_descriptions = {
+        "from_num": "이동할 곡의 현재 번호를 입력하세요.",
+        "to_num": "옮기고 싶은 목표 번호를 입력하세요.",
+    }
     from_num = discord.ui.TextInput(
         label="이동할 곡의 현재 순번 (숫자)",
         placeholder="예: 3 (3번 곡을 이동하고 싶을 때)",
@@ -3010,6 +3024,10 @@ class PlaylistReorderModal(core.SafeModal, title="🔢 곡 순번 변경 (자동
 
 
 class PlaylistBulkAddModal(core.SafeModal, title="📋 여러 곡 한꺼번에 연속 추가"):
+    _modal_intro = "한 줄에 한 곡씩 제목이나 URL을 입력하면 플레이리스트에 일괄 등록합니다."
+    _modal_field_descriptions = {
+        "bulk_lines": "줄바꿈으로 구분해 여러 곡을 한 번에 붙여 넣을 수 있습니다.",
+    }
     bulk_lines = discord.ui.TextInput(
         label="한 줄에 한 곡씩 입력 (아티스트 - 곡제목 또는 링크, 최대 10줄)",
         style=discord.TextStyle.paragraph,
@@ -3398,6 +3416,10 @@ class PlaylistTrackDeleteView(core.SafeView):
 
 
 class PlaylistDeleteByNumberModal(core.SafeModal, title="🔢 번호로 곡 삭제"):
+    _modal_intro = "플레이리스트에서 삭제할 곡 번호를 입력합니다. 쉼표나 범위 지정도 가능합니다."
+    _modal_field_descriptions = {
+        "spec_input": "예: 3 또는 1, 4, 7 또는 2-5 형식으로 입력하세요.",
+    }
     spec_input = discord.ui.TextInput(
         label="삭제할 곡 번호 (쉼표 · 범위 입력 가능)",
         placeholder="예: 3   /   1, 4, 7   /   10-15   /   2, 5~8",
@@ -3441,6 +3463,10 @@ class PlaylistDeleteByNumberModal(core.SafeModal, title="🔢 번호로 곡 삭�
 
 
 class PlaylistSearchModal(core.SafeModal, title="🔍 플레이리스트 곡 검색"):
+    _modal_intro = "현재 플레이리스트 안에서 곡 제목이나 가수 이름으로 빠르게 찾아봅니다."
+    _modal_field_descriptions = {
+        "keyword_input": "비워두고 제출하면 검색 필터가 해제됩니다.",
+    }
     keyword_input = discord.ui.TextInput(
         label="검색어 (곡 제목 · 아티스트 · 메모)",
         placeholder="예: 아이유, YOASOBI, 밤편지",

@@ -819,6 +819,7 @@ class EatDishSelect(discord.ui.Select):
 
 
 class CookingView(core.SafeView):
+    _v2_hero_cta = ("norosi:CookingView:refresh",)
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,
@@ -945,6 +946,7 @@ class CookingView(core.SafeView):
 # 5. 생활 통합 대시보드 View
 # ==========================================
 class LifeDashboardView(core.SafeView):
+    _v2_hero_cta = ("btn_refresh",)
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,

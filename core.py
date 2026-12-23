@@ -1606,6 +1606,40 @@ class SafeView(discord.ui.View):
     def has_components_v2(self) -> bool:
         return bool(getattr(self, "_v2_payload", None)) or super().has_components_v2()
 
+    # 서브클래스에서 상단 Section+Button 액세서리로 승격할 핵심 CTA 버튼 (속성명 / custom_id / 라벨 키워드 우선순위 목록)
+    _v2_hero_cta: tuple[str, ...] = ()
+
+    def _get_v2_hero_cta_targets(self) -> Sequence[str]:
+        return getattr(self, "_v2_hero_cta", ()) or ()
+
+    def _resolve_v2_hero_cta_matchers(self) -> tuple[list[str], list[str]]:
+        """_get_v2_hero_cta_targets()를 (custom_id 목록, 라벨 키워드 목록)으로 해석합니다."""
+        targets = self._get_v2_hero_cta_targets()
+        if not targets:
+            return [], []
+        if isinstance(targets, str):
+            targets = (targets,)
+        cids: list[str] = []
+        keywords: list[str] = []
+        for t in targets:
+            if not t:
+                continue
+            s = str(t)
+            attr_obj = getattr(self, s, None)
+            if attr_obj is not None and isinstance(attr_obj, discord.ui.Button):
+                cid = getattr(attr_obj, "custom_id", None)
+                if cid:
+                    cids.append(str(cid))
+                lbl = getattr(attr_obj, "label", None)
+                if lbl:
+                    keywords.append(str(lbl))
+            elif ":" in s:
+                cids.append(s)
+            else:
+                cids.append(s)
+                keywords.append(s)
+        return cids, keywords
+
     def to_components(self):
         for child in list(getattr(self, "children", [])):
             self._sanitize_ui_item(child)
@@ -1620,6 +1654,16 @@ class SafeView(discord.ui.View):
             )
             if custom:
                 return _compact_v2_components(custom, max_total=40)
+        hero_cids, hero_kws = self._resolve_v2_hero_cta_matchers()
+        if hero_cids or hero_kws:
+            return build_v2_components_with_hero_cta(
+                v2p["embeds"],
+                content=v2p["content"],
+                file_filenames=v2p["file_filenames"],
+                action_row_dicts=action_rows,
+                hero_custom_ids=hero_cids,
+                hero_label_keywords=hero_kws,
+            )
         return build_v2_components_from_payload(
             v2p["embeds"],
             content=v2p["content"],
@@ -2192,47 +2236,69 @@ def build_v2_components_from_payload(
         else:
             c_color = 0x5865F2
 
-        header_parts: list[str] = []
+        title_parts: list[str] = []
         author_obj = getattr(emb, "author", None)
         author_name = str(getattr(author_obj, "name", "") or "").strip() if author_obj else ""
         if author_name:
             author_url = getattr(author_obj, "url", None)
             if isinstance(author_url, str) and author_url.startswith(("http://", "https://")):
-                header_parts.append(f"-# [{author_name}]({author_url})")
+                title_parts.append(f"-# [{author_name}]({author_url})")
             else:
-                header_parts.append(f"-# {author_name}")
+                title_parts.append(f"-# {author_name}")
 
         emb_title = str(getattr(emb, "title", "") or "").strip()
         if emb_title:
             emb_url = getattr(emb, "url", None)
             if isinstance(emb_url, str) and emb_url.startswith(("http://", "https://")):
-                header_parts.append(f"## [{emb_title}]({emb_url})")
+                title_parts.append(f"## [{emb_title}]({emb_url})")
             else:
-                header_parts.append(f"## {emb_title}")
+                title_parts.append(f"## {emb_title}")
 
         emb_desc = str(getattr(emb, "description", "") or "").strip()
-        if emb_desc:
-            header_parts.append(emb_desc)
-
-        header_md = _clip("\n".join(header_parts), 2000)
         thumb_url = getattr(getattr(emb, "thumbnail", None), "url", None)
         has_valid_thumb = _is_valid_v2_media_url(thumb_url)
 
-        if header_md:
-            if has_valid_thumb:
-                t_url = str(thumb_url).strip()
-                _track_url(t_url)
-                c_items.append({
-                    "type": 9,
-                    "components": [{"type": 10, "content": header_md}],
-                    "accessory": {"type": 11, "spoiler": False, "media": {"url": t_url}, "description": None},
-                })
-            else:
-                c_items.append({"type": 10, "content": header_md})
-        elif has_valid_thumb:
+        if has_valid_thumb:
             t_url = str(thumb_url).strip()
             _track_url(t_url)
-            media_urls.append(t_url)
+            desc_is_long = bool(emb_desc) and (len(emb_desc) > 220 or emb_desc.count("\n") >= 4)
+            if title_parts and desc_is_long:
+                # 썸네일 옆에는 타이틀 + 핵심 요약 1줄만 깔끔하게 배치하고, 상세 본문은 아래 TextDisplay로 분리
+                desc_lines = emb_desc.splitlines()
+                lead_line = desc_lines[0].strip() if desc_lines else ""
+                rest_desc = "\n".join(desc_lines[1:]).strip() if len(desc_lines) > 1 else ""
+                if lead_line and len(lead_line) <= 140 and rest_desc and not lead_line.startswith("```"):
+                    sec_md = _clip("\n".join(title_parts + [lead_line]), 900)
+                    body_md = _clip(rest_desc, 2000)
+                else:
+                    sec_md = _clip("\n".join(title_parts), 900)
+                    body_md = _clip(emb_desc, 2000)
+                if sec_md:
+                    c_items.append({
+                        "type": 9,
+                        "components": [{"type": 10, "content": sec_md}],
+                        "accessory": {"type": 11, "spoiler": False, "media": {"url": t_url}, "description": None},
+                    })
+                if body_md:
+                    c_items.append({"type": 14, "divider": False, "spacing": 1})
+                    c_items.append({"type": 10, "content": body_md})
+            else:
+                header_md = _clip("\n".join(title_parts + ([emb_desc] if emb_desc else [])), 2000)
+                if header_md:
+                    c_items.append({
+                        "type": 9,
+                        "components": [{"type": 10, "content": header_md}],
+                        "accessory": {"type": 11, "spoiler": False, "media": {"url": t_url}, "description": None},
+                    })
+                else:
+                    media_urls.append(t_url)
+        else:
+            header_parts = list(title_parts)
+            if emb_desc:
+                header_parts.append(emb_desc)
+            header_md = _clip("\n".join(header_parts), 2000)
+            if header_md:
+                c_items.append({"type": 10, "content": header_md})
 
         fields = list(getattr(emb, "fields", None) or [])
         if fields:
@@ -2244,12 +2310,20 @@ def build_v2_components_from_payload(
                     fname = ""
                 if fval in ("\u200b", "\u200c", "\u200d"):
                     fval = ""
-                if fname and fval:
-                    field_blocks.append(f"**{fname}**\n{fval}")
+                if fname:
+                    clean_fn = fname
+                    if clean_fn.startswith("**") and clean_fn.endswith("**") and len(clean_fn) > 4 and "**" not in clean_fn[2:-2]:
+                        clean_fn = clean_fn[2:-2].strip()
+                    if clean_fn.startswith(("#", "-#")):
+                        hdr_line = clean_fn
+                    else:
+                        hdr_line = f"### {clean_fn}"
+                    if fval:
+                        field_blocks.append(f"{hdr_line}\n{fval}")
+                    else:
+                        field_blocks.append(hdr_line)
                 elif fval:
                     field_blocks.append(fval)
-                elif fname:
-                    field_blocks.append(f"**{fname}**")
             if field_blocks:
                 raw_fields_md = "\n\n".join(field_blocks)
                 chunks = _split_md_chunks(raw_fields_md, 1800)
@@ -2355,6 +2429,146 @@ def build_v2_components_from_payload(
             result = top_prefix + containers
 
     return _compact_v2_components(result, max_total=40)
+
+
+def build_v2_components_with_hero_cta(
+    embeds: Sequence[discord.Embed] = (),
+    *,
+    content: Optional[str] = None,
+    file_filenames: Sequence[str] = (),
+    action_row_dicts: Sequence[dict] = (),
+    accent_color: Optional[int | discord.Color] = None,
+    hero_custom_ids: Sequence[str] = (),
+    hero_label_keywords: Sequence[str] = (),
+) -> list[dict]:
+    """핵심 CTA 버튼 1개를 컨테이너 상단 Section(type 9)의 Button Accessory(type 2)로 승격합니다.
+
+    - 썸네일이 없는 카드: 첫 TextDisplay 헤더 옆에 CTA 버튼을 바로 배치(긴 본문은 깔끔하게 아래로 분리)
+    - 썸네일이 있는 카드: 썸네일을 유지한 채 분리된 본문 TextDisplay가 있으면 그 옆에 배치, 아니면 하단 ActionRow 유지
+    - 매칭되는 버튼이 없거나 배치 대상 TextDisplay가 없으면 원본 ActionRow를 그대로 보존(버튼 유실 원천 차단)
+    """
+    raw_rows = [
+        dict(r) for r in (action_row_dicts or [])
+        if isinstance(r, dict) and r.get("components")
+    ]
+    cids_list = [str(c) for c in (hero_custom_ids or []) if c]
+    kws_list = [str(k) for k in (hero_label_keywords or []) if k]
+
+    # 우선순위대로 승격 후보 버튼 1개 탐색 (type 2 Button만 허용, Select 제외)
+    matched_pos: Optional[tuple[int, int]] = None
+    matched_btn: Optional[dict] = None
+
+    def _find_match() -> tuple[Optional[tuple[int, int]], Optional[dict]]:
+        for target_cid in cids_list:
+            for r_i, row in enumerate(raw_rows):
+                for c_i, comp in enumerate(row.get("components") or []):
+                    if not isinstance(comp, dict) or comp.get("type") != 2:
+                        continue
+                    cid = str(comp.get("custom_id") or "")
+                    if cid and (cid == target_cid or cid.endswith(f":{target_cid}")):
+                        return (r_i, c_i), dict(comp)
+        for kw in kws_list:
+            for r_i, row in enumerate(raw_rows):
+                for c_i, comp in enumerate(row.get("components") or []):
+                    if not isinstance(comp, dict) or comp.get("type") != 2:
+                        continue
+                    lbl = str(comp.get("label") or "")
+                    if lbl and kw in lbl:
+                        return (r_i, c_i), dict(comp)
+        return None, None
+
+    matched_pos, matched_btn = _find_match()
+    if matched_btn is None or matched_pos is None:
+        return build_v2_components_from_payload(
+            embeds,
+            content=content,
+            file_filenames=file_filenames,
+            action_row_dicts=raw_rows,
+            accent_color=accent_color,
+        )
+
+    # 후보 버튼을 제외한 나머지 ActionRow 구성
+    rem_rows: list[dict] = []
+    for r_i, row in enumerate(raw_rows):
+        kept = [
+            comp for c_i, comp in enumerate(row.get("components") or [])
+            if not (r_i == matched_pos[0] and c_i == matched_pos[1])
+        ]
+        if kept:
+            rem_rows.append({"type": 1, "components": kept})
+
+    base = build_v2_components_from_payload(
+        embeds,
+        content=content,
+        file_filenames=file_filenames,
+        action_row_dicts=rem_rows,
+        accent_color=accent_color,
+    )
+
+    c0 = next((n for n in base if isinstance(n, dict) and n.get("type") == 17), None)
+    if c0 is None or not isinstance(c0.get("components"), list) or not c0["components"]:
+        # 승격 실패 -> 원본 ActionRow 복원
+        return build_v2_components_from_payload(
+            embeds,
+            content=content,
+            file_filenames=file_filenames,
+            action_row_dicts=raw_rows,
+            accent_color=accent_color,
+        )
+
+    kids = c0["components"]
+    placed = False
+    if kids[0].get("type") == 10:
+        txt = str(kids[0].get("content") or "")
+        # 헤더(author + ## title + 짧은 리드)만 Section에 넣고 긴 상세 본문은 아래 TextDisplay로 분리해 가독성 극대화
+        lines = txt.splitlines()
+        if len(lines) >= 4 and len(txt) > 180 and any(ln.strip().startswith("## ") for ln in lines[:2]):
+            split_at = 2 if lines[0].strip().startswith("-# ") else 1
+            if split_at < len(lines) and lines[split_at].strip() and len(lines[split_at].strip()) <= 110 and not lines[split_at].strip().startswith(("•", "-", "```", ">")):
+                split_at += 1
+            head_txt = "\n".join(lines[:split_at]).strip()
+            body_txt = "\n".join(lines[split_at:]).strip()
+            if head_txt and body_txt:
+                kids[0] = {
+                    "type": 9,
+                    "components": [{"type": 10, "content": head_txt}],
+                    "accessory": matched_btn,
+                }
+                kids.insert(1, {"type": 14, "divider": False, "spacing": 1})
+                kids.insert(2, {"type": 10, "content": body_txt})
+                placed = True
+        if not placed:
+            kids[0] = {
+                "type": 9,
+                "components": [kids[0]],
+                "accessory": matched_btn,
+            }
+            placed = True
+    elif kids[0].get("type") == 9:
+        # 썸네일 Section이 맨 앞에 있는 경우: 뒤따르는 첫 비-푸터 TextDisplay 옆에 CTA 버튼 배치
+        for idx_k in range(1, min(len(kids), 4)):
+            node_k = kids[idx_k]
+            if node_k.get("type") == 10:
+                t_k = str(node_k.get("content") or "").strip()
+                if t_k and not t_k.startswith("-# "):
+                    kids[idx_k] = {
+                        "type": 9,
+                        "components": [node_k],
+                        "accessory": matched_btn,
+                    }
+                    placed = True
+                    break
+
+    if not placed:
+        return build_v2_components_from_payload(
+            embeds,
+            content=content,
+            file_filenames=file_filenames,
+            action_row_dicts=raw_rows,
+            accent_color=accent_color,
+        )
+
+    return _compact_v2_components(base, max_total=40)
 
 
 class _V2EmbedCardView(SafeLayoutView):
@@ -2756,9 +2970,13 @@ def reconstruct_compat_embed_from_v2(msg: Any) -> Optional[discord.Embed]:
     first_nonempty = next((i for i, ln in enumerate(lines) if ln.strip()), None)
     last_nonempty = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip()), None)
 
+    author_skipped = False
     for idx, ln in enumerate(lines):
         stripped = ln.strip()
-        if idx == first_nonempty and stripped.startswith("## "):
+        if idx == first_nonempty and stripped.startswith("-# ") and idx != last_nonempty:
+            author_skipped = True
+            continue
+        if (idx == first_nonempty or (author_skipped and not title)) and stripped.startswith("## "):
             t_raw = stripped[3:].strip()
             title = _RE_MD_LINK_TEXT.sub(r"\1", t_raw)
             continue
@@ -2772,13 +2990,13 @@ def reconstruct_compat_embed_from_v2(msg: Any) -> Optional[discord.Embed]:
     if footer_text:
         emb.set_footer(text=footer_text)
 
-    # '**필드명**\n값' 블록을 fields로도 복원
+    # '### 필드명\n값' 및 '**필드명**\n값' 블록을 fields로도 복원
     if body_text:
         for block in re.split(r"\n{2,}", body_text):
-            m_fld = re.match(r"^\*\*(.+?)\*\*\n([\s\S]+)$", block.strip())
+            m_fld = re.match(r"^(?:###\s+(.+?)|\*\*(.+?)\*\*)\n([\s\S]+)$", block.strip())
             if m_fld:
-                f_name = m_fld.group(1).strip()
-                f_val = m_fld.group(2).strip()
+                f_name = (m_fld.group(1) or m_fld.group(2) or "").strip()
+                f_val = m_fld.group(3).strip()
                 if f_name and f_val and len(emb.fields) < 25:
                     emb.add_field(name=f_name[:256], value=f_val[:1024], inline=False)
     return emb
@@ -3068,26 +3286,54 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
 
 
 class SafeModal(discord.ui.Modal):
-    """'애플리케이션 응답 없음' 먹통 방지 · 점검 모드 가드 · 신형 Label(type 18) 자동 업그레이드가 내장된 Modal 래퍼"""
+    """'애플리케이션 응답 없음' 먹통 방지 · 점검 모드 가드 · 신형 Label(type 18) 및 TextDisplay 안내 헤더 자동 업그레이드 Modal 래퍼"""
+
+    _modal_intro: Optional[str] = None
+    _modal_field_descriptions: dict[str, str] = {}
 
     def to_components(self) -> list[dict[str, Any]]:
         raw_comps = super().to_components()
+        desc_map = getattr(self, "_modal_field_descriptions", None) or {}
+        cid_to_attr: dict[str, str] = {}
+        if desc_map:
+            for owner_dict in (getattr(self.__class__, "__dict__", {}), getattr(self, "__dict__", {})):
+                for attr_k, attr_v in owner_dict.items():
+                    attr_cid = getattr(attr_v, "custom_id", None)
+                    if isinstance(attr_cid, str) and attr_cid:
+                        cid_to_attr[attr_cid] = attr_k
         upgraded: list[dict[str, Any]] = []
         for comp in raw_comps:
             if (
                 isinstance(comp, dict)
                 and comp.get("type") == 1
-                and isinstance(comp.get("components"), list)
+                and isinstance(comp["components"], list)
                 and len(comp["components"]) == 1
                 and isinstance(comp["components"][0], dict)
                 and comp["components"][0].get("type") == 4
             ):
                 inner = dict(comp["components"][0])
-                lbl_text = str(inner.get("label") or "입력").strip()[:45] or "입력"
+                raw_lbl = str(inner.get("label") or "입력").strip()
+                lbl_text = raw_lbl[:45] or "입력"
+                cid = str(inner.get("custom_id") or "")
+                attr_name = cid_to_attr.get(cid, "")
                 inner["label"] = None
-                upgraded.append({"type": 18, "label": lbl_text, "component": inner})
+                lbl_node: dict[str, Any] = {"type": 18, "label": lbl_text, "component": inner}
+                help_desc = (
+                    desc_map.get(cid)
+                    or (desc_map.get(attr_name) if attr_name else None)
+                    or desc_map.get(raw_lbl)
+                    or desc_map.get(lbl_text)
+                )
+                if help_desc and str(help_desc).strip():
+                    lbl_node["description"] = str(help_desc).strip()[:100]
+                upgraded.append(lbl_node)
             else:
                 upgraded.append(comp)
+        intro = getattr(self, "_modal_intro", None)
+        if intro and str(intro).strip() and len(upgraded) < 5:
+            has_td = any(isinstance(c, dict) and c.get("type") == 10 for c in upgraded)
+            if not has_td:
+                upgraded.insert(0, {"type": 10, "content": str(intro).strip()[:300]})
         return upgraded
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:

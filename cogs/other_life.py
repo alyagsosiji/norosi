@@ -323,6 +323,11 @@ _RARITY_EMOJIS = {
 
 
 class OtherLifeCollectionSearchModal(core.SafeModal, title="🔍 1,000종 엔딩 도감 검색 & 페이지 이동"):
+    _modal_intro = "엔딩 제목, 직업 키워드, 등급으로 도감을 검색하거나 원하는 페이지로 바로 이동합니다."
+    _modal_field_descriptions = {
+        "keyword": "찾고 싶은 엔딩 이름이나 키워드 (비우면 전체 보기)",
+        "page_jump": "바로 이동할 페이지 번호를 숫자로 입력하세요. (선택)",
+    }
     keyword = discord.ui.TextInput(
         label="검색어 (비워두면 검색 초기화)",
         placeholder="예: 국수, 별을 건너다, 해송원, 신화, 의학, 39세...",
@@ -499,6 +504,7 @@ class OtherLifeCollectionOriginSelect(discord.ui.Select):
 
 
 class OtherLifeCollectionView(core.SafeView):
+    _v2_hero_cta = ("norosi:OtherLifeCollectionView:open_play",)
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,
@@ -1225,6 +1231,7 @@ class OtherLifeChronicleView(core.SafeView):
 # 4. 서버 랭킹 View
 # ==========================================
 class OtherLifeRankingView(core.SafeView):
+    _v2_hero_cta = ("btn_play",)
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
         super().__init__(timeout=300)
         self.user = user
@@ -1966,6 +1973,10 @@ class OtherLifeGameView(core.SafeView):
 
 
 class OtherLifeSeedModal(core.SafeModal, title="🌱 시드 공유 모드로 새 인생 시작"):
+    _modal_intro = "같은 시드 코드를 입력하면 친구와 완전히 동일한 출생 조건과 이벤트 흐름으로 인생을 겨룰 수 있습니다."
+    _modal_field_descriptions = {
+        "seed_input": "숫자나 영문 시드 코드를 입력하세요. (비우면 랜덤 시드)",
+    }
     seed_input = discord.ui.TextInput(
         label="공유 시드 코드",
         placeholder="예: OL-123456 또는 NOROSI2026",
@@ -2005,6 +2016,7 @@ class OtherLifeSeedModal(core.SafeModal, title="🌱 시드 공유 모드로 새
 
 
 class OtherLifeSeasonChallengeView(core.SafeView):
+    _v2_hero_cta = ("btn_claim",)
     """타인의 삶 시즌 도전과제 현황 및 크리스탈 보상 일괄 수령 뷰"""
 
     def __init__(self, user: discord.abc.User, guild_id: int = 0, status: Optional[Dict[str, Any]] = None):

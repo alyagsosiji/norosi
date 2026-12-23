@@ -33,6 +33,7 @@ def _progress_bar(done: int, total: int, width: int = 10) -> str:
 # 1. ☀️ 오늘의 일일 루틴 통합 허브
 # ==========================================
 class DailyRoutineHubView(core.SafeView):
+    _v2_hero_cta = ("btn_bulk_claim", "btn_attend")
     def __init__(
         self,
         bot: Optional[commands.Bot] = None,
@@ -242,6 +243,7 @@ class DailyRoutineHubView(core.SafeView):
 # 2. 💱 크리스탈 ⇄ 낚시 골드 환전소
 # ==========================================
 class CurrencyExchangeView(core.SafeView):
+    _v2_hero_cta = ("btn_refresh",)
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
         super().__init__(timeout=300)
         self.user = user
@@ -349,6 +351,7 @@ class CurrencyExchangeView(core.SafeView):
 # 3. 🎯 통합 주간 미션 뷰
 # ==========================================
 class WeeklyMissionView(core.SafeView):
+    _v2_hero_cta = ("btn_claim",)
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
         super().__init__(timeout=300)
         self.user = user
@@ -734,6 +737,10 @@ class DiceDuelView(core.SafeView):
 
 
 class ChosungAnswerModal(core.SafeModal, title="🔤 초성 퀴즈 정답 제출"):
+    _modal_intro = "제시된 초성과 힌트에 맞는 정답 단어를 입력해 주세요. 맞히면 크리스탈 보상을 획득합니다."
+    _modal_field_descriptions = {
+        "answer_input": "띄어쓰기 여부와 관계없이 정답 한글 단어를 입력해 주세요.",
+    }
     answer_input = discord.ui.TextInput(
         label="정답 단어를 입력하세요 (띄어쓰기 무관)",
         placeholder="예: 하츠네 미쿠",
@@ -950,6 +957,10 @@ class OXQuizView(core.SafeView):
 
 
 class BaseballGuessModal(core.SafeModal, title="⚾ 숫자 야구 추측 입력"):
+    _modal_intro = "서로 다른 숫자를 추측해 입력하면 스트라이크·볼 판정을 즉시 알려드립니다."
+    _modal_field_descriptions = {
+        "guess_input": "중복 없는 3자리 또는 4자리 숫자를 입력하세요. (예: 482)",
+    }
     guess_input = discord.ui.TextInput(
         label="중복 없는 숫자 입력",
         placeholder="예: 123 (3자리) 또는 1234 (4자리)",

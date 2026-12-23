@@ -322,6 +322,12 @@ class DashboardDDayAddModal(core.SafeModal, title="📅 새 D-Day 일정 & 전�
 
 
 class DashboardPomodoroModal(core.SafeModal, title="⏳ 뽀모도로 집중모드 타이머 시작"):
+    _modal_intro = "집중·휴식 시간과 반복 횟수를 정하면 단계별로 자동 알림을 보내드립니다."
+    _modal_field_descriptions = {
+        "focus_min": "한 세션당 집중할 시간(분)입니다. 기본값 25분",
+        "break_min": "집중 후 쉬는 시간(분)입니다. 기본값 5분",
+        "cycles": "총 반복할 사이클 수입니다. (1~8회)",
+    }
     focus_min = discord.ui.TextInput(
         label="집중 시간 (분, 1~180)",
         placeholder="예: 25",
@@ -552,6 +558,10 @@ class DashboardMessagePurgeModal(core.SafeModal, title="🧹 채널 메시지 �
 
 
 class DashboardSekaiSearchModal(core.SafeModal, title="🔍 내 보유 프로세카 카드 키워드 검색"):
+    _modal_intro = "캐릭터 이름, 유닛명 또는 카드 제목의 일부만 입력해도 보유 카드를 찾아드립니다."
+    _modal_field_descriptions = {
+        "keyword": "예: 미쿠, 카나데, 니고, 페스 등 검색어를 입력하세요.",
+    }
     keyword = discord.ui.TextInput(
         label="검색할 캐릭터 이름, 카드명, 유닛 또는 등급",
         placeholder="예: 카나데, 미쿠, 니고, ★4, 생일, 페스",
@@ -746,6 +756,11 @@ class DashboardMorningMusicPrefsModal(core.SafeModal, title="🌅 오전 7시 �
 
 
 class DashboardGenshinProfileModal(core.SafeModal, title="✏️ 원신 여행자 프로필 설정"):
+    _modal_intro = "원신 프로필 카드에 표시할 대표 캐릭터와 상태 메시지를 꾸며 보세요."
+    _modal_field_descriptions = {
+        "fav_char": "프로필 카드에 강조할 최애 캐릭터 이름 (비움=자동 선택)",
+        "bio_text": "여행자 카드 하단에 표시될 한줄 소개글입니다.",
+    }
     fav_char = discord.ui.TextInput(
         label="대표(오시) 원신 캐릭터 이름 (선택)",
         placeholder="예: 푸리나, 나히다, 라이덴 쇼군, 아를레키노",
@@ -783,6 +798,11 @@ class DashboardGenshinProfileModal(core.SafeModal, title="✏️ 원신 여행�
 
 
 class DashboardHSRProfileModal(core.SafeModal, title="✏️ 스타레일 개척자 프로필 설정"):
+    _modal_intro = "스타레일 개척자 프로필 카드에 표시할 대표 캐릭터와 소개 문구를 설정합니다."
+    _modal_field_descriptions = {
+        "fav_char": "프로필 카드에 강조할 대표 캐릭터 이름 (비움=자동 선택)",
+        "bio_text": "개척자 카드 하단에 표시될 상태 문구입니다.",
+    }
     fav_char = discord.ui.TextInput(
         label="대표(오시) 스타레일 캐릭터 이름 (선택)",
         placeholder="예: 반디, 아케론, 카프카, 비소, 로빈",
@@ -924,6 +944,13 @@ class DashboardSekaiOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 
 
 
 class DashboardGenshinOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 원신 글로벌 픽업 상세 설정"):
+    _modal_field_descriptions = {
+        "preset_or_title": "배너 제목 또는 프리셋 키워드를 입력하세요.",
+        "five_stars": "쉼표(,)로 구분해 5성 픽업 캐릭터 이름을 입력하세요.",
+        "four_stars": "쉼표(,)로 구분해 4성 픽업 캐릭터 이름을 입력하세요.",
+        "weapons_5": "쉼표(,)로 구분해 5성 픽업 무기를 입력하세요. (선택)",
+        "artifacts_5": "쉼표(,)로 구분해 추천 성유물을 입력하세요. (선택)",
+    }
     preset_or_title = discord.ui.TextInput(
         label="프리셋 ID 또는 커스텀 배너 이름 (선택)",
         placeholder="예: time_rotation, latest, fontaine_archon 또는 배너명",
@@ -1034,6 +1061,13 @@ class DashboardGenshinOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인
 
 
 class DashboardHSROwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 스타레일 글로벌 픽업 상세 설정"):
+    _modal_field_descriptions = {
+        "preset_or_title": "도약 배너 제목 또는 프리셋 키워드를 입력하세요.",
+        "five_stars": "쉼표(,)로 구분해 5성 픽업 캐릭터 이름을 입력하세요.",
+        "four_stars": "쉼표(,)로 구분해 4성 픽업 캐릭터 이름을 입력하세요.",
+        "lightcones_5": "쉼표(,)로 구분해 5성 광추 이름을 입력하세요. (선택)",
+        "relics_5": "쉼표(,)로 구분해 추천 유물을 입력하세요. (선택)",
+    }
     preset_or_title = discord.ui.TextInput(
         label="프리셋 ID 또는 커스텀 배너 이름 (선택)",
         placeholder="예: time_rotation, latest, penacony_dream, fate_collab",
@@ -1240,6 +1274,10 @@ class OshiQuickSelectView(core.SafeView):
 
 
 class CrystalTransferAmountModal(core.SafeModal, title="💸 크리스탈 송금 금액 입력"):
+    _modal_intro = "선택한 상대에게 보유 중인 크리스탈을 즉시 송금합니다."
+    _modal_field_descriptions = {
+        "amount_input": "송금할 크리스탈 수량을 양의 정수로 입력하세요.",
+    }
     amount_input = discord.ui.TextInput(
         label="송금할 크리스탈 금액 (10 ~ 5,000💎)",
         placeholder="예: 500 (5% 송금 수수료 자동 차감)",
@@ -1370,6 +1408,12 @@ class CardEnhanceQuickModal(core.SafeModal, title="🔨 보유 프로세카 카�
 
 
 class RelayStartQuickModal(core.SafeModal, title="✍️ 새 협동 릴레이 소설 시작"):
+    _modal_intro = "서버 멤버들과 한 줄씩 이어 쓰는 협동 릴레이 소설을 현재 채널에 시작합니다."
+    _modal_field_descriptions = {
+        "novel_title": "릴레이 소설 카드의 제목을 정해 주세요.",
+        "first_line": "이야기의 문을 여는 첫 문장을 입력해 주세요.",
+        "max_turns": "완결까지 이어 쓸 최대 턴 수입니다. (기본 10~30턴)",
+    }
     novel_title = discord.ui.TextInput(
         label="릴레이 소설 제목",
         placeholder="예: 자정의 세카이에서 생긴 일",
@@ -1517,6 +1561,11 @@ class CardTradeUserSelectView(core.SafeView):
 
 
 class CardGiftQuickModal(core.SafeModal, title="🎁 파트너에게 보유 카드 선물 (50💎)"):
+    _modal_intro = "중복 보유 중인 카드를 파트너에게 선물합니다. 전송 수수료 50💎이 차감됩니다."
+    _modal_field_descriptions = {
+        "card_query": "선물할 보유 카드의 캐릭터명이나 제목 일부를 입력하세요.",
+        "gift_msg": "카드와 함께 전달할 짧은 응원 메시지입니다. (선택)",
+    }
     card_query = discord.ui.TextInput(
         label="선물할 보유 카드 ID 또는 캐릭터/카드명",
         placeholder="예: 101 또는 카나데",
@@ -1553,6 +1602,13 @@ class CardGiftQuickModal(core.SafeModal, title="🎁 파트너에게 보유 카�
 
 
 class SekaiDeckCustomModal(core.SafeModal, title="✏️ 프로세카 5인 유닛 덱 직접 편성"):
+    _modal_field_descriptions = {
+        "slot1": "1번 리더 슬롯에 배치할 캐릭터명 또는 카드명",
+        "slot2": "2번 슬롯에 배치할 캐릭터명 또는 카드명",
+        "slot3": "3번 슬롯에 배치할 캐릭터명 또는 카드명",
+        "slot4": "4번 슬롯에 배치할 캐릭터명 또는 카드명",
+        "slot5": "5번 슬롯에 배치할 캐릭터명 또는 카드명",
+    }
     slot1 = discord.ui.TextInput(label="1번 슬롯 (👑 리더) 카드 ID 또는 이름", placeholder="예: 101 또는 카나데", required=True, max_length=50)
     slot2 = discord.ui.TextInput(label="2번 슬롯 카드 ID 또는 이름 (선택)", placeholder="비워두면 1인/일부 슬롯만 편성", required=False, max_length=50)
     slot3 = discord.ui.TextInput(label="3번 슬롯 카드 ID 또는 이름 (선택)", required=False, max_length=50)
@@ -2122,6 +2178,10 @@ def _compact_btn_label(label: str, max_units: int = 12) -> str:
 
 
 class DashboardFeatureSearchModal(core.SafeModal, title="🔍 /설정 통합 기능 검색"):
+    _modal_intro = "원하는 기능 이름이나 키워드를 입력하면 바로 실행할 수 있는 설정 메뉴를 찾아드립니다."
+    _modal_field_descriptions = {
+        "keyword_input": "예: 자동역할, 랭크, 출석, 티켓, 낚시, 디데이 등",
+    }
     keyword_input = discord.ui.TextInput(
         label="찾을 기능 키워드",
         placeholder="예: 낚시, 라디오, 티켓, 환전, 날씨, 업적, 후원...",
@@ -2335,6 +2395,7 @@ def search_dashboard_features(dashboard_view: "MasterDashboardView", kw: str) ->
 
 class DashboardSearchResultView(core.SafeView):
     """통합 기능 검색 결과 즉시 실행 뷰 (최대 10개 원클릭 버튼 + 다시 검색 + 설정 홈)"""
+    _v2_hero_cta = ("norosi:DashboardSearchResultView:again",)
 
     def __init__(
         self,
@@ -3701,6 +3762,7 @@ def build_guild_health_check_embed(
 
 class GuildHealthCheckView(core.SafeView):
     """서버 관리자용 서버 권한·채널·역할 계층 자가진단 뷰"""
+    _v2_hero_cta = ("btn_rescan",)
 
     def __init__(
         self,
@@ -3737,6 +3799,7 @@ class GuildHealthCheckView(core.SafeView):
 # 🎛️ 통합 설정 허브 뷰 (MasterDashboardView / SettingsHubView)
 # ==========================================
 class MasterDashboardView(core.SafeView):
+    _v2_hero_cta = ("norosi:Settings:nav_refresh", "norosi:Settings:sub_home")
     """
     Component V2 스타일 계층형 통합 `/설정` 뷰:
     - 1단계 (홈 `current_category == 'home'`):

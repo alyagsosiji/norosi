@@ -1193,6 +1193,7 @@ class LinkPreviewChannelIgnoreSelect(discord.ui.ChannelSelect):
 
 
 class LinkPreviewConfigView(core.SafeView):
+    _v2_hero_cta = ("toggle_enabled",)
     def __init__(self, author_id: int = 0, guild: Optional[discord.Guild] = None, cfg: Optional[dict] = None):
         super().__init__(timeout=300)
         self.author_id = author_id
@@ -1367,6 +1368,12 @@ class RaidAlertControlView(core.SafeView):
 
 
 class RaidThresholdModal(core.SafeModal, title="⚙️ 레이드 감지 기준 설정"):
+    _modal_intro = "짧은 시간 안에 다수의 계정이 몰려 들어올 때 자동 방어를 발동할 기준을 설정합니다."
+    _modal_field_descriptions = {
+        "threshold_input": "지정 시간 내에 이 인원 이상 입장하면 레이드로 감지합니다.",
+        "window_input": "입장 인원을 집계할 시간 창(초 단위)입니다.",
+        "min_age_input": "이 일수보다 최근에 생성된 신규 계정을 집중 감시합니다.",
+    }
     threshold_input = discord.ui.TextInput(
         label="감지 인원 수 (3~30명)",
         placeholder="예: 5 (10초 내 5명 이상 동시 입장 시 발동)",
@@ -1532,6 +1539,7 @@ class RaidActionSelect(discord.ui.Select):
 
 
 class RaidDefenseConfigView(core.SafeView):
+    _v2_hero_cta = ("toggle_auto",)
     def __init__(self, author_id: int = 0, guild: Optional[discord.Guild] = None, cfg: Optional[dict] = None):
         super().__init__(timeout=300)
         self.author_id = author_id
@@ -1674,6 +1682,10 @@ class RaidDefenseConfigView(core.SafeView):
 # 4. ✍️ 한 줄씩 이어 쓰는 릴레이 소설 UI (#48)
 # ==========================================
 class RelayWriteModal(core.SafeModal, title="✍️ 릴레이 소설 다음 줄 이어쓰기"):
+    _modal_intro = "앞사람의 이야기에 이어질 다음 한 줄을 작성해 주세요. 제출 즉시 소설 카드에 반영됩니다."
+    _modal_field_descriptions = {
+        "sentence_input": "분위기를 살려 자연스럽게 이어지는 문장을 입력해 주세요.",
+    }
     sentence_input = discord.ui.TextInput(
         label="이어 쓸 한 문장 입력 (2~280자)",
         placeholder="이전 문장의 분위기를 살려 흥미진진하거나 엉뚱하게 이어 보세요!",
@@ -1749,6 +1761,7 @@ class RelayWriteModal(core.SafeModal, title="✍️ 릴레이 소설 다음 줄 
 
 
 class RelayNovelView(core.SafeView):
+    _v2_hero_cta = ("write_btn",)
     """릴레이 소설 영구 버튼 View (재시작 후에도 이어쓰기 가능)"""
 
     def __init__(self):
@@ -1995,6 +2008,10 @@ def _resolve_member_temp_voice_channel(
 
 
 class TempVoiceRenameModal(core.SafeModal, title="✏️ 임시 음성방 이름 변경"):
+    _modal_intro = "현재 내가 방장인 임시 음성 채널의 이름을 즉시 변경합니다."
+    _modal_field_descriptions = {
+        "name_input": "이모지나 짧은 방제를 자유롭게 입력할 수 있습니다.",
+    }
     name_input = discord.ui.TextInput(
         label="새 음성방 이름 (2~90자)",
         placeholder="예: 🎮 롤 내전 5인방 / ☕ 새벽 수다방",
@@ -2058,6 +2075,10 @@ class TempVoiceRenameModal(core.SafeModal, title="✏️ 임시 음성방 이름
 
 
 class TempVoiceLimitModal(core.SafeModal, title="👥 음성방 최대 인원수 설정"):
+    _modal_intro = "음성방에 동시에 들어올 수 있는 최대 인원을 숫자로 지정합니다."
+    _modal_field_descriptions = {
+        "limit_input": "0을 입력하면 인원 제한이 해제되며, 1~99 사이 숫자를 입력할 수 있습니다.",
+    }
     limit_input = discord.ui.TextInput(
         label="최대 인원수 (0 = 무제한, 1~99명)",
         placeholder="예: 5 (0을 입력하면 인원 제한 해제)",
@@ -2117,6 +2138,11 @@ class TempVoiceLimitModal(core.SafeModal, title="👥 음성방 최대 인원수
 
 
 class TempVoiceTemplateModal(core.SafeModal, title="⚙️ 임시 음성방 기본 템플릿 설정"):
+    _modal_intro = "새 임시 음성방이 만들어질 때 자동으로 적용할 방 이름 형식과 기본 정원을 설정합니다."
+    _modal_field_descriptions = {
+        "template_input": "{user} 변수를 넣으면 방장 닉네임으로 자동 치환됩니다.",
+        "default_limit_input": "새 방 생성 시 기본 최대 인원 (0은 제한 없음)",
+    }
     template_input = discord.ui.TextInput(
         label="자동 생성 방 이름 템플릿 ({user} = 닉네임)",
         placeholder="예: 🔊 {user}님의 음성방",
@@ -2167,6 +2193,7 @@ class TempVoiceTemplateModal(core.SafeModal, title="⚙️ 임시 음성방 기�
 
 
 class TempVoiceControlView(core.SafeView):
+    _v2_hero_cta = ("rename_btn",)
     """임시 음성방 내부 채팅에 전송되는 영구 리모컨 View"""
 
     def __init__(self, channel_id: int = 0):
@@ -2577,6 +2604,11 @@ class TempVoiceGeneratorRemoveSelect(discord.ui.Select):
 
 
 class TempVoiceCategoryChannelModal(core.SafeModal, title="📁 새 카테고리 & 자동생성 채널 만들기"):
+    _modal_intro = "임시 음성방 전용 카테고리와 입장 시 방이 자동 생성되는 로비 음성 채널을 한 번에 만듭니다."
+    _modal_field_descriptions = {
+        "cat_name_input": "새로 만들 카테고리 이름을 입력하세요.",
+        "gen_name_input": "멤버들이 입장해 개인 방을 생성할 기준 음성 채널 이름입니다.",
+    }
     cat_name_input = discord.ui.TextInput(
         label="생성할 카테고리 이름",
         default="🔊 임시 음성방",
@@ -2643,6 +2675,7 @@ class TempVoiceCategoryChannelModal(core.SafeModal, title="📁 새 카테고리
 
 
 class TempVoiceSetupView(core.SafeView):
+    _v2_hero_cta = ("toggle_btn",)
     """서버 관리자 전용 임시 음성방 생성기(Join-to-Create) 설정 대시보드"""
 
     def __init__(self, author_id: int = 0, guild: Optional[discord.Guild] = None, cfg: Optional[dict] = None):
@@ -2970,6 +3003,7 @@ def build_event_rsvp_embed(event: dict) -> discord.Embed:
 
 
 class EventRSVPView(core.SafeView):
+    _v2_hero_cta = ("norosi:EventRSVPView:go",)
     """예약 이벤트 신청표 카드 뷰 (재부팅 후에도 message_id/footer로 자동 복구)"""
 
     def __init__(
@@ -3223,6 +3257,13 @@ class EventRSVPView(core.SafeView):
 
 
 class EventCreateModal(core.SafeModal, title="🗓️ 새 예약 이벤트 생성"):
+    _modal_intro = "참가 신청(RSVP) 버튼이 포함된 예약 이벤트 카드를 생성합니다."
+    _modal_field_descriptions = {
+        "ev_title": "이벤트 목록과 신청 카드 상단에 표시될 제목입니다.",
+        "ev_datetime": "예: 2026-05-01 21:00 또는 내일 20:00 형식으로 입력하세요.",
+        "ev_max_slots": "모집 정원을 숫자로 입력하세요. 0 또는 비움은 무제한입니다.",
+        "ev_desc": "참여 조건이나 준비물 등 안내 문구를 적을 수 있습니다.",
+    }
     ev_title = discord.ui.TextInput(
         label="이벤트 제목",
         placeholder="예: 주말 프로세카 협동 라이브 / 내전 토너먼트",
@@ -3322,6 +3363,7 @@ class EventCreateModal(core.SafeModal, title="🗓️ 새 예약 이벤트 생�
 
 
 class EventHubView(core.SafeView):
+    _v2_hero_cta = ("norosi:EventHubView:create",)
     """서버 예약 이벤트(RSVP) 목록 조회 및 새 이벤트 생성 허브 뷰"""
 
     def __init__(
@@ -3687,6 +3729,13 @@ class WelcomeAutoRoleSelect(discord.ui.RoleSelect):
 
 
 class WelcomeTemplateModal(core.SafeModal, title="✏️ 임베드 제목(비움=숨김) 및 본문 멘트 설정"):
+    _modal_intro = "입장·퇴장 카드에 표시할 제목과 멘트를 자유롭게 꾸며 보세요. {user}, {server}, {count} 변수를 지원합니다."
+    _modal_field_descriptions = {
+        "welcome_title_input": "비워두면 환영 제목 없이 본문과 배너만 깔끔하게 표시됩니다.",
+        "welcome_input": "새 멤버 입장 시 출력될 환영 메시지 본문입니다.",
+        "goodbye_title_input": "비워두면 작별 제목 없이 본문과 배너만 표시됩니다.",
+        "goodbye_input": "멤버 퇴장 시 출력될 작별 메시지 본문입니다.",
+    }
     welcome_title_input = discord.ui.TextInput(
         label="환영 임베드 제목 (비우거나 '없음' 입력 시 숨김)",
         placeholder="예: 🎉 {server} · 신규 멤버 환영합니다! (비우면 제목 삭제)",
@@ -3758,6 +3807,13 @@ class WelcomeTemplateModal(core.SafeModal, title="✏️ 임베드 제목(비움
 
 
 class WelcomeBannerCardModal(core.SafeModal, title="🎨 카드 안 환영·작별 멘트 및 배너 색상 설정"):
+    _modal_field_descriptions = {
+        "welcome_sub_input": "환영 이미지 배너 내부 하단에 그려질 보조 문구입니다.",
+        "goodbye_sub_input": "작별 이미지 배너 내부 하단에 그려질 보조 문구입니다.",
+        "welcome_badge_input": "환영 배너 상단 배지에 표시할 짧은 라벨입니다.",
+        "goodbye_badge_input": "작별 배너 상단 배지에 표시할 짧은 라벨입니다.",
+        "color_input": "예: #5865F2 형식의 HEX 색상 코드를 입력하세요.",
+    }
     welcome_sub_input = discord.ui.TextInput(
         label="카드 안 환영 멘트 ({username} {server} {count})",
         placeholder="예: {count}번째 멤버로 함께하게 되었어요!",
@@ -3838,6 +3894,7 @@ class WelcomeBannerCardModal(core.SafeModal, title="🎨 카드 안 환영·작�
 
 
 class WelcomeConfigView(core.SafeView):
+    _v2_hero_cta = ("edit_modal_btn",)
     """서버 관리자 전용 웰컴/작별 이미지 배너 카드 및 자동 역할 설정 뷰"""
 
     def __init__(self, author_id: int = 0, guild: Optional[discord.Guild] = None, cfg: Optional[dict] = None):
@@ -4514,6 +4571,12 @@ class CountdownTimerManageSelect(discord.ui.Select):
 
 
 class CountdownCreateModal(core.SafeModal, title="⏳ 실시간 카운트다운 타이머 발행"):
+    _modal_intro = "목표 시각까지 남은 시간을 실시간으로 보여주는 카운트다운 카드를 발행합니다."
+    _modal_field_descriptions = {
+        "title_input": "카운트다운 카드 제목을 입력하세요.",
+        "time_input": "예: 2026-12-31 23:59 또는 30분 / 2시간 형식을 지원합니다.",
+        "desc_input": "목표 시각 도달 전 함께 보여줄 설명 문구입니다. (선택)",
+    }
     title_input = discord.ui.TextInput(
         label="카운트다운 제목 (시험·방송·내전·점검 등)",
         placeholder="예: 🎮 저녁 발로란트 5:5 내전 시작 / 📺 특별 라이브 방송",
@@ -4618,6 +4681,7 @@ class CountdownCreateModal(core.SafeModal, title="⏳ 실시간 카운트다운 
 
 
 class CountdownStudioView(core.SafeView):
+    _v2_hero_cta = ("open_create_modal_btn",)
     """서버 관리자 전용 실시간 카운트다운 타이머 스튜디오 뷰"""
 
     def __init__(

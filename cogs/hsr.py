@@ -495,6 +495,7 @@ async def return_to_hsr_warp_view(
 
 
 class HSRWarpAgainView(core.SafeView):
+    _v2_hero_cta = ("norosi:HSRWarpAgainView:warp_10",)
     def __init__(
         self,
         user: discord.User | None = None,
@@ -843,6 +844,10 @@ class HSRStandard300View(core.SafeView):
 
 
 class HSRInventorySearchModal(core.SafeModal, title="🔍 스타레일 보관함 이름 검색"):
+    _modal_intro = "보유 중인 스타레일 캐릭터·광추·유물을 이름이나 운명의 길 키워드로 빠르게 필터링합니다."
+    _modal_field_descriptions = {
+        "keyword_input": "비워두고 제출하면 검색 필터가 초기화됩니다.",
+    }
     keyword_input = discord.ui.TextInput(
         label="캐릭터·광추·유물 이름 (비우면 전체 보기)",
         placeholder="예: 반디, 아케론, 선데이...",
@@ -1409,6 +1414,10 @@ class HSRItemDetailView(core.SafeView):
 
 
 class HSRPokedexSearchModal(core.SafeModal, title="🔍 스타레일 도감 이름 검색"):
+    _modal_intro = "전체 스타레일 도감에서 원하는 캐릭터나 광추의 획득 여부와 상세 정보를 찾습니다."
+    _modal_field_descriptions = {
+        "keyword_input": "예: 반디, 아케론, 로빈, 카프카 등 (비움=필터 해제)",
+    }
     keyword_input = discord.ui.TextInput(
         label="캐릭터·광추·유물 이름 (비우면 전체 보기)",
         placeholder="예: 카스토리스, 반디, 아케론, 메신저...",
@@ -1914,6 +1923,7 @@ class HSRShopView(core.SafeView):
 
 
 class HSRPartyView(core.SafeView):
+    _v2_hero_cta = ("norosi:HSRPartyView:auto",)
     def __init__(self, guild_id: int = 0, user: discord.User | None = None, parent_gacha_view=None):
         super().__init__(timeout=300)
         self.guild_id = guild_id
@@ -2505,6 +2515,11 @@ def _build_hsr_profile_embed(target: discord.abc.User, u_data: dict) -> discord.
 
 
 class HSRProfileEditModal(core.SafeModal, title="✏️ 스타레일 개척자 프로필 설정"):
+    _modal_intro = "스타레일 개척자 프로필 카드에 표시할 대표 캐릭터와 상태 문구를 꾸며 보세요."
+    _modal_field_descriptions = {
+        "fav_char": "대표로 강조할 캐릭터 이름 (비워두면 최고 성급 자동 표시)",
+        "bio_text": "프로필 카드 하단에 표시될 한줄 소개 문구입니다.",
+    }
     fav_char = discord.ui.TextInput(
         label="대표(오시) 스타레일 캐릭터 이름 (선택)",
         placeholder="예: 반디, 아케론, 카프카, 비소, 로빈",
@@ -2568,6 +2583,7 @@ class HSRProfileEditModal(core.SafeModal, title="✏️ 스타레일 개척자 �
 
 
 class HSRProfileView(core.SafeView):
+    _v2_hero_cta = ("edit_btn",)
     """스타레일 개척자 프로필 인터랙티브 뷰 (멤버 전환 + 대표캐/상태문구 편집 + 보관함/편대 바로가기)"""
 
     def __init__(self, guild_id: int = 0, target_user: Optional[discord.abc.User] = None):

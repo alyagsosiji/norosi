@@ -539,6 +539,7 @@ class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고�
 
 
 class ServerLogHubView(core.SafeView):
+    _v2_hero_cta = ("norosi:ServerLogHubView:set_global_here",)
     """서버 관리자를 위한 7대 카테고리 감사 로그 통합 & 카테고리별 개별 채널·상세 설정 스튜디오 뷰"""
     def __init__(
         self,
@@ -1462,6 +1463,7 @@ def _format_automod_metadata_kr(meta) -> str:
 
 
 class GithubWebhookView(core.SafeView):
+    _v2_hero_cta = ("send_test_btn",)
     """깃허브 웹훅 연동 관리 뷰 (원클릭 테스트 알림 발송 및 연동 해제)"""
     def __init__(self, author: discord.User, channel: discord.TextChannel, bot: commands.Bot, role: Optional[discord.Role] = None):
         super().__init__(timeout=300)
@@ -5630,6 +5632,7 @@ def _scan_inactive_members(
 
 
 class InactiveUserListView(core.SafeView):
+    _v2_hero_cta = ("download_btn",)
     def __init__(self, author: discord.Member, guild: discord.Guild, days_threshold: int, inactive_list: list, total_members: int):
         super().__init__(timeout=300)
         self.author = author

@@ -392,6 +392,12 @@ class FishingBaitSelect(discord.ui.Select):
 class FishingCastView(core.SafeView):
     """무결점 낚시 출조 & 입질 타이밍 미니게임 뷰"""
 
+    def _get_v2_hero_cta_targets(self) -> tuple[str, ...]:
+        pull_btn = getattr(self, "btn_pull", None)
+        if pull_btn is not None and not getattr(pull_btn, "disabled", False):
+            return ("btn_pull",)
+        return ("btn_cast",)
+
     def __init__(
         self,
         user: discord.abc.User,
@@ -2247,6 +2253,11 @@ class FishingBagView(core.SafeView):
 # 3. 낚시 도감 (호수 · 강 · 바다 · 보유 · 미보유 + 검색 모달/정렬/성급/세부 수역 필터)
 # ==========================================
 class FishingPokedexSearchModal(core.SafeModal, title="🔍 글로벌 어종 도감 검색 & 페이지 이동"):
+    _modal_intro = "어종 이름(한글/영문/학명)으로 검색하거나 원하는 도감 페이지로 바로 이동할 수 있습니다."
+    _modal_field_descriptions = {
+        "keyword": "예: 참다랑어, 상어, 잉어 등 일부 단어만 입력해도 검색됩니다.",
+        "page_jump": "이동할 페이지 번호를 숫자로 입력하세요. (선택)",
+    }
     keyword = discord.ui.TextInput(
         label="어종 검색어 (비워두면 검색 초기화)",
         placeholder="예: 참다랑어, 연어, medaka, Regalecus, 심해...",
@@ -2860,6 +2871,7 @@ class TankThemeSelect(discord.ui.Select):
 
 
 class FishingAquariumView(core.SafeView):
+    _v2_hero_cta = ("btn_harvest",)
     def __init__(
         self,
         caller: discord.abc.User,
@@ -3767,6 +3779,7 @@ class FishingRankingView(core.SafeView):
 # 7. 일일 낚시 의뢰 View
 # ==========================================
 class FishingQuestView(core.SafeView):
+    _v2_hero_cta = ("btn_claim_all",)
     def __init__(
         self,
         user: discord.abc.User,
@@ -4007,6 +4020,7 @@ class FishingTournamentStartModal(core.SafeModal, title="🏆 커스텀 낚시 �
 
 
 class FishingTournamentView(core.SafeView):
+    _v2_hero_cta = ("btn_go_fish",)
     """주말 자동 낚시 대회 & 커스텀 토너먼트 & 계절 제철 어종 보드"""
 
     def __init__(
@@ -4369,6 +4383,7 @@ class FishingMarketView(core.SafeView):
 # 10. 서버 협동 거대 대어 보스 레이드 View
 # ==========================================
 class FishingBossRaidView(core.SafeView):
+    _v2_hero_cta = ("btn_attack",)
     def __init__(
         self,
         user: discord.abc.User,
@@ -5008,6 +5023,7 @@ def _build_fishing_profile_embed(guild_id: int, target: discord.abc.User) -> dis
 
 
 class FishingProfileView(core.SafeView):
+    _v2_hero_cta = ("cast_btn",)
     """낚시꾼 라이선스 프로필 인터랙티브 뷰 (멤버 전환 + 출조/가방/수족관/도감/새로고침)"""
 
     def __init__(self, guild_id: int = 0, target_user: Optional[discord.abc.User] = None):

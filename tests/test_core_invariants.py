@@ -8459,6 +8459,170 @@ class TestFishingBanners(unittest.TestCase):
         finally:
             cleanup()
 
+    def test_components_v2_all_features_ux_upgrades(self):
+        """전 기능 Components V2 가독성(H3 필드·썸네일 분리)·Hero CTA Section·Modal V2 안내/설명을 검증합니다."""
+        import core
+        from cogs import (
+            community as comm_cog,
+            dashboard as dash_cog,
+            dday as dday_cog,
+            economy as econ_cog,
+            emoji_upscale as emo_cog,
+            fishing as fish_cog,
+            gacha as gacha_cog,
+            genshin as gen_cog,
+            help as help_cog,
+            hsr as hsr_cog,
+            life as life_cog,
+            logger as log_cog,
+            music as music_cog,
+            other_life as ol_cog,
+            roles as roles_cog,
+            routine as rout_cog,
+            stats as stats_cog,
+            tickets as tkt_cog,
+        )
+
+        # 1) H3 field headers + smart Thumbnail Section splitting + compat embed round-trip
+        long_desc = "첫 번째 핵심 요약 줄입니다.\n" + "\n".join(
+            [f"• 세부 안내 항목 {i}: 가독성을 높이는 본문 설명" for i in range(1, 6)]
+        )
+        rich_emb = discord.Embed(title="🌟 종합 보드", description=long_desc, color=0x38BDF8)
+        rich_emb.set_author(name="NOROSI STUDIO")
+        rich_emb.set_thumbnail(url="https://cdn.discordapp.com/embed/avatars/1.png")
+        rich_emb.add_field(name="**📊 현황 요약**", value="채팅 120회 · 음성 45분", inline=True)
+        rich_emb.add_field(name="🏆 순위", value="서버 1위", inline=True)
+        rich_emb.set_footer(text="실시간 갱신")
+
+        v2_rich = core.build_v2_components_from_payload([rich_emb])
+        self.assertEqual(v2_rich[0]["type"], 17)
+        c_kids = v2_rich[0]["components"]
+        # First child is Section(type 9) with Thumbnail(type 11) and concise header (author + title + lead)
+        self.assertEqual(c_kids[0]["type"], 9)
+        self.assertEqual(c_kids[0]["accessory"]["type"], 11)
+        sec_text = c_kids[0]["components"][0]["content"]
+        self.assertIn("-# NOROSI STUDIO", sec_text)
+        self.assertIn("## 🌟 종합 보드", sec_text)
+        self.assertNotIn("세부 안내 항목 5", sec_text)
+        # Remaining body separated below a spacer and fields rendered with H3 headings (no double bold)
+        all_texts = [
+            n["content"] for n in c_kids if isinstance(n, dict) and n.get("type") == 10
+        ]
+        joined = "\n".join(all_texts)
+        self.assertIn("세부 안내 항목 5", joined)
+        self.assertIn("### 📊 현황 요약", joined)
+        self.assertNotIn("### **📊 현황 요약**", joined)
+        self.assertIn("### 🏆 순위", joined)
+
+        # Compat reconstruction restores title (skipping -# author kicker) and H3 fields
+        recon = core.reconstruct_compat_embed_from_v2(
+            types.SimpleNamespace(embeds=[], components=v2_rich, flags=types.SimpleNamespace(components_v2=True))
+        )
+        self.assertIsNotNone(recon)
+        self.assertEqual(recon.title, "🌟 종합 보드")
+        field_names = [f.name for f in recon.fields]
+        self.assertIn("📊 현황 요약", field_names)
+        self.assertIn("🏆 순위", field_names)
+
+        # 2) Hero CTA Section(type 9) + Button Accessory(type 2) across all 18 cogs (zero duplicate custom_ids)
+        def _collect_btn_cids(nodes):
+            out = []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 2 and n.get("custom_id"):
+                    out.append(n["custom_id"])
+                if isinstance(n.get("accessory"), dict):
+                    out.extend(_collect_btn_cids([n["accessory"]]))
+                if isinstance(n.get("components"), list):
+                    out.extend(_collect_btn_cids(n["components"]))
+            return out
+
+        def _has_hero_button_section(nodes):
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 9 and isinstance(n.get("accessory"), dict) and n["accessory"].get("type") == 2:
+                    return True
+                if isinstance(n.get("components"), list) and _has_hero_button_section(n["components"]):
+                    return True
+            return False
+
+        hero_view_classes = [
+            comm_cog.RelayNovelView,
+            dash_cog.MasterDashboardView,
+            dday_cog.DDayListBoardView,
+            econ_cog.LotteryStudioView,
+            emo_cog.EmojiUpscaleConfigView,
+            fish_cog.FishingQuestView,
+            gacha_cog.EventInfoView,
+            gen_cog.GenshinPartyView,
+            help_cog.HelpCategoryView,
+            hsr_cog.HSRPartyView,
+            life_cog.LifeDashboardView,
+            log_cog.ServerLogHubView,
+            music_cog.MusicScheduleHubView,
+            ol_cog.OtherLifeRankingView,
+            roles_cog.AutoRoleConfigView,
+            rout_cog.DailyRoutineHubView,
+            stats_cog.ServerStatsDashboardView,
+            tkt_cog.TicketConfigRoleView,
+        ]
+        # Verify all 18 cogs declare _v2_hero_cta and promote cleanly without button loss/duplication
+        sample_guild = types.SimpleNamespace(id=777, name="V2서버", icon=None, roles=[], channels=[], text_channels=[], voice_channels=[], categories=[], members=[], get_channel=lambda _cid: None, get_role=lambda _rid: None)
+        sample_user = types.SimpleNamespace(id=888, display_name="테스터", name="tester", mention="<@888>", display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png"))
+        sample_ch = types.SimpleNamespace(id=999, name="일반", mention="<#999>", guild=sample_guild)
+        sample_inter = types.SimpleNamespace(
+            user=sample_user, guild=sample_guild, guild_id=777, channel=sample_ch, channel_id=999,
+            client=MagicMock(), message=None, data={},
+        )
+        plain_emb = discord.Embed(title="✨ 기능 패널", description="핵심 요약 설명입니다.\n두 번째 안내 줄입니다.", color=0x5865F2)
+        plain_emb.add_field(name="항목", value="값")
+
+        async def _check_views_and_modals():
+            promoted_count = 0
+            for v_cls in hero_view_classes:
+                self.assertTrue(
+                    bool(getattr(v_cls, "_v2_hero_cta", ())),
+                    f"{v_cls.__name__} missing _v2_hero_cta",
+                )
+                v_inst = core.reconstruct_safe_view(v_cls, sample_inter)
+                self.assertIsNotNone(v_inst, f"Failed to reconstruct {v_cls.__name__}")
+                raw_cids = _collect_btn_cids(discord.ui.View.to_components(v_inst))
+                v_inst.bind_v2_payload(embeds=[plain_emb])
+                v2_comps = v_inst.to_components()
+                self.assertLessEqual(core._count_v2_components(v2_comps), 40, f"{v_cls.__name__} exceeded 40 components")
+                v2_cids = _collect_btn_cids(v2_comps)
+                self.assertEqual(len(v2_cids), len(set(v2_cids)), f"{v_cls.__name__} duplicate custom_ids")
+                self.assertEqual(set(v2_cids), set(raw_cids), f"{v_cls.__name__} button mismatch after hero promotion")
+                if _has_hero_button_section(v2_comps):
+                    promoted_count += 1
+            self.assertEqual(promoted_count, len(hero_view_classes))
+
+            # Thumbnail + Hero CTA coexistence: thumbnail stays on header Section while CTA moves to separated body Section
+            v_thumb = help_cog.HelpCategoryView(sample_user)
+            v_thumb.bind_v2_payload(embeds=[rich_emb])
+            vt_comps = v_thumb.to_components()
+            self.assertEqual(vt_comps[0]["components"][0]["type"], 9)
+            self.assertEqual(vt_comps[0]["components"][0]["accessory"]["type"], 11)
+            self.assertTrue(_has_hero_button_section(vt_comps))
+
+            # 3) Modal V2 _modal_intro (type 10) + _modal_field_descriptions (type 18 description) & 5-component cap
+            m_help = help_cog.HelpSearchModal(v_thumb)
+            m_help_comps = m_help.to_components()
+            self.assertEqual(m_help_comps[0]["type"], 10)
+            self.assertIn("도움말", m_help_comps[0]["content"])
+            self.assertEqual(m_help_comps[1]["type"], 18)
+            self.assertTrue(bool(m_help_comps[1].get("description")))
+            self.assertLessEqual(len(m_help_comps[1]["description"]), 100)
+
+            m_5 = comm_cog.WelcomeBannerCardModal(MagicMock())
+            m_5_comps = m_5.to_components()
+            self.assertEqual(len(m_5_comps), 5)
+            self.assertTrue(all(c["type"] == 18 and bool(c.get("description")) for c in m_5_comps))
+
+        asyncio.run(_check_views_and_modals())
+
 
 if __name__ == "__main__":
     unittest.main()

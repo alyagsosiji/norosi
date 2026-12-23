@@ -1387,6 +1387,7 @@ class TicketDeleteConfirmView(core.SafeView):
 
 
 class TicketConfigRoleView(core.SafeView):
+    _v2_hero_cta = ("btn_edit_button_label",)
     """특수문자·이모지 포함 역할 및 카테고리·로그채널·패널채널·방식·최대티켓수·버튼이름을 1클릭으로 설정하는 통합 티켓 설정 뷰"""
     def __init__(self, guild_id: int = 0, author_id: int = 0):
         super().__init__(timeout=300)

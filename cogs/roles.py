@@ -1039,6 +1039,7 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
 
 
 class ReactionRoleListView(core.SafeView):
+    _v2_hero_cta = ("cleanup_dead_btn",)
     """현재 서버에 등록된 반응역할 목록 열람 및 삭제 지원 뷰"""
     def __init__(self, guild_id: int, entries: list[tuple[str, dict]]):
         super().__init__(timeout=300)
@@ -1253,6 +1254,7 @@ class ReactionRoleListView(core.SafeView):
 
 
 class ReactionRoleStudioView(core.SafeView):
+    _v2_hero_cta = ("quick_button_panel_btn",)
     """서버 관리자용 반응역할 종합 메인 스튜디오 뷰"""
     def __init__(self, guild: Optional[discord.Guild] = None, author: Optional[discord.Member] = None):
         super().__init__(timeout=600)
@@ -1883,6 +1885,7 @@ class BulkRoleRoleSelect(discord.ui.RoleSelect):
 
 
 class BulkRoleManageView(core.SafeView):
+    _v2_hero_cta = ("refresh_btn",)
     """서버 관리자용 역할 전체 지급 & 전체 제거 대화형 관리 패널"""
 
     def __init__(
@@ -2132,6 +2135,7 @@ class AutoRoleMultiSelect(discord.ui.RoleSelect):
 
 
 class AutoRoleConfigView(core.SafeView):
+    _v2_hero_cta = ("toggle_enabled_btn",)
     """서버 관리자용 신규 멤버 입장 자동 역할 지급 전용 설정 뷰"""
 
     def __init__(

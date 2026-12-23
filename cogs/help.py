@@ -1937,6 +1937,10 @@ def build_help_embed(
 
 
 class HelpSearchModal(core.SafeModal, title="🔍 도움말 검색"):
+    _modal_intro = "찾고 싶은 명령어나 기능 키워드를 입력하면 관련 도움말과 사용법을 바로 보여드립니다."
+    _modal_field_descriptions = {
+        "keyword": "예: 랭크, 출석, 낚시, 음악, 디데이, 티켓 등",
+    }
     keyword = discord.ui.TextInput(
         label="검색어 (기능 이름·설명·경로)",
         placeholder="예: 디데이, 전광판, 라디오, 낚시, 티켓, 업적, 후원",
@@ -2086,6 +2090,7 @@ class HelpPageQuickOpenSelect(discord.ui.Select):
 
 class HelpCategoryView(core.SafeView):
     """페이지네이션(◀/▶), 권한별 필터(일반/관리자/봇주인), 키워드 검색, 통합 설정(/설정) 바로가기를 지원하는 도움말 뷰"""
+    _v2_hero_cta = ("search_btn",)
     def __init__(
         self,
         bot_instance=None,

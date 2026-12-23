@@ -919,6 +919,7 @@ class ServerStatsExcludedChannelsSelect(discord.ui.ChannelSelect):
 
 
 class ServerStatsDashboardView(core.SafeView):
+    _v2_hero_cta = ("refresh_btn",)
     _ADMIN_COMPONENT_IDS = {
         "norosi:ServerStatsDashboardView:excluded_channels_select",
         "norosi:ServerStatsDashboardView:clear_excluded_btn",
@@ -1541,6 +1542,7 @@ class ActivityRankExcludedChannelsSelect(discord.ui.ChannelSelect):
 
 
 class ActivityRankView(core.SafeView):
+    _v2_hero_cta = ("norosi:ActivityRankView:refresh_btn",)
     _ADMIN_COMPONENT_IDS = {
         "norosi:ActivityRankView:mode_settings",
         "norosi:ActivityRankView:excluded_channels_select",
@@ -2642,6 +2644,7 @@ class SupporterHallOfFameModal(core.SafeModal, title="✍️ 명예 서포터 �
 
 class SponsorView(core.SafeView):
     """GitHub Sponsors 후원 페이지 바로가기 및 명예 서포터 전당(Hall of Fame) 탭 뷰"""
+    _v2_hero_cta = ("btn_edit_hof_msg",)
 
     def __init__(self, bot_user_id: Optional[int] = None, mode: str = "info"):
         super().__init__(timeout=300)
@@ -2771,6 +2774,13 @@ async def _is_stats_bot_owner(bot, user: Optional[discord.abc.User]) -> bool:
 
 
 class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭호·배지·만료일 설정"):
+    _modal_field_descriptions = {
+        "target_id_input": "후원 혜택을 부여할 대상 이용자의 Discord 유저 ID입니다.",
+        "custom_title_input": "프로필과 명예의 전당에 표시할 전용 칭호입니다.",
+        "custom_title_emoji_input": "칭호 앞에 붙일 대표 이모지입니다. (선택)",
+        "custom_badge_input": "프로필 카드에 표시될 전용 후원 배지 텍스트입니다.",
+        "note_input": "만료일(YYYY-MM-DD 또는 영구) 및 관리자 메모를 입력하세요.",
+    }
     target_id_input = discord.ui.TextInput(
         label="대상 유저 Discord ID (숫자)",
         placeholder="예: 123456789012345678",
@@ -2898,6 +2908,11 @@ class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭
 
 
 class SupporterSearchFilterModal(core.SafeModal, title="🔎 후원자 키워드 검색 & 만료일 빠른 변경"):
+    _modal_intro = "후원자 닉네임·유저 ID·칭호로 목록을 검색하거나 만료일을 빠르게 수정할 수 있습니다."
+    _modal_field_descriptions = {
+        "search_input": "검색할 키워드 또는 유저 ID (비우면 전체 표시)",
+        "expiry_input": "선택한 후원자의 새 만료일(YYYY-MM-DD / 영구, 선택)",
+    }
     search_input = discord.ui.TextInput(
         label="후원자 검색어 (닉네임/ID/칭호/메모 · 비우면 전체)",
         placeholder="예: 아시, 로얄, 123456 (전체 보기는 비워두세요)",
@@ -3717,6 +3732,7 @@ class GuildDataDeleteView(core.SafeView):
 
 class BotStatusRefreshView(core.SafeView):
     """봇 주인 전용 /봇상태 실시간 새로고침 · 상세/요약 전환 · 메모리 정리 뷰"""
+    _v2_hero_cta = ("btn_refresh",)
 
     def __init__(self, stats_cog: "StatsCog | None" = None, owner_id: int = 0, mode: str = "detailed"):
         super().__init__(timeout=300)
@@ -5483,6 +5499,7 @@ class StatsCog(commands.Cog):
 # 실시간 날씨 새로고침 뷰
 # ==========================================
 class WeatherRefreshView(core.SafeView):
+    _v2_hero_cta = ("refresh_weather_btn",)
     def __init__(self, query: str, weather_info: dict, user: Optional[discord.User] = None):
         super().__init__(timeout=300)
         self.query = query
@@ -5578,6 +5595,10 @@ class WeatherRefreshView(core.SafeView):
 
 
 class WeatherRegionSearchModal(core.SafeModal, title="🌏 실시간 기상 & 미세먼지 지역 검색"):
+    _modal_intro = "국내 시·군·구 또는 해외 주요 도시 이름을 입력하면 실시간 날씨와 미세먼지 카드를 보여드립니다."
+    _modal_field_descriptions = {
+        "region_input": "예: 서울 강남구, 부산 해운대, 제주, 도쿄, 오사카",
+    }
     region_input = discord.ui.TextInput(
         label="조회할 도시·시·군·구·동 이름 입력",
         placeholder="예: 서울, 강남, 부산, 수원, 대전, 대구, 인천, 제주, 도쿄, 오사카",
@@ -5606,6 +5627,10 @@ class WeatherRegionSearchModal(core.SafeModal, title="🌏 실시간 기상 & �
 # 끝말잇기 모달 & 게임 뷰 (두음법칙 완벽 지원)
 # ==========================================
 class WordChainInputModal(core.SafeModal, title="✏️ 끝말잇기 단어 입력"):
+    _modal_intro = "제시된 글자로 시작하는 2글자 이상 표준 국어 단어를 입력해 주세요. 두음법칙이 자동 적용됩니다."
+    _modal_field_descriptions = {
+        "word_input": "이미 사용한 단어나 한 글자 단어는 제출할 수 없습니다.",
+    }
     def __init__(self, game_view: "WordChainGameView"):
         super().__init__()
         self.game_view = game_view
@@ -6166,6 +6191,10 @@ def _check_and_consume_suggestion_rate(
 
 
 class SuggestionOwnerReplyModal(core.SafeModal):
+    _modal_intro = "작성한 답변은 건의자 개인 DM으로 깔끔한 안내 카드 형태로 전달됩니다."
+    _modal_field_descriptions = {
+        "reply_body": "이용자가 이해하기 쉽게 처리 결과나 안내 사항을 적어 주세요.",
+    }
     def __init__(self, reply_view: "SuggestionOwnerReplyView"):
         super().__init__(title=f"💬 건의 답변 전송 ({reply_view.sugg_id})"[:45])
         self.reply_view = reply_view

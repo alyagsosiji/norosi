@@ -518,6 +518,7 @@ async def return_to_genshin_gacha_view(
 
 
 class GenshinPullAgainView(core.SafeView):
+    _v2_hero_cta = ("norosi:GenshinPullAgainView:pull_10",)
     def __init__(
         self,
         user: discord.User | None = None,
@@ -875,6 +876,10 @@ class GenshinFatePathView(core.SafeView):
 
 
 class GenshinInventorySearchModal(core.SafeModal, title="🔍 원신 보관함 이름 검색"):
+    _modal_intro = "보유 중인 원신 캐릭터·무기·성유물을 이름이나 원소 키워드로 빠르게 필터링합니다."
+    _modal_field_descriptions = {
+        "keyword_input": "비워두고 제출하면 검색 필터가 초기화됩니다.",
+    }
     keyword_input = discord.ui.TextInput(
         label="캐릭터·무기·성유물 이름 (비우면 전체 보기)",
         placeholder="예: 푸리나, 라이덴, 화박연...",
@@ -1438,6 +1443,10 @@ class GenshinItemDetailView(core.SafeView):
 
 
 class GenshinPokedexSearchModal(core.SafeModal, title="🔍 원신 도감 이름 검색"):
+    _modal_intro = "전체 원신 도감에서 원하는 캐릭터나 무기의 획득 여부와 상세 정보를 찾습니다."
+    _modal_field_descriptions = {
+        "keyword_input": "예: 푸리나, 나히다, 호마의 지팡이 등 (비움=필터 해제)",
+    }
     keyword_input = discord.ui.TextInput(
         label="캐릭터·무기·성유물 이름 (비우면 전체 보기)",
         placeholder="예: 푸리나, 라이덴, 절연, 화박연...",
@@ -1889,6 +1898,7 @@ class GenshinShopView(core.SafeView):
 
 
 class GenshinPartyView(core.SafeView):
+    _v2_hero_cta = ("norosi:GenshinPartyView:auto",)
     def __init__(self, guild_id: int = 0, user: discord.User | None = None, parent_gacha_view=None):
         super().__init__(timeout=300)
         self.guild_id = guild_id
@@ -2462,6 +2472,11 @@ def _build_genshin_profile_embed(target: discord.abc.User, u_data: dict) -> disc
 
 
 class GenshinProfileEditModal(core.SafeModal, title="✏️ 원신 여행자 프로필 설정"):
+    _modal_intro = "원신 여행자 프로필 카드에 표시할 대표 캐릭터와 상태 문구를 꾸며 보세요."
+    _modal_field_descriptions = {
+        "fav_char": "대표로 강조할 캐릭터 이름 (비워두면 최고 성급 자동 표시)",
+        "bio_text": "프로필 카드 하단에 표시될 한줄 소개 문구입니다.",
+    }
     fav_char = discord.ui.TextInput(
         label="대표(오시) 원신 캐릭터 이름 (선택)",
         placeholder="예: 푸리나, 나히다, 라이덴 쇼군, 아를레키노",
@@ -2525,6 +2540,7 @@ class GenshinProfileEditModal(core.SafeModal, title="✏️ 원신 여행자 프
 
 
 class GenshinProfileView(core.SafeView):
+    _v2_hero_cta = ("edit_btn",)
     """원신 여행자 프로필 인터랙티브 뷰 (멤버 전환 + 대표캐/상태문구 편집 + 보관함/파티 바로가기)"""
 
     def __init__(self, guild_id: int = 0, target_user: Optional[discord.abc.User] = None):

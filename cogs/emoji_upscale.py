@@ -2054,6 +2054,11 @@ def build_emoji_upscale_embed(
 
 
 class EmoteCdnConfigModal(core.SafeModal, title="🌐 이미지 서버 & 서명 키 설정"):
+    _modal_intro = "업스케일 결과 이미지를 호스팅할 외부 CDN 주소와 요청 서명 키를 설정합니다."
+    _modal_field_descriptions = {
+        "cdn_url_input": "https:// 로 시작하는 이미지 서버 기본 URL을 입력하세요.",
+        "signing_key_input": "보안 서명에 사용할 비밀 키입니다. (변경 시 기존 링크 만료)",
+    }
     cdn_url_input = discord.ui.TextInput(
         label="이미지 서버 주소 (비우면 기본값 복원)",
         placeholder="https://cdn.kamibot.app",
@@ -2129,6 +2134,7 @@ class EmoteCdnConfigModal(core.SafeModal, title="🌐 이미지 서버 & 서명 
 
 
 class EmojiUpscaleConfigView(core.SafeView):
+    _v2_hero_cta = ("btn_cdn_config",)
     """서버 관리자 전용 이모지 업스케일 ON/OFF 제어 뷰"""
 
     def __init__(self, bot: Optional[commands.Bot] = None, guild_id: int = 0):

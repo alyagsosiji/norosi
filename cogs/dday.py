@@ -225,6 +225,7 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
 
 class AttendanceCalendarView(core.SafeView):
     """이번 달 출석 날짜 시각적 달력과 개근 보상 마일스톤(7/14/21/28일)을 보여주는 전용 뷰"""
+    _v2_hero_cta = ("check_now_btn", "refresh_cal_btn")
     def __init__(self, bot_instance, user: discord.User, cal_info: dict):
         super().__init__(timeout=600)
         self.bot_instance = bot_instance
@@ -773,6 +774,10 @@ class QuickMenuHubView(core.SafeView):
 # 은하수 잔디 심기 (To-Do 트래커) Modal & View 클래스
 # ==========================================
 class TodoAddModal(core.SafeModal, title="🌱 오늘의 새 목표 추가"):
+    _modal_intro = "오늘 달성할 할 일을 등록하면 체크 완료 시 경험치와 보상을 받을 수 있습니다."
+    _modal_field_descriptions = {
+        "task_title": "구체적으로 실행할 목표 한 가지를 간단히 적어 주세요.",
+    }
     task_title = discord.ui.TextInput(
         label="오늘 달성할 목표를 입력하세요",
         placeholder="예: 정처기 실기 기출 1회분 풀기, 알고리즘 2문제",
@@ -814,6 +819,7 @@ class TodoAddModal(core.SafeModal, title="🌱 오늘의 새 목표 추가"):
 
 class TodoTrackerView(core.SafeView):
     """오늘의 목표 체크박스 전환 및 7일간의 은하수 잔디 시각화 뷰"""
+    _v2_hero_cta = ("add_task_btn",)
     def __init__(self, user: discord.User, profile: dict):
         super().__init__(timeout=600)
         self.user = user
@@ -1153,6 +1159,10 @@ class RecurringTodoManageView(core.SafeView):
 
 
 class NotifyDndTimeModal(core.SafeModal, title="🌙 방해금지(DND) 시간 직접 입력"):
+    _modal_intro = "설정한 시간대에는 개인 알림 DM이 발송되지 않아 편안하게 쉴 수 있습니다."
+    _modal_field_descriptions = {
+        "dnd_input": "시작시~종료시 형식(24시간제, 예: 23~07 또는 22:30~08:00)으로 입력하세요.",
+    }
     dnd_input = discord.ui.TextInput(
         label="방해금지 시간대 (KST 기준 0~23시)",
         placeholder="예: 23~08 (밤 11시~오전 8시) 또는 OFF",
@@ -2399,6 +2409,7 @@ class DDayListBoardView(core.SafeView):
     등록된 모든 D-Day 일정의 진행 상황을 남은 기간(diff)에 따라 색상이 동적으로 변하는
     '은하수 잔디 막대 그래프'로 시각화하는 인터랙티브 대시보드 뷰 (/디데이목록)
     """
+    _v2_hero_cta = ("refresh_dday_btn",)
     def __init__(self, bot_instance, user: discord.User, data: dict, guild: discord.Guild | None = None, initial_filter: str = "all"):
         super().__init__(timeout=600)
         self.bot_instance = bot_instance
@@ -5041,6 +5052,7 @@ def _format_countdown_entry_line(idx: int, entry: dict) -> str:
 
 
 class BirthdayBoardView(core.SafeView):
+    _v2_hero_cta = ("register_bday_btn",)
     def __init__(self, user: discord.User | None, guild: discord.Guild | None, data: dict):
         super().__init__(timeout=300)
         self.user = user
@@ -5449,6 +5461,7 @@ class BirthdayBoardView(core.SafeView):
 
 class ServerBirthdayCountdownView(core.SafeView):
     """서버별 생일 카운트다운 전용 인터랙티브 컴포넌트 (멤버 선택 · 기간 필터 · 애니메이션 효과 미리보기)."""
+    _v2_hero_cta = ("focus_me_btn",)
 
     def __init__(
         self,
@@ -6041,6 +6054,7 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
 
 
 class ReminderHubView(core.SafeView):
+    _v2_hero_cta = ("add_reminder_btn",)
     def __init__(
         self,
         user: discord.abc.User | None = None,

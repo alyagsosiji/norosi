@@ -4982,6 +4982,10 @@ class UpdateNoticeVersionSelect(discord.ui.Select):
 
 
 class UpdateNoticeEditModal(core.SafeModal, title="✏️ 업데이트 공지 내용 수정"):
+    _modal_intro = "전송할 업데이트 공지 본문을 작성합니다. 줄바꿈과 디스코드 마크다운을 그대로 사용할 수 있습니다."
+    _modal_field_descriptions = {
+        "notice_input": "수정 후 제출하면 미리보기 카드가 즉시 갱신됩니다.",
+    }
     notice_input = discord.ui.TextInput(
         label="공지 메시지 내용 (디스코드 마크다운 지원)",
         placeholder="## 📢 norosi 업데이트 안내\n- 변경된 내용을 자유롭게 수정해 주세요.",
@@ -5356,6 +5360,11 @@ def build_owner_ops_report_embed(report: dict) -> discord.Embed:
 
 
 class OwnerMaintenanceModal(core.SafeModal, title="🚧 점검 모드 활성화 설정"):
+    _modal_intro = "점검 모드를 켜면 봇주 외 모든 이용자의 명령어와 버튼이 점검 안내로 차단됩니다."
+    _modal_field_descriptions = {
+        "reason_input": "이용자 안내 카드에 표시될 점검 사유를 입력하세요.",
+        "eta_input": "예상 완료 시각이나 소요 시간 (비워두면 '추후 공지' 표시)",
+    }
     reason_input = discord.ui.TextInput(
         label="점검 사유",
         placeholder="예: 신규 업데이트 적용 및 데이터베이스 점검",
