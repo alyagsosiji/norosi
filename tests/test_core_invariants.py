@@ -8461,6 +8461,9 @@ class TestFishingBanners(unittest.TestCase):
 
     def test_components_v2_all_features_ux_upgrades(self):
         """전 기능 Components V2 가독성(H3 필드·썸네일 분리)·Hero CTA Section·Modal V2 안내/설명을 검증합니다."""
+        import types
+        from unittest.mock import MagicMock
+        import discord
         import core
         from cogs import (
             community as comm_cog,
