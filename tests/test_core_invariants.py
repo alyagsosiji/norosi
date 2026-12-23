@@ -9195,6 +9195,39 @@ class TestFishingBanners(unittest.TestCase):
             empty_q_view = music_cog.VoiceQueueView(player=None, page=0)
             self.assertIn("등록된 곡이 없습니다", empty_q_view.build_embed().description or "")
 
+            # 6. Real-time live autoplay remote ticker, live countdown <t:...:R>, and clean shutdown
+            player.is_paused_flag = False
+            player._paused_at = 0.0
+            player.playback_speed = 1.25
+            rem_wall = player.get_remaining_wall_seconds()
+            self.assertIsNotNone(rem_wall)
+            self.assertGreater(rem_wall, 0)
+            live_emb = music_cog.VoicePlayerControlView(player).build_embed()
+            self.assertIn("🟢 **실시간 재생 중**", live_emb.description or "")
+            self.assertIn(":R>", live_emb.description or "")
+            self.assertIn("실시간 자동갱신", live_emb.footer.text or "")
+
+            # Background live ticker invokes core.edit_v2 automatically and stops cleanly when cleared
+            from unittest.mock import AsyncMock, patch
+            orig_iv = music_cog.LIVE_PANEL_REFRESH_INTERVAL_SEC
+            orig_gap = music_cog.LIVE_PANEL_MIN_GAP_SEC
+            try:
+                music_cog.LIVE_PANEL_REFRESH_INTERVAL_SEC = 0.02
+                music_cog.LIVE_PANEL_MIN_GAP_SEC = 0.0
+                fake_msg = types.SimpleNamespace(id=445566)
+                with patch.object(core, "edit_v2", new=AsyncMock()) as edit_mock:
+                    player.control_message = fake_msg
+                    self.assertIsNotNone(player._live_panel_task)
+                    self.assertFalse(player._live_panel_task.done())
+                    await asyncio.sleep(0.07)
+                    self.assertGreaterEqual(edit_mock.await_count, 1)
+                    player.control_message = None
+                    await asyncio.sleep(0.02)
+                    self.assertIsNone(player._live_panel_task)
+            finally:
+                music_cog.LIVE_PANEL_REFRESH_INTERVAL_SEC = orig_iv
+                music_cog.LIVE_PANEL_MIN_GAP_SEC = orig_gap
+
         asyncio.run(_check_music_player_and_views())
 
 

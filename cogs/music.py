@@ -1189,6 +1189,11 @@ def _build_ffmpeg_audio_options(
     return before_opts, out_opts
 
 
+LIVE_PANEL_REFRESH_INTERVAL_SEC: float = 5.0
+LIVE_PANEL_IDLE_247_INTERVAL_SEC: float = 20.0
+LIVE_PANEL_MIN_GAP_SEC: float = 3.5
+
+
 def _build_progress_bar(elapsed_sec: int, duration_sec: int, *, is_paused: bool = False, width: int = 12) -> str:
     """현재 재생 진행률을 시각적 프로그레스 바로 렌더링합니다."""
     icon = "⏸️" if is_paused else "▶️"
@@ -1309,7 +1314,7 @@ def cleanup_guild_voice_player(guild_id: int) -> None:
     if player is not None:
         player._stop_requested = True
         player.stay_247 = False
-        for task_attr in ("_sleep_task", "_prefetch_task"):
+        for task_attr in ("_sleep_task", "_prefetch_task", "_live_panel_task"):
             t_obj = getattr(player, task_attr, None)
             if t_obj is not None and not t_obj.done():
                 try:
@@ -1330,7 +1335,7 @@ class GuildVoicePlaylistPlayer:
         self.guild = guild
         self.voice_client: Optional[discord.VoiceClient] = None
         self.text_channel: Optional[discord.abc.Messageable] = None
-        self.control_message: Optional[discord.Message] = None
+        self._control_message: Optional[discord.Message] = None
 
         self.playlist_owner_id: int = 0
         self.playlist_owner_name: str = ""
@@ -1366,6 +1371,10 @@ class GuildVoicePlaylistPlayer:
         self._play_generation: int = 0
         self._sleep_task: Optional[asyncio.Task] = None
         self._prefetch_task: Optional[asyncio.Task] = None
+        self._live_panel_task: Optional[asyncio.Task] = None
+        self.live_panel_enabled: bool = True
+        self._last_panel_edit_at: float = 0.0
+        self._live_panel_error_streak: int = 0
         self.sleep_until_ts: Optional[float] = None
         self._last_voice_channel_id: Optional[int] = None
         self._last_text_channel_id: Optional[int] = None
@@ -1389,6 +1398,27 @@ class GuildVoicePlaylistPlayer:
                     self._last_control_message_id = int(saved_247["control_message_id"])
         except Exception:
             pass
+
+    @property
+    def control_message(self) -> Optional[discord.Message]:
+        return self._control_message
+
+    @control_message.setter
+    def control_message(self, msg: Optional[discord.Message]) -> None:
+        self._control_message = msg
+        if msg is not None:
+            msg_id = getattr(msg, "id", None)
+            if msg_id:
+                try:
+                    self._last_control_message_id = int(msg_id)
+                except (ValueError, TypeError):
+                    pass
+            self._last_panel_edit_at = time.monotonic()
+            self._live_panel_error_streak = 0
+            if self.is_playing_flag and not self._stop_requested:
+                self._ensure_live_panel_task()
+        else:
+            self._cancel_live_panel_task()
 
     @property
     def current_track(self) -> Optional[dict]:
@@ -1575,22 +1605,39 @@ class GuildVoicePlaylistPlayer:
         await self.set_deafen(new_state)
         return new_state
 
+    def get_effective_speed(self) -> float:
+        """배속 및 음향 프리셋(나이트코어·로파이)을 반영한 실제 체감 재생 배속을 반환합니다."""
+        eff_speed = max(0.5, min(2.0, float(getattr(self, "playback_speed", 1.0) or 1.0)))
+        if self.audio_filter == "nightcore":
+            eff_speed *= 1.2
+        elif self.audio_filter == "lofi":
+            eff_speed *= 0.88
+        return eff_speed
+
     def get_elapsed_seconds(self) -> int:
         """현재 곡의 경과 재생 시간(초)을 일시정지·배속·탐색 오프셋을 반영해 계산합니다."""
         if not self.is_playing_flag or self.track_started_at <= 0:
             return 0
         now_ts = self._paused_at if (self.is_paused_flag and self._paused_at > 0) else time.time()
         raw_wall = max(0.0, (now_ts - self.track_started_at) - self._paused_accumulated)
-        eff_speed = max(0.5, min(2.0, float(getattr(self, "playback_speed", 1.0) or 1.0)))
-        if self.audio_filter == "nightcore":
-            eff_speed *= 1.2
-        elif self.audio_filter == "lofi":
-            eff_speed *= 0.88
+        eff_speed = self.get_effective_speed()
         elapsed = int(self._track_seek_offset + (raw_wall * eff_speed))
         dur = int((self.current_stream_meta or {}).get("duration") or 0)
         if dur > 0:
             return max(0, min(elapsed, dur))
         return max(0, elapsed)
+
+    def get_remaining_wall_seconds(self) -> Optional[int]:
+        """현재 곡이 끝나기까지 남은 실제 시간(초)을 반환합니다 (배속·EQ 반영)."""
+        if not self.is_playing_flag or self.is_paused_flag:
+            return None
+        dur = int((self.current_stream_meta or {}).get("duration") or 0)
+        if dur <= 0:
+            return None
+        elapsed = self.get_elapsed_seconds()
+        rem_track = max(0, dur - elapsed)
+        eff_speed = self.get_effective_speed()
+        return max(1, int(round(rem_track / eff_speed))) if rem_track > 0 else 0
 
     def _peek_next_index(self) -> Optional[int]:
         """자동재생 기준 다음에 재생될 트랙 인덱스를 반환합니다."""
@@ -1613,6 +1660,80 @@ class GuildVoicePlaylistPlayer:
                 task.cancel()
             except Exception:
                 pass
+
+    def _cancel_live_panel_task(self) -> None:
+        task = self._live_panel_task
+        self._live_panel_task = None
+        if task is not None and not task.done():
+            try:
+                task.cancel()
+            except Exception:
+                pass
+
+    def _get_live_panel_interval(self) -> float:
+        """음성채널 청취자 유무 및 일시 오류 여부에 따라 안전한 실시간 리모컨 갱신 주기를 계산합니다."""
+        base = LIVE_PANEL_REFRESH_INTERVAL_SEC
+        if self.stay_247 and self.guild:
+            vc = getattr(self.guild, "voice_client", None)
+            vc_ch = getattr(vc, "channel", None) if vc else None
+            members = getattr(vc_ch, "members", None)
+            if isinstance(members, (list, tuple)) and not any(not getattr(m, "bot", False) for m in members):
+                base = LIVE_PANEL_IDLE_247_INTERVAL_SEC
+        if self._live_panel_error_streak > 0:
+            return min(30.0, base * (2 ** min(self._live_panel_error_streak, 3)))
+        return base
+
+    def _ensure_live_panel_task(self) -> None:
+        """자동재생 리모컨의 실시간 진행 바 갱신 백그라운드 태스크를 중복 없이 시작합니다."""
+        if (
+            not self.live_panel_enabled
+            or not self.auto_announce
+            or self._control_message is None
+            or not self.is_playing_flag
+            or self._stop_requested
+        ):
+            return
+        if self._live_panel_task is not None and not self._live_panel_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._live_panel_task = loop.create_task(self._live_panel_loop())
+
+    async def _live_panel_loop(self) -> None:
+        """재생 중인 자동재생 리모컨의 진행률·남은 시간·사전준비 상태를 주기적으로 실시간 반영합니다."""
+        my_task = asyncio.current_task()
+        try:
+            while (
+                self.live_panel_enabled
+                and self.auto_announce
+                and self._control_message is not None
+                and not self._stop_requested
+            ):
+                interval = self._get_live_panel_interval()
+                await asyncio.sleep(interval)
+                if (
+                    not self.live_panel_enabled
+                    or not self.auto_announce
+                    or self._control_message is None
+                    or self._stop_requested
+                    or not self.is_playing_flag
+                ):
+                    break
+                vc = getattr(self.guild, "voice_client", None) if self.guild else None
+                if not vc or not vc.is_connected():
+                    break
+                if self.is_paused_flag:
+                    continue
+                if (time.monotonic() - self._last_panel_edit_at) < LIVE_PANEL_MIN_GAP_SEC:
+                    continue
+                await self.refresh_control_panel(from_live_tick=True)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if self._live_panel_task is my_task:
+                self._live_panel_task = None
 
     def _schedule_prefetch_next(self, gen: int) -> None:
         """현재 곡 재생이 안정화된 직후 다음 순번 곡의 스트림 URL을 백그라운드에서 사전 추출합니다."""
@@ -2170,6 +2291,7 @@ class GuildVoicePlaylistPlayer:
         vc.play(source, after=_after_track)
         self._schedule_persist_247()
         self._schedule_prefetch_next(my_gen)
+        self._ensure_live_panel_task()
 
         # 0.7초 후 음성 송출 상태 워치독 (소리 즉시 끊김 조기 감지)
         async def _verify_playback():
@@ -2239,6 +2361,7 @@ class GuildVoicePlaylistPlayer:
                 self.is_playing_flag = False
                 self.current_stream_meta = None
                 self._cancel_prefetch()
+                self._cancel_live_panel_task()
                 await self.refresh_control_panel()
                 if self.text_channel:
                     try:
@@ -2286,6 +2409,7 @@ class GuildVoicePlaylistPlayer:
                 self._paused_accumulated += max(0.0, time.time() - self._paused_at)
                 self._paused_at = 0.0
             self.is_paused_flag = False
+            self._ensure_live_panel_task()
             return "▶️ 다시 재생 중"
         else:
             async with self._skip_lock:
@@ -2311,6 +2435,7 @@ class GuildVoicePlaylistPlayer:
         self._paused_at = 0.0
         self._paused_accumulated = 0.0
         self._cancel_prefetch()
+        self._cancel_live_panel_task()
         if self._sleep_task and not self._sleep_task.done():
             self._sleep_task.cancel()
         self.sleep_until_ts = None
@@ -2329,17 +2454,26 @@ class GuildVoicePlaylistPlayer:
         self.voice_client = None
         await self.refresh_control_panel()
 
-    async def refresh_control_panel(self):
-        if not self.control_message:
+    async def refresh_control_panel(self, *, from_live_tick: bool = False):
+        if not self._control_message:
             return
         async with self._panel_refresh_lock:
-            if not self.control_message:
+            msg = self._control_message
+            if not msg:
+                return
+            if from_live_tick and (time.monotonic() - self._last_panel_edit_at) < LIVE_PANEL_MIN_GAP_SEC:
                 return
             try:
                 ctrl_view = VoicePlayerControlView(self)
-                await core.edit_v2(self.control_message, embed=ctrl_view.build_embed(), view=ctrl_view)
+                await core.edit_v2(msg, embed=ctrl_view.build_embed(), view=ctrl_view)
+                self._last_panel_edit_at = time.monotonic()
+                self._live_panel_error_streak = 0
+            except (discord.NotFound, discord.Forbidden):
+                self._control_message = None
+                self._cancel_live_panel_task()
             except Exception:
-                pass
+                if from_live_tick:
+                    self._live_panel_error_streak = min(self._live_panel_error_streak + 1, 5)
 
 
 class VoiceQuickPlayModal(core.SafeModal, title="➕ 즉석 곡 재생 / 대기열 추가"):
@@ -2748,7 +2882,11 @@ class VoicePlayerControlView(core.SafeView):
                 return True
             await core.safe_send_response(interaction, "❌ 봇이 현재 음성채널에 연결되어 있지 않습니다.", ephemeral=True)
             return False
+        msg_obj = getattr(interaction, "message", None)
+        is_ephem_msg = bool(getattr(getattr(msg_obj, "flags", None), "ephemeral", False))
         if is_owner:
+            if self.player and msg_obj and not is_ephem_msg:
+                self.player.control_message = msg_obj
             return True
         if not interaction.user.voice or interaction.user.voice.channel != vc.channel:
             await core.safe_send_response(
@@ -2757,6 +2895,8 @@ class VoicePlayerControlView(core.SafeView):
                 ephemeral=True
             )
             return False
+        if self.player and msg_obj and not is_ephem_msg:
+            self.player.control_message = msg_obj
         return True
 
     def update_components(self):
@@ -2908,7 +3048,9 @@ class VoicePlayerControlView(core.SafeView):
         dur_sec = int(s_meta.get("duration") or 0)
         elapsed_sec = self.player.get_elapsed_seconds()
         progress_line = _build_progress_bar(elapsed_sec, dur_sec, is_paused=self.player.is_paused_flag)
-        status_badge = "⏸️ **일시정지 중**" if self.player.is_paused_flag else "🔊 **실시간 스트리밍 중**"
+        rem_wall = self.player.get_remaining_wall_seconds()
+        live_countdown = f"  ·  ⏳ 종료 <t:{int(time.time() + rem_wall)}:R>" if (rem_wall is not None and rem_wall > 0) else ""
+        status_badge = "⏸️ **일시정지 중**" if self.player.is_paused_flag else "🟢 **실시간 재생 중**"
 
         sleep_str = ""
         if self.player.sleep_until_ts and self.player.sleep_until_ts > time.time():
@@ -2924,7 +3066,7 @@ class VoicePlayerControlView(core.SafeView):
         embed = discord.Embed(
             title=f"🔊 [{vc_name}] {self.player.playlist_emoji} {self.player.playlist_name} — 자동재생 리모컨"[:256],
             description=(
-                f"{status_badge}  ·  **순번 `{cur_num:02d} / {total_cnt:02d}번 곡`**  ·  {deaf_badge}\n\n"
+                f"{status_badge}{live_countdown}  ·  **순번 `{cur_num:02d} / {total_cnt:02d}번 곡`**  ·  {deaf_badge}\n\n"
                 f"### 🎶 [{t_norm['title']}]({t_norm['url']})\n"
                 f"{progress_line}\n"
                 f"• 🎤 **아티스트:** `{t_norm['artist']}`  |  🔊 **볼륨:** `{vol_pct}%`  |  {speed_badge}\n"
@@ -2966,7 +3108,8 @@ class VoicePlayerControlView(core.SafeView):
         if thumb:
             embed.set_thumbnail(url=thumb)
 
-        embed.set_footer(text=f"플리: {self.player.playlist_owner_name} • 💡 소리가 안 들릴 땐 봇 우클릭 > [사용자 음량 100%] 확인 • {core.MUSIC_COPYRIGHT_DISCLAIMER}")
+        live_footer_tag = "🟢 실시간 자동갱신(5초) • " if (self.player.live_panel_enabled and not self.player.is_paused_flag) else ""
+        embed.set_footer(text=f"{live_footer_tag}플리: {self.player.playlist_owner_name} • 💡 소리가 안 들릴 땐 봇 우클릭 > [사용자 음량 100%] 확인 • {core.MUSIC_COPYRIGHT_DISCLAIMER}")
         return embed
 
     # Row 0: 핵심 재생 컨트롤 (이전 / 일시정지 / 다음 / 처음 / 퇴장)
