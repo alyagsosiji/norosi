@@ -8925,6 +8925,259 @@ class TestFishingBanners(unittest.TestCase):
             core._V2_COLLAPSIBLE_API_ENABLED = prev_enabled
             core._V2_COLLAPSIBLE_DISABLED_UNTIL = prev_until
 
+    def test_audit_log_modernization_and_no_unknown_output(self):
+        """Verify latest Discord audit log action IDs (up to 213+), clean fallbacks, diff formatting, and deduplication."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock
+        from cogs import logger as logger_cog
+
+        # 1. Numeric/unknown action resolution & Korean labels (never raw 'unknown_...')
+        cases = {
+            "unknown_130": ("soundboard_sound_create", "사운드보드"),
+            "unknown_192": ("voice_channel_status_create", "음성 채널 상태"),
+            "unknown_193": ("voice_channel_status_delete", "음성 채널 상태"),
+            "unknown_200": ("guild_scheduled_event_exception_create", "반복 이벤트"),
+            "unknown_210": ("guild_member_verification_update", "가입 심사"),
+            "unknown_211": ("guild_profile_update", "서버 프로필"),
+            "unknown_212": ("guild_migrate_pin_permission", "메시지 고정"),
+            "unknown_213": ("guild_migrate_bypass_slowmode_permission", "슬로우 모드"),
+        }
+        for raw_name, (expected_key, expected_substr) in cases.items():
+            expected_id = int(raw_name.split("_")[1])
+            fake_action = types.SimpleNamespace(name=raw_name, value=expected_id)
+            resolved_key, resolved_id = logger_cog.resolve_audit_log_action_key(fake_action)
+            self.assertEqual(resolved_key, expected_key)
+            self.assertEqual(resolved_id, expected_id)
+            kr_label = logger_cog.format_audit_log_action_kr(fake_action)
+            self.assertIn(expected_substr, kr_label)
+            self.assertNotIn("unknown", kr_label.lower())
+
+        # Future unknown ID must render clean Korean label with code number, never raw unknown_999
+        future_action = types.SimpleNamespace(name="unknown_999", value=999)
+        future_kr = logger_cog.format_audit_log_action_kr(future_action)
+        self.assertIn("#999", future_kr)
+        self.assertNotIn("unknown", future_kr.lower())
+
+        # Channel type formatter handles numeric IDs and unknown types cleanly
+        self.assertIn("포럼", logger_cog.format_channel_type_kr(types.SimpleNamespace(name="unknown_15", value=15)))
+        self.assertIn("미디어", logger_cog.format_channel_type_kr(types.SimpleNamespace(name="unknown_16", value=16)))
+        ch_future = logger_cog.format_channel_type_kr(types.SimpleNamespace(name="unknown_88", value=88))
+        self.assertIn("#88", ch_future)
+        self.assertNotIn("unknown", ch_future.lower())
+
+        # 2. Diff formatter handles new attributes, _changes fallback, and unknown enum values
+        fake_entry = types.SimpleNamespace(
+            action=types.SimpleNamespace(name="unknown_211", value=211),
+            before={
+                "tag": "OLD",
+                "brand_color_primary": 0x112233,
+                "status": types.SimpleNamespace(name="unknown_42", value=42),
+            },
+            after={
+                "tag": "NEW",
+                "brand_color_primary": 0xAABBCC,
+                "status": types.SimpleNamespace(name="active", value=2),
+            },
+            _changes=None,
+        )
+        diff_lines = logger_cog.format_audit_log_diff(fake_entry)
+        self.assertIsInstance(diff_lines, list)
+        diff_txt = "\n".join(diff_lines)
+        self.assertIn("서버 태그", diff_txt)
+        self.assertIn("#112233", diff_txt.lower())
+        self.assertIn("#aabbcc", diff_txt.lower())
+        self.assertIn("코드 #42", diff_txt)
+        self.assertNotIn("unknown_", diff_txt.lower())
+
+        raw_changes_entry = types.SimpleNamespace(
+            action=types.SimpleNamespace(name="unknown_211", value=211),
+            before=None,
+            after=None,
+            _changes=[{"key": "tag", "old_value": "ALPHA", "new_value": "BETA"}],
+        )
+        raw_diff_txt = "\n".join(logger_cog.format_audit_log_diff(raw_changes_entry))
+        self.assertIn("ALPHA", raw_diff_txt)
+        self.assertIn("BETA", raw_diff_txt)
+
+        # 3. on_audit_log_entry_create deduplicates message_delete and formats voice_channel_status dict extra
+        self.assertIn("message_delete", logger_cog.LoggerCog._DEDICATED_LISTENER_AUDIT_ACTIONS)
+        self.assertIn("message_bulk_delete", logger_cog.LoggerCog._DEDICATED_LISTENER_AUDIT_ACTIONS)
+
+        async def _check_listener():
+            cog = logger_cog.LoggerCog(types.SimpleNamespace(user=types.SimpleNamespace(id=999)))
+            fake_log_ch = types.SimpleNamespace(send=AsyncMock())
+            cog._get_log_channel = lambda *a, **kw: fake_log_ch
+            fake_vc = types.SimpleNamespace(id=555, name="수다방", mention="<#555>")
+            fake_guild = types.SimpleNamespace(
+                id=101,
+                name="감사서버",
+                get_channel=lambda cid: fake_vc if int(cid) == 555 else None,
+                get_thread=lambda _cid: None,
+                get_role=lambda _rid: None,
+                get_member=lambda _uid: None,
+                get_scheduled_event=lambda _eid: None,
+            )
+            fake_actor = types.SimpleNamespace(id=202, mention="<@202>", display_avatar=types.SimpleNamespace(url="https://example.com/a.png"))
+
+            # Dedicated action -> skipped by generic audit listener
+            del_entry = types.SimpleNamespace(
+                guild=fake_guild,
+                action=types.SimpleNamespace(name="message_delete", value=72),
+                user=fake_actor,
+                target=None,
+                reason=None,
+                extra=None,
+                before=None,
+                after=None,
+                changes=None,
+            )
+            await cog.on_audit_log_entry_create(del_entry)
+            fake_log_ch.send.assert_not_called()
+
+            # Voice channel status update (192) with dict extra -> dispatched cleanly
+            vc_status_entry = types.SimpleNamespace(
+                guild=fake_guild,
+                action=types.SimpleNamespace(name="unknown_192", value=192),
+                user=fake_actor,
+                target=None,
+                _target_id=555,
+                reason=None,
+                extra={"status": "음악 감상 중", "channel_id": "555"},
+                before=None,
+                after=None,
+                changes=None,
+            )
+            await cog.on_audit_log_entry_create(vc_status_entry)
+            fake_log_ch.send.assert_awaited_once()
+            sent_emb = fake_log_ch.send.call_args.kwargs["embed"]
+            self.assertIn("음성 채널 상태", sent_emb.title or "")
+            self.assertNotIn("unknown", (sent_emb.title or "").lower())
+            self.assertIn("음악 감상 중", str(sent_emb.description or "") + " ".join(f.value for f in sent_emb.fields))
+
+        asyncio.run(_check_listener())
+
+    def test_music_stream_cache_eq_progress_and_live_queue(self):
+        """Verify voice stream TTL cache, FFmpeg EQ/seek options, progress bar, live queue ops, and views."""
+        import asyncio
+        import time
+        import types
+        import core
+        from cogs import music as music_cog
+
+        # 1. Stream URL TTL cache put/get/invalidate & bypass_cache
+        sample_track = {
+            "id": "yt_abc123",
+            "title": "밤을 달리다",
+            "artist": "YOASOBI",
+            "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        }
+        core.invalidate_voice_stream_cache(sample_track)
+        self.assertFalse(core.has_cached_voice_stream(sample_track))
+        cache_key = core._voice_stream_cache_key(sample_track)
+        self.assertTrue(bool(cache_key))
+        core._put_cached_voice_stream(
+            cache_key,
+            {"stream_url": "https://cdn.example.com/audio.webm", "title": "밤을 달리다", "duration": 261, "http_headers": {}},
+        )
+        self.assertTrue(core.has_cached_voice_stream(sample_track))
+        cached_hit, cached_err = core.resolve_voice_stream_sync(sample_track, bypass_cache=False)
+        self.assertIsNone(cached_err)
+        self.assertIsNotNone(cached_hit)
+        self.assertTrue(cached_hit.get("_from_cache"))
+        self.assertEqual(cached_hit.get("duration"), 261)
+        core.invalidate_voice_stream_cache(sample_track)
+        self.assertFalse(core.has_cached_voice_stream(sample_track))
+
+        # 2. FFmpeg audio filter & seek option builder
+        before_opts, after_opts = music_cog._build_ffmpeg_audio_options(
+            speed=1.25,
+            audio_filter="bass",
+            seek_sec=42.5,
+            user_agent="Mozilla/5.0 Test",
+        )
+        self.assertIn("-ss 42", before_opts)
+        self.assertIn("-user_agent", before_opts)
+        self.assertIn("atempo=1.25", after_opts)
+        self.assertIn("bass=g=6", after_opts)
+        self.assertIn("-filter:a", after_opts)
+
+        # 3. Progress bar formatting
+        bar_play = music_cog._build_progress_bar(90.0, 180.0, is_paused=False)
+        self.assertIn("01:30", bar_play)
+        self.assertIn("03:00", bar_play)
+        self.assertIn("50%", bar_play)
+        bar_pause = music_cog._build_progress_bar(30.0, 0.0, is_paused=True)
+        self.assertIn("⏸️", bar_pause)
+        self.assertIn("00:30", bar_pause)
+
+        # 4 & 5. GuildVoicePlaylistPlayer async live queue operations, elapsed time & views
+        async def _check_music_player_and_views():
+            fake_guild = types.SimpleNamespace(id=998877, name="음악서버", voice_client=None)
+            fake_bot = types.SimpleNamespace(loop=None)
+            player = music_cog.GuildVoicePlaylistPlayer(fake_bot, fake_guild)
+            t1 = {"id": "t1", "title": "Track One", "artist": "Artist A", "url": "https://youtu.be/11111111111", "duration": 200}
+            t2 = {"id": "t2", "title": "Track Two", "artist": "Artist B", "url": "https://youtu.be/22222222222", "duration": 180}
+            t3 = {"id": "t3", "title": "Track Three", "artist": "Artist C", "url": "https://youtu.be/33333333333", "duration": 240}
+            t2_dup = {"id": "t2_dup", "title": "Track Two", "artist": "Artist B", "url": "https://youtu.be/22222222222", "duration": 180}
+
+            added, total = await player.enqueue_tracks([t1, t2], play_next=False)
+            self.assertEqual((added, total), (2, 2))
+            added_next, total_next = await player.enqueue_tracks([t3], play_next=True)
+            self.assertEqual((added_next, total_next), (1, 3))
+            # t3 inserted right after current_index (0)
+            self.assertEqual([t["title"] for t in player.tracks], ["Track One", "Track Three", "Track Two"])
+
+            # Promote Track Two (idx 2) to next (idx 1)
+            moved_item = await player.move_track_next(2)
+            self.assertIsNotNone(moved_item)
+            self.assertEqual(moved_item["title"], "Track Two")
+            self.assertEqual(player.tracks[1]["title"], "Track Two")
+
+            # Deduplicate queue
+            await player.enqueue_tracks([t2_dup], play_next=False)
+            removed_dups = await player.deduplicate_queue()
+            self.assertEqual(removed_dups, 1)
+            self.assertEqual(len(player.tracks), 3)
+
+            # Remove track at idx 2
+            removed_item = await player.remove_track(2)
+            self.assertIsNotNone(removed_item)
+            self.assertEqual(len(player.tracks), 2)
+
+            # Elapsed time accounts for seek offset & pause
+            now_t = time.time()
+            player.is_playing_flag = True
+            player.is_paused_flag = True
+            player.track_started_at = now_t - 25.0
+            player._track_seek_offset = 10.0
+            player._paused_at = now_t - 5.0
+            player.current_stream_meta = {"duration": 200, "title": "Track One"}
+            elapsed = player.get_elapsed_seconds()
+            self.assertGreaterEqual(elapsed, 29)
+            self.assertLessEqual(elapsed, 31)
+
+            fake_guild.voice_client = types.SimpleNamespace(
+                is_connected=lambda: True,
+                is_playing=lambda: False,
+                is_paused=lambda: True,
+                channel=types.SimpleNamespace(name="음악감상방", mention="<#777>"),
+            )
+            ctrl_view = music_cog.VoicePlayerControlView(player)
+            ctrl_emb = ctrl_view.build_embed()
+            self.assertIn("Track One", (ctrl_emb.title or "") + (ctrl_emb.description or ""))
+            self.assertIn("03:20", ctrl_emb.description or "")
+
+            q_view = music_cog.VoiceQueueView(player, page=0)
+            q_emb = q_view.build_embed()
+            self.assertIn("실시간 대기열", q_emb.title or "")
+            self.assertIn("Track Two", q_emb.description or "")
+
+            empty_q_view = music_cog.VoiceQueueView(player=None, page=0)
+            self.assertIn("등록된 곡이 없습니다", empty_q_view.build_embed().description or "")
+
+        asyncio.run(_check_music_player_and_views())
+
 
 if __name__ == "__main__":
     unittest.main()

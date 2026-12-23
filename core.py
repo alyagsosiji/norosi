@@ -13461,159 +13461,294 @@ def remove_github_webhook_config(data: dict, guild_id: int) -> bool:
     return bool(configs.pop(str(guild_id), None))
 
 
-def resolve_voice_stream_sync(track: dict) -> tuple[dict | None, str | None]:
+_VOICE_STREAM_CACHE_LOCK = threading.Lock()
+_VOICE_STREAM_CACHE: dict[str, tuple[float, dict]] = {}
+_VOICE_STREAM_INFLIGHT: dict[str, threading.Event] = {}
+_VOICE_STREAM_CACHE_TTL_SEC = 1500.0  # 25분 (YouTube/SoundCloud 스트림 만료 전 안전한 재사용)
+_VOICE_STREAM_CACHE_MAX_SIZE = 128
+
+
+def _voice_stream_cache_key(track: dict) -> str:
+    """트랙 딕셔너리로부터 스트림 캐시용 정규화 키를 생성합니다."""
+    norm = normalize_playlist_track(track)
+    raw_url = (norm.get("url") or "").strip()
+    yt_url = (norm.get("yt_url") or "").strip()
+    if is_allowed_music_url(raw_url):
+        low_u = raw_url.lower()
+        if "youtube.com" in low_u or "youtu.be" in low_u:
+            cleaned = clean_youtube_url(raw_url)
+            if "watch?v=" in cleaned:
+                return f"yt:{cleaned}"
+        elif "soundcloud.com/" in low_u and "/search" not in low_u and "/sets/" not in low_u:
+            return f"sc:{raw_url.split('?', 1)[0]}"
+    if yt_url and is_allowed_music_url(yt_url):
+        low_y = yt_url.lower()
+        if "youtube.com" in low_y or "youtu.be" in low_y:
+            cleaned2 = clean_youtube_url(yt_url)
+            if "watch?v=" in cleaned2:
+                return f"yt:{cleaned2}"
+    plat = str(norm.get("platform") or "YouTube").strip().lower()
+    title = re.sub(r"\s+", " ", str(norm.get("title") or "").strip().lower())
+    artist = re.sub(r"\s+", " ", str(norm.get("artist") or "").strip().lower())
+    return f"q:{plat}|{artist}|{title}"
+
+
+def has_cached_voice_stream(track: dict) -> bool:
+    """해당 트랙의 유효한(만료 전) 오디오 스트림 캐시가 준비되어 있는지 빠르게 확인합니다."""
+    if not isinstance(track, dict):
+        return False
+    cache_key = _voice_stream_cache_key(track)
+    now_m = time.monotonic()
+    with _VOICE_STREAM_CACHE_LOCK:
+        item = _VOICE_STREAM_CACHE.get(cache_key)
+        if not item:
+            return False
+        exp_ts, _meta = item
+        if now_m >= exp_ts:
+            _VOICE_STREAM_CACHE.pop(cache_key, None)
+            return False
+        return True
+
+
+def invalidate_voice_stream_cache(track: dict | None = None) -> None:
+    """특정 트랙(또는 전체)의 음성 스트림 캐시를 무효화합니다."""
+    with _VOICE_STREAM_CACHE_LOCK:
+        if track is None:
+            _VOICE_STREAM_CACHE.clear()
+            return
+        cache_key = _voice_stream_cache_key(track)
+        _VOICE_STREAM_CACHE.pop(cache_key, None)
+
+
+def _get_cached_voice_stream(cache_key: str) -> dict | None:
+    now_m = time.monotonic()
+    with _VOICE_STREAM_CACHE_LOCK:
+        item = _VOICE_STREAM_CACHE.get(cache_key)
+        if not item:
+            return None
+        exp_ts, meta = item
+        if now_m >= exp_ts:
+            _VOICE_STREAM_CACHE.pop(cache_key, None)
+            return None
+        # 최근 사용 항목을 뒤로 이동(LRU 유지)
+        _VOICE_STREAM_CACHE.pop(cache_key, None)
+        _VOICE_STREAM_CACHE[cache_key] = (exp_ts, meta)
+        res = dict(meta)
+        res["_from_cache"] = True
+        return res
+
+
+def _put_cached_voice_stream(cache_key: str, meta: dict) -> None:
+    now_m = time.monotonic()
+    exp_ts = now_m + _VOICE_STREAM_CACHE_TTL_SEC
+    stored = dict(meta)
+    stored.pop("_from_cache", None)
+    with _VOICE_STREAM_CACHE_LOCK:
+        _VOICE_STREAM_CACHE.pop(cache_key, None)
+        _VOICE_STREAM_CACHE[cache_key] = (exp_ts, stored)
+        # 만료 항목 정리 및 상한 유지
+        if len(_VOICE_STREAM_CACHE) > _VOICE_STREAM_CACHE_MAX_SIZE:
+            expired_keys = [k for k, (e_ts, _) in _VOICE_STREAM_CACHE.items() if now_m >= e_ts]
+            for ek in expired_keys:
+                _VOICE_STREAM_CACHE.pop(ek, None)
+            while len(_VOICE_STREAM_CACHE) > _VOICE_STREAM_CACHE_MAX_SIZE:
+                oldest_k = next(iter(_VOICE_STREAM_CACHE), None)
+                if oldest_k is None:
+                    break
+                _VOICE_STREAM_CACHE.pop(oldest_k, None)
+
+
+def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tuple[dict | None, str | None]:
     """
     플레이리스트 트랙 객체(유튜브 / 스포티파이 / 사운드클라우드)로부터
     디스코드 음성채널에서 즉시 재생 가능한 실제 오디오 스트림 URL(stream_url)과 메타데이터를 추출합니다.
+    - TTL 스트림 캐시(25분) 및 동시 요청 중복 병합(in-flight dedup)으로 트랙 전환 지연을 최소화합니다.
     - 유튜브/사운드클라우드 직접 링크: 해당 링크에서 순수 영상 URL 추출 (실패 시 검색 폴백)
     - 스포티파이 트랙 또는 검색 링크: '곡제목 + 아티스트'로 유튜브/사운드클라우드 고음질 오디오 스트림 자동 매칭
     """
-    norm = normalize_playlist_track(track)
-    title = (norm.get("title") or "제목 없음").strip()
-    artist = (norm.get("artist") or "아티스트 미지정").strip()
-    plat = norm.get("platform", "YouTube")
-    raw_url = (norm.get("url") or "").strip()
-    yt_url = (norm.get("yt_url") or "").strip()
+    cache_key = _voice_stream_cache_key(track)
+    if not bypass_cache:
+        cached = _get_cached_voice_stream(cache_key)
+        if cached is not None:
+            return cached, None
 
-    low_a = artist.lower().strip()
-    clean_artist = "" if low_a in (
-        "아티스트 미지정", "알 수 없는 아티스트", "알수없는 아티스트", "알수없는아티스트",
-        "-", "none", "unknown", "미상", "미지정", "아티스트 미상", "null", ""
-    ) else artist
+    # 동일 곡에 대한 중복 yt-dlp 호출(예: 백그라운드 프리페치 + 즉시 스킵) 병합 대기
+    wait_ev: threading.Event | None = None
+    own_ev: threading.Event | None = None
+    if not bypass_cache:
+        with _VOICE_STREAM_CACHE_LOCK:
+            existing_ev = _VOICE_STREAM_INFLIGHT.get(cache_key)
+            if existing_ev is not None:
+                wait_ev = existing_ev
+            else:
+                own_ev = threading.Event()
+                _VOICE_STREAM_INFLIGHT[cache_key] = own_ev
 
-    # 1. 아티스트와 곡제목 정제 (중복 아티스트명 방지)
-    if clean_artist and clean_artist.lower() in title.lower():
-        base_query = title
-    elif clean_artist:
-        base_query = f"{clean_artist} {title}".strip()
-    else:
-        base_query = title
+    if wait_ev is not None:
+        wait_ev.wait(timeout=15.0)
+        cached_after = _get_cached_voice_stream(cache_key)
+        if cached_after is not None:
+            return cached_after, None
 
-    # 괄호 안의 불필요한 부제([Official MV], (feat. ...), (Explicit), (Remastered) 등) 제거한 정제 검색어
-    clean_title = re.sub(r'[\(\[\{](?:feat\.?|official|remastered|explicit|mv|m/v|lyrics|가사|full ver\.?|audio).*?[\)\]\}]', '', title, flags=re.IGNORECASE).strip()
-    clean_title = re.sub(r'\s+', ' ', clean_title).strip()
-    if clean_artist and clean_artist.lower() in clean_title.lower():
-        clean_query = clean_title
-    elif clean_artist:
-        clean_query = f"{clean_artist} {clean_title}".strip()
-    else:
-        clean_query = clean_title
+    try:
+        norm = normalize_playlist_track(track)
+        title = (norm.get("title") or "제목 없음").strip()
+        artist = (norm.get("artist") or "아티스트 미지정").strip()
+        plat = norm.get("platform", "YouTube")
+        raw_url = (norm.get("url") or "").strip()
+        yt_url = (norm.get("yt_url") or "").strip()
 
-    candidates = []
-    seen = set()
+        low_a = artist.lower().strip()
+        clean_artist = "" if low_a in (
+            "아티스트 미지정", "알 수 없는 아티스트", "알수없는 아티스트", "알수없는아티스트",
+            "-", "none", "unknown", "미상", "미지정", "아티스트 미상", "null", ""
+        ) else artist
 
-    def add_candidate(cand: str):
-        if cand and cand not in seen:
-            seen.add(cand)
-            candidates.append(cand)
+        # 1. 아티스트와 곡제목 정제 (중복 아티스트명 방지)
+        if clean_artist and clean_artist.lower() in title.lower():
+            base_query = title
+        elif clean_artist:
+            base_query = f"{clean_artist} {title}".strip()
+        else:
+            base_query = title
 
-    # 2. 직접 재생 가능한 단일 영상/트랙 URL인 경우 1순위 후보로 등록
-    # (단, &list=... 등 플레이리스트 파라미터가 섞여있으면 엉뚱한 곡이 재생되므로 반드시 순수 영상 URL로 정규화)
-    if is_allowed_music_url(raw_url):
-        if "youtube.com" in raw_url.lower() or "youtu.be" in raw_url.lower():
-            cleaned_yt = clean_youtube_url(raw_url)
-            if "watch?v=" in cleaned_yt:
-                add_candidate(cleaned_yt)
-        elif "soundcloud.com/" in raw_url.lower() and "/search" not in raw_url.lower() and "/sets/" not in raw_url.lower():
-            add_candidate(raw_url)
+        # 괄호 안의 불필요한 부제([Official MV], (feat. ...), (Explicit), (Remastered) 등) 제거한 정제 검색어
+        clean_title = re.sub(r'[\(\[\{](?:feat\.?|official|remastered|explicit|mv|m/v|lyrics|가사|full ver\.?|audio).*?[\)\]\}]', '', title, flags=re.IGNORECASE).strip()
+        clean_title = re.sub(r'\s+', ' ', clean_title).strip()
+        if clean_artist and clean_artist.lower() in clean_title.lower():
+            clean_query = clean_title
+        elif clean_artist:
+            clean_query = f"{clean_artist} {clean_title}".strip()
+        else:
+            clean_query = clean_title
 
-    if yt_url and is_allowed_music_url(yt_url) and ("youtube.com" in yt_url.lower() or "youtu.be" in yt_url.lower()):
-        cleaned_yt2 = clean_youtube_url(yt_url)
-        if "watch?v=" in cleaned_yt2:
-            add_candidate(cleaned_yt2)
+        candidates = []
+        seen = set()
 
-    # 3. 플랫폼 우선순위별 스마트 검색 쿼리 등록
-    if plat == "SoundCloud":
-        add_candidate(f"scsearch3:{base_query}")
-        if clean_query and clean_query != base_query:
-            add_candidate(f"scsearch3:{clean_query}")
-        add_candidate(f"ytsearch3:{base_query}")
-        if clean_query and clean_query != base_query:
-            add_candidate(f"ytsearch3:{clean_query}")
-    else:
-        # 유튜브 및 스포티파이 등:
-        # 1순위: 가장 정확한 아티스트 + 곡제목 원본 검색 (official audio 같은 불필요한 수식어 없이 순수 검색)
-        add_candidate(f"ytsearch3:{base_query}")
-        # 2순위: 괄호나 부제가 정리된 깔끔한 검색어
-        if clean_query and clean_query != base_query:
-            add_candidate(f"ytsearch3:{clean_query}")
-        # 3순위: 제목 + 아티스트 순서 검색
-        if clean_artist and not (clean_artist.lower() in title.lower()):
-            add_candidate(f"ytsearch3:{title} {clean_artist}")
-        # 4순위: 유튜브 403 차단 대비 사운드클라우드 자동 폴백
-        add_candidate(f"scsearch3:{base_query}")
-        if clean_query and clean_query != base_query:
-            add_candidate(f"scsearch3:{clean_query}")
-        # 5순위: 최후의 수단으로 audio 검색
-        add_candidate(f"ytsearch3:{base_query} audio")
+        def add_candidate(cand: str):
+            if cand and cand not in seen:
+                seen.add(cand)
+                candidates.append(cand)
 
-    ydl_opts = {
-        "format": "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-        "ignoreerrors": True,
-        "socket_timeout": 12,
-        "default_search": "ytsearch",
-        "logger": _QuietYdlLogger(),
-    }
+        # 2. 직접 재생 가능한 단일 영상/트랙 URL인 경우 1순위 후보로 등록
+        # (단, &list=... 등 플레이리스트 파라미터가 섞여있으면 엉뚱한 곡이 재생되므로 반드시 순수 영상 URL로 정규화)
+        if is_allowed_music_url(raw_url):
+            if "youtube.com" in raw_url.lower() or "youtu.be" in raw_url.lower():
+                cleaned_yt = clean_youtube_url(raw_url)
+                if "watch?v=" in cleaned_yt:
+                    add_candidate(cleaned_yt)
+            elif "soundcloud.com/" in raw_url.lower() and "/search" not in raw_url.lower() and "/sets/" not in raw_url.lower():
+                add_candidate(raw_url)
 
-    last_err = None
-    for target in candidates:
-        try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(target, download=False)
-                if not info:
-                    continue
+        if yt_url and is_allowed_music_url(yt_url) and ("youtube.com" in yt_url.lower() or "youtu.be" in yt_url.lower()):
+            cleaned_yt2 = clean_youtube_url(yt_url)
+            if "watch?v=" in cleaned_yt2:
+                add_candidate(cleaned_yt2)
 
-                raw_list = info.get("entries") if isinstance(info, dict) and "entries" in info else [info]
-                candidate_entries = [e for e in (raw_list or []) if isinstance(e, dict)]
-                if not candidate_entries:
-                    continue
+        # 3. 플랫폼 우선순위별 스마트 검색 쿼리 등록
+        if plat == "SoundCloud":
+            add_candidate(f"scsearch3:{base_query}")
+            if clean_query and clean_query != base_query:
+                add_candidate(f"scsearch3:{clean_query}")
+            add_candidate(f"ytsearch3:{base_query}")
+            if clean_query and clean_query != base_query:
+                add_candidate(f"ytsearch3:{clean_query}")
+        else:
+            # 유튜브 및 스포티파이 등:
+            # 1순위: 가장 정확한 아티스트 + 곡제목 원본 검색 (official audio 같은 불필요한 수식어 없이 순수 검색)
+            add_candidate(f"ytsearch3:{base_query}")
+            # 2순위: 괄호나 부제가 정리된 깔끔한 검색어
+            if clean_query and clean_query != base_query:
+                add_candidate(f"ytsearch3:{clean_query}")
+            # 3순위: 제목 + 아티스트 순서 검색
+            if clean_artist and not (clean_artist.lower() in title.lower()):
+                add_candidate(f"ytsearch3:{title} {clean_artist}")
+            # 4순위: 유튜브 403 차단 대비 사운드클라우드 자동 폴백
+            add_candidate(f"scsearch3:{base_query}")
+            if clean_query and clean_query != base_query:
+                add_candidate(f"scsearch3:{clean_query}")
+            # 5순위: 최후의 수단으로 audio 검색
+            add_candidate(f"ytsearch3:{base_query} audio")
 
-                for cur_entry in candidate_entries:
-                    stream_url = cur_entry.get("url")
-                    if not stream_url:
-                        formats = cur_entry.get("formats") or []
-                        audio_formats = [f for f in formats if f.get("url") and f.get("acodec") != "none"]
-                        if audio_formats:
-                            audio_formats.sort(key=lambda f: f.get("abr") or f.get("tbr") or 0, reverse=True)
-                            stream_url = audio_formats[0].get("url")
-                        elif formats and formats[-1].get("url"):
-                            stream_url = formats[-1].get("url")
+        ydl_opts = {
+            "format": "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+            "noplaylist": True,
+            "quiet": True,
+            "no_warnings": True,
+            "no_color": True,
+            "ignoreerrors": True,
+            "socket_timeout": 12,
+            "default_search": "ytsearch",
+            "logger": _QuietYdlLogger(),
+        }
 
-                    if not stream_url:
+        last_err = None
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            for target in candidates:
+                try:
+                    info = ydl.extract_info(target, download=False)
+                    if not info:
                         continue
 
-                    duration = int(cur_entry.get("duration") or 0)
-                    webpage_url = cur_entry.get("webpage_url") or cur_entry.get("url") or raw_url
-                    thumb = cur_entry.get("thumbnail") or norm.get("image")
-                    ext_title = cur_entry.get("title") or title
-                    ext_uploader = cur_entry.get("uploader") or cur_entry.get("channel") or artist
+                    raw_list = info.get("entries") if isinstance(info, dict) and "entries" in info else [info]
+                    candidate_entries = [e for e in (raw_list or []) if isinstance(e, dict)]
+                    if not candidate_entries:
+                        continue
 
-                    http_headers = cur_entry.get("http_headers") or {}
-                    user_agent = http_headers.get("User-Agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    for cur_entry in candidate_entries:
+                        if cur_entry.get("live_status") == "is_upcoming":
+                            continue
+                        stream_url = cur_entry.get("url")
+                        if not stream_url:
+                            formats = cur_entry.get("formats") or []
+                            audio_formats = [f for f in formats if f.get("url") and f.get("acodec") != "none"]
+                            if audio_formats:
+                                audio_formats.sort(key=lambda f: f.get("abr") or f.get("tbr") or 0, reverse=True)
+                                stream_url = audio_formats[0].get("url")
+                            elif formats and formats[-1].get("url"):
+                                stream_url = formats[-1].get("url")
 
-                    return {
-                        "stream_url": stream_url,
-                        "title": title if title and "직접 등록" not in title else ext_title,
-                        "stream_title": ext_title,
-                        "artist": artist if artist != "아티스트 미지정" else ext_uploader,
-                        "duration": duration,
-                        "webpage_url": webpage_url,
-                        "image": thumb,
-                        "http_headers": http_headers,
-                        "user_agent": user_agent,
-                    }, None
-        except Exception as e:
-            last_err = str(e)
-            continue
+                        if not stream_url:
+                            continue
 
-    return None, f"오디오 스트림을 추출하지 못했습니다. ({last_err or '검색 결과 없음'})"
+                        duration = int(cur_entry.get("duration") or 0)
+                        webpage_url = cur_entry.get("webpage_url") or cur_entry.get("url") or raw_url
+                        thumb = cur_entry.get("thumbnail") or norm.get("image")
+                        ext_title = cur_entry.get("title") or title
+                        ext_uploader = cur_entry.get("uploader") or cur_entry.get("channel") or artist
+
+                        http_headers = cur_entry.get("http_headers") or {}
+                        user_agent = http_headers.get("User-Agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+                        result_meta = {
+                            "stream_url": stream_url,
+                            "title": title if title and "직접 등록" not in title else ext_title,
+                            "stream_title": ext_title,
+                            "artist": artist if artist != "아티스트 미지정" else ext_uploader,
+                            "duration": duration,
+                            "webpage_url": webpage_url,
+                            "image": thumb,
+                            "http_headers": http_headers,
+                            "user_agent": user_agent,
+                            "_from_cache": False,
+                        }
+                        _put_cached_voice_stream(cache_key, result_meta)
+                        return result_meta, None
+                except Exception as e:
+                    last_err = str(e)
+                    continue
+
+        return None, f"오디오 스트림을 추출하지 못했습니다. ({last_err or '검색 결과 없음'})"
+    finally:
+        if own_ev is not None:
+            own_ev.set()
+            with _VOICE_STREAM_CACHE_LOCK:
+                if _VOICE_STREAM_INFLIGHT.get(cache_key) is own_ev:
+                    _VOICE_STREAM_INFLIGHT.pop(cache_key, None)
 
 
-async def resolve_voice_stream(track: dict) -> tuple[dict | None, str | None]:
-    return await asyncio.to_thread(resolve_voice_stream_sync, track)
+async def resolve_voice_stream(track: dict, *, bypass_cache: bool = False) -> tuple[dict | None, str | None]:
+    return await asyncio.to_thread(resolve_voice_stream_sync, track, bypass_cache=bypass_cache)
 
 
 
@@ -14693,10 +14828,19 @@ GUILD_FEATURE_CATALOG: list[dict] = [
     {
         "key": "feat_music_voice",
         "module": "mod_music",
-        "label": "배속 · 헤드셋 제어",
-        "emoji": "⏩",
+        "label": "즉석재생 · 리모컨 · 배속 · EQ",
+        "emoji": "🎛️",
         "default_on": True,
-        "callbacks": ["_act_music_voice_hub", "_act_music_headset_toggle", "_sub_music_speed"],
+        "callbacks": [
+            "_act_music_voice_hub",
+            "_act_music_headset_toggle",
+            "_sub_music_speed",
+            "_act_music_quick_play",
+            "_act_music_remote",
+            "_act_music_queue",
+            "_sub_music_filter",
+            "_act_music_filter_cycle",
+        ],
     },
     {
         "key": "feat_audio_test",

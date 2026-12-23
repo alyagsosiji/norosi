@@ -1820,6 +1820,7 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "무드 음성 라디오": "무드방송",
     "지금 음악추천": "음악추천",
     "내 애청곡 보관함": "애청곡함",
+    "즉석재생·리모컨·EQ": "음성제어",
     "배속·헤드셋·음성방": "배속제어",
     "내 임시음성방 리모컨": "내음성방",
     "실시간 서버통계": "서버통계",
@@ -4376,11 +4377,11 @@ class MasterDashboardView(core.SafeView):
                             "cb": self._act_music_vault,
                         },
                         {
-                            "label": "배속·헤드셋·음성방",
-                            "emoji": "⏩",
+                            "label": "즉석재생·리모컨·EQ",
+                            "emoji": "🎛️",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_USER,
-                            "desc": "재생 배속(0.75x~2.0x), 봇 헤드셋 토글, 내 임시음성방 리모컨",
+                            "desc": "즉석 곡 재생·예약, 실시간 대기열, 음성 리모컨, 배속(0.75x~2.0x), 음향효과(EQ), 헤드셋 제어",
                             "cb": self._act_music_voice_hub,
                         },
                         {
@@ -5668,17 +5669,22 @@ class MasterDashboardView(core.SafeView):
                 ],
             },
             "music_voice": {
-                "title": "⏩ 음성채널 재생 배속 · 헤드셋 · 내 임시음성방 리모컨",
-                "desc": "현재 음성채널 플레이리스트의 배속(0.75x ~ 2.0x), 봇 헤드셋 상태, 그리고 내가 방장인 임시음성방을 제어합니다.",
+                "title": "🎛️ 즉석 곡 재생 · 음성 리모컨 · 대기열 · 배속 · EQ 제어판",
+                "desc": "검색어·링크로 즉시 곡을 재생하거나 대기열에 예약하고, 실시간 리모컨·대기열·배속(0.75x~1.5x)·음향효과(EQ)·헤드셋을 한 번에 제어합니다.",
                 "perm": PERM_USER,
                 "buttons": [
+                    ("즉석 곡 재생·예약", "⚡", discord.ButtonStyle.success, self._act_music_quick_play),
+                    ("음성 리모컨 호출", "🎛️", discord.ButtonStyle.primary, self._act_music_remote),
+                    ("실시간 대기열 관리", "📜", discord.ButtonStyle.primary, self._act_music_queue),
+                    ("EQ 원음 (OFF)", "🎧", discord.ButtonStyle.secondary, self._make_filter_cb("off")),
+                    ("EQ 베이스 부스트", "🔊", discord.ButtonStyle.secondary, self._make_filter_cb("bass")),
+                    ("EQ 효과 순환 변경", "✨", discord.ButtonStyle.secondary, self._act_music_filter_cycle),
                     ("0.75x 감성 배속", "🐢", discord.ButtonStyle.secondary, self._make_speed_cb(0.75)),
                     ("1.0x 표준 배속", "▶️", discord.ButtonStyle.primary, self._make_speed_cb(1.0)),
                     ("1.25x 경쾌 배속", "⚡", discord.ButtonStyle.success, self._make_speed_cb(1.25)),
                     ("1.5x 나이트코어", "🚀", discord.ButtonStyle.secondary, self._make_speed_cb(1.5)),
-                    ("2.0x 초고속 배속", "🔥", discord.ButtonStyle.secondary, self._make_speed_cb(2.0)),
                     ("봇 헤드셋 토글", "🎧", discord.ButtonStyle.secondary, self._act_music_headset_toggle),
-                    ("내 임시음성방 리모컨", "🎛️", discord.ButtonStyle.primary, self._act_my_temp_voice_remote),
+                    ("내 임시음성방 리모컨", "🔊", discord.ButtonStyle.secondary, self._act_my_temp_voice_remote),
                 ],
             },
             "relay_novel": {
@@ -6605,6 +6611,84 @@ class MasterDashboardView(core.SafeView):
 
     async def _act_music_voice_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "music_voice")
+
+    async def _act_music_quick_play(self, interaction: discord.Interaction):
+        try:
+            if not interaction.guild:
+                await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+                return
+            import cogs.music as music_mod
+            player = music_mod.get_voice_player(interaction.client, interaction.guild)
+            await interaction.response.send_modal(music_mod.VoiceQuickPlayModal(player))
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 즉석 재생 창 열기 오류: {e}", ephemeral=True)
+
+    async def _act_music_remote(self, interaction: discord.Interaction):
+        try:
+            if not interaction.guild:
+                await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+                return
+            import cogs.music as music_mod
+            player = music_mod.get_voice_player(interaction.client, interaction.guild)
+            view = music_mod.VoicePlayerControlView(player)
+            embed = view.build_embed()
+            if player.tracks:
+                sent = await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=False)
+                if sent:
+                    player.control_message = sent
+            else:
+                await core.safe_send_response(
+                    interaction,
+                    content="💡 현재 재생 중인 대기열이 없습니다. 아래 리모컨의 **➕ 곡추가** 버튼으로 바로 재생을 시작할 수 있어요!",
+                    embed=embed,
+                    view=view,
+                    ephemeral=True,
+                )
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 음성 리모컨 호출 오류: {e}", ephemeral=True)
+
+    async def _act_music_queue(self, interaction: discord.Interaction):
+        try:
+            if not interaction.guild:
+                await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+                return
+            import cogs.music as music_mod
+            player = music_mod.get_voice_player(interaction.client, interaction.guild)
+            view = music_mod.VoiceQueueView(player, page=max(0, player.current_index // 10) if player.tracks else 0)
+            await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 실시간 대기열 열기 오류: {e}", ephemeral=True)
+
+    def _make_filter_cb(self, preset_key: str) -> Callable[[discord.Interaction], Awaitable[None]]:
+        async def _cb(interaction: discord.Interaction):
+            try:
+                music_cog = self._find_cog_with_attr("audio_filter_cmd")
+                if music_cog:
+                    await music_cog.audio_filter_cmd.callback(music_cog, interaction, 효과=preset_key)
+                else:
+                    await core.safe_send_response(interaction, "❌ 음악 모듈을 찾을 수 없습니다.", ephemeral=True)
+            except Exception as e:
+                await core.safe_send_response(interaction, f"❌ 음향효과 변경 오류: {e}", ephemeral=True)
+        _cb._feat_cb_name = "_sub_music_filter"
+        return _cb
+
+    async def _act_music_filter_cycle(self, interaction: discord.Interaction):
+        try:
+            if not interaction.guild:
+                await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+                return
+            import cogs.music as music_mod
+            player = music_mod.get_voice_player(interaction.client, interaction.guild)
+            order = music_mod.VOICE_AUDIO_FILTER_ORDER
+            cur = player.audio_filter if player.audio_filter in order else "off"
+            next_key = order[(order.index(cur) + 1) % len(order)]
+            music_cog = self._find_cog_with_attr("audio_filter_cmd")
+            if music_cog:
+                await music_cog.audio_filter_cmd.callback(music_cog, interaction, 효과=next_key)
+            else:
+                await core.safe_send_response(interaction, "❌ 음악 모듈을 찾을 수 없습니다.", ephemeral=True)
+        except Exception as e:
+            await core.safe_send_response(interaction, f"❌ 음향효과 순환 오류: {e}", ephemeral=True)
 
     def _make_speed_cb(self, speed_val: float) -> Callable[[discord.Interaction], Awaitable[None]]:
         async def _cb(interaction: discord.Interaction):

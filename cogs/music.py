@@ -1142,13 +1142,75 @@ def _format_duration_mmss(sec: int) -> str:
 
 # ==========================================
 # 🛡️ 고음질 무지연 사전 버퍼링 오디오 소스 (네트워크 끊김·속도 튐·이상 소음 원천 방지)
+VOICE_AUDIO_FILTERS: dict[str, dict[str, str]] = {
+    "off": {"label": "원음", "emoji": "🎵", "desc": "원본 음질 그대로 재생", "ffmpeg": ""},
+    "bass": {"label": "베이스", "emoji": "🔊", "desc": "저음(Bass) 강조", "ffmpeg": "bass=g=6:f=110:w=0.6"},
+    "nightcore": {"label": "나이트코어", "emoji": "✨", "desc": "고음 + 경쾌한 템포", "ffmpeg": "asetrate=48000*1.2,aresample=48000"},
+    "lofi": {"label": "로파이", "emoji": "🌙", "desc": "포근한 감성 로파이 필터", "ffmpeg": "asetrate=48000*0.88,aresample=48000,lowpass=f=4800"},
+    "vocal": {"label": "보컬강조", "emoji": "🎤", "desc": "보컬 대역 선명하게 강조", "ffmpeg": "equalizer=f=300:t=h:w=200:g=-3,equalizer=f=3000:t=h:w=1500:g=4"},
+    "soft": {"label": "부드럽게", "emoji": "☁️", "desc": "볼륨 균일화 + 부드러운 음색", "ffmpeg": "lowpass=f=6000,dynaudnorm"},
+}
+VOICE_AUDIO_FILTER_ORDER: tuple[str, ...] = ("off", "bass", "nightcore", "lofi", "vocal", "soft")
+
+
+def _build_ffmpeg_audio_options(
+    speed: float = 1.0,
+    audio_filter: str = "off",
+    seek_sec: int = 0,
+    user_agent: Optional[str] = None,
+) -> tuple[str, str]:
+    """배속·음향 프리셋·탐색 시점(seek)을 안전하게 조합한 FFmpeg 옵션을 생성합니다."""
+    before_parts = ["-reconnect 1", "-reconnect_streamed 1", "-reconnect_delay_max 5", "-nostdin"]
+    if user_agent:
+        safe_ua = str(user_agent).replace('"', "").replace("\r", "").replace("\n", "").strip()
+        if safe_ua:
+            before_parts.append(f'-user_agent "{safe_ua}"')
+    clean_seek = max(0, int(seek_sec or 0))
+    if clean_seek > 0:
+        before_parts.append(f"-ss {clean_seek}")
+    before_opts = " ".join(before_parts)
+
+    clean_speed = round(max(0.5, min(2.0, float(speed or 1.0))), 2)
+    f_key = audio_filter if audio_filter in VOICE_AUDIO_FILTERS else "off"
+    preset_filter = VOICE_AUDIO_FILTERS[f_key]["ffmpeg"]
+
+    filter_chain: list[str] = []
+    if abs(clean_speed - 1.0) > 0.01 or preset_filter:
+        filter_chain.append("asetpts=PTS-STARTPTS")
+    if preset_filter:
+        filter_chain.append(preset_filter)
+    if abs(clean_speed - 1.0) > 0.01:
+        filter_chain.append(f"atempo={clean_speed}")
+
+    if filter_chain:
+        out_opts = f'-vn -filter:a "{",".join(filter_chain)}"'
+    else:
+        out_opts = "-vn"
+    return before_opts, out_opts
+
+
+def _build_progress_bar(elapsed_sec: int, duration_sec: int, *, is_paused: bool = False, width: int = 12) -> str:
+    """현재 재생 진행률을 시각적 프로그레스 바로 렌더링합니다."""
+    icon = "⏸️" if is_paused else "▶️"
+    el = max(0, int(elapsed_sec or 0))
+    dur = max(0, int(duration_sec or 0))
+    if dur <= 0:
+        return f"{icon} `{_format_duration_mmss(el)}` · `🔴 실시간 / 길이 미상`"
+    clamped = min(el, dur)
+    ratio = clamped / dur
+    pos = min(width - 1, max(0, int(round(ratio * (width - 1)))))
+    bar = "━" * pos + "●" + "─" * (width - 1 - pos)
+    pct = int(round(ratio * 100))
+    return f"{icon} `{_format_duration_mmss(clamped)}` `{bar}` `{_format_duration_mmss(dur)}` (`{pct}%`)"
+
+
 # ==========================================
 class JitterFreeAudioBuffer(discord.AudioSource):
     """
     네트워크 지터 및 FFmpeg I/O 지연을 완벽하게 흡수하는 무지연 인메모리 사전 버퍼링 오디오 소스.
     - 백그라운드 스레드가 FFmpeg 출력을 약 5초(250 프레임) 분량 선독(Pre-fetch)하여 큐에 유지합니다.
-    - 재생 시작 전 0.5초(25 프레임) 분량의 쿠션 버퍼를 사전 확보한 후 음성 패킷을 공급하므로,
-      Discord AudioPlayer 스레드가 20ms마다 프레임을 요구할 때 메모리에서 0.00001초 즉시 반환됩니다.
+    - 재생 시작 전 최대 0.35초간 쿠션 버퍼를 사전 확보한 후 음성 패킷을 공급하므로,
+      Discord AudioPlayer 스레드가 20ms마다 프레임을 요구할 때 메모리에서 즉시 반환됩니다.
     - 네트워크 일시 지연 시에도 패킷 버스트(순간 과속 재생) 및 패킷 결핍(뚝뚝 끊김/로봇 소음)을 원천 방지합니다.
     """
     def __init__(self, original: discord.AudioSource, prefetch_frames: int = 25, max_frames: int = 250):
@@ -1159,6 +1221,7 @@ class JitterFreeAudioBuffer(discord.AudioSource):
         self._ready = threading.Event()
         self.prefetch_frames = prefetch_frames
         self._empty_reads = 0
+        self._first_read_done = False
 
         self._thread = threading.Thread(target=self._worker, daemon=True, name="NorosiAudioBufferWorker")
         self._thread.start()
@@ -1187,6 +1250,9 @@ class JitterFreeAudioBuffer(discord.AudioSource):
     def read(self) -> bytes:
         if self._stopped.is_set():
             return b""
+        if not self._first_read_done:
+            self._first_read_done = True
+            self._ready.wait(timeout=0.35)
         try:
             chunk = self.queue.get(timeout=0.2)
             self._empty_reads = 0
@@ -1209,6 +1275,7 @@ class JitterFreeAudioBuffer(discord.AudioSource):
 
     def cleanup(self):
         self._stopped.set()
+        self._ready.set()
         try:
             self.original.cleanup()
         except Exception:
@@ -1242,12 +1309,13 @@ def cleanup_guild_voice_player(guild_id: int) -> None:
     if player is not None:
         player._stop_requested = True
         player.stay_247 = False
-        sleep_t = getattr(player, "_sleep_task", None)
-        if sleep_t is not None and not sleep_t.done():
-            try:
-                sleep_t.cancel()
-            except Exception:
-                pass
+        for task_attr in ("_sleep_task", "_prefetch_task"):
+            t_obj = getattr(player, task_attr, None)
+            if t_obj is not None and not t_obj.done():
+                try:
+                    t_obj.cancel()
+                except Exception:
+                    pass
 
 
 class GuildVoicePlaylistPlayer:
@@ -1275,6 +1343,9 @@ class GuildVoicePlaylistPlayer:
         self.current_index: int = 0
         self.current_stream_meta: Optional[dict] = None
         self.track_started_at: float = 0.0
+        self._track_seek_offset: float = 0.0
+        self._paused_at: float = 0.0
+        self._paused_accumulated: float = 0.0
 
         # 편의성 설정 상태
         self.loop_mode: str = "all"  # "all"(플리 전체 순환) | "one"(현재 곡 반복) | "off"(1회 완주 후 종료)
@@ -1282,6 +1353,7 @@ class GuildVoicePlaylistPlayer:
         self.auto_announce: bool = True  # 다음 곡 자동 전환 시 대시보드 실시간 갱신
         self.deaf_mode: bool = True  # 기본값: 헤드셋 끄기 (청각 차단 On / deafen)
         self.playback_speed: float = 1.0  # 기본값: 1.0배속 (0.5x ~ 2.0x 지원)
+        self.audio_filter: str = "off"  # 음향 프리셋 (off / bass / nightcore / lofi / vocal / soft)
         self.stay_247: bool = False  # 24/7 상주 모드 (봇 주인 전용 ON/OFF · 무인 유지 · 재시작 자동복구)
         self.is_playing_flag: bool = False
         self.is_paused_flag: bool = False
@@ -1289,9 +1361,11 @@ class GuildVoicePlaylistPlayer:
         self._skip_lock = asyncio.Lock()
         self._restore_lock = asyncio.Lock()
         self._persist_247_lock = asyncio.Lock()
+        self._panel_refresh_lock = asyncio.Lock()
         self._persist_247_seq: int = 0
         self._play_generation: int = 0
         self._sleep_task: Optional[asyncio.Task] = None
+        self._prefetch_task: Optional[asyncio.Task] = None
         self.sleep_until_ts: Optional[float] = None
         self._last_voice_channel_id: Optional[int] = None
         self._last_text_channel_id: Optional[int] = None
@@ -1300,6 +1374,7 @@ class GuildVoicePlaylistPlayer:
         self._last_error_notify_at: float = 0.0
         self._reconnect_failures: int = 0
         self._next_retry_at: float = 0.0
+        self._cache_retry_track_idx: int = -1
 
         # 서버에 저장된 24/7 설정이 있으면 초기 상태 동기화
         try:
@@ -1368,6 +1443,7 @@ class GuildVoicePlaylistPlayer:
             "volume": round(float(self.volume or 0.20), 2),
             "deaf_mode": bool(self.deaf_mode),
             "playback_speed": round(float(self.playback_speed or 1.0), 2),
+            "audio_filter": self.audio_filter if self.audio_filter in VOICE_AUDIO_FILTERS else "off",
         }
 
     def _schedule_persist_247(self) -> None:
@@ -1499,16 +1575,192 @@ class GuildVoicePlaylistPlayer:
         await self.set_deafen(new_state)
         return new_state
 
-    async def set_playback_speed(self, speed: float) -> tuple[bool, str]:
-        """플레이어의 재생 배속(0.5x ~ 2.0x)을 설정하고 현재 곡을 새로운 속도로 매끄럽게 재적용합니다."""
+    def get_elapsed_seconds(self) -> int:
+        """현재 곡의 경과 재생 시간(초)을 일시정지·배속·탐색 오프셋을 반영해 계산합니다."""
+        if not self.is_playing_flag or self.track_started_at <= 0:
+            return 0
+        now_ts = self._paused_at if (self.is_paused_flag and self._paused_at > 0) else time.time()
+        raw_wall = max(0.0, (now_ts - self.track_started_at) - self._paused_accumulated)
+        eff_speed = max(0.5, min(2.0, float(getattr(self, "playback_speed", 1.0) or 1.0)))
+        if self.audio_filter == "nightcore":
+            eff_speed *= 1.2
+        elif self.audio_filter == "lofi":
+            eff_speed *= 0.88
+        elapsed = int(self._track_seek_offset + (raw_wall * eff_speed))
+        dur = int((self.current_stream_meta or {}).get("duration") or 0)
+        if dur > 0:
+            return max(0, min(elapsed, dur))
+        return max(0, elapsed)
+
+    def _peek_next_index(self) -> Optional[int]:
+        """자동재생 기준 다음에 재생될 트랙 인덱스를 반환합니다."""
+        total = len(self.tracks)
+        if total <= 0:
+            return None
+        if self.loop_mode == "one":
+            return self.current_index if 0 <= self.current_index < total else None
+        if self.current_index + 1 < total:
+            return self.current_index + 1
+        if self.loop_mode == "all" or self.stay_247:
+            return 0
+        return None
+
+    def _cancel_prefetch(self) -> None:
+        task = self._prefetch_task
+        self._prefetch_task = None
+        if task is not None and not task.done():
+            try:
+                task.cancel()
+            except Exception:
+                pass
+
+    def _schedule_prefetch_next(self, gen: int) -> None:
+        """현재 곡 재생이 안정화된 직후 다음 순번 곡의 스트림 URL을 백그라운드에서 사전 추출합니다."""
+        self._cancel_prefetch()
+        nxt_idx = self._peek_next_index()
+        if nxt_idx is None or nxt_idx == self.current_index or not (0 <= nxt_idx < len(self.tracks)):
+            return
+        nxt_track = dict(self.tracks[nxt_idx])
+        if core.has_cached_voice_stream(nxt_track):
+            return
+
+        async def _prefetch_job():
+            try:
+                await asyncio.sleep(1.2)
+                if self._stop_requested or gen != self._play_generation:
+                    return
+                await core.resolve_voice_stream(nxt_track)
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+
+        try:
+            self._prefetch_task = asyncio.get_running_loop().create_task(_prefetch_job())
+        except RuntimeError:
+            self._prefetch_task = None
+
+    async def set_playback_speed(self, speed: float, *, refresh_panel: bool = True) -> tuple[bool, str]:
+        """플레이어의 재생 배속(0.5x ~ 2.0x)을 설정하고 현재 재생 위치를 유지하며 매끄럽게 재적용합니다."""
         val = round(max(0.5, min(2.0, float(speed))), 2)
+        resume_sec = self.get_elapsed_seconds()
+        dur = int((self.current_stream_meta or {}).get("duration") or 0)
+        if dur > 0 and resume_sec >= max(0, dur - 3):
+            resume_sec = 0
         self.playback_speed = val
         self._schedule_persist_247()
         vc = self.guild.voice_client
         if vc and (vc.is_playing() or vc.is_paused()) and self.current_stream_meta:
-            await self.skip_to(self.current_index)
-        await self.refresh_control_panel()
+            await self.skip_to(self.current_index, seek_sec=resume_sec, refresh_panel=refresh_panel)
+        elif refresh_panel:
+            await self.refresh_control_panel()
         return True, f"⚡ 재생 속도가 `{val}배속`으로 설정되었습니다!"
+
+    async def set_audio_filter(self, filter_key: str, *, refresh_panel: bool = True) -> tuple[bool, str]:
+        """음향 효과(EQ) 프리셋을 변경하고 현재 재생 위치를 유지한 채 매끄럽게 재적용합니다."""
+        key = filter_key if filter_key in VOICE_AUDIO_FILTERS else "off"
+        resume_sec = self.get_elapsed_seconds()
+        dur = int((self.current_stream_meta or {}).get("duration") or 0)
+        if dur > 0 and resume_sec >= max(0, dur - 3):
+            resume_sec = 0
+        self.audio_filter = key
+        self._schedule_persist_247()
+        f_info = VOICE_AUDIO_FILTERS[key]
+        vc = self.guild.voice_client
+        if vc and (vc.is_playing() or vc.is_paused()) and self.current_stream_meta:
+            await self.skip_to(self.current_index, seek_sec=resume_sec, refresh_panel=refresh_panel)
+        elif refresh_panel:
+            await self.refresh_control_panel()
+        return True, f"{f_info['emoji']} 음향 효과가 **`{f_info['label']}`** ({f_info['desc']}) 프리셋으로 변경되었습니다!"
+
+    async def seek_to_seconds(self, seconds: int, *, refresh_panel: bool = True) -> tuple[bool, str]:
+        """현재 재생 중인 곡의 지정 초(seconds) 위치로 즉시 이동합니다."""
+        if not self.current_track:
+            return False, "❌ 현재 재생 중인 곡이 없습니다."
+        dur = int((self.current_stream_meta or {}).get("duration") or 0)
+        target_sec = max(0, int(seconds or 0))
+        if dur > 0:
+            target_sec = min(target_sec, max(0, dur - 2))
+        await self.skip_to(self.current_index, seek_sec=target_sec, refresh_panel=refresh_panel)
+        return True, f"⏩ `{_format_duration_mmss(target_sec)}` 위치로 이동했습니다!"
+
+    async def enqueue_tracks(self, new_tracks: list[dict], *, play_next: bool = False) -> tuple[int, int]:
+        """현재 음성 대기열에 곡들을 추가합니다. (추가된 곡 수, 전체 대기열 곡 수 반환)"""
+        norm_list = [core.normalize_playlist_track(t) for t in new_tracks if isinstance(t, dict)]
+        if not norm_list:
+            return 0, len(self.tracks)
+        max_queue = 150
+        async with self._skip_lock:
+            avail = max(0, max_queue - len(self.tracks))
+            to_add = norm_list[:avail]
+            if not to_add:
+                return 0, len(self.tracks)
+            if play_next and self.tracks:
+                insert_pos = min(len(self.tracks), self.current_index + 1)
+                self.tracks[insert_pos:insert_pos] = to_add
+            else:
+                self.tracks.extend(to_add)
+            self._schedule_persist_247()
+            self._schedule_prefetch_next(self._play_generation)
+            return len(to_add), len(self.tracks)
+
+    async def move_track_next(self, target_idx: int) -> Optional[dict]:
+        """대기열의 특정 곡을 바로 다음 재생 순번으로 끌어올립니다."""
+        async with self._skip_lock:
+            total = len(self.tracks)
+            if not (0 <= target_idx < total) or target_idx == self.current_index:
+                return None
+            item = self.tracks.pop(target_idx)
+            if target_idx < self.current_index:
+                self.current_index -= 1
+            insert_pos = min(len(self.tracks), self.current_index + 1)
+            self.tracks.insert(insert_pos, item)
+            self._schedule_persist_247()
+            self._schedule_prefetch_next(self._play_generation)
+            return item
+
+    async def remove_track(self, target_idx: int) -> Optional[dict]:
+        """대기열에서 특정 순번의 곡을 안전하게 제거합니다 (현재 재생 중인 곡은 유지)."""
+        async with self._skip_lock:
+            total = len(self.tracks)
+            if not (0 <= target_idx < total) or target_idx == self.current_index:
+                return None
+            removed = self.tracks.pop(target_idx)
+            if target_idx < self.current_index:
+                self.current_index -= 1
+            self._schedule_persist_247()
+            self._schedule_prefetch_next(self._play_generation)
+            return removed
+
+    async def deduplicate_queue(self) -> int:
+        """현재 곡을 유지한 채 대기열 내 중복 곡을 정리합니다."""
+        async with self._skip_lock:
+            if len(self.tracks) <= 1:
+                return 0
+            cur_t = self.current_track
+            seen_keys: set[tuple] = set()
+            if cur_t is not None:
+                seen_keys.add(_track_key(cur_t))
+            new_tracks: list[dict] = []
+            removed_cnt = 0
+            new_cur_idx = 0
+            for idx, trk in enumerate(self.tracks):
+                if idx == self.current_index:
+                    new_cur_idx = len(new_tracks)
+                    new_tracks.append(trk)
+                    continue
+                k = _track_key(trk)
+                if k in seen_keys:
+                    removed_cnt += 1
+                    continue
+                seen_keys.add(k)
+                new_tracks.append(trk)
+            if removed_cnt > 0:
+                self.tracks = new_tracks
+                self.current_index = new_cur_idx
+                self._schedule_persist_247()
+                self._schedule_prefetch_next(self._play_generation)
+            return removed_cnt
 
     async def ensure_connected(self, target_vc: discord.abc.Connectable, self_deaf: Optional[bool] = None) -> tuple[bool, str]:
         # libopus 라이브러리 사전 로드 보장
@@ -1679,6 +1931,8 @@ class GuildVoicePlaylistPlayer:
             self.volume = round(max(0.05, min(2.0, float(cfg.get("volume", 0.20) or 0.20))), 2)
             self.deaf_mode = bool(cfg.get("deaf_mode", True))
             self.playback_speed = round(max(0.5, min(2.0, float(cfg.get("playback_speed", 1.0) or 1.0))), 2)
+            saved_filter = str(cfg.get("audio_filter") or "off")
+            self.audio_filter = saved_filter if saved_filter in VOICE_AUDIO_FILTERS else "off"
             self._last_voice_channel_id = int(vc_id)
             self._last_text_channel_id = int(tc_id) if tc_id else None
             self._last_control_message_id = int(cfg["control_message_id"]) if cfg.get("control_message_id") else None
@@ -1752,7 +2006,15 @@ class GuildVoicePlaylistPlayer:
         except Exception:
             pass
 
-    async def _play_current_index(self, initial: bool = False, retry_count: int = 0):
+    async def _play_current_index(
+        self,
+        initial: bool = False,
+        retry_count: int = 0,
+        *,
+        seek_sec: int = 0,
+        bypass_cache: bool = False,
+        refresh_panel: bool = True,
+    ):
         if self._stop_requested or not self.tracks:
             return
 
@@ -1772,11 +2034,14 @@ class GuildVoicePlaylistPlayer:
             else:
                 self.is_playing_flag = False
                 self.current_stream_meta = None
-                await self.refresh_control_panel()
+                if refresh_panel:
+                    await self.refresh_control_panel()
                 return
 
         target_track = self.tracks[self.current_index]
-        stream_meta, err = await core.resolve_voice_stream(target_track)
+        if bypass_cache:
+            core.invalidate_voice_stream_cache(target_track)
+        stream_meta, err = await core.resolve_voice_stream(target_track, bypass_cache=bypass_cache)
 
         # 스트림 변환 중 사용자가 스킵하거나 멈춘 경우 무시
         if my_gen != self._play_generation or self._stop_requested:
@@ -1798,7 +2063,7 @@ class GuildVoicePlaylistPlayer:
             max_retries = min(5, len(self.tracks))
             if retry_count + 1 < max_retries:
                 self.current_index = (self.current_index + 1) % len(self.tracks)
-                await self._play_current_index(initial=initial, retry_count=retry_count + 1)
+                await self._play_current_index(initial=initial, retry_count=retry_count + 1, refresh_panel=refresh_panel)
                 return
             else:
                 self.is_playing_flag = False
@@ -1818,28 +2083,33 @@ class GuildVoicePlaylistPlayer:
 
         self.current_stream_meta = stream_meta
         self.track_started_at = time.time()
+        self._track_seek_offset = float(max(0, int(seek_sec or 0)))
+        self._paused_at = 0.0
+        self._paused_accumulated = 0.0
         self.is_playing_flag = True
         self.is_paused_flag = False
         self._reconnect_failures = 0
         self._next_retry_at = 0.0
+        if not stream_meta.get("_from_cache"):
+            self._cache_retry_track_idx = -1
+
+        # 트랙 메타에 길이 정보가 없었다면 경량 캐싱하여 대기열 합산 표시 정확도 향상
+        meta_dur = int(stream_meta.get("duration") or 0)
+        if meta_dur > 0 and isinstance(target_track, dict) and not target_track.get("duration"):
+            target_track["duration"] = meta_dur
 
         ffmpeg_exe = core.get_ffmpeg_executable()
         core.ensure_opus_loaded()
 
-        # 모든 FFmpeg 환경(Debian/Ubuntu/imageio-ffmpeg)에서 가장 완벽하게 호환되는 표준 스트리밍 옵션
         ua = stream_meta.get("user_agent")
-        if ua:
-            before_opts = f'-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -nostdin -user_agent "{ua}"'
-        else:
-            before_opts = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -nostdin"
-
-        # 배속(playback_speed) 적용: 1.0배속이 아닐 경우 FFmpeg atempo 오디오 필터 적용
-        # asetpts=PTS-STARTPTS를 함께 적용하여 원격 스트림 타임스탬프 불연속으로 인한 속도 튐/이상 음정 원천 차단
         speed = getattr(self, "playback_speed", 1.0)
-        if abs(speed - 1.0) > 0.01:
-            out_opts = f'-vn -filter:a "asetpts=PTS-STARTPTS,atempo={speed}"'
-        else:
-            out_opts = "-vn"
+        a_filter = getattr(self, "audio_filter", "off")
+        before_opts, out_opts = _build_ffmpeg_audio_options(
+            speed=speed,
+            audio_filter=a_filter,
+            seek_sec=int(self._track_seek_offset),
+            user_agent=ua,
+        )
 
         # 1순위: FFmpeg PCM 오디오 + 5초 무지연 사전 버퍼링 + 실시간 볼륨 조절기 (디스코드 권장 최고음질)
         # 2순위: FFmpegOpusAudio 폴백
@@ -1899,6 +2169,7 @@ class GuildVoicePlaylistPlayer:
 
         vc.play(source, after=_after_track)
         self._schedule_persist_247()
+        self._schedule_prefetch_next(my_gen)
 
         # 0.7초 후 음성 송출 상태 워치독 (소리 즉시 끊김 조기 감지)
         async def _verify_playback():
@@ -1909,7 +2180,7 @@ class GuildVoicePlaylistPlayer:
 
         asyncio.create_task(_verify_playback())
 
-        if not initial and self.auto_announce:
+        if not initial and refresh_panel and self.auto_announce:
             await self.refresh_control_panel()
 
     async def _on_track_finished(self, gen: Optional[int] = None):
@@ -1921,6 +2192,26 @@ class GuildVoicePlaylistPlayer:
             vc = self.guild.voice_client
             if not vc or not vc.is_connected():
                 self.is_playing_flag = False
+                return
+
+            # 캐시된 스트림 URL이 조기 만료되어 2.5초 미만으로 끊긴 경우 1회 자동 캐시 갱신 후 복구 재생
+            cur_meta = self.current_stream_meta or {}
+            cur_dur = int(cur_meta.get("duration") or 0)
+            played_wall = time.time() - self.track_started_at if self.track_started_at > 0 else 999.0
+            if (
+                cur_meta.get("_from_cache")
+                and cur_dur >= 15
+                and played_wall < 2.5
+                and self._cache_retry_track_idx != self.current_index
+                and self.current_track is not None
+            ):
+                self._cache_retry_track_idx = self.current_index
+                core.invalidate_voice_stream_cache(self.current_track)
+                await self._play_current_index(
+                    initial=False,
+                    seek_sec=int(self._track_seek_offset),
+                    bypass_cache=True,
+                )
                 return
 
             # 24/7 상주 모드가 꺼져 있을 때만 무인 음성채널 자동 퇴장 수행
@@ -1947,6 +2238,7 @@ class GuildVoicePlaylistPlayer:
                 # 1회 순차 완주 완료
                 self.is_playing_flag = False
                 self.current_stream_meta = None
+                self._cancel_prefetch()
                 await self.refresh_control_panel()
                 if self.text_channel:
                     try:
@@ -1959,13 +2251,25 @@ class GuildVoicePlaylistPlayer:
 
             await self._play_current_index(initial=False)
 
-    async def skip_to(self, target_idx: int):
+    async def skip_to(
+        self,
+        target_idx: int,
+        *,
+        seek_sec: int = 0,
+        bypass_cache: bool = False,
+        refresh_panel: bool = True,
+    ):
         async with self._skip_lock:
             if not self.tracks:
                 return
             self._play_generation += 1
             self.current_index = target_idx % len(self.tracks)
-            await self._play_current_index(initial=False)
+            await self._play_current_index(
+                initial=False,
+                seek_sec=seek_sec,
+                bypass_cache=bypass_cache,
+                refresh_panel=refresh_panel,
+            )
 
     async def toggle_pause(self) -> str:
         vc = self.guild.voice_client
@@ -1974,15 +2278,19 @@ class GuildVoicePlaylistPlayer:
         if vc.is_playing():
             vc.pause()
             self.is_paused_flag = True
+            self._paused_at = time.time()
             return "⏸️ 일시정지됨"
         elif vc.is_paused():
             vc.resume()
+            if self._paused_at > 0:
+                self._paused_accumulated += max(0.0, time.time() - self._paused_at)
+                self._paused_at = 0.0
             self.is_paused_flag = False
             return "▶️ 다시 재생 중"
         else:
             async with self._skip_lock:
                 self._play_generation += 1
-                await self._play_current_index(initial=False)
+                await self._play_current_index(initial=False, refresh_panel=False)
             return "▶️ 현재 곡 재생 시작"
 
     def adjust_volume(self, delta: float) -> int:
@@ -1999,6 +2307,10 @@ class GuildVoicePlaylistPlayer:
         self.is_playing_flag = False
         self.is_paused_flag = False
         self.current_stream_meta = None
+        self._track_seek_offset = 0.0
+        self._paused_at = 0.0
+        self._paused_accumulated = 0.0
+        self._cancel_prefetch()
         if self._sleep_task and not self._sleep_task.done():
             self._sleep_task.cancel()
         self.sleep_until_ts = None
@@ -2020,21 +2332,403 @@ class GuildVoicePlaylistPlayer:
     async def refresh_control_panel(self):
         if not self.control_message:
             return
-        try:
-            ctrl_view = VoicePlayerControlView(self)
-            await core.edit_v2(self.control_message, embed=ctrl_view.build_embed(), view=ctrl_view)
-        except Exception:
-            pass
+        async with self._panel_refresh_lock:
+            if not self.control_message:
+                return
+            try:
+                ctrl_view = VoicePlayerControlView(self)
+                await core.edit_v2(self.control_message, embed=ctrl_view.build_embed(), view=ctrl_view)
+            except Exception:
+                pass
+
+
+class VoiceQuickPlayModal(core.SafeModal, title="➕ 즉석 곡 재생 / 대기열 추가"):
+    """별도 플레이리스트 편집 없이 곡 제목이나 링크로 음성방에 즉시 재생하거나 대기열에 예약하는 모달"""
+    def __init__(self, player: Optional[GuildVoicePlaylistPlayer] = None):
+        super().__init__()
+        self.player = player
+        self.query_input = discord.ui.TextInput(
+            placeholder="곡 제목 또는 유튜브·스포티파이·사클 링크 (플리 URL도 지원)",
+            required=True,
+            max_length=260,
+        )
+        self.mode_input = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="▶️ 대기열 맨 끝에 추가 (미재생 시 즉시 재생)", value="append", default=True),
+                discord.RadioGroupOption(label="⚡ 다음 곡으로 우선 예약 (현재 곡 직후 재생)", value="next", default=False),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="곡 제목 또는 스트리밍 링크", component=self.query_input))
+        self.add_item(discord.ui.Label(text="예약 방식", component=self.mode_input))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not interaction.guild or not isinstance(interaction.user, discord.Member):
+            await core.safe_send_response(interaction, "❌ 서버 음성채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+
+        player = self.player or get_voice_player(interaction.client, interaction.guild)
+        if getattr(player, "stay_247", False) and not await _is_bot_owner(interaction.client, interaction.user):
+            await core.safe_send_response(
+                interaction,
+                "🔒 현재 **👑 봇 주인 전용 24/7 상주 모드**가 켜져 있어 대기열을 변경할 수 없습니다.",
+                ephemeral=True,
+            )
+            return
+
+        can_ctrl, ctrl_err = _can_control_voice_player(interaction.user, interaction.guild)
+        if not can_ctrl:
+            await core.safe_send_response(interaction, ctrl_err, ephemeral=True)
+            return
+
+        raw_val = (self.query_input.value or "").strip()
+        if not raw_val:
+            await core.safe_send_response(interaction, "❌ 곡 제목 또는 링크를 입력해 주세요.", ephemeral=True)
+            return
+        if "http://" in raw_val or "https://" in raw_val:
+            m_u = re.search(r"https?://[^\s<>\"']+", raw_val)
+            if m_u:
+                raw_val = m_u.group(0)
+
+        play_next = (self.mode_input.value == "next")
+        await core.safe_defer(interaction, ephemeral=True)
+
+        # 플레이리스트 URL인지 단일 곡인지 자동 판별
+        resolved_tracks: list[dict] = []
+        pl_title_hint = ""
+        is_pl, _pl_plat = core.is_playlist_url(raw_val, allow_watch_with_list=False)
+        if is_pl:
+            meta, pl_tracks, err = await core.extract_playlist_from_url(raw_val, max_tracks=50)
+            if err or not pl_tracks:
+                await interaction.followup.send(f"❌ 플레이리스트 링크를 불러오지 못했습니다: {err or '수록곡 없음'}", ephemeral=True)
+                return
+            resolved_tracks = [core.normalize_playlist_track(t) for t in pl_tracks]
+            pl_title_hint = str((meta or {}).get("name") or "즉석 플레이리스트")
+        else:
+            trk = await core.resolve_playlist_track(raw_val, preferred_platform="YouTube")
+            resolved_tracks = [core.normalize_playlist_track(trk)]
+
+        vc = interaction.guild.voice_client
+        if vc and vc.is_connected() and player.tracks:
+            added_cnt, total_cnt = await player.enqueue_tracks(resolved_tracks, play_next=play_next)
+            if added_cnt <= 0:
+                await interaction.followup.send("⚠️ 대기열 최대 상한(150곡)에 도달하여 더 이상 추가할 수 없습니다.", ephemeral=True)
+                return
+            await player.refresh_control_panel()
+            first_t = resolved_tracks[0]
+            pos_label = "⚡ **다음 곡 우선 예약**" if play_next else "📜 **대기열 맨 끝 추가**"
+            if added_cnt == 1:
+                await interaction.followup.send(
+                    f"✅ {pos_label} 완료! **{first_t['title']}** — `{first_t['artist']}` *(총 `{total_cnt}곡`)*",
+                    ephemeral=True,
+                )
+            else:
+                await interaction.followup.send(
+                    f"✅ {pos_label} 완료! `{pl_title_hint or first_t['title']}` 외 **{added_cnt}곡**을 대기열에 추가했습니다 *(총 `{total_cnt}곡`)*.",
+                    ephemeral=True,
+                )
+            return
+
+        # 미재생 상태라면 즉시 음성채널에 입장해 재생 및 리모컨 표시
+        v_state = interaction.user.voice
+        if not v_state or not v_state.channel:
+            await interaction.followup.send("🔊 먼저 **음성채널**에 입장한 뒤 다시 시도해 주세요!", ephemeral=True)
+            return
+
+        first_t = resolved_tracks[0]
+        pl_data = {
+            "id": f"quick_{int(time.time())}",
+            "name": pl_title_hint or f"{interaction.user.display_name}님의 즉석 재생목록",
+            "emoji": "⚡",
+            "platform": first_t.get("platform", "YouTube"),
+            "tracks": resolved_tracks,
+        }
+        ok, msg = await player.start_playlist(
+            voice_channel=v_state.channel,
+            text_channel=interaction.channel,
+            owner=interaction.user,
+            playlist_data=pl_data,
+            start_index=0,
+        )
+        if not ok:
+            await interaction.followup.send(f"❌ **음성채널 재생 실패:** {msg}", ephemeral=True)
+            return
+
+        ctrl_view = VoicePlayerControlView(player)
+        if interaction.channel and hasattr(interaction.channel, "send"):
+            try:
+                sent_msg = await core.send_v2(interaction.channel, content=msg, embed=ctrl_view.build_embed(), view=ctrl_view)
+                player.control_message = sent_msg
+                if getattr(sent_msg, "id", None):
+                    player._last_control_message_id = int(sent_msg.id)
+                    player._schedule_persist_247()
+            except Exception:
+                pass
+        await interaction.followup.send(f"🎶 **{first_t['title']}** 재생을 시작했습니다!", ephemeral=True)
+
+
+class VoiceQueueView(core.SafeView):
+    """현재 음성채널 재생 대기열 전체 조회·우선 예약·곡 제거·중복 정리·플리 저장 인터랙티브 매니저"""
+    _v2_hero_cta = ("play_selected_btn",)
+
+    def __init__(self, player: Optional[GuildVoicePlaylistPlayer] = None, page: int = 0):
+        super().__init__(timeout=300)
+        self.player = player
+        self.items_per_page = 10
+        self.current_page = max(0, int(page or 0))
+        self.selected_idx: Optional[int] = None
+        self.update_components()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if self.player is None and interaction.guild is not None:
+            self.player = get_voice_player(interaction.client, interaction.guild)
+        can_ctrl, ctrl_err = _can_control_voice_player(interaction.user, interaction.guild)
+        if not can_ctrl:
+            await core.safe_send_response(interaction, ctrl_err, ephemeral=True)
+            return False
+        return True
+
+    @property
+    def max_page(self) -> int:
+        total = len(self.player.tracks) if self.player else 0
+        if total <= 0:
+            return 0
+        return (total - 1) // self.items_per_page
+
+    def update_components(self):
+        tracks = self.player.tracks if self.player else []
+        total = len(tracks)
+        self.current_page = max(0, min(self.current_page, self.max_page))
+        self.prev_page_btn.disabled = (self.current_page <= 0)
+        self.next_page_btn.disabled = (self.current_page >= self.max_page)
+        self.page_ind_btn.label = f"{self.current_page + 1}/{self.max_page + 1}"
+        self.shuffle_btn.disabled = (total <= 1)
+        self.dedup_btn.disabled = (total <= 1)
+        self.save_pl_btn.disabled = (total <= 0)
+
+        start_i = self.current_page * self.items_per_page
+        page_slice = tracks[start_i:start_i + self.items_per_page]
+        cur_idx = self.player.current_index if self.player else -1
+
+        if not page_slice:
+            self.track_pick_select.options = [discord.SelectOption(label="대기열이 비어 있습니다", value="NONE")]
+            self.track_pick_select.disabled = True
+            self.selected_idx = None
+        else:
+            opts = []
+            for offset, trk in enumerate(page_slice):
+                real_idx = start_i + offset
+                is_cur = (real_idx == cur_idx)
+                prefix = "▶" if is_cur else f"#{real_idx + 1:02d}"
+                p_em = "🔊" if is_cur else core.PLAYLIST_PLATFORMS.get(trk.get("platform", "YouTube"), core.PLAYLIST_PLATFORMS["YouTube"])["emoji"]
+                opts.append(discord.SelectOption(
+                    label=f"{prefix} {str(trk.get('title') or '제목 없음')}"[:80],
+                    value=str(real_idx),
+                    description=str(trk.get("artist") or "-")[:80],
+                    emoji=p_em,
+                    default=(self.selected_idx == real_idx),
+                ))
+            self.track_pick_select.options = opts
+            self.track_pick_select.disabled = False
+            if self.selected_idx is not None and not (start_i <= self.selected_idx < start_i + len(page_slice)):
+                self.selected_idx = None
+
+        has_sel = self.selected_idx is not None and 0 <= self.selected_idx < total
+        sel_is_cur = has_sel and (self.selected_idx == cur_idx)
+        self.play_selected_btn.disabled = not has_sel
+        self.move_next_btn.disabled = (not has_sel) or sel_is_cur
+        self.remove_selected_btn.disabled = (not has_sel) or sel_is_cur
+
+    def build_embed(self) -> discord.Embed:
+        self.update_components()
+        if not self.player or not self.player.tracks:
+            return discord.Embed(
+                title="📜 실시간 재생 대기열",
+                description="📭 현재 대기열에 등록된 곡이 없습니다.\n`[➕ 곡 추가]` 버튼으로 바로 곡을 추가해 보세요!",
+                color=discord.Color.dark_grey(),
+                timestamp=datetime.datetime.now(core.KST),
+            )
+
+        tracks = self.player.tracks
+        total = len(tracks)
+        cur_idx = self.player.current_index
+        start_i = self.current_page * self.items_per_page
+        page_slice = tracks[start_i:start_i + self.items_per_page]
+
+        known_sec = sum(int(t.get("duration") or 0) for t in tracks if isinstance(t, dict))
+        dur_hint = f" · ⏱️ 확인된 총 길이 `{_format_duration_mmss(known_sec)}`" if known_sec > 0 else ""
+
+        lines = []
+        for offset, trk in enumerate(page_slice):
+            real_idx = start_i + offset
+            is_cur = (real_idx == cur_idx)
+            is_sel = (self.selected_idx == real_idx)
+            t_em = core.PLAYLIST_PLATFORMS.get(trk.get("platform", "YouTube"), core.PLAYLIST_PLATFORMS["YouTube"])["emoji"]
+            title_s = str(trk.get("title") or "제목 없음")[:48]
+            artist_s = str(trk.get("artist") or "-")[:24]
+            cached_tag = " ⚡" if (not is_cur and core.has_cached_voice_stream(trk)) else ""
+            if is_cur:
+                lines.append(f"🔊 **`#{real_idx + 1:02d}` {title_s}** — `{artist_s}` *(재생 중)*")
+            elif is_sel:
+                lines.append(f"👉 **`#{real_idx + 1:02d}` {t_em} {title_s}** — `{artist_s}`{cached_tag} *(선택됨)*")
+            else:
+                lines.append(f"`#{real_idx + 1:02d}` {t_em} **{title_s}** — `{artist_s}`{cached_tag}")
+
+        embed = discord.Embed(
+            title=f"📜 [{self.player.playlist_emoji} {self.player.playlist_name}] 실시간 대기열"[:256],
+            description=(
+                f"🎶 **현재 순번:** `{cur_idx + 1} / {total}곡`{dur_hint}\n"
+                "아래 드롭다운에서 곡을 선택해 **바로 재생 · 다음곡 우선예약 · 대기열 제거**할 수 있습니다.\n\n"
+                + "\n".join(lines)
+            )[:4096],
+            color=discord.Color.from_rgb(88, 101, 242),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        embed.set_footer(text=f"페이지 {self.current_page + 1} / {self.max_page + 1} • ⚡ 표시는 스트림 사전 캐시 완료 트랙")
+        return embed
+
+    @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=0)
+    async def prev_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.current_page = max(0, self.current_page - 1)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="1/1", style=discord.ButtonStyle.secondary, disabled=True, row=0)
+    async def page_ind_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+
+    @discord.ui.button(label="다음 ▶", style=discord.ButtonStyle.secondary, row=0)
+    async def next_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.current_page = min(self.max_page, self.current_page + 1)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🔀 셔플", style=discord.ButtonStyle.secondary, row=0)
+    async def shuffle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.player or len(self.player.tracks) <= 1:
+            await core.safe_defer(interaction)
+            return
+        async with self.player._skip_lock:
+            cur_track = self.player.current_track
+            rest = [t for i, t in enumerate(self.player.tracks) if i != self.player.current_index]
+            random.shuffle(rest)
+            self.player.tracks = ([cur_track] if cur_track else []) + rest
+            self.player.current_index = 0
+            self.player._schedule_persist_247()
+            self.player._schedule_prefetch_next(self.player._play_generation)
+        self.current_page = 0
+        self.selected_idx = None
+        await self.player.refresh_control_panel()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🧹 중복정리", style=discord.ButtonStyle.secondary, row=0)
+    async def dedup_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.player:
+            await core.safe_defer(interaction)
+            return
+        removed = await self.player.deduplicate_queue()
+        self.selected_idx = None
+        if removed > 0:
+            await self.player.refresh_control_panel()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        await interaction.followup.send(
+            f"🧹 중복 곡 `{removed}곡`을 대기열에서 정리했습니다!" if removed > 0 else "✨ 대기열에 중복된 곡이 없습니다.",
+            ephemeral=True,
+        )
+
+    @discord.ui.select(placeholder="🎵 관리할 대기열 곡을 선택하세요...", row=1, options=[discord.SelectOption(label="선택", value="NONE")])
+    async def track_pick_select(self, interaction: discord.Interaction, select: discord.ui.Select):
+        val = select.values[0]
+        self.selected_idx = int(val) if val.isdigit() else None
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="▶️ 바로재생", style=discord.ButtonStyle.success, row=2)
+    async def play_selected_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.player or self.selected_idx is None:
+            await core.safe_defer(interaction)
+            return
+        await core.safe_defer(interaction)
+        await self.player.skip_to(self.selected_idx)
+        self.selected_idx = None
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="⚡ 다음곡예약", style=discord.ButtonStyle.primary, row=2)
+    async def move_next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.player or self.selected_idx is None:
+            await core.safe_defer(interaction)
+            return
+        moved = await self.player.move_track_next(self.selected_idx)
+        self.selected_idx = None
+        if moved:
+            await self.player.refresh_control_panel()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="🗑️ 곡제거", style=discord.ButtonStyle.danger, row=2)
+    async def remove_selected_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.player or self.selected_idx is None:
+            await core.safe_defer(interaction)
+            return
+        removed = await self.player.remove_track(self.selected_idx)
+        self.selected_idx = None
+        if removed:
+            await self.player.refresh_control_panel()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="➕ 곡추가", style=discord.ButtonStyle.secondary, row=2)
+    async def add_quick_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(VoiceQuickPlayModal(self.player))
+
+    @discord.ui.button(label="💾 플리저장", style=discord.ButtonStyle.secondary, row=2)
+    async def save_pl_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.player or not self.player.tracks:
+            await core.safe_send_response(interaction, "📭 저장할 대기열 곡이 없습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        tracks_copy = [core.normalize_playlist_track(t) for t in self.player.tracks[:100]]
+        pl_name = f"{self.player.playlist_name[:30]} (저장본)"
+        pl_emoji = self.player.playlist_emoji or "🎧"
+        pl_plat = self.player.playlist_platform or "YouTube"
+        today_s = core.get_today_str()
+
+        def _save_queue_as_pl(data: dict):
+            prof = core.ensure_user_profile(data, interaction.user.id, interaction.user.display_name)
+            pls = core.ensure_user_playlists(prof, interaction.user.display_name)
+            if len(pls) >= 20:
+                return core.skip_save((False, 0))
+            new_pl = {
+                "id": f"pl_{int(time.time())}_{random.randint(100, 999)}",
+                "name": pl_name,
+                "desc": "음성채널 실시간 대기열에서 저장한 플레이리스트 ✨",
+                "emoji": pl_emoji,
+                "platform": pl_plat,
+                "tracks": tracks_copy,
+                "likes": [],
+                "share_count": 0,
+                "created_at": today_s,
+                "updated_at": today_s,
+            }
+            pls.append(new_pl)
+            return True, len(tracks_copy)
+
+        ok, cnt = await core.async_mutate_data(_save_queue_as_pl)
+        if not ok:
+            await interaction.followup.send("❌ 플레이리스트는 1인당 최대 **20개**까지만 생성할 수 있습니다.", ephemeral=True)
+            return
+        await interaction.followup.send(
+            f"💾 현재 대기열 `{cnt}곡`을 새 플레이리스트 **`{pl_emoji} {pl_name}`** 이름으로 저장했습니다!",
+            ephemeral=True,
+        )
 
 
 class VoicePlayerControlView(core.SafeView):
     """
     음성채널 실시간 플레이리스트 자동재생 리모컨 대시보드 뷰.
-    - 순번대로 자동 실행되는 현재 곡 정보, 진행 상태, 다음 예정 곡(Up Next) 표시
-    - [⏮️ 이전 곡] [⏯️ 일시정지/재생] [⏭️ 다음 곡] [🔁 반복모드] [⏹️ 정지/퇴장]
-    - [🔉 볼륨 -15%] [🔊 볼륨 +15%] [🔀 순번 셔플] [🌙 취침타이머] [💿 현재 곡 내 플리에 담기]
-    - 드롭다운: 원하는 순번의 곡으로 즉시 점프 재생
-    - [🎧 헤드셋] [🔄 오디오 재연결] [⚡ 배속] [📻 24/7 상주 (봇주 전용)]
+    - 순번대로 자동 실행되는 현재 곡 정보, 실시간 진행 바, 음향 프리셋, 다음 곡 캐시 상태, Up Next 표시
+    - Row 0: [이전곡] [일시정지/다시재생] [다음곡] [처음부터] [음성퇴장]
+    - Row 1: [반복모드] [셔플] [➕ 곡추가] [📜 대기열] [플리담기]
+    - Row 2: 원하는 순번의 곡으로 즉시 점프하는 드롭다운
+    - Row 3: [🔉 -15%] [🔊 +15%] [⚡ 배속] [🎛️ 음향효과] [🌙 취침예약]
+    - Row 4: [🎧 헤드셋] [🔄 재연결] [📻 24/7] [🔄 새로고침]
     """
     def __init__(self, player: Optional[GuildVoicePlaylistPlayer] = None):
         super().__init__(timeout=None)
@@ -2079,6 +2773,7 @@ class VoicePlayerControlView(core.SafeView):
         self.prev_track_btn.disabled = not (connected and has_tracks)
         self.pause_resume_btn.disabled = not (connected and has_tracks)
         self.next_track_btn.disabled = not (connected and has_tracks)
+        self.rewind_btn.disabled = not (connected and has_tracks)
         self.stop_btn.disabled = not connected
 
         if self.player.is_paused_flag:
@@ -2097,11 +2792,15 @@ class VoicePlayerControlView(core.SafeView):
         self.loop_btn.label = lbl
         self.loop_btn.style = st
 
-        self.vol_down_btn.label = "🔉 볼륨 -15%"
-        self.vol_up_btn.label = "🔊 볼륨 +15%"
+        self.shuffle_queue_btn.disabled = not (connected and len(self.player.tracks) > 1)
+        self.quick_add_btn.disabled = not connected
+        self.queue_view_btn.disabled = not has_tracks
+        self.grab_current_track_btn.disabled = not has_tracks
+
+        self.vol_down_btn.label = "🔉 -15%"
+        self.vol_up_btn.label = "🔊 +15%"
         self.vol_down_btn.disabled = not connected
         self.vol_up_btn.disabled = not connected
-        self.shuffle_queue_btn.disabled = not (connected and len(self.player.tracks) > 1)
 
         if self.player.sleep_until_ts and self.player.sleep_until_ts > time.time():
             rem_min = max(1, int((self.player.sleep_until_ts - time.time()) // 60) + 1)
@@ -2137,7 +2836,19 @@ class VoicePlayerControlView(core.SafeView):
             self.jump_select.disabled = not connected
             self.jump_select.placeholder = f"🎵 곡 이동 ({self.player.current_index + 1}/{total})"
 
-        # Row 3~4: 음량/배속 및 헤드셋/재연결/24/7 상주 모드
+        # Row 3: 음량/배속/음향효과/취침예약
+        speed = getattr(self.player, "playback_speed", 1.0)
+        self.speed_toggle_btn.label = f"⚡ {speed}x"
+        self.speed_toggle_btn.style = discord.ButtonStyle.primary if abs(speed - 1.0) > 0.01 else discord.ButtonStyle.secondary
+        self.speed_toggle_btn.disabled = not connected
+
+        f_key = getattr(self.player, "audio_filter", "off")
+        f_info = VOICE_AUDIO_FILTERS.get(f_key, VOICE_AUDIO_FILTERS["off"])
+        self.eq_filter_btn.label = f"🎛️ {f_info['label']}"
+        self.eq_filter_btn.style = discord.ButtonStyle.primary if f_key != "off" else discord.ButtonStyle.secondary
+        self.eq_filter_btn.disabled = not connected
+
+        # Row 4: 헤드셋/재연결/24/7 상주 모드/새로고침
         self.toggle_deaf_btn.disabled = not connected
         if self.player.deaf_mode:
             self.toggle_deaf_btn.label = "🎧 헤드셋끔"
@@ -2146,11 +2857,7 @@ class VoicePlayerControlView(core.SafeView):
             self.toggle_deaf_btn.label = "🎧 헤드셋켬"
             self.toggle_deaf_btn.style = discord.ButtonStyle.success
         self.refresh_audio_btn.disabled = not connected
-
-        speed = getattr(self.player, "playback_speed", 1.0)
-        self.speed_toggle_btn.label = f"⚡ {speed}x"
-        self.speed_toggle_btn.style = discord.ButtonStyle.primary if abs(speed - 1.0) > 0.01 else discord.ButtonStyle.secondary
-        self.speed_toggle_btn.disabled = not connected
+        self.refresh_panel_btn.disabled = not connected
 
         self.toggle_247_btn.label = "📻 24/7 ON" if stay_247 else "📻 24/7"
         self.toggle_247_btn.style = discord.ButtonStyle.success if stay_247 else discord.ButtonStyle.secondary
@@ -2176,12 +2883,15 @@ class VoicePlayerControlView(core.SafeView):
         total_cnt = len(self.player.tracks)
         cur_num = self.player.current_index + 1 if cur_t else 0
         vol_pct = int(round(self.player.volume * 100))
-        loop_desc = {"all": "🔁 전곡 순환 자동재생", "one": "🔂 현재 곡 무한반복", "off": "➡️ 마지막 순번까지 1회 자동재생"}.get(self.player.loop_mode, "🔁 전곡 순환")
+        loop_desc = {"all": "🔁 전곡 순환", "one": "🔂 1곡 반복", "off": "➡️ 1회 완주"}.get(self.player.loop_mode, "🔁 전곡 순환")
         deaf_badge = "🎧 **헤드셋:** `끄기 (차단 On)`" if self.player.deaf_mode else "🎧 **헤드셋:** `켜기 (차단 Off)`"
         speed = getattr(self.player, "playback_speed", 1.0)
-        speed_badge = f"⚡ **배속:** `{speed}x`" if abs(speed - 1.0) > 0.01 else "⚡ **배속:** `1.0x (기본)`"
+        speed_badge = f"⚡ **배속:** `{speed}x`" if abs(speed - 1.0) > 0.01 else "⚡ **배속:** `1.0x`"
+        f_key = getattr(self.player, "audio_filter", "off")
+        f_info = VOICE_AUDIO_FILTERS.get(f_key, VOICE_AUDIO_FILTERS["off"])
+        filter_badge = f"🎛️ **음향:** `{f_info['emoji']} {f_info['label']}`"
         stay_247 = bool(getattr(self.player, "stay_247", False))
-        mode_247_line = "\n• 📻 **24/7 상주 모드:** `ON` *(👑 봇주 전용 · 무인 유지 · 재시작 시 현재 플리 자동 이어재생)*" if stay_247 else ""
+        mode_247_line = "\n• 📻 **24/7 상주 모드:** `ON` *(👑 봇주 전용 · 무인 유지 · 재시작 자동 이어재생)*" if stay_247 else ""
 
         if not connected or not cur_t:
             embed = discord.Embed(
@@ -2195,21 +2905,30 @@ class VoicePlayerControlView(core.SafeView):
 
         t_norm = core.normalize_playlist_track(cur_t)
         s_meta = self.player.current_stream_meta or {}
-        dur_str = _format_duration_mmss(s_meta.get("duration", 0))
-        status_badge = "⏸️ **일시정지 중**" if self.player.is_paused_flag else "🔊 **음성채널 실시간 스트리밍 중**"
+        dur_sec = int(s_meta.get("duration") or 0)
+        elapsed_sec = self.player.get_elapsed_seconds()
+        progress_line = _build_progress_bar(elapsed_sec, dur_sec, is_paused=self.player.is_paused_flag)
+        status_badge = "⏸️ **일시정지 중**" if self.player.is_paused_flag else "🔊 **실시간 스트리밍 중**"
 
         sleep_str = ""
         if self.player.sleep_until_ts and self.player.sleep_until_ts > time.time():
             rem_m = max(1, int((self.player.sleep_until_ts - time.time()) // 60) + 1)
-            sleep_str = f"  |  🌙 **취침예약:** `{rem_m}분 후 종료`"
+            sleep_str = f"  |  🌙 **취침예약:** `{rem_m}분 후`"
+
+        nxt_idx = self.player._peek_next_index()
+        prefetch_badge = ""
+        if nxt_idx is not None and nxt_idx != self.player.current_index and 0 <= nxt_idx < total_cnt:
+            if core.has_cached_voice_stream(self.player.tracks[nxt_idx]):
+                prefetch_badge = "  |  ⚡ **다음 곡:** `사전 준비 완료`"
 
         embed = discord.Embed(
-            title=f"🔊 [{vc_name}] {self.player.playlist_emoji} {self.player.playlist_name} — 순차 자동재생 대시보드"[:256],
+            title=f"🔊 [{vc_name}] {self.player.playlist_emoji} {self.player.playlist_name} — 자동재생 리모컨"[:256],
             description=(
                 f"{status_badge}  ·  **순번 `{cur_num:02d} / {total_cnt:02d}번 곡`**  ·  {deaf_badge}\n\n"
                 f"### 🎶 [{t_norm['title']}]({t_norm['url']})\n"
-                f"• 🎤 **아티스트:** `{t_norm['artist']}`  |  ⏱️ **길이:** `{dur_str}`\n"
-                f"• 🎛️ **반복 설정:** `{loop_desc}`  |  🔊 **볼륨:** `{vol_pct}%`  |  {speed_badge}{sleep_str}{mode_247_line}\n"
+                f"{progress_line}\n"
+                f"• 🎤 **아티스트:** `{t_norm['artist']}`  |  🔊 **볼륨:** `{vol_pct}%`  |  {speed_badge}\n"
+                f"• 🔁 **반복:** `{loop_desc}`  |  {filter_badge}{sleep_str}{prefetch_badge}{mode_247_line}\n"
                 f"• 🔗 **원본 바로가기:** [📺YouTube]({t_norm['yt_url']}) · [🟢Spotify]({t_norm['sp_url']}) · [☁️SoundCloud]({t_norm['sc_url']})"
             ),
             color=discord.Color.from_rgb(r, g, b),
@@ -2219,19 +2938,20 @@ class VoicePlayerControlView(core.SafeView):
         # 다음 순번 대기열 미리보기 (Up Next)
         upcoming_lines = []
         for offset in range(1, min(6, total_cnt)):
-            nxt_idx = self.player.current_index + offset
-            if nxt_idx >= total_cnt:
+            u_idx = self.player.current_index + offset
+            if u_idx >= total_cnt:
                 if self.player.loop_mode == "all" or stay_247:
-                    nxt_idx = nxt_idx % total_cnt
+                    u_idx = u_idx % total_cnt
                 else:
                     break
-            nt = self.player.tracks[nxt_idx]
+            nt = self.player.tracks[u_idx]
             nt_emoji = core.PLAYLIST_PLATFORMS.get(nt.get("platform", "YouTube"), core.PLAYLIST_PLATFORMS["YouTube"])["emoji"]
-            upcoming_lines.append(f"`#{nxt_idx + 1:02d}.` {nt_emoji} **{nt.get('title', '제목 없음')}** — `{nt.get('artist', '-')}`")
+            c_mark = " ⚡" if core.has_cached_voice_stream(nt) else ""
+            upcoming_lines.append(f"`#{u_idx + 1:02d}.` {nt_emoji} **{nt.get('title', '제목 없음')}** — `{nt.get('artist', '-')}`{c_mark}")
 
         if upcoming_lines:
             embed.add_field(
-                name="⏭️ 다음 자동재생 순번 대기열 (Up Next)",
+                name=f"⏭️ 다음 자동재생 순번 대기열 (총 {total_cnt}곡)",
                 value="\n".join(upcoming_lines)[:1024],
                 inline=False
             )
@@ -2249,12 +2969,12 @@ class VoicePlayerControlView(core.SafeView):
         embed.set_footer(text=f"플리: {self.player.playlist_owner_name} • 💡 소리가 안 들릴 땐 봇 우클릭 > [사용자 음량 100%] 확인 • {core.MUSIC_COPYRIGHT_DISCLAIMER}")
         return embed
 
-    # Row 0: 핵심 재생 컨트롤 (이전곡 / 일시정지 / 다음곡 / 음성퇴장)
+    # Row 0: 핵심 재생 컨트롤 (이전곡 / 일시정지 / 다음곡 / 처음부터 / 음성퇴장)
     @discord.ui.button(label="이전곡", style=discord.ButtonStyle.secondary, row=0)
     async def prev_track_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         new_idx = (self.player.current_index - 1) % max(1, len(self.player.tracks))
-        await self.player.skip_to(new_idx)
+        await self.player.skip_to(new_idx, refresh_panel=False)
         try:
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
@@ -2273,7 +2993,16 @@ class VoicePlayerControlView(core.SafeView):
     async def next_track_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         new_idx = (self.player.current_index + 1) % max(1, len(self.player.tracks))
-        await self.player.skip_to(new_idx)
+        await self.player.skip_to(new_idx, refresh_panel=False)
+        try:
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        except Exception:
+            pass
+
+    @discord.ui.button(label="처음부터", style=discord.ButtonStyle.secondary, row=0)
+    async def rewind_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        await self.player.seek_to_seconds(0, refresh_panel=False)
         try:
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
@@ -2295,13 +3024,14 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    # Row 1: 재생 모드 & 편의 기능 (전체반복 / 셔플 / 취침예약 / 플리담기)
+    # Row 1: 재생 모드 & 대기열 편의 기능 (전체반복 / 셔플 / 곡추가 / 대기열 / 플리담기)
     @discord.ui.button(label="전체반복", style=discord.ButtonStyle.success, row=1)
     async def loop_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         order = ["all", "one"] if getattr(self.player, "stay_247", False) else ["all", "one", "off"]
         cur = self.player.loop_mode
         self.player.loop_mode = order[(order.index(cur) + 1) % len(order)] if cur in order else "all"
         self.player._schedule_persist_247()
+        self.player._schedule_prefetch_next(self.player._play_generation)
         try:
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
@@ -2317,30 +3047,25 @@ class VoicePlayerControlView(core.SafeView):
                 self.player.tracks = ([cur_track] if cur_track else []) + rest
                 self.player.current_index = 0
                 self.player._schedule_persist_247()
+                self.player._schedule_prefetch_next(self.player._play_generation)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="취침예약", style=discord.ButtonStyle.secondary, row=1)
-    async def sleep_timer_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+    @discord.ui.button(label="➕ 곡추가", style=discord.ButtonStyle.primary, row=1)
+    async def quick_add_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if getattr(self.player, "stay_247", False) and not await _is_bot_owner(interaction.client, interaction.user):
             await core.safe_send_response(
                 interaction,
-                "🔒 현재 **👑 봇 주인이 24/7 상주 모드**를 켜두어 일반 멤버는 취침 타이머를 설정할 수 없습니다.",
+                "🔒 현재 **👑 봇 주인이 24/7 상주 모드**를 켜두어 일반 멤버는 대기열에 곡을 추가할 수 없습니다.",
                 ephemeral=True,
             )
             return
-        # 클릭 시 0분(해제) -> 15분 -> 30분 -> 60분 순환
-        now_ts = time.time()
-        rem = (self.player.sleep_until_ts - now_ts) / 60.0 if (self.player.sleep_until_ts and self.player.sleep_until_ts > now_ts) else 0
-        if rem <= 0:
-            next_min = 15
-        elif rem <= 16:
-            next_min = 30
-        elif rem <= 31:
-            next_min = 60
-        else:
-            next_min = 0
-        self.player.set_sleep_timer(next_min)
-        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        await interaction.response.send_modal(VoiceQuickPlayModal(self.player))
+
+    @discord.ui.button(label="📜 대기열", style=discord.ButtonStyle.secondary, row=1)
+    async def queue_view_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cur_page = self.player.current_index // 10 if self.player else 0
+        q_view = VoiceQueueView(self.player, page=cur_page)
+        await core.safe_send_response(interaction, embed=q_view.build_embed(), view=q_view, ephemeral=True)
 
     @discord.ui.button(label="플리담기", style=discord.ButtonStyle.success, row=1)
     async def grab_current_track_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2385,19 +3110,19 @@ class VoicePlayerControlView(core.SafeView):
             await core.safe_defer(interaction)
             return
         await core.safe_defer(interaction)
-        await self.player.skip_to(int(val))
+        await self.player.skip_to(int(val), refresh_panel=False)
         try:
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 
-    # Row 3: 음량 조절 & 재생 배속
-    @discord.ui.button(label="🔉 볼륨 -15%", style=discord.ButtonStyle.secondary, row=3)
+    # Row 3: 음량 조절 & 재생 배속 & 음향효과 & 취침예약
+    @discord.ui.button(label="🔉 -15%", style=discord.ButtonStyle.secondary, row=3)
     async def vol_down_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.player.adjust_volume(-0.15)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔊 볼륨 +15%", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="🔊 +15%", style=discord.ButtonStyle.secondary, row=3)
     async def vol_up_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.player.adjust_volume(+0.15)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
@@ -2412,13 +3137,50 @@ class VoicePlayerControlView(core.SafeView):
         except ValueError:
             nxt_idx = 0
         nxt_speed = speeds[nxt_idx]
-        await self.player.set_playback_speed(nxt_speed)
+        await self.player.set_playback_speed(nxt_speed, refresh_panel=False)
         try:
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
 
-    # Row 4: 헤드셋(청각 차단) 토글, 오디오 재연결, 24/7 상주 모드(봇주 전용)
+    @discord.ui.button(label="🎛️ 원음", style=discord.ButtonStyle.secondary, row=3)
+    async def eq_filter_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction)
+        cur_f = getattr(self.player, "audio_filter", "off")
+        try:
+            nxt_idx = (VOICE_AUDIO_FILTER_ORDER.index(cur_f) + 1) % len(VOICE_AUDIO_FILTER_ORDER)
+        except ValueError:
+            nxt_idx = 0
+        await self.player.set_audio_filter(VOICE_AUDIO_FILTER_ORDER[nxt_idx], refresh_panel=False)
+        try:
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+        except Exception:
+            pass
+
+    @discord.ui.button(label="취침예약", style=discord.ButtonStyle.secondary, row=3)
+    async def sleep_timer_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if getattr(self.player, "stay_247", False) and not await _is_bot_owner(interaction.client, interaction.user):
+            await core.safe_send_response(
+                interaction,
+                "🔒 현재 **👑 봇 주인이 24/7 상주 모드**를 켜두어 일반 멤버는 취침 타이머를 설정할 수 없습니다.",
+                ephemeral=True,
+            )
+            return
+        # 클릭 시 0분(해제) -> 15분 -> 30분 -> 60분 순환
+        now_ts = time.time()
+        rem = (self.player.sleep_until_ts - now_ts) / 60.0 if (self.player.sleep_until_ts and self.player.sleep_until_ts > now_ts) else 0
+        if rem <= 0:
+            next_min = 15
+        elif rem <= 16:
+            next_min = 30
+        elif rem <= 31:
+            next_min = 60
+        else:
+            next_min = 0
+        self.player.set_sleep_timer(next_min)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    # Row 4: 헤드셋(청각 차단) 토글, 오디오 재연결(캐시 갱신), 24/7 상주 모드(봇주 전용), 새로고침
     @discord.ui.button(label="🎧 헤드셋끔", style=discord.ButtonStyle.secondary, row=4)
     async def toggle_deaf_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
@@ -2431,7 +3193,8 @@ class VoicePlayerControlView(core.SafeView):
     @discord.ui.button(label="🔄 재연결", style=discord.ButtonStyle.primary, row=4)
     async def refresh_audio_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        await self.player.skip_to(self.player.current_index)
+        resume_sec = self.player.get_elapsed_seconds()
+        await self.player.skip_to(self.player.current_index, seek_sec=resume_sec, bypass_cache=True, refresh_panel=False)
         try:
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
@@ -2450,7 +3213,7 @@ class VoicePlayerControlView(core.SafeView):
         if interaction.message and getattr(interaction.message, "id", None):
             self.player.control_message = interaction.message
             self.player._last_control_message_id = int(interaction.message.id)
-        ok, msg = await self.player.set_stay_247(not self.player.stay_247)
+        _ok, msg = await self.player.set_stay_247(not self.player.stay_247)
         try:
             await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
@@ -2459,6 +3222,10 @@ class VoicePlayerControlView(core.SafeView):
             await interaction.followup.send(msg, ephemeral=True)
         except Exception:
             pass
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=4)
+    async def refresh_panel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 async def start_voice_playlist_from_interaction(
@@ -6277,7 +7044,7 @@ class MusicCog(commands.Cog):
 
         await core.safe_defer(interaction)
         player = get_voice_player(self.bot, interaction.guild)
-        ok, msg = await player.set_playback_speed(val)
+        _ok, msg = await player.set_playback_speed(val)
         embed = discord.Embed(
             title="⚡ 플레이리스트 재생 배속 설정",
             description=msg,
@@ -6286,6 +7053,37 @@ class MusicCog(commands.Cog):
         )
         embed.set_footer(text=f"설정 변경자: {interaction.user.display_name}")
         await core.safe_send_response(interaction, embed=embed)
+
+    @app_commands.command(name="음향효과", description="음성채널 음악의 음향 효과(EQ 프리셋)를 실시간으로 변경합니다.")
+    @app_commands.describe(프리셋="적용할 음향 효과 프리셋")
+    @app_commands.choices(프리셋=[
+        app_commands.Choice(name="🎵 원음 (기본)", value="off"),
+        app_commands.Choice(name="🔊 베이스 부스트", value="bass"),
+        app_commands.Choice(name="✨ 나이트코어", value="nightcore"),
+        app_commands.Choice(name="🌙 로파이", value="lofi"),
+        app_commands.Choice(name="🎤 보컬 강조", value="vocal"),
+        app_commands.Choice(name="☁️ 부드럽게", value="soft"),
+    ])
+    async def audio_filter_cmd(self, interaction: discord.Interaction, 프리셋: str = "off"):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 음성채널 음향 효과는 서버(길드)에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        can_ctrl, ctrl_err = _can_control_voice_player(interaction.user, interaction.guild)
+        if not can_ctrl:
+            await core.safe_send_response(interaction, ctrl_err, ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        player = get_voice_player(self.bot, interaction.guild)
+        _ok, msg = await player.set_audio_filter(프리셋)
+        embed = discord.Embed(
+            title="🎛️ 음성채널 음향 효과 설정",
+            description=msg,
+            color=discord.Color.blurple(),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        embed.set_footer(text=f"설정 변경자: {interaction.user.display_name}")
+        await core.safe_send_response(interaction, embed=embed)
+
 
 async def setup(bot):
     try:

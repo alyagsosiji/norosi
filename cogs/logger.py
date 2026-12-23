@@ -170,6 +170,42 @@ CHANNEL_TYPE_KR = {
 if hasattr(discord.ChannelType, "media"):
     CHANNEL_TYPE_KR[discord.ChannelType.media] = "미디어 채널"
 
+_CHANNEL_TYPE_ID_KR = {
+    0: "채팅 채널",
+    1: "DM",
+    2: "음성 채널",
+    3: "그룹 DM",
+    4: "카테고리",
+    5: "공지 채널",
+    10: "공지 스레드",
+    11: "공개 스레드",
+    12: "비공개 스레드",
+    13: "스테이지 채널",
+    14: "디렉토리 채널",
+    15: "포럼 채널",
+    16: "미디어 채널",
+}
+
+
+def format_channel_type_kr(ch_type: Any) -> str:
+    """discord.ChannelType 또는 숫자/알 수 없는 채널 유형을 깔끔한 한국어로 변환합니다."""
+    try:
+        if ch_type in CHANNEL_TYPE_KR:
+            return CHANNEL_TYPE_KR[ch_type]
+    except TypeError:
+        pass
+    raw_val = getattr(ch_type, "value", ch_type)
+    if isinstance(raw_val, int) and raw_val in _CHANNEL_TYPE_ID_KR:
+        return _CHANNEL_TYPE_ID_KR[raw_val]
+    raw_name = str(getattr(ch_type, "name", ch_type) or "").replace("ChannelType.", "").strip().lower()
+    m_unk = re.fullmatch(r"unknown_(\d+)", raw_name)
+    if m_unk:
+        code = int(m_unk.group(1))
+        return _CHANNEL_TYPE_ID_KR.get(code, f"기타 채널 (유형 #{code})")
+    if isinstance(raw_val, int):
+        return f"기타 채널 (유형 #{raw_val})"
+    return raw_name or "알 수 없는 채널"
+
 
 def normalize_guild_log_cfg(raw_cfg: dict | None) -> dict:
     """core.normalize_server_log_config를 호출하여 항상 최신 스키마를 보장합니다."""
@@ -1045,6 +1081,129 @@ class ServerLogHubView(core.SafeView):
             )
 
 
+# Discord API AuditLogEvent 숫자 ID -> 표준 액션 키 매핑 (discord.py 미등록 신규 코드 unknown_<N> 대응)
+AUDIT_LOG_ACTION_ID_TO_NAME: dict[int, str] = {
+    1: "guild_update",
+    10: "channel_create",
+    11: "channel_update",
+    12: "channel_delete",
+    13: "overwrite_create",
+    14: "overwrite_update",
+    15: "overwrite_delete",
+    20: "kick",
+    21: "member_prune",
+    22: "ban",
+    23: "unban",
+    24: "member_update",
+    25: "member_role_update",
+    26: "member_move",
+    27: "member_disconnect",
+    28: "bot_add",
+    30: "role_create",
+    31: "role_update",
+    32: "role_delete",
+    40: "invite_create",
+    41: "invite_update",
+    42: "invite_delete",
+    50: "webhook_create",
+    51: "webhook_update",
+    52: "webhook_delete",
+    60: "emoji_create",
+    61: "emoji_update",
+    62: "emoji_delete",
+    72: "message_delete",
+    73: "message_bulk_delete",
+    74: "message_pin",
+    75: "message_unpin",
+    80: "integration_create",
+    81: "integration_update",
+    82: "integration_delete",
+    83: "stage_instance_create",
+    84: "stage_instance_update",
+    85: "stage_instance_delete",
+    90: "sticker_create",
+    91: "sticker_update",
+    92: "sticker_delete",
+    100: "scheduled_event_create",
+    101: "scheduled_event_update",
+    102: "scheduled_event_delete",
+    110: "thread_create",
+    111: "thread_update",
+    112: "thread_delete",
+    121: "app_command_permission_update",
+    130: "soundboard_sound_create",
+    131: "soundboard_sound_update",
+    132: "soundboard_sound_delete",
+    140: "automod_rule_create",
+    141: "automod_rule_update",
+    142: "automod_rule_delete",
+    143: "automod_block_message",
+    144: "automod_flag_message",
+    145: "automod_timeout_member",
+    146: "automod_quarantine_user",
+    150: "creator_monetization_request_created",
+    151: "creator_monetization_terms_accepted",
+    163: "onboarding_prompt_create",
+    164: "onboarding_prompt_update",
+    165: "onboarding_prompt_delete",
+    166: "onboarding_create",
+    167: "onboarding_update",
+    171: "guild_home_feature_item",
+    172: "guild_home_remove_item",
+    180: "harmful_links_blocked_message",
+    190: "home_settings_create",
+    191: "home_settings_update",
+    192: "voice_channel_status_create",
+    193: "voice_channel_status_delete",
+    194: "clyde_ai_profile_update",
+    200: "guild_scheduled_event_exception_create",
+    201: "guild_scheduled_event_exception_update",
+    202: "guild_scheduled_event_exception_delete",
+    210: "guild_member_verification_update",
+    211: "guild_profile_update",
+    212: "guild_migrate_pin_permission",
+    213: "guild_migrate_bypass_slowmode_permission",
+}
+
+# 라이브러리 버전/API 명칭 차이를 표준 키로 통일하기 위한 별칭 테이블
+_AUDIT_LOG_ACTION_ALIASES: dict[str, str] = {
+    "channel_overwrite_create": "overwrite_create",
+    "channel_overwrite_update": "overwrite_update",
+    "channel_overwrite_delete": "overwrite_delete",
+    "member_kick": "kick",
+    "member_ban_add": "ban",
+    "member_ban_remove": "unban",
+    "guild_scheduled_event_create": "scheduled_event_create",
+    "guild_scheduled_event_update": "scheduled_event_update",
+    "guild_scheduled_event_delete": "scheduled_event_delete",
+    "application_command_permission_update": "app_command_permission_update",
+    "guild_soundboard_sound_create": "soundboard_sound_create",
+    "guild_soundboard_sound_update": "soundboard_sound_update",
+    "guild_soundboard_sound_delete": "soundboard_sound_delete",
+    "auto_moderation_rule_create": "automod_rule_create",
+    "auto_moderation_rule_update": "automod_rule_update",
+    "auto_moderation_rule_delete": "automod_rule_delete",
+    "auto_moderation_block_message": "automod_block_message",
+    "auto_moderation_flag_to_channel": "automod_flag_message",
+    "auto_moderation_user_communication_disabled": "automod_timeout_member",
+    "auto_moderation_quarantine_user": "automod_quarantine_user",
+    "guild_onboarding_prompt_create": "onboarding_prompt_create",
+    "guild_onboarding_prompt_update": "onboarding_prompt_update",
+    "guild_onboarding_prompt_delete": "onboarding_prompt_delete",
+    "guild_onboarding_question_create": "onboarding_prompt_create",
+    "guild_onboarding_question_update": "onboarding_prompt_update",
+    "guild_onboarding_question_delete": "onboarding_prompt_delete",
+    "guild_onboarding_create": "onboarding_create",
+    "guild_onboarding_update": "onboarding_update",
+    "guild_home_settings_create": "home_settings_create",
+    "guild_home_settings_update": "home_settings_update",
+    "voice_channel_status_update": "voice_channel_status_create",
+    "scheduled_event_exception_create": "guild_scheduled_event_exception_create",
+    "scheduled_event_exception_update": "guild_scheduled_event_exception_update",
+    "scheduled_event_exception_delete": "guild_scheduled_event_exception_delete",
+    "member_verification_update": "guild_member_verification_update",
+}
+
 AUDIT_LOG_ACTION_KOREAN = {
     "guild_update": "서버 설정 변경",
     "channel_create": "채널 생성",
@@ -1104,7 +1263,7 @@ AUDIT_LOG_ACTION_KOREAN = {
     "soundboard_sound_create": "사운드보드 사운드 추가",
     "soundboard_sound_update": "사운드보드 사운드 수정",
     "soundboard_sound_delete": "사운드보드 사운드 삭제",
-    "voice_channel_status_create": "음성 채널 상태 생성",
+    "voice_channel_status_create": "음성 채널 상태 설정",
     "voice_channel_status_update": "음성 채널 상태 변경",
     "voice_channel_status_delete": "음성 채널 상태 삭제",
     "hang_status_create": "음성 채널 활동 상태 설정",
@@ -1114,14 +1273,70 @@ AUDIT_LOG_ACTION_KOREAN = {
     "onboarding_prompt_delete": "온보딩 질문 삭제",
     "onboarding_create": "서버 온보딩 생성",
     "onboarding_update": "서버 온보딩 설정 변경",
+    "guild_home_feature_item": "서버 홈 항목 추천(고정)",
+    "guild_home_remove_item": "서버 홈 항목 추천 해제",
+    "harmful_links_blocked_message": "유해 링크 자동 차단",
     "home_settings_create": "서버 가이드(홈) 생성",
     "home_settings_update": "서버 가이드(홈) 설정 변경",
+    "clyde_ai_profile_update": "Clyde AI 프로필 설정 변경",
+    "guild_scheduled_event_exception_create": "반복 이벤트 일정 예외 생성",
+    "guild_scheduled_event_exception_update": "반복 이벤트 일정 예외 수정",
+    "guild_scheduled_event_exception_delete": "반복 이벤트 일정 예외 삭제",
+    "guild_member_verification_update": "멤버 가입 심사(인증) 설정 변경",
+    "guild_profile_update": "서버 프로필(태그/배지) 변경",
+    "guild_migrate_pin_permission": "메시지 고정 권한 자동 마이그레이션",
+    "guild_migrate_bypass_slowmode_permission": "슬로우 모드 무시 권한 자동 마이그레이션",
     "guild_incident_action_update": "서버 보안 조치(레이드 방어/초대·DM 제한) 변경",
     "creator_monetization_request_created": "크리에이터 수익화 신청 생성",
     "creator_monetization_terms_accepted": "크리에이터 수익화 약관 동의",
     "role_subscription_template_create": "역할 구독 템플릿 생성",
     "role_subscription_template_update": "역할 구독 템플릿 수정",
 }
+
+
+def resolve_audit_log_action_key(action: Any) -> tuple[str, Optional[int]]:
+    """AuditLogAction(또는 discord.py unknown_<N> / 숫자 코드)을 표준 snake_case 키와 숫자 ID로 정규화합니다."""
+    action_id: Optional[int] = None
+    if isinstance(action, int) and not isinstance(action, bool):
+        action_id = int(action)
+    else:
+        raw_val = getattr(action, "value", None)
+        if isinstance(raw_val, int) and not isinstance(raw_val, bool):
+            action_id = int(raw_val)
+
+    raw_name = getattr(action, "name", None)
+    if not isinstance(raw_name, str) or not raw_name:
+        raw_name = str(action or "")
+    cleaned = raw_name.replace("AuditLogAction.", "").strip().lower()
+
+    if action_id is None:
+        m_unk = re.fullmatch(r"unknown_(\d+)", cleaned)
+        if m_unk:
+            action_id = int(m_unk.group(1))
+        elif cleaned.isdigit():
+            action_id = int(cleaned)
+
+    if action_id is not None and action_id in AUDIT_LOG_ACTION_ID_TO_NAME:
+        return AUDIT_LOG_ACTION_ID_TO_NAME[action_id], action_id
+
+    canonical = _AUDIT_LOG_ACTION_ALIASES.get(cleaned, cleaned)
+    return canonical, action_id
+
+
+def format_audit_log_action_kr(action: Any) -> str:
+    """감사 로그 액션을 읽기 쉬운 한국어 제목으로 변환합니다 (미등록 신규 코드도 깔끔하게 표시)."""
+    key, action_id = resolve_audit_log_action_key(action)
+    if key in AUDIT_LOG_ACTION_KOREAN:
+        return AUDIT_LOG_ACTION_KOREAN[key]
+    if action_id is not None:
+        return f"기타 서버 감사 이벤트 (코드 #{action_id})"
+    if not key or key == "none":
+        return "기타 서버 감사 이벤트"
+    if key.startswith("unknown_"):
+        suffix = key.split("_", 1)[1]
+        return f"기타 서버 감사 이벤트 (코드 #{suffix})"
+    return key.replace("_", " ")
+
 
 PERM_KR_MAP = {
     "administrator": "관리자",
@@ -1136,7 +1351,9 @@ PERM_KR_MAP = {
     "manage_emojis": "이모지 관리",
     "manage_emojis_and_stickers": "이모지/스티커 관리",
     "manage_expressions": "표현(이모지/스티커/사운드보드) 관리",
+    "manage_guild_expressions": "표현(이모지/스티커/사운드보드) 관리",
     "create_expressions": "표현(이모지/스티커/사운드보드) 만들기",
+    "create_guild_expressions": "표현(이모지/스티커/사운드보드) 만들기",
     "manage_webhooks": "웹훅 관리",
     "view_audit_log": "감사 로그 보기",
     "view_channel": "채널 보기",
@@ -1150,7 +1367,9 @@ PERM_KR_MAP = {
     "attach_files": "파일 첨부",
     "add_reactions": "반응 추가",
     "use_external_emojis": "외부 이모지 사용",
+    "external_emojis": "외부 이모지 사용",
     "use_external_stickers": "외부 스티커 사용",
+    "external_stickers": "외부 스티커 사용",
     "use_external_apps": "외부 앱 사용",
     "mention_everyone": "@everyone, @here 멘션",
     "manage_messages": "메시지 관리",
@@ -1202,6 +1421,7 @@ CONTENT_FILTER_KR = {
 
 ATTR_KR_MAP = {
     "name": "이름",
+    "title": "제목",
     "topic": "채널 주제",
     "rate_limit_per_user": "슬로우 모드",
     "slowmode_delay": "슬로우 모드",
@@ -1209,35 +1429,73 @@ ATTR_KR_MAP = {
     "nsfw": "연령 제한(NSFW)",
     "bitrate": "음성 비트레이트",
     "user_limit": "음성 인원 제한",
+    "rtc_region": "음성 서버 지역",
+    "video_quality_mode": "비디오 화질 모드",
+    "position": "정렬 위치",
+    "parent_id": "상위 카테고리",
+    "category": "상위 카테고리",
     "color": "역할 색상",
     "colour": "역할 색상",
+    "colors": "역할 스타일 색상",
+    "primary_color": "역할 주 색상",
+    "secondary_color": "역할 보조 색상",
+    "tertiary_color": "역할 3차 색상",
     "hoist": "역할 멤버 분리 표시",
     "mentionable": "역할 멘션 허용",
     "permissions": "역할 권한",
+    "unicode_emoji": "역할 이모지",
+    "display_icon": "역할 아이콘",
     "icon": "아이콘",
+    "icon_hash": "아이콘",
     "banner": "배너",
+    "banner_hash": "배너",
+    "custom_banner_hash": "프로필 커스텀 배너",
     "splash": "초대 배경",
+    "splash_hash": "초대 배경",
     "discovery_splash": "발견 배경",
-    "description": "서버 설명",
+    "discovery_splash_hash": "발견 배경",
+    "avatar": "아바타",
+    "avatar_hash": "아바타",
+    "image": "이미지",
+    "image_hash": "이미지",
+    "description": "설명",
     "preferred_locale": "기본 언어",
     "verification_level": "보안/인증 수준",
     "explicit_content_filter": "유해 콘텐츠 필터",
     "default_notifications": "기본 알림 설정",
     "afk_timeout": "잠수(AFK) 시간",
     "afk_channel": "잠수(AFK) 채널",
+    "afk_channel_id": "잠수(AFK) 채널",
     "system_channel": "시스템 채널",
+    "system_channel_id": "시스템 채널",
+    "system_channel_flags": "시스템 채널 알림 옵션",
     "rules_channel": "규칙 채널",
+    "rules_channel_id": "규칙 채널",
     "public_updates_channel": "업데이트 채널",
+    "public_updates_channel_id": "업데이트 채널",
     "safety_alerts_channel": "보안 알림 채널",
+    "safety_alerts_channel_id": "보안 알림 채널",
+    "widget_enabled": "서버 위젯 활성화",
+    "widget_channel": "서버 위젯 채널",
+    "widget_channel_id": "서버 위젯 채널",
+    "premium_progress_bar_enabled": "부스트 진행 바 표시",
+    "owner": "서버 소유자",
+    "owner_id": "서버 소유자",
+    "features": "서버 기능 플래그",
     "mfa_level": "2단계 인증(MFA) 요구",
     "nick": "별명(닉네임)",
     "mute": "서버 음소거",
     "deaf": "서버 헤드셋 음소거",
+    "suppress": "스테이지 발언 제한",
+    "timed_out_until": "타임아웃(활동 제한)",
     "communication_disabled_until": "타임아웃(활동 제한)",
     "invites_disabled_until": "초대 일시 중지(레이드 방어)",
     "dms_disabled_until": "DM 일시 중지(레이드 방어)",
+    "incidents_data": "서버 보안 조치(레이드 방어)",
+    "raid_alerts_disabled": "레이드 경고 알림 비활성화",
     "roles": "역할 목록",
     "type": "유형",
+    "flags": "플래그",
     "vanity_url_code": "커스텀 초대 코드(Vanity)",
     "archived": "보관 상태",
     "locked": "잠금 상태",
@@ -1249,27 +1507,212 @@ ATTR_KR_MAP = {
     "default_forum_layout": "포럼 기본 레이아웃",
     "status": "상태 메시지",
     "volume": "사운드 볼륨",
+    "sound_id": "사운드 ID",
     "emoji_name": "이모지",
+    "emoji_id": "커스텀 이모지 ID",
+    "tags": "관련 이모지/태그",
+    "format_type": "파일 형식",
     "prompts": "온보딩 질문 목록",
+    "options": "선택지 목록",
+    "single_select": "단일 선택 여부",
+    "required": "필수 응답 여부",
+    "in_onboarding": "온보딩 표시 여부",
+    "mode": "동작 모드",
     "default_channel_ids": "온보딩 기본 채널",
     "welcome_message": "서버 가이드 환영 메시지",
+    "new_member_actions": "신규 멤버 안내 작업",
+    "resource_channels": "리소스 채널",
     "enabled": "활성화 상태",
     "allow": "허용된 권한",
     "deny": "거부된 권한",
+    "event_type": "감지 이벤트 유형",
+    "trigger_type": "감지 트리거 유형",
+    "trigger_metadata": "오토모드 감지 설정",
+    "actions": "적용 조치 목록",
+    "exempt_roles": "예외 역할",
+    "exempt_channels": "예외 채널",
+    "channel_id": "대상 채널",
+    "channel": "대상 채널",
+    "code": "초대 코드",
+    "max_uses": "최대 사용 횟수",
+    "max_age": "만료 시간",
+    "temporary": "임시 멤버 여부",
+    "uses": "사용 횟수",
+    "inviter": "초대자",
+    "inviter_id": "초대자",
+    "scheduled_start_time": "예정 시작 시각",
+    "scheduled_end_time": "예정 종료 시각",
+    "is_canceled": "일정 취소 여부",
+    "recurrence_rule": "반복 일정 규칙",
+    "privacy_level": "공개 범위",
+    "entity_type": "이벤트 장소 유형",
+    "location": "이벤트 장소",
+    "form_fields": "가입 심사 질문 항목",
+    "manual_approval_enabled": "수동 승인 활성화",
+    "version": "양식 버전",
+    "tag": "서버 태그",
+    "badge": "서버 배지",
+    "badge_hash": "서버 배지 이미지",
+    "badge_color_primary": "배지 주 색상",
+    "badge_color_secondary": "배지 보조 색상",
+    "brand_color_primary": "프로필 브랜드 주 색상",
+    "brand_color_secondary": "프로필 브랜드 보조 색상",
+    "traits": "서버 특성/태그",
+    "visibility": "프로필 공개 범위",
+    "game_application_ids": "연결된 게임 앱",
+    "wildcard_descriptors": "서버 키워드",
+    "expire_behavior": "만료 시 동작",
+    "expire_grace_period": "만료 유예 기간",
+    "enable_emoticons": "이모티콘 동기화",
 }
+
+_AUDIT_ENUM_VALUE_KR: dict[str, dict[Any, str]] = {
+    "mfa_level": {0: "미요구", 1: "관리자 2단계 인증 필수", "disabled": "미요구", "require_2fa": "관리자 2단계 인증 필수", "none": "미요구", "elevated": "관리자 2단계 인증 필수"},
+    "video_quality_mode": {1: "자동", 2: "720p(고화질)", "auto": "자동", "full": "720p(고화질)"},
+    "default_sort_order": {0: "최근 활동순", 1: "생성일순", "latest_activity": "최근 활동순", "creation_date": "생성일순"},
+    "default_forum_layout": {0: "미설정", 1: "목록 보기", 2: "갤러리 보기", "not_set": "미설정", "list_view": "목록 보기", "gallery_view": "갤러리 보기"},
+    "privacy_level": {2: "서버 멤버 전용", "guild_only": "서버 멤버 전용"},
+    "entity_type": {1: "스테이지 채널", 2: "음성 채널", 3: "외부 장소/링크", "stage_instance": "스테이지 채널", "voice": "음성 채널", "external": "외부 장소/링크"},
+    "trigger_type": {
+        1: "금지어 키워드",
+        3: "스팸 메시지",
+        4: "기본 제공 금지어 프리셋",
+        5: "멘션 도배",
+        6: "멤버 프로필 키워드",
+        "keyword": "금지어 키워드",
+        "spam": "스팸 메시지",
+        "keyword_preset": "기본 제공 금지어 프리셋",
+        "mention_spam": "멘션 도배",
+        "member_profile": "멤버 프로필 키워드",
+    },
+    "event_type": {
+        1: "메시지 전송",
+        2: "멤버 프로필 변경",
+        "message_send": "메시지 전송",
+        "member_update": "멤버 프로필 변경",
+    },
+    "visibility": {
+        0: "비공개",
+        1: "공개",
+        2: "제한 공개",
+    },
+}
+
+_HEX_COLOR_ATTRS = frozenset({
+    "color",
+    "colour",
+    "primary_color",
+    "secondary_color",
+    "tertiary_color",
+    "brand_color_primary",
+    "brand_color_secondary",
+    "badge_color_primary",
+    "badge_color_secondary",
+})
+
+
+def _format_audit_value_kr(attr: str, val: Any, guild: Any = None) -> str:
+    """감사 로그 개별 속성 값을 사람이 읽기 쉬운 한국어 문자열로 정리합니다 (unknown_<N> 노출 방지)."""
+    if val is None:
+        return "(없음)"
+    if isinstance(val, bool):
+        return "활성화" if val else "비활성화"
+    if isinstance(val, datetime.datetime):
+        dt = val.astimezone(core.KST) if val.tzinfo else val.replace(tzinfo=datetime.timezone.utc).astimezone(core.KST)
+        return dt.strftime("%Y-%m-%d %H:%M:%S KST")
+    if attr == "type":
+        return format_channel_type_kr(val)
+    if attr in _HEX_COLOR_ATTRS:
+        if hasattr(val, "value") and isinstance(val.value, int):
+            return f"#{val.value:06x}" if val.value else "기본값"
+        if isinstance(val, int):
+            return f"#{val:06x}" if val else "기본값"
+    if attr in _AUDIT_ENUM_VALUE_KR:
+        enum_map = _AUDIT_ENUM_VALUE_KR[attr]
+        raw_v = getattr(val, "value", val)
+        raw_n = str(getattr(val, "name", "") or "").lower()
+        if raw_v in enum_map:
+            return enum_map[raw_v]
+        if raw_n in enum_map:
+            return enum_map[raw_n]
+    if attr.endswith("_channel_id") or attr in ("channel_id", "parent_id"):
+        try:
+            cid = int(val)
+            ch_obj = guild.get_channel(cid) if guild and hasattr(guild, "get_channel") else None
+            if ch_obj is not None:
+                return f"#{getattr(ch_obj, 'name', cid)}"
+            return f"<#{cid}>"
+        except (ValueError, TypeError):
+            pass
+    if isinstance(val, dict):
+        parts = []
+        for k, v in list(val.items())[:6]:
+            if v is None or v == "":
+                continue
+            k_kr = ATTR_KR_MAP.get(str(k), str(k))
+            v_str = _format_audit_value_kr(str(k), v, guild=guild)
+            parts.append(f"{k_kr}: {v_str}")
+        return ", ".join(parts)[:160] if parts else "(세부 항목)"
+    if isinstance(val, (list, tuple, set)):
+        items = list(val)
+        if not items:
+            return "(없음)"
+        rendered = []
+        for item in items[:10]:
+            if isinstance(item, dict):
+                lbl = item.get("label") or item.get("name") or item.get("title") or item.get("id")
+                rendered.append(str(lbl) if lbl is not None else _format_audit_value_kr("", item, guild=guild))
+            elif hasattr(item, "name") and getattr(item, "name", None):
+                rendered.append(str(item.name))
+            else:
+                rendered.append(_format_audit_value_kr("", item, guild=guild))
+        suffix = f" 외 {len(items) - 10}개" if len(items) > 10 else ""
+        return (", ".join(rendered) + suffix)[:160]
+
+    # discord.py Enum / EnumValue(unknown_<N>) 정리
+    enum_name = getattr(val, "name", None)
+    enum_val = getattr(val, "value", None)
+    if isinstance(enum_name, str) and enum_val is not None:
+        m_unk = re.fullmatch(r"unknown_(\d+)", enum_name.lower())
+        if m_unk:
+            return f"코드 #{m_unk.group(1)}"
+        return enum_name.replace("_", " ")
+
+    s = str(val)
+    m_unk_str = re.search(r"(?:[A-Za-z0-9_]+\.)?unknown_(\d+)$", s.strip())
+    if m_unk_str:
+        return f"코드 #{m_unk_str.group(1)}"
+    return s[:120]
 
 
 def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
     """감사 로그 항목의 세부 변경 내역(diff) 및 삭제된 원본 속성(before)을 읽기 쉬운 한국어로 포맷팅"""
     diff_lines = []
+    guild = getattr(entry, "guild", None)
     has_after = hasattr(entry, "after") and bool(entry.after)
     has_before = hasattr(entry, "before") and bool(entry.before)
-    if not has_after and not has_before:
-        return diff_lines
 
     after_dict = dict(entry.after) if has_after else {}
     before_dict = dict(entry.before) if has_before else {}
-    raw_action = str(getattr(entry, "action", "")).replace("AuditLogAction.", "")
+
+    # discord.py가 미등록 액션의 변경 목록을 _changes에만 보존한 경우 폴백 추출
+    if not after_dict and not before_dict:
+        raw_changes = getattr(entry, "_changes", None)
+        if isinstance(raw_changes, list):
+            for ch_item in raw_changes:
+                if isinstance(ch_item, dict) and "key" in ch_item:
+                    k = str(ch_item["key"])
+                    if "old_value" in ch_item:
+                        before_dict[k] = ch_item.get("old_value")
+                    if "new_value" in ch_item:
+                        after_dict[k] = ch_item.get("new_value")
+            has_after = bool(after_dict)
+            has_before = bool(before_dict)
+
+    if not has_after and not has_before:
+        return diff_lines
+
+    raw_action, _ = resolve_audit_log_action_key(getattr(entry, "action", ""))
     is_delete_action = raw_action.endswith("_delete") or (has_before and not has_after)
 
     all_keys = list(dict.fromkeys(list(after_dict.keys()) + list(before_dict.keys())))
@@ -1318,7 +1761,7 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
                 diff_lines.append(f"• **삭제된 오토모드 조치 수:** `{len(b_val)}개`")
             else:
                 kr_name = ATTR_KR_MAP.get(attr, attr)
-                diff_lines.append(f"• **삭제 전 {kr_name}:** `{str(b_val)[:120]}`")
+                diff_lines.append(f"• **삭제 전 {kr_name}:** `{_format_audit_value_kr(attr, b_val, guild=guild)}`")
             continue
 
         if attr == "name":
@@ -1364,16 +1807,16 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
             else:
                 diff_lines.append("• **역할 권한(Permissions) 변경**")
         elif attr == "verification_level":
-            b_vl = VERIFICATION_LEVEL_KR.get(b_val, str(b_val))
-            a_vl = VERIFICATION_LEVEL_KR.get(val, str(val))
+            b_vl = VERIFICATION_LEVEL_KR.get(b_val, _format_audit_value_kr(attr, b_val, guild=guild))
+            a_vl = VERIFICATION_LEVEL_KR.get(val, _format_audit_value_kr(attr, val, guild=guild))
             diff_lines.append(f"• **보안/인증 수준:** `{b_vl}` ➡️ `{a_vl}`")
         elif attr == "default_notifications":
-            b_dn = NOTIFICATION_LEVEL_KR.get(b_val, str(b_val))
-            a_dn = NOTIFICATION_LEVEL_KR.get(val, str(val))
+            b_dn = NOTIFICATION_LEVEL_KR.get(b_val, _format_audit_value_kr(attr, b_val, guild=guild))
+            a_dn = NOTIFICATION_LEVEL_KR.get(val, _format_audit_value_kr(attr, val, guild=guild))
             diff_lines.append(f"• **기본 알림:** `{b_dn}` ➡️ `{a_dn}`")
         elif attr == "explicit_content_filter":
-            b_ec = CONTENT_FILTER_KR.get(b_val, str(b_val))
-            a_ec = CONTENT_FILTER_KR.get(val, str(val))
+            b_ec = CONTENT_FILTER_KR.get(b_val, _format_audit_value_kr(attr, b_val, guild=guild))
+            a_ec = CONTENT_FILTER_KR.get(val, _format_audit_value_kr(attr, val, guild=guild))
             diff_lines.append(f"• **유해 콘텐츠 필터:** `{b_ec}` ➡️ `{a_ec}`")
         elif attr == "afk_timeout":
             diff_lines.append(f"• **잠수(AFK) 시간:** `{(b_val or 0) // 60}분` ➡️ `{(val or 0) // 60}분`")
@@ -1407,7 +1850,9 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
             else:
                 diff_lines.append(f"• **✅ {act_lbl}:** 해제됨")
         elif attr == "status":
-            diff_lines.append(f"• **상태 메시지:** `{b_val or '(없음)'}` ➡️ `{val or '(없음)'}`")
+            b_st = _format_audit_value_kr("status", b_val, guild=guild) if b_val is not None else "(없음)"
+            a_st = _format_audit_value_kr("status", val, guild=guild) if val is not None else "(없음)"
+            diff_lines.append(f"• **상태:** `{b_st}` ➡️ `{a_st}`")
         elif attr == "volume":
             b_v = f"{int(float(b_val) * 100)}%" if isinstance(b_val, (int, float)) and b_val <= 1.0 else f"{b_val}"
             a_v = f"{int(float(val) * 100)}%" if isinstance(val, (int, float)) and val <= 1.0 else f"{val}"
@@ -1435,11 +1880,13 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
         else:
             kr_name = ATTR_KR_MAP.get(attr, attr)
             if b_val is not None and val is not None:
-                diff_lines.append(f"• **{kr_name}:** `{b_val}` ➡️ `{val}`")
+                b_fmt = _format_audit_value_kr(attr, b_val, guild=guild)
+                a_fmt = _format_audit_value_kr(attr, val, guild=guild)
+                diff_lines.append(f"• **{kr_name}:** `{b_fmt}` ➡️ `{a_fmt}`")
             elif val is not None:
-                diff_lines.append(f"• **{kr_name}:** `{val}`")
+                diff_lines.append(f"• **{kr_name}:** `{_format_audit_value_kr(attr, val, guild=guild)}`")
             elif b_val is not None:
-                diff_lines.append(f"• **삭제 전 {kr_name}:** `{b_val}`")
+                diff_lines.append(f"• **삭제 전 {kr_name}:** `{_format_audit_value_kr(attr, b_val, guild=guild)}`")
 
     return diff_lines
 
@@ -2113,7 +2560,7 @@ class LoggerCog(commands.Cog):
         gid = getattr(guild, "id", None)
         if not gid:
             return
-        raw_action = str(getattr(entry, "action", "")).replace("AuditLogAction.", "")
+        raw_action, _ = resolve_audit_log_action_key(getattr(entry, "action", ""))
         if not raw_action:
             return
         key = (int(gid), raw_action)
@@ -2266,7 +2713,7 @@ class LoggerCog(commands.Cog):
         me = getattr(guild, "me", None)
         perms = getattr(me, "guild_permissions", None)
         has_perm = bool(perms and getattr(perms, "view_audit_log", False))
-        raw_action = str(action).replace("AuditLogAction.", "")
+        raw_action, _ = resolve_audit_log_action_key(action)
         gid = getattr(guild, "id", None)
         key = (int(gid), raw_action) if gid else None
 
@@ -3927,6 +4374,8 @@ class LoggerCog(commands.Cog):
         "thread_create",
         "thread_update",
         "thread_delete",
+        "message_delete",
+        "message_bulk_delete",
         "message_pin",
         "message_unpin",
         "automod_block_message",
@@ -3934,6 +4383,79 @@ class LoggerCog(commands.Cog):
         "automod_timeout_member",
         "automod_quarantine_user",
     })
+
+    @staticmethod
+    def _audit_extra_get(extra: Any, key: str) -> Any:
+        if extra is None:
+            return None
+        if isinstance(extra, dict):
+            return extra.get(key)
+        return getattr(extra, key, None)
+
+    def _format_audit_target(
+        self,
+        guild: discord.Guild,
+        entry: discord.AuditLogEntry,
+        raw_action: str,
+    ) -> str:
+        target = getattr(entry, "target", None)
+        if isinstance(target, (discord.abc.User, discord.Role, discord.abc.GuildChannel, discord.Thread)):
+            return f"{target.mention} (`{target}` / **ID: `{target.id}`**)"
+
+        raw_tid = getattr(target, "id", None) if target is not None else getattr(entry, "_target_id", None)
+        tid_int: Optional[int] = None
+        if raw_tid is not None:
+            try:
+                tid_int = int(raw_tid)
+            except (ValueError, TypeError):
+                tid_int = None
+
+        if tid_int is not None:
+            if guild is not None and getattr(guild, "id", None) == tid_int:
+                return f"🏠 `{guild.name}` (**서버 ID: `{tid_int}`**)"
+            resolved = None
+            if guild is not None:
+                if hasattr(guild, "get_channel"):
+                    resolved = guild.get_channel(tid_int)
+                if resolved is None and hasattr(guild, "get_thread"):
+                    resolved = guild.get_thread(tid_int)
+                if resolved is None and hasattr(guild, "get_role"):
+                    resolved = guild.get_role(tid_int)
+                if resolved is None and hasattr(guild, "get_member"):
+                    resolved = guild.get_member(tid_int)
+                if resolved is None and hasattr(guild, "get_scheduled_event"):
+                    resolved = guild.get_scheduled_event(tid_int)
+            if resolved is not None:
+                mention = getattr(resolved, "mention", None)
+                r_name = getattr(resolved, "name", str(resolved))
+                if mention:
+                    return f"{mention} (`{r_name}` / **ID: `{tid_int}`**)"
+                return f"`{r_name}` (**ID: `{tid_int}`**)"
+
+            t_name = getattr(target, "name", None) if target is not None else None
+            if not t_name and hasattr(entry, "before") and entry.before:
+                t_name = getattr(entry.before, "name", None)
+            if not t_name and hasattr(entry, "after") and entry.after:
+                t_name = getattr(entry.after, "name", None)
+            return f"`{t_name}` (**ID: `{tid_int}`**)" if t_name else f"**ID: `{tid_int}`**"
+
+        if target is None:
+            if raw_action in ("member_move", "member_disconnect"):
+                return "*(음성 채널 멤버 — 디스코드 정책상 감사 로그에 개별 대상 미기재)*"
+            if raw_action in (
+                "guild_profile_update",
+                "guild_member_verification_update",
+                "guild_migrate_pin_permission",
+                "guild_migrate_bypass_slowmode_permission",
+                "guild_incident_action_update",
+                "onboarding_create",
+                "onboarding_update",
+                "home_settings_create",
+                "home_settings_update",
+            ) and guild is not None:
+                return f"🏠 `{guild.name}` (**서버 ID: `{guild.id}`**)"
+            return "*(없음)*"
+        return f"`{target}`"
 
     @commands.Cog.listener()
     async def on_automod_action(self, execution):
@@ -3947,14 +4469,32 @@ class LoggerCog(commands.Cog):
             return
 
         action_obj = getattr(execution, "action", None)
-        act_type = str(getattr(action_obj, "type", "")).replace("AutoModRuleActionType.", "")
+        raw_act_obj = getattr(action_obj, "type", None)
+        act_type_id = getattr(raw_act_obj, "value", raw_act_obj if isinstance(raw_act_obj, int) else None)
+        act_id_to_key = {
+            1: "block_message",
+            2: "send_alert_message",
+            3: "timeout",
+            4: "block_member_interaction",
+        }
+        if isinstance(act_type_id, int) and act_type_id in act_id_to_key:
+            act_type = act_id_to_key[act_type_id]
+        else:
+            act_type = str(raw_act_obj or "").replace("AutoModRuleActionType.", "").strip().lower()
         act_kr_map = {
             "block_message": "🚫 메시지 전송 차단",
             "send_alert_message": "⚠️ 관리 채널 경고 알림",
             "timeout": "⏳ 멤버 자동 타임아웃",
             "quarantine_user": "🔒 유저 프로필/활동 격리",
+            "block_member_interaction": "🔒 멤버 상호작용 차단(격리)",
         }
-        act_kr = act_kr_map.get(act_type, f"🤖 오토모드 조치 ({act_type or '실행'})")
+        if act_type in act_kr_map:
+            act_kr = act_kr_map[act_type]
+        elif isinstance(act_type_id, int):
+            act_kr = f"🤖 오토모드 조치 (코드 #{act_type_id})"
+        else:
+            m_unk = re.fullmatch(r"unknown_(\d+)", act_type)
+            act_kr = f"🤖 오토모드 조치 (코드 #{m_unk.group(1)})" if m_unk else f"🤖 오토모드 조치 ({act_type or '실행'})"
 
         member = getattr(execution, "member", None)
         user_id = getattr(execution, "user_id", None) or getattr(member, "id", None)
@@ -3993,7 +4533,7 @@ class LoggerCog(commands.Cog):
         embed = discord.Embed(
             title=f"🤖 오토모드(AutoMod) 작동: {act_kr}",
             description="\n".join(detail_lines),
-            color=discord.Color.red() if act_type in ("block_message", "timeout", "quarantine_user") else discord.Color.orange(),
+            color=discord.Color.red() if act_type in ("block_message", "timeout", "quarantine_user", "block_member_interaction") else discord.Color.orange(),
             timestamp=datetime.datetime.now(core.KST),
         )
         _avatar_url = getattr(getattr(member, "display_avatar", None), "url", None)
@@ -4012,7 +4552,7 @@ class LoggerCog(commands.Cog):
         if entry.user and self.bot.user and entry.user.id == self.bot.user.id:
             return
 
-        raw_action = str(entry.action).replace("AuditLogAction.", "")
+        raw_action, _ = resolve_audit_log_action_key(entry.action)
         if raw_action in self._DEDICATED_LISTENER_AUDIT_ACTIONS:
             return
 
@@ -4027,16 +4567,28 @@ class LoggerCog(commands.Cog):
             cat_key, sub_key = "channels", "channel_update"
         elif raw_action.startswith("soundboard_sound_"):
             cat_key, sub_key = "server", "stickers_sounds"
-        elif raw_action.startswith("stage_instance_"):
+        elif raw_action.startswith("stage_instance_") or raw_action.startswith("guild_scheduled_event_exception_"):
             cat_key, sub_key = "server", "scheduled_events"
         elif (
             raw_action == "bot_add"
             or raw_action.startswith("integration_")
             or raw_action.startswith("onboarding_")
             or raw_action.startswith("home_settings_")
+            or raw_action.startswith("guild_home_")
+            or raw_action == "clyde_ai_profile_update"
         ):
             cat_key, sub_key = "server", "integrations_bots"
-        elif raw_action.startswith("creator_monetization_") or raw_action.startswith("role_subscription_template_"):
+        elif (
+            raw_action.startswith("creator_monetization_")
+            or raw_action.startswith("role_subscription_template_")
+            or raw_action in (
+                "guild_profile_update",
+                "guild_member_verification_update",
+                "guild_migrate_pin_permission",
+                "guild_migrate_bypass_slowmode_permission",
+                "guild_incident_action_update",
+            )
+        ):
             cat_key, sub_key = "server", "guild_update"
         else:
             cat_key, sub_key = "mod_admin", "automod_action"
@@ -4046,23 +4598,8 @@ class LoggerCog(commands.Cog):
         if not ch:
             return
 
-        kr_action = AUDIT_LOG_ACTION_KOREAN.get(raw_action, raw_action)
-        target = entry.target
-
-        if isinstance(target, (discord.abc.User, discord.Role, discord.abc.GuildChannel, discord.Thread)):
-            target_info = f"{target.mention} (`{target}` / **ID: `{target.id}`**)"
-        elif hasattr(target, "id") and getattr(target, "id", None):
-            t_name = getattr(target, "name", None)
-            if not t_name and hasattr(entry, "before") and entry.before:
-                t_name = getattr(entry.before, "name", None)
-            target_info = f"`{t_name}` (**ID: `{target.id}`**)" if t_name else f"**ID: `{target.id}`**"
-        elif target is None:
-            if raw_action in ("member_move", "member_disconnect"):
-                target_info = "*(음성 채널 멤버 — 디스코드 정책상 감사 로그에 개별 대상 미기재)*"
-            else:
-                target_info = "*(없음)*"
-        else:
-            target_info = f"`{target}`"
+        kr_action = format_audit_log_action_kr(entry.action)
+        target_info = self._format_audit_target(entry.guild, entry, raw_action)
 
         actor_str, _ = self._format_audit_actor(entry.guild, entry)
         mod_info = actor_str or "시스템 / 오토모드"
@@ -4070,19 +4607,57 @@ class LoggerCog(commands.Cog):
         extra_lines = []
         extra = getattr(entry, "extra", None)
         if extra:
-            if hasattr(extra, "count"):
-                extra_lines.append(f"• **적용 수량/인원:** `{extra.count}건`")
-            if hasattr(extra, "channel") and getattr(extra, "channel", None):
-                ex_ch = extra.channel
+            ex_count = self._audit_extra_get(extra, "count")
+            if ex_count is not None:
+                extra_lines.append(f"• **적용 수량/인원:** `{ex_count}건`")
+
+            ex_ch = self._audit_extra_get(extra, "channel")
+            if ex_ch is not None:
                 extra_lines.append(f"• **관련 채널:** {getattr(ex_ch, 'mention', f'`{ex_ch}`')}")
-            if hasattr(extra, "status") and getattr(extra, "status", None):
-                extra_lines.append(f"• **음성 채널 상태:** `{extra.status}`")
-            if hasattr(extra, "auto_moderation_rule_name") and getattr(extra, "auto_moderation_rule_name", None):
-                extra_lines.append(f"• **오토모드 규칙명:** `{extra.auto_moderation_rule_name}`")
-            if hasattr(extra, "delete_member_days"):
-                extra_lines.append(f"• **정리 기준 비활성 일수:** `{extra.delete_member_days}일`")
-            if hasattr(extra, "members_removed"):
-                extra_lines.append(f"• **정리된 멤버 수:** `{extra.members_removed}명`")
+            else:
+                ex_ch_id = self._audit_extra_get(extra, "channel_id")
+                if ex_ch_id:
+                    try:
+                        cid_int = int(ex_ch_id)
+                        resolved_ch = entry.guild.get_channel(cid_int) if hasattr(entry.guild, "get_channel") else None
+                        ch_disp = resolved_ch.mention if resolved_ch and hasattr(resolved_ch, "mention") else f"<#{cid_int}>"
+                        extra_lines.append(f"• **관련 채널:** {ch_disp}")
+                    except (ValueError, TypeError):
+                        extra_lines.append(f"• **관련 채널 ID:** `{ex_ch_id}`")
+
+            ex_status = self._audit_extra_get(extra, "status")
+            if ex_status is not None and ex_status != "":
+                extra_lines.append(f"• **음성 채널 상태:** `{ex_status}`")
+            elif raw_action == "voice_channel_status_delete":
+                extra_lines.append("• **음성 채널 상태:** `(상태 삭제됨)`")
+
+            ex_rule_name = self._audit_extra_get(extra, "auto_moderation_rule_name")
+            if ex_rule_name:
+                extra_lines.append(f"• **오토모드 규칙명:** `{ex_rule_name}`")
+
+            ex_role_name = self._audit_extra_get(extra, "role_name")
+            if ex_role_name:
+                extra_lines.append(f"• **대상 역할명:** `{ex_role_name}`")
+
+            ex_int_type = self._audit_extra_get(extra, "integration_type")
+            if ex_int_type:
+                extra_lines.append(f"• **연동 유형:** `{ex_int_type}`")
+
+            ex_app_id = self._audit_extra_get(extra, "application_id")
+            if ex_app_id:
+                extra_lines.append(f"• **대상 앱 ID:** `{ex_app_id}`")
+
+            ex_msg_id = self._audit_extra_get(extra, "message_id")
+            if ex_msg_id:
+                extra_lines.append(f"• **관련 메시지 ID:** `{ex_msg_id}`")
+
+            ex_del_days = self._audit_extra_get(extra, "delete_member_days")
+            if ex_del_days is not None:
+                extra_lines.append(f"• **정리 기준 비활성 일수:** `{ex_del_days}일`")
+
+            ex_removed = self._audit_extra_get(extra, "members_removed")
+            if ex_removed is not None:
+                extra_lines.append(f"• **정리된 멤버 수:** `{ex_removed}명`")
 
         diff_lines = extra_lines + format_audit_log_diff(entry)
         diff_str = ("\n\n📝 **상세 내용 및 변경 내역:**\n" + "\n".join(diff_lines)) if diff_lines else ""
@@ -4094,7 +4669,7 @@ class LoggerCog(commands.Cog):
                 f"🎯 **대상:** {target_info}\n"
                 f"💬 **상세 사유:** `{entry.reason or '사유 미입력'}`"
                 f"{diff_str}"
-            ),
+            )[:4096],
             color=discord.Color.dark_gold(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -4115,7 +4690,7 @@ class LoggerCog(commands.Cog):
         if not ch:
             return
 
-        ch_type_kr = CHANNEL_TYPE_KR.get(channel.type, str(channel.type))
+        ch_type_kr = format_channel_type_kr(channel.type)
         cat_line = f"\n📁 **상위 카테고리:** `{channel.category.name}`" if getattr(channel, "category", None) else ""
         audit_entry = await self._fetch_recent_audit_entry(
             channel.guild, discord.AuditLogAction.channel_create, target_id=channel.id
@@ -4170,7 +4745,7 @@ class LoggerCog(commands.Cog):
         if not ch:
             return
 
-        ch_type_kr = CHANNEL_TYPE_KR.get(channel.type, str(channel.type))
+        ch_type_kr = format_channel_type_kr(channel.type)
         cat_line = f"\n📁 **상위 카테고리:** `{channel.category.name}`" if getattr(channel, "category", None) else ""
         audit_entry = await self._fetch_recent_audit_entry(
             channel.guild, discord.AuditLogAction.channel_delete, target_id=channel.id
