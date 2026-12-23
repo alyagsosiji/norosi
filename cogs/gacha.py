@@ -826,6 +826,8 @@ async def send_gacha_pull_result(
 
 class DuplicateConvertConfirmView(core.SafeView):
     """2장 이상 중복 보유한 카드(잠금 제외)를 여러 개 직접 선택하거나 일괄 선택하여 크리스탈로 변환하는 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(
         self,
         guild_id: int = 0,
@@ -2870,6 +2872,8 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
 
 class GachaCeilingExchangeView(core.SafeView):
     """가챠 배지 200개로 원하는 ★4 / 🎀생일 카드를 확정 교환하는 천장 교환소 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, parent_gacha_view=None):
         super().__init__(timeout=300)
@@ -3249,6 +3253,8 @@ class GachaCeilingExchangeView(core.SafeView):
 
 class SelectListGachaView(core.SafeView):
     """봇주가 지급한 특수 티켓 1장으로 원하는 ★4 카드 10장을 직접 골라 확정 10연차를 돌리는 셀렉트 리스트 가챠 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, skip_anim: bool | None = None, parent_gacha_view=None):
         super().__init__(timeout=600)
@@ -3819,6 +3825,8 @@ class OwnerSelectTicketGrantView(core.SafeView):
 
 class CharacterRankView(core.SafeView):
     """프로세카 26인 캐릭터 랭크(캐랭) 조회, 랭크업 크리스탈 보상 수령, 칭호 깃발 프로필 장착 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, initial_char_id: int | None = None, parent_gacha_view=None):
         super().__init__(timeout=300)
@@ -4741,6 +4749,8 @@ class DestinyRerollView(core.SafeView):
 
 class GachaRankingView(core.SafeView):
     """종합 가챠 랭킹 + 최고 비틱 명예의 전당 & 최근 픽업 ★4 로그를 전환하는 2탭 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(self, user: discord.User | None = None, guild_name: str = "서버", total_db_cards: int = 1, stats_list: list[dict] | None = None, hall_of_fame: dict | None = None):
         super().__init__(timeout=300)
@@ -5047,6 +5057,8 @@ class CardTradeAcceptView(core.SafeView):
 
 class InteractiveCardTradeStudioView(core.SafeView):
     """카드 ID를 직접 입력하지 않아도 드롭다운으로 내 카드와 상대 카드를 골라 교환 신청서를 발송하는 인터랙티브 장터 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, guild_id: int = 0, requester: discord.User | None = None, target: discord.User | None = None, req_cards: dict | None = None, tgt_cards: dict | None = None, my_crystals: int = 0):
         super().__init__(timeout=300)
         self.guild_id = guild_id
@@ -5631,6 +5643,8 @@ class CardIllustToggleView(core.SafeView):
 
 class CharacterCostumeWardrobeView(core.SafeView):
     """캐릭터별 3D 의상 착용 및 다른 캐릭터 의상 제작/구매(300 💎) 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, initial_char_id: int = 1, parent_gacha_view=None):
         super().__init__(timeout=600)
         self.user = user
@@ -6066,6 +6080,8 @@ class CharacterCostumeWardrobeView(core.SafeView):
 
 
 class ProsekaRatePaginationView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, all_prob_cards=None, pickup_cfg=None, items_per_page=5, banner_type: str | None = None):
         super().__init__(timeout=600)
         pickup_cfg = core.as_dict(pickup_cfg)
@@ -6361,6 +6377,8 @@ class ProsekaRatePaginationView(core.SafeView):
 
 class MyInventoryView(core.SafeView):
     """내 캐릭터 보관함 (유닛/캐릭터별 필터 + 검색어 필터 + 정렬 + 잠금 표시 + 중복 카드 크리스탈 변환 + 일러스트 & 각성 전환)"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(
         self,
         user: discord.User | None = None,
@@ -6970,6 +6988,8 @@ class MyInventoryView(core.SafeView):
 
 
 class CardPokedexView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """
     전체 카드 도감 뷰 (/카드도감)
     - 탭 1: 📊 캐릭터별 수집률 (%) (유닛/캐릭터별 보유율 게이지 및 상세 체크리스트)
@@ -7565,6 +7585,8 @@ class EventForecastSelect(discord.ui.Select):
 
 class EventForecastView(core.SafeView):
     """프로세카 한섭 이벤트 미래시 달력 (월별 아스키 그리드 + 상세 타임라인 카드 + 일섭 비교)"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.User | None = None, year: int | None = None, month: int | None = None, selected_event_id: int | None = None):
         super().__init__(timeout=600)
         now = datetime.datetime.now(core.KST)
@@ -7821,6 +7843,8 @@ class EventInfoView(core.SafeView):
 
 class MasterRankView(core.SafeView):
     """보유 카드의 마스터 랭크(0~5) 한계 돌파 및 MR.2 어나더 컬러·한정 헤어 해금 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, initial_card_id: str | None = None, parent_gacha_view=None):
         super().__init__(timeout=600)
         self.user = user

@@ -821,6 +821,8 @@ class TodoAddModal(core.SafeModal, title="🌱 오늘의 새 목표 추가"):
 
 class TodoTrackerView(core.SafeView):
     """오늘의 목표 체크박스 전환 및 7일간의 은하수 잔디 시각화 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("add_task_btn",)
     def __init__(self, user: discord.User, profile: dict):
         super().__init__(timeout=600)
@@ -1406,6 +1408,8 @@ class PersonalNotifySettingsView(core.SafeView):
 # ==========================================
 class AttendanceRankingView(core.SafeView):
     """현재 서버 독립 출석 랭킹 & 전체 서버 통합 출석 랭킹 실시간 전환 및 페이징 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, interaction: discord.Interaction, data: dict, initial_scope: str = "guild", initial_sort: str = "total"):
         super().__init__(timeout=600)
         self.guild = interaction.guild
@@ -5056,6 +5060,8 @@ def _format_countdown_entry_line(idx: int, entry: dict) -> str:
 
 
 class BirthdayBoardView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("register_bday_btn",)
     def __init__(self, user: discord.User | None, guild: discord.Guild | None, data: dict):
         super().__init__(timeout=300)
@@ -5724,11 +5730,15 @@ class PostedBirthdayBoardView(core.SafeView):
                     kept.append(comp)
             if kept:
                 rem_rows.append({"type": 1, "components": kept})
+        c_mode = "none" if getattr(self, "_v2_collapsible_disabled", False) else str(getattr(self, "_v2_collapsible_mode", "auto") or "auto")
         base = core.build_v2_components_from_payload(
             embeds,
             content=content,
             file_filenames=file_filenames,
             action_row_dicts=rem_rows,
+            collapsible_mode=c_mode,
+            collapsible_keep_open=int(getattr(self, "_v2_collapsible_keep_open", 1)),
+            collapsible_expand_first=bool(getattr(self, "_v2_collapsible_expand_first", False)),
         )
         if btn_dict and base:
             c0 = next((n for n in base if n.get("type") == 17), None)

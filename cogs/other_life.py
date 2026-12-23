@@ -504,6 +504,8 @@ class OtherLifeCollectionOriginSelect(discord.ui.Select):
 
 
 class OtherLifeCollectionView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:OtherLifeCollectionView:open_play",)
     def __init__(
         self,
@@ -1024,6 +1026,8 @@ class OtherLifeCollectionView(core.SafeView):
 # 3-B. 현재 생애 전체 일대기 & 전환점 View
 # ==========================================
 class OtherLifeChronicleView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,

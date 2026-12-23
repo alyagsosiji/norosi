@@ -2168,11 +2168,15 @@ class RecruitLobbyView(core.SafeView):
                     kept.append(comp)
             if kept:
                 rem_rows.append({"type": 1, "components": kept})
+        c_mode = "none" if getattr(self, "_v2_collapsible_disabled", False) else str(getattr(self, "_v2_collapsible_mode", "auto") or "auto")
         base = core.build_v2_components_from_payload(
             embeds,
             content=content,
             file_filenames=file_filenames,
             action_row_dicts=rem_rows,
+            collapsible_mode=c_mode,
+            collapsible_keep_open=int(getattr(self, "_v2_collapsible_keep_open", 1)),
+            collapsible_expand_first=bool(getattr(self, "_v2_collapsible_expand_first", False)),
         )
         if btn_dict and base:
             c0 = next((n for n in base if n.get("type") == 17), None)
@@ -2965,6 +2969,8 @@ class SupporterSearchFilterModal(core.SafeModal, title="🔎 후원자 키워드
 
 class SupporterManageView(core.SafeView):
     """👑 [봇 주인 전용] 후원자 데이터베이스 기반 등급·칭호·배지·만료일 대시보드 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     TIER_FILTER_CYCLE = ("ALL", "supporter_star", "supporter_gold", "supporter", "EXPIRING")
     TIER_FILTER_LABELS = {

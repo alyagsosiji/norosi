@@ -709,6 +709,8 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패�
 
 class ReactionRoleBuilderView(core.SafeView):
     """역할-이모지 매핑을 추가하고 최종 발행하는 빌더 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, studio_view: "ReactionRoleStudioView", title: str, description: str, mode: str):
         super().__init__(timeout=600)
         self.studio_view = studio_view

@@ -8766,12 +8766,14 @@ class TestFishingBanners(unittest.TestCase):
         from cogs import help as help_cog, stats as stats_cog
 
         prev_enabled = core._V2_COLLAPSIBLE_API_ENABLED
+        prev_until = core._V2_COLLAPSIBLE_DISABLED_UNTIL
         core._V2_COLLAPSIBLE_API_ENABLED = True
+        core._V2_COLLAPSIBLE_DISABLED_UNTIL = 0.0
         try:
-            # 1) build_v2_collapsible enforces plain text <=100, 1..10 items, no nested 17/24
+            # 1) build_v2_collapsible enforces plain text <=100, 1..10 items, no nested 17/24, strips custom emoji/colon
             raw_items = [
                 {
-                    "label": f"**섹션 {i}** `[코드]` " + ("가" * 110),
+                    "label": f"**섹션 {i}** <:gem:123456> `[코드]`: " + ("가" * 110),
                     "description": f"## 설명 {i} " + ("나" * 110),
                     "expanded": (i == 0),
                     "components": [
@@ -8792,6 +8794,7 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertLessEqual(len(it["label"]), 100)
                 self.assertNotIn("**", it["label"])
                 self.assertNotIn("`", it["label"])
+                self.assertNotIn("<:gem:", it["label"])
                 self.assertLessEqual(len(it.get("description", "")), 100)
                 self.assertEqual([c["type"] for c in it["components"]], [10])
 
@@ -8818,6 +8821,38 @@ class TestFishingBanners(unittest.TestCase):
             self.assertFalse(coll_nodes[0]["items"][0]["expanded"])
             self.assertTrue(bool(coll_nodes[0]["items"][0].get("description")))
 
+            # 2b) Description-only markdown sections (### / standalone **제목**) fold properly too!
+            desc_only_emb = discord.Embed(
+                title="📜 서버 심층 활성도 리포트",
+                description=(
+                    "🏠 **서버 총원:** 120명\n"
+                    "📢 **채널 구성:** 텍스트 15개 · 음성 5개\n\n"
+                    "💬 **1. 채팅량 & 채널별 점유율:**\n"
+                    "• 오늘 채팅: 420개\n• #일반 210개\n\n"
+                    "🔊 **2. 음성 세션 실시간 데이터:**\n"
+                    "• 통화 인원: 6명\n• #음성1 (6명)\n\n"
+                    "📅 **3. 출석 마일스톤 현황:**\n"
+                    "• 오늘 출석률: 55.0%\n• 연속 7일+: 12명"
+                ),
+            )
+            v2_desc_only = core.build_v2_components_from_payload([desc_only_emb], collapsible_mode="all")
+            self.assertTrue(core.has_v2_collapsible(v2_desc_only))
+            self.assertLessEqual(core._count_v2_components(v2_desc_only), 40)
+            d_coll = next(k for k in v2_desc_only[0]["components"] if k.get("type") == 24)
+            self.assertEqual(len(d_coll["items"]), 3)
+            self.assertEqual(d_coll["items"][0]["label"], "💬 1. 채팅량 & 채널별 점유율")
+            # Lead intro stays visible above collapsible
+            self.assertIn("서버 총원", v2_desc_only[0]["components"][0]["content"])
+
+            # 2c) Busy 25-button dashboard (action_comp_est == 30) still preserves Collapsible within <=40 limit
+            busy_rows = [
+                {"type": 1, "components": [{"type": 2, "style": 2, "label": f"B{r}_{c}", "custom_id": f"b:{r}:{c}"} for c in range(5)]}
+                for r in range(5)
+            ]
+            v2_busy = core.build_v2_components_from_payload([dense_emb], action_row_dicts=busy_rows, collapsible_mode="all")
+            self.assertTrue(core.has_v2_collapsible(v2_busy))
+            self.assertLessEqual(core._count_v2_components(v2_busy), 40)
+
             # Compat text extraction & embed reconstruction recover all folded fields
             compat_msg = types.SimpleNamespace(
                 embeds=[], components=v2_dense, flags=types.SimpleNamespace(components_v2=True)
@@ -8832,7 +8867,7 @@ class TestFishingBanners(unittest.TestCase):
             self.assertIn("채널별 상세", recon_names)
             self.assertIn("집계 안내", recon_names)
 
-            # 3) Accordion mode on HelpCategoryView & TermsPrivacyView expands item 0, collapses rest
+            # 3) Accordion mode on HelpCategoryView & TermsPrivacyView (including real description-only ToS embed!)
             async def _check_views_and_fallback():
                 sample_user = types.SimpleNamespace(id=123, display_name="테스터", name="tester")
                 h_view = help_cog.HelpCategoryView(bot_instance=MagicMock(), author=sample_user)
@@ -8845,11 +8880,11 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertFalse(h_coll["items"][1]["expanded"])
 
                 t_view = stats_cog.TermsPrivacyView(tab="tos")
-                t_view.bind_v2_payload(embeds=[dense_emb])
+                t_view.bind_v2_payload(embeds=[t_view.build_embed()])
                 t_comps = t_view.to_components()
                 self.assertTrue(core.has_v2_collapsible(t_comps))
 
-                # 4) HTTP 400/50035 graceful fallback flattens type 24 into H3 layout & retries once
+                # 4) HTTP 400/50035 graceful fallback flattens type 24 into H3 layout & engages cooldown ONLY on type-24 rejection
                 sent_payloads = []
 
                 async def _flaky_send(**kw):
@@ -8866,11 +8901,29 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertEqual(len(sent_payloads), 2)
                 self.assertTrue(core.has_v2_collapsible(sent_payloads[0]))
                 self.assertFalse(core.has_v2_collapsible(sent_payloads[1]))
-                self.assertFalse(core._V2_COLLAPSIBLE_API_ENABLED)
+                self.assertFalse(core._is_v2_collapsible_enabled())
+
+                # Unrelated 400 error (not mentioning type 24 / collapsible) must NOT trip global cooldown
+                core._V2_COLLAPSIBLE_DISABLED_UNTIL = 0.0
+                sent_other = []
+
+                async def _other_400_send(**kw):
+                    comps = kw["view"].to_components()
+                    sent_other.append(comps)
+                    if core.has_v2_collapsible(comps):
+                        resp = types.SimpleNamespace(status=400, reason="Bad Request")
+                        raise discord.HTTPException(resp, {"code": 50035, "message": "Invalid Form Body: attachment missing"})
+                    return types.SimpleNamespace(id=6666)
+
+                ch_other = types.SimpleNamespace(send=AsyncMock(side_effect=_other_400_send))
+                await core.send_v2(ch_other, embed=dense_emb)
+                self.assertEqual(len(sent_other), 2)
+                self.assertTrue(core._is_v2_collapsible_enabled())
 
             asyncio.run(_check_views_and_fallback())
         finally:
             core._V2_COLLAPSIBLE_API_ENABLED = prev_enabled
+            core._V2_COLLAPSIBLE_DISABLED_UNTIL = prev_until
 
 
 if __name__ == "__main__":

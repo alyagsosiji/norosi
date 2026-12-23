@@ -9044,6 +9044,8 @@ class OwnerBlacklistModal(core.SafeModal):
 
 class OwnerBlacklistManageView(core.SafeView):
     """봇 주인 전용 유저·서버 블랙리스트 조회 및 차단/해제 제어판"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(self, bot: Optional[commands.Bot], owner_id: int):
         super().__init__(timeout=300)

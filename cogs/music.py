@@ -4084,6 +4084,8 @@ class ImportLikedMusicView(core.SafeView):
 
 
 class SharedPlaylistView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """
     [공유하기] 버튼 클릭 시 채널에 전송되는 공개 플레이리스트 쇼케이스 뷰.
     서버 멤버 누구나 페이지를 넘기며 감상하고, [🔊 음성채널 순차 자동재생]으로 함께 듣거나,
@@ -4461,6 +4463,8 @@ class SharedPlaylistView(core.SafeView):
 
 
 class PlaylistStudioView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """
     이용자가 직접 디스코드 봇 내에서 플레이리스트를 생성·편집하고,
     플랫폼(유튜브 / 스포티파이 / 사운드클라우드)을 선택해 곡을 담으며,
