@@ -6639,7 +6639,7 @@ class MasterDashboardView(core.SafeView):
             else:
                 await core.safe_send_response(
                     interaction,
-                    content="💡 현재 재생 중인 대기열이 없습니다. 아래 리모컨의 **➕ 곡추가** 버튼으로 바로 재생을 시작할 수 있어요!",
+                    content="💡 현재 재생 중인 대기열이 없습니다. 아래 리모컨의 **곡추가** 버튼으로 바로 재생을 시작할 수 있어요!",
                     embed=embed,
                     view=view,
                     ephemeral=True,

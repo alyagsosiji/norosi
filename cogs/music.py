@@ -1143,12 +1143,12 @@ def _format_duration_mmss(sec: int) -> str:
 # ==========================================
 # 🛡️ 고음질 무지연 사전 버퍼링 오디오 소스 (네트워크 끊김·속도 튐·이상 소음 원천 방지)
 VOICE_AUDIO_FILTERS: dict[str, dict[str, str]] = {
-    "off": {"label": "원음", "emoji": "🎵", "desc": "원본 음질 그대로 재생", "ffmpeg": ""},
-    "bass": {"label": "베이스", "emoji": "🔊", "desc": "저음(Bass) 강조", "ffmpeg": "bass=g=6:f=110:w=0.6"},
-    "nightcore": {"label": "나이트코어", "emoji": "✨", "desc": "고음 + 경쾌한 템포", "ffmpeg": "asetrate=48000*1.2,aresample=48000"},
-    "lofi": {"label": "로파이", "emoji": "🌙", "desc": "포근한 감성 로파이 필터", "ffmpeg": "asetrate=48000*0.88,aresample=48000,lowpass=f=4800"},
-    "vocal": {"label": "보컬강조", "emoji": "🎤", "desc": "보컬 대역 선명하게 강조", "ffmpeg": "equalizer=f=300:t=h:w=200:g=-3,equalizer=f=3000:t=h:w=1500:g=4"},
-    "soft": {"label": "부드럽게", "emoji": "☁️", "desc": "볼륨 균일화 + 부드러운 음색", "ffmpeg": "lowpass=f=6000,dynaudnorm"},
+    "off": {"label": "원음", "short": "원음", "emoji": "🎵", "desc": "원본 음질 그대로 재생", "ffmpeg": ""},
+    "bass": {"label": "베이스", "short": "베이스", "emoji": "🔊", "desc": "저음(Bass) 강조", "ffmpeg": "bass=g=6:f=110:w=0.6"},
+    "nightcore": {"label": "나이트코어", "short": "나이트", "emoji": "✨", "desc": "고음 + 경쾌한 템포", "ffmpeg": "asetrate=48000*1.2,aresample=48000"},
+    "lofi": {"label": "로파이", "short": "로파이", "emoji": "🌙", "desc": "포근한 감성 로파이 필터", "ffmpeg": "asetrate=48000*0.88,aresample=48000,lowpass=f=4800"},
+    "vocal": {"label": "보컬강조", "short": "보컬", "emoji": "🎤", "desc": "보컬 대역 선명하게 강조", "ffmpeg": "equalizer=f=300:t=h:w=200:g=-3,equalizer=f=3000:t=h:w=1500:g=4"},
+    "soft": {"label": "부드럽게", "short": "소프트", "emoji": "☁️", "desc": "볼륨 균일화 + 부드러운 음색", "ffmpeg": "lowpass=f=6000,dynaudnorm"},
 }
 VOICE_AUDIO_FILTER_ORDER: tuple[str, ...] = ("off", "bass", "nightcore", "lofi", "vocal", "soft")
 
@@ -2724,11 +2724,11 @@ class VoicePlayerControlView(core.SafeView):
     """
     음성채널 실시간 플레이리스트 자동재생 리모컨 대시보드 뷰.
     - 순번대로 자동 실행되는 현재 곡 정보, 실시간 진행 바, 음향 프리셋, 다음 곡 캐시 상태, Up Next 표시
-    - Row 0: [이전곡] [일시정지/다시재생] [다음곡] [처음부터] [음성퇴장]
-    - Row 1: [반복모드] [셔플] [➕ 곡추가] [📜 대기열] [플리담기]
+    - Row 0: [이전] [일시정지/다시재생] [다음] [처음] [퇴장]
+    - Row 1: [반복모드] [셔플] [곡추가] [대기열] [담기]
     - Row 2: 원하는 순번의 곡으로 즉시 점프하는 드롭다운
-    - Row 3: [🔉 -15%] [🔊 +15%] [⚡ 배속] [🎛️ 음향효과] [🌙 취침예약]
-    - Row 4: [🎧 헤드셋] [🔄 재연결] [📻 24/7] [🔄 새로고침]
+    - Row 3: [-15%] [+15%] [배속] [음향] [취침]
+    - Row 4: [헤드셋] [재연결] [24/7] [새로고침]
     """
     def __init__(self, player: Optional[GuildVoicePlaylistPlayer] = None):
         super().__init__(timeout=None)
@@ -2784,8 +2784,8 @@ class VoicePlayerControlView(core.SafeView):
             self.pause_resume_btn.style = discord.ButtonStyle.primary
 
         loop_labels = {
-            "all": ("전체반복", discord.ButtonStyle.success),
-            "one": ("1곡반복", discord.ButtonStyle.primary),
+            "all": ("전곡", discord.ButtonStyle.success),
+            "one": ("1곡", discord.ButtonStyle.primary),
             "off": ("반복끔", discord.ButtonStyle.secondary),
         }
         lbl, st = loop_labels.get(self.player.loop_mode, loop_labels["all"])
@@ -2797,17 +2797,17 @@ class VoicePlayerControlView(core.SafeView):
         self.queue_view_btn.disabled = not has_tracks
         self.grab_current_track_btn.disabled = not has_tracks
 
-        self.vol_down_btn.label = "🔉 -15%"
-        self.vol_up_btn.label = "🔊 +15%"
+        self.vol_down_btn.label = "-15%"
+        self.vol_up_btn.label = "+15%"
         self.vol_down_btn.disabled = not connected
         self.vol_up_btn.disabled = not connected
 
         if self.player.sleep_until_ts and self.player.sleep_until_ts > time.time():
             rem_min = max(1, int((self.player.sleep_until_ts - time.time()) // 60) + 1)
-            self.sleep_timer_btn.label = f"취침 {rem_min}분"
+            self.sleep_timer_btn.label = f"{rem_min}분"
             self.sleep_timer_btn.style = discord.ButtonStyle.primary
         else:
-            self.sleep_timer_btn.label = "취침예약"
+            self.sleep_timer_btn.label = "취침"
             self.sleep_timer_btn.style = discord.ButtonStyle.secondary
 
         # 트랙 점프 드롭다운 (현재 순번 주변 최대 15곡 표시 · Discord 컴포넌트 6,000B 한도 준수)
@@ -2838,28 +2838,28 @@ class VoicePlayerControlView(core.SafeView):
 
         # Row 3: 음량/배속/음향효과/취침예약
         speed = getattr(self.player, "playback_speed", 1.0)
-        self.speed_toggle_btn.label = f"⚡ {speed}x"
+        self.speed_toggle_btn.label = f"{speed}x"
         self.speed_toggle_btn.style = discord.ButtonStyle.primary if abs(speed - 1.0) > 0.01 else discord.ButtonStyle.secondary
         self.speed_toggle_btn.disabled = not connected
 
         f_key = getattr(self.player, "audio_filter", "off")
         f_info = VOICE_AUDIO_FILTERS.get(f_key, VOICE_AUDIO_FILTERS["off"])
-        self.eq_filter_btn.label = f"🎛️ {f_info['label']}"
+        self.eq_filter_btn.label = f_info.get("short", f_info["label"])
         self.eq_filter_btn.style = discord.ButtonStyle.primary if f_key != "off" else discord.ButtonStyle.secondary
         self.eq_filter_btn.disabled = not connected
 
         # Row 4: 헤드셋/재연결/24/7 상주 모드/새로고침
         self.toggle_deaf_btn.disabled = not connected
         if self.player.deaf_mode:
-            self.toggle_deaf_btn.label = "🎧 헤드셋끔"
+            self.toggle_deaf_btn.label = "헤드셋끔"
             self.toggle_deaf_btn.style = discord.ButtonStyle.secondary
         else:
-            self.toggle_deaf_btn.label = "🎧 헤드셋켬"
+            self.toggle_deaf_btn.label = "헤드셋켬"
             self.toggle_deaf_btn.style = discord.ButtonStyle.success
         self.refresh_audio_btn.disabled = not connected
         self.refresh_panel_btn.disabled = not connected
 
-        self.toggle_247_btn.label = "📻 24/7 ON" if stay_247 else "📻 24/7"
+        self.toggle_247_btn.label = "24/7 ON" if stay_247 else "24/7"
         self.toggle_247_btn.style = discord.ButtonStyle.success if stay_247 else discord.ButtonStyle.secondary
         self.toggle_247_btn.disabled = not (connected or stay_247)
 
@@ -2969,8 +2969,8 @@ class VoicePlayerControlView(core.SafeView):
         embed.set_footer(text=f"플리: {self.player.playlist_owner_name} • 💡 소리가 안 들릴 땐 봇 우클릭 > [사용자 음량 100%] 확인 • {core.MUSIC_COPYRIGHT_DISCLAIMER}")
         return embed
 
-    # Row 0: 핵심 재생 컨트롤 (이전곡 / 일시정지 / 다음곡 / 처음부터 / 음성퇴장)
-    @discord.ui.button(label="이전곡", style=discord.ButtonStyle.secondary, row=0)
+    # Row 0: 핵심 재생 컨트롤 (이전 / 일시정지 / 다음 / 처음 / 퇴장)
+    @discord.ui.button(label="이전", style=discord.ButtonStyle.secondary, row=0)
     async def prev_track_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         new_idx = (self.player.current_index - 1) % max(1, len(self.player.tracks))
@@ -2989,7 +2989,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="다음곡", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="다음", style=discord.ButtonStyle.secondary, row=0)
     async def next_track_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         new_idx = (self.player.current_index + 1) % max(1, len(self.player.tracks))
@@ -2999,7 +2999,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="처음부터", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="처음", style=discord.ButtonStyle.secondary, row=0)
     async def rewind_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         await self.player.seek_to_seconds(0, refresh_panel=False)
@@ -3008,7 +3008,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="음성퇴장", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="퇴장", style=discord.ButtonStyle.danger, row=0)
     async def stop_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if getattr(self.player, "stay_247", False) and not await _is_bot_owner(interaction.client, interaction.user):
             await core.safe_send_response(
@@ -3024,8 +3024,8 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    # Row 1: 재생 모드 & 대기열 편의 기능 (전체반복 / 셔플 / 곡추가 / 대기열 / 플리담기)
-    @discord.ui.button(label="전체반복", style=discord.ButtonStyle.success, row=1)
+    # Row 1: 재생 모드 & 대기열 편의 기능 (전곡 / 셔플 / 곡추가 / 대기열 / 담기)
+    @discord.ui.button(label="전곡", style=discord.ButtonStyle.success, row=1)
     async def loop_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         order = ["all", "one"] if getattr(self.player, "stay_247", False) else ["all", "one", "off"]
         cur = self.player.loop_mode
@@ -3050,7 +3050,7 @@ class VoicePlayerControlView(core.SafeView):
                 self.player._schedule_prefetch_next(self.player._play_generation)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="➕ 곡추가", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="곡추가", style=discord.ButtonStyle.primary, row=1)
     async def quick_add_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if getattr(self.player, "stay_247", False) and not await _is_bot_owner(interaction.client, interaction.user):
             await core.safe_send_response(
@@ -3061,13 +3061,13 @@ class VoicePlayerControlView(core.SafeView):
             return
         await interaction.response.send_modal(VoiceQuickPlayModal(self.player))
 
-    @discord.ui.button(label="📜 대기열", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="대기열", style=discord.ButtonStyle.secondary, row=1)
     async def queue_view_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         cur_page = self.player.current_index // 10 if self.player else 0
         q_view = VoiceQueueView(self.player, page=cur_page)
         await core.safe_send_response(interaction, embed=q_view.build_embed(), view=q_view, ephemeral=True)
 
-    @discord.ui.button(label="플리담기", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="담기", style=discord.ButtonStyle.success, row=1)
     async def grab_current_track_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         cur_t = self.player.current_track
         if not cur_t:
@@ -3116,18 +3116,18 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    # Row 3: 음량 조절 & 재생 배속 & 음향효과 & 취침예약
-    @discord.ui.button(label="🔉 -15%", style=discord.ButtonStyle.secondary, row=3)
+    # Row 3: 음량 조절 & 재생 배속 & 음향효과 & 취침
+    @discord.ui.button(label="-15%", style=discord.ButtonStyle.secondary, row=3)
     async def vol_down_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.player.adjust_volume(-0.15)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="🔊 +15%", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="+15%", style=discord.ButtonStyle.secondary, row=3)
     async def vol_up_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.player.adjust_volume(+0.15)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="⚡ 1.0x", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="1.0x", style=discord.ButtonStyle.secondary, row=3)
     async def speed_toggle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         speeds = [1.0, 1.25, 1.5, 1.75, 2.0, 0.5, 0.75]
@@ -3143,7 +3143,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="🎛️ 원음", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="원음", style=discord.ButtonStyle.secondary, row=3)
     async def eq_filter_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         cur_f = getattr(self.player, "audio_filter", "off")
@@ -3157,7 +3157,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="취침예약", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="취침", style=discord.ButtonStyle.secondary, row=3)
     async def sleep_timer_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if getattr(self.player, "stay_247", False) and not await _is_bot_owner(interaction.client, interaction.user):
             await core.safe_send_response(
@@ -3181,7 +3181,7 @@ class VoicePlayerControlView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     # Row 4: 헤드셋(청각 차단) 토글, 오디오 재연결(캐시 갱신), 24/7 상주 모드(봇주 전용), 새로고침
-    @discord.ui.button(label="🎧 헤드셋끔", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="헤드셋끔", style=discord.ButtonStyle.secondary, row=4)
     async def toggle_deaf_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         await self.player.toggle_deafen()
@@ -3190,7 +3190,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="🔄 재연결", style=discord.ButtonStyle.primary, row=4)
+    @discord.ui.button(label="재연결", style=discord.ButtonStyle.primary, row=4)
     async def refresh_audio_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         resume_sec = self.player.get_elapsed_seconds()
@@ -3200,7 +3200,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="📻 24/7", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="24/7", style=discord.ButtonStyle.secondary, row=4)
     async def toggle_247_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await _is_bot_owner(interaction.client, interaction.user):
             await core.safe_send_response(
@@ -3223,7 +3223,7 @@ class VoicePlayerControlView(core.SafeView):
         except Exception:
             pass
 
-    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="새로고침", style=discord.ButtonStyle.secondary, row=4)
     async def refresh_panel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 

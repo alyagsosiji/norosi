@@ -9168,6 +9168,25 @@ class TestFishingBanners(unittest.TestCase):
             self.assertIn("Track One", (ctrl_emb.title or "") + (ctrl_emb.description or ""))
             self.assertIn("03:20", ctrl_emb.description or "")
 
+            # Worst-case dynamic state mobile row width check
+            player.is_paused_flag = True
+            player.loop_mode = "off"
+            player.playback_speed = 1.25
+            player.audio_filter = "nightcore"
+            player.sleep_until_ts = time.time() + 3600
+            player.stay_247 = True
+            player.deaf_mode = False
+            worst_ctrl_view = music_cog.VoicePlayerControlView(player)
+            worst_rows = worst_ctrl_view.to_components()
+            self.assertLessEqual(len(worst_rows), 5)
+            for row_idx, rdict in enumerate(worst_rows):
+                est_px = core.estimate_mobile_row_px(rdict)
+                self.assertLessEqual(
+                    est_px,
+                    385.0,
+                    f"VoicePlayerControlView worst-case row {row_idx}: {est_px:.1f}px > 385px",
+                )
+
             q_view = music_cog.VoiceQueueView(player, page=0)
             q_emb = q_view.build_embed()
             self.assertIn("실시간 대기열", q_emb.title or "")
