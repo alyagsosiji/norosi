@@ -73,6 +73,28 @@ def check_syntax_and_ast() -> None:
                             errors.append(f"LABEL_DESC_GT100 {p.name}:{node.lineno} ({len(val)})")
                         if (fn.endswith("RadioGroupOption") or fn.endswith("CheckboxGroupOption")) and kw.arg in ("label", "value", "description") and len(val) > 100:
                             errors.append(f"CHOICEOPT_GT100 {p.name}:{node.lineno} ({len(val)})")
+            if isinstance(node, ast.ClassDef):
+                base_names = [
+                    b.id if isinstance(b, ast.Name) else (b.attr if isinstance(b, ast.Attribute) else "")
+                    for b in node.bases
+                ]
+                if any("View" in bn for bn in base_names):
+                    reserved_view_internals = {
+                        "_refresh",
+                        "_scheduled_task",
+                        "_dispatch_item",
+                        "_dispatch_timeout",
+                        "_init_children",
+                        "_store_children",
+                        "_start_listening_from_store",
+                        "_stop_listening_from_store",
+                        "_is_finished",
+                        "_refresh_timeout",
+                        "_init_weights",
+                    }
+                    for item in node.body:
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name in reserved_view_internals:
+                            errors.append(f"VIEW_INTERNAL_OVERRIDE {p.name}:{item.lineno} ({node.name}.{item.name})")
 
     if errors:
         raise AssertionError("AST checks failed:\n  " + "\n  ".join(errors))

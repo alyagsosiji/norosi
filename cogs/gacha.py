@@ -7860,7 +7860,7 @@ class MasterRankView(core.SafeView):
         self.illust_stage = "normal"
 
         data = core.get_cached_data_ro()
-        self._refresh(data, sync_page_to_selected=True)
+        self._refresh_state(data, sync_page_to_selected=True)
 
     def _restore_from_message(self, interaction: discord.Interaction):
         """봇 재시작/뷰 복원 시 기존 메시지 컴포넌트 및 임베드에서 필터, 페이지, 선택된 카드 ID를 복구합니다."""
@@ -7930,7 +7930,7 @@ class MasterRankView(core.SafeView):
         if restored_cid is not None:
             self.selected_card_id = restored_cid
 
-        self._refresh(
+        self._refresh_state(
             core.get_cached_data_ro(),
             sync_page_to_selected=(restored_page is None and restored_cid is not None),
         )
@@ -7953,7 +7953,7 @@ class MasterRankView(core.SafeView):
         if not self.selected_card_id:
             self._restore_from_message(interaction)
             if not self.selected_card_id:
-                self._refresh(core.get_cached_data_ro(), sync_page_to_selected=True)
+                self._refresh_state(core.get_cached_data_ro(), sync_page_to_selected=True)
         return True
 
     @staticmethod
@@ -8116,7 +8116,7 @@ class MasterRankView(core.SafeView):
         ))
         return cards
 
-    def _refresh(self, data: dict | None = None, sync_page_to_selected: bool = True) -> tuple[dict, list[dict], dict | None]:
+    def _refresh_state(self, data: dict | None = None, sync_page_to_selected: bool = True) -> tuple[dict, list[dict], dict | None]:
         d = data if data is not None else core.get_cached_data_ro()
         cards = self._get_sorted_cards(d)
 
@@ -8205,7 +8205,7 @@ class MasterRankView(core.SafeView):
 
     def build_embed(self, data: dict | None = None, sync_page_to_selected: bool = True) -> discord.Embed:
         d_in = data if data is not None else core.get_cached_data_ro()
-        d, cards, selected = self._refresh(d_in, sync_page_to_selected=sync_page_to_selected)
+        d, cards, selected = self._refresh_state(d_in, sync_page_to_selected=sync_page_to_selected)
         u_id = self.user.id if self.user else 0
         u_name = self.user.display_name if self.user else "유저"
         prof = core.safe_get_dict(d, "user_profiles", str(u_id))
@@ -8411,7 +8411,7 @@ class MasterRankView(core.SafeView):
             self._restore_from_message(interaction)
         if not self.selected_card_id:
             data = await asyncio.to_thread(core.load_data)
-            self._refresh(data, sync_page_to_selected=True)
+            self._refresh_state(data, sync_page_to_selected=True)
         return self.selected_card_id
 
     @discord.ui.button(label="중복", style=discord.ButtonStyle.success, row=3)

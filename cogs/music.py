@@ -4103,7 +4103,7 @@ class PlaylistTrackDeleteView(core.SafeView):
             lines.append(f"*…외 {n_sel - 10}곡*")
         return header + f"\n\n🗑️ **선택된 곡 ({n_sel}곡):**\n" + "\n".join(lines)
 
-    async def _refresh(self, interaction: discord.Interaction):
+    async def _refresh_ui(self, interaction: discord.Interaction):
         self._rebuild()
         await core.safe_edit_response(interaction, content=self.build_content(), view=self)
 
@@ -4122,17 +4122,17 @@ class PlaylistTrackDeleteView(core.SafeView):
             idx = int(v)
             if 0 <= idx < len(tracks):
                 self.selected[idx] = _track_key(tracks[idx])
-        await self._refresh(interaction)
+        await self._refresh_ui(interaction)
 
     @discord.ui.button(label="◀ 이전", style=discord.ButtonStyle.secondary, row=1)
     async def prev_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page = max(0, self.page - 1)
-        await self._refresh(interaction)
+        await self._refresh_ui(interaction)
 
     @discord.ui.button(label="다음 ▶", style=discord.ButtonStyle.secondary, row=1)
     async def next_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.page = min(self.max_page, self.page + 1)
-        await self._refresh(interaction)
+        await self._refresh_ui(interaction)
 
     @discord.ui.button(label="☑️ 이 페이지 전체 선택", style=discord.ButtonStyle.secondary, row=1)
     async def select_page_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4140,12 +4140,12 @@ class PlaylistTrackDeleteView(core.SafeView):
         start = self.page * self.PAGE_SIZE
         for idx in range(start, min(start + self.PAGE_SIZE, len(tracks))):
             self.selected[idx] = _track_key(tracks[idx])
-        await self._refresh(interaction)
+        await self._refresh_ui(interaction)
 
     @discord.ui.button(label="↩️ 선택 해제", style=discord.ButtonStyle.secondary, row=1)
     async def clear_sel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.selected.clear()
-        await self._refresh(interaction)
+        await self._refresh_ui(interaction)
 
     @discord.ui.button(label="🗑️ 선택한 곡 삭제", style=discord.ButtonStyle.danger, row=2)
     async def confirm_delete_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
