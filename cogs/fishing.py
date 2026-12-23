@@ -2871,6 +2871,8 @@ class TankThemeSelect(discord.ui.Select):
 
 
 class FishingAquariumView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_harvest",)
     def __init__(
         self,
@@ -3779,6 +3781,8 @@ class FishingRankingView(core.SafeView):
 # 7. 일일 낚시 의뢰 View
 # ==========================================
 class FishingQuestView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_claim_all",)
     def __init__(
         self,
@@ -4383,6 +4387,8 @@ class FishingMarketView(core.SafeView):
 # 10. 서버 협동 거대 대어 보스 레이드 View
 # ==========================================
 class FishingBossRaidView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_attack",)
     def __init__(
         self,
@@ -5023,6 +5029,8 @@ def _build_fishing_profile_embed(guild_id: int, target: discord.abc.User) -> dis
 
 
 class FishingProfileView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("cast_btn",)
     """낚시꾼 라이선스 프로필 인터랙티브 뷰 (멤버 전환 + 출조/가방/수족관/도감/새로고침)"""
 

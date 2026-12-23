@@ -936,6 +936,63 @@ def build_v2_edit_kwargs(
     return kwargs
 
 
+def _rewind_v2_file_buffers(kw: dict[str, Any]) -> None:
+    """재전송 전 discord.File / attachments 내부 스트림 포인터를 안전하게 0으로 되감습니다."""
+    for key in ("file", "files", "attachments"):
+        val = kw.get(key)
+        if val is None or val is discord.utils.MISSING:
+            continue
+        items = val if isinstance(val, (list, tuple)) else [val]
+        for f in items:
+            fp = getattr(f, "fp", None)
+            if fp is not None and hasattr(fp, "seek"):
+                try:
+                    fp.seek(0)
+                except Exception:
+                    pass
+
+
+def _view_has_v2_collapsible(view: Any) -> bool:
+    """View가 현재 Collapsible(type 24) 컴포넌트를 출력하는지 검사합니다."""
+    if view is None or view is discord.utils.MISSING:
+        return False
+    if getattr(view, "_v2_collapsible_disabled", False):
+        return False
+    raw_c = getattr(view, "_raw_components", None)
+    if isinstance(raw_c, list):
+        return has_v2_collapsible(raw_c)
+    if hasattr(view, "to_components") and callable(view.to_components):
+        try:
+            return has_v2_collapsible(view.to_components())
+        except Exception:
+            return False
+    return False
+
+
+def _fallback_flatten_view_collapsible(view: Any, err: Any = None) -> bool:
+    """Discord API가 type 24(Collapsible)를 400/50035로 거부할 때 H3 레이아웃으로 자동 평탄화합니다."""
+    global _V2_COLLAPSIBLE_API_ENABLED
+    if not _view_has_v2_collapsible(view):
+        return False
+    if err is not None:
+        status = getattr(err, "status", None)
+        code = getattr(err, "code", None)
+        if status != 400 and code != 50035:
+            return False
+        err_txt = str(err).lower()
+        if ("component" in err_txt or "type" in err_txt) and ("24" in err_txt or "50035" in err_txt or "invalid" in err_txt):
+            _V2_COLLAPSIBLE_API_ENABLED = False
+    raw_c = getattr(view, "_raw_components", None)
+    if isinstance(raw_c, list):
+        view._raw_components = flatten_v2_collapsibles(raw_c)
+        return True
+    try:
+        view._v2_collapsible_disabled = True
+        return True
+    except Exception:
+        return False
+
+
 async def send_v2(
     target: Any,
     content: Any = None,
@@ -963,15 +1020,25 @@ async def send_v2(
         or inspect.isfunction(target)
         or type(target).__name__ == "AsyncMock"
     )
-    if is_async_fn:
-        sent = await target(**v2_kw)
-    elif hasattr(target, "send") and callable(target.send):
-        sent = await target.send(**v2_kw)
-    elif callable(target):
-        sent = await target(**v2_kw)
-    else:
+
+    async def _dispatch() -> Any:
+        if is_async_fn:
+            return await target(**v2_kw)
+        if hasattr(target, "send") and callable(target.send):
+            return await target.send(**v2_kw)
+        if callable(target):
+            return await target(**v2_kw)
         return None
+
     out_view = v2_kw.get("view")
+    try:
+        sent = await _dispatch()
+    except discord.HTTPException as e:
+        if _fallback_flatten_view_collapsible(out_view, e):
+            _rewind_v2_file_buffers(v2_kw)
+            sent = await _dispatch()
+        else:
+            raise
     if out_view is not None and sent is not None and hasattr(out_view, "message") and getattr(out_view, "message", None) is None:
         if isinstance(sent, discord.Message):
             out_view.message = sent
@@ -1007,13 +1074,23 @@ async def edit_v2(
         existing_msg=existing_msg,
         **kwargs,
     )
-    if is_async_fn:
-        return await target(**v2_kw)
-    if hasattr(target, "edit") and callable(target.edit):
-        return await target.edit(**v2_kw)
-    if callable(target):
-        return await target(**v2_kw)
-    return None
+
+    async def _dispatch() -> Any:
+        if is_async_fn:
+            return await target(**v2_kw)
+        if hasattr(target, "edit") and callable(target.edit):
+            return await target.edit(**v2_kw)
+        if callable(target):
+            return await target(**v2_kw)
+        return None
+
+    try:
+        return await _dispatch()
+    except discord.HTTPException as e:
+        if _fallback_flatten_view_collapsible(v2_kw.get("view"), e):
+            _rewind_v2_file_buffers(v2_kw)
+            return await _dispatch()
+        raise
 
 
 async def safe_send_response(
@@ -1094,6 +1171,17 @@ async def safe_send_response(
                         pass
             return None
         if isinstance(e, discord.HTTPException) and err_code != 40060:
+            if _fallback_flatten_view_collapsible(out_view, e):
+                _rewind_v2_file_buffers(kwargs)
+                _rewind_v2_file_buffers(followup_kwargs)
+                try:
+                    if interaction and getattr(interaction, "response", None) and interaction.response.is_done():
+                        return _bind_view_msg(await interaction.followup.send(**followup_kwargs))
+                    elif interaction and getattr(interaction, "response", None):
+                        return _bind_view_msg(await interaction.response.send_message(**kwargs))
+                except Exception as retry_e:
+                    print(f"⚠️ [safe_send_response Collapsible 폴백 재시도 실패] {retry_e}", flush=True)
+                    return None
             print(f"⚠️ [safe_send_response HTTP 예외] {e}", flush=True)
             return None
         try:
@@ -1275,6 +1363,15 @@ async def safe_edit_response(
             except Exception:
                 pass
         if isinstance(e, discord.HTTPException) and err_code != 40060:
+            if _fallback_flatten_view_collapsible(out_view, e):
+                _rewind_attachments()
+                try:
+                    if interaction and getattr(interaction, "response", None) and interaction.response.is_done():
+                        return _sync_edited_view(await interaction.edit_original_response(**kwargs))
+                    elif interaction and getattr(interaction, "response", None):
+                        return _sync_edited_view(await interaction.response.edit_message(**kwargs))
+                except Exception:
+                    pass
             try:
                 return await _fallback_msg_edit()
             except Exception as fb_err:
@@ -1608,6 +1705,10 @@ class SafeView(discord.ui.View):
 
     # 서브클래스에서 상단 Section+Button 액세서리로 승격할 핵심 CTA 버튼 (속성명 / custom_id / 라벨 키워드 우선순위 목록)
     _v2_hero_cta: tuple[str, ...] = ()
+    # Discord Components V2 신형 접기(Collapsible, type 24) 설정: "auto" | "accordion" | "all" | "none"
+    _v2_collapsible_mode: str = "auto"
+    _v2_collapsible_keep_open: int = 1
+    _v2_collapsible_expand_first: bool = False
 
     def _get_v2_hero_cta_targets(self) -> Sequence[str]:
         return getattr(self, "_v2_hero_cta", ()) or ()
@@ -1648,11 +1749,16 @@ class SafeView(discord.ui.View):
         v2p = getattr(self, "_v2_payload", None)
         if not v2p:
             return action_rows
+        c_mode = "none" if getattr(self, "_v2_collapsible_disabled", False) else str(getattr(self, "_v2_collapsible_mode", "auto") or "auto")
+        c_keep = int(getattr(self, "_v2_collapsible_keep_open", 1))
+        c_exp_first = bool(getattr(self, "_v2_collapsible_expand_first", False))
         if hasattr(self, "_build_v2_custom_components"):
             custom = self._build_v2_custom_components(
                 v2p["embeds"], v2p["content"], v2p["file_filenames"], action_rows
             )
             if custom:
+                if c_mode == "none" or not _V2_COLLAPSIBLE_API_ENABLED:
+                    custom = flatten_v2_collapsibles(custom)
                 return _compact_v2_components(custom, max_total=40)
         hero_cids, hero_kws = self._resolve_v2_hero_cta_matchers()
         if hero_cids or hero_kws:
@@ -1663,12 +1769,18 @@ class SafeView(discord.ui.View):
                 action_row_dicts=action_rows,
                 hero_custom_ids=hero_cids,
                 hero_label_keywords=hero_kws,
+                collapsible_mode=c_mode,
+                collapsible_keep_open=c_keep,
+                collapsible_expand_first=c_exp_first,
             )
         return build_v2_components_from_payload(
             v2p["embeds"],
             content=v2p["content"],
             file_filenames=v2p["file_filenames"],
             action_row_dicts=action_rows,
+            collapsible_mode=c_mode,
+            collapsible_keep_open=c_keep,
+            collapsible_expand_first=c_exp_first,
         )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -1999,8 +2111,35 @@ def extract_message_text(msg: Any) -> str:
                 _walk(it)
             return
         if isinstance(node, dict):
-            if node.get("type") == 10 and node.get("content"):
+            ntype = node.get("type")
+            if ntype == 10 and node.get("content"):
                 collected.append(str(node["content"]))
+            elif ntype == 24 and isinstance(node.get("items"), list):
+                for item in node["items"]:
+                    if not isinstance(item, dict):
+                        continue
+                    lbl = str(item.get("label") or "").strip()
+                    sub_parts: list[str] = []
+
+                    def _collect_item_txt(sub_n: Any) -> None:
+                        if isinstance(sub_n, (list, tuple)):
+                            for it2 in sub_n:
+                                _collect_item_txt(it2)
+                        elif isinstance(sub_n, dict):
+                            if sub_n.get("type") == 10 and sub_n.get("content"):
+                                sub_parts.append(str(sub_n["content"]))
+                            if sub_n.get("components"):
+                                _collect_item_txt(sub_n["components"])
+
+                    _collect_item_txt(item.get("components") or [])
+                    body_joined = "\n\n".join(p for p in sub_parts if p).strip()
+                    if lbl and body_joined:
+                        collected.append(f"### {lbl}\n{body_joined}")
+                    elif lbl:
+                        collected.append(f"### {lbl}")
+                    elif body_joined:
+                        collected.append(body_joined)
+                return
             if node.get("accessory"):
                 _walk(node["accessory"])
             if node.get("components"):
@@ -2012,6 +2151,15 @@ def extract_message_text(msg: Any) -> str:
             if txt:
                 collected.append(str(txt))
             return
+        c_items_attr = getattr(node, "items", None)
+        if c_items_attr and isinstance(c_items_attr, (list, tuple)):
+            for it in c_items_attr:
+                it_lbl = getattr(it, "label", None)
+                it_comps = getattr(it, "components", None)
+                if it_lbl:
+                    collected.append(f"### {it_lbl}")
+                if it_comps:
+                    _walk(it_comps)
         acc = getattr(node, "accessory", None)
         if acc is not None:
             _walk(acc)
@@ -2024,6 +2172,132 @@ def extract_message_text(msg: Any) -> str:
 
     _walk(getattr(msg, "components", None) or [])
     return "\n\n".join(p for p in collected if p)
+
+
+_V2_COLLAPSIBLE_API_ENABLED: bool = True
+_RE_COLLAPSIBLE_MD_LINK = re.compile(r"\[([^\]]+)\]\(https?://[^)]+\)")
+_RE_COLLAPSIBLE_MD_SYNTAX = re.compile(r"(?:\*\*|__|~~|`+|\|\|)")
+_RE_COLLAPSIBLE_HEADING = re.compile(r"^\s*(?:-#|#{1,6}|>+)\s*")
+_RE_COLLAPSIBLE_MULTI_SPACE = re.compile(r"\s+")
+
+
+def strip_v2_collapsible_plain_text(text: Any, max_len: int = 100) -> str:
+    """Discord Collapsible(type 24) label/description용 마크다운 제거 순수 텍스트 정규화(최대 100자)."""
+    s = str(text or "").replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").strip()
+    if not s:
+        return ""
+    s = _RE_COLLAPSIBLE_MD_LINK.sub(r"\1", s)
+    lines = [_RE_COLLAPSIBLE_HEADING.sub("", ln).strip() for ln in s.splitlines()]
+    s = " ".join(ln for ln in lines if ln)
+    s = _RE_COLLAPSIBLE_MD_SYNTAX.sub("", s)
+    s = _RE_COLLAPSIBLE_MULTI_SPACE.sub(" ", s).strip()
+    if len(s) > max_len:
+        s = s[: max(1, max_len - 1)].rstrip() + "…"
+    return s
+
+
+def summarize_v2_collapsible_description(text: Any, max_len: int = 80) -> str:
+    """접힌 Collapsible 항목 아래에 표시할 한눈에 들어오는 요약 부제(<=100자)를 생성합니다."""
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    non_empty = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("```")]
+    if not non_empty:
+        return ""
+    first_plain = strip_v2_collapsible_plain_text(non_empty[0], max_len=52)
+    if len(non_empty) >= 3 and first_plain:
+        suffix = f" · 외 {len(non_empty) - 1}줄"
+        avail = max(12, max_len - len(suffix))
+        if len(first_plain) > avail:
+            first_plain = first_plain[: avail - 1].rstrip() + "…"
+        return (first_plain + suffix)[:max_len]
+    return strip_v2_collapsible_plain_text(raw, max_len=max_len)
+
+
+def build_v2_collapsible(items: Sequence[dict]) -> Optional[dict]:
+    """Discord API Components V2 Collapsible(type 24) 딕셔너리를 규격(1~10 항목, label 1~100자, desc <=100자)에 맞게 생성합니다."""
+    valid_items: list[dict] = []
+    for raw_it in (items or []):
+        if len(valid_items) >= 10:
+            break
+        if not isinstance(raw_it, dict):
+            continue
+        label = strip_v2_collapsible_plain_text(raw_it.get("label"), max_len=100) or "상세 보기"
+        desc = strip_v2_collapsible_plain_text(raw_it.get("description"), max_len=100)
+        raw_comps = raw_it.get("components")
+        if isinstance(raw_comps, list):
+            # 중첩 Container(17) / 중첩 Collapsible(24) 금지 규격 준수
+            clean_comps = [
+                dict(c) for c in raw_comps
+                if isinstance(c, dict) and c.get("type") not in (None, 17, 24)
+            ][:40]
+        else:
+            clean_comps = []
+        if not clean_comps:
+            body_txt = str(raw_it.get("content") or "").strip()
+            if body_txt:
+                clean_comps = [{"type": 10, "content": body_txt[:2000]}]
+        if not clean_comps:
+            continue
+        item_obj: dict[str, Any] = {
+            "label": label,
+            "expanded": bool(raw_it.get("expanded", False)),
+            "components": clean_comps,
+        }
+        if desc:
+            item_obj["description"] = desc
+        valid_items.append(item_obj)
+    if not valid_items:
+        return None
+    return {"type": 24, "items": valid_items}
+
+
+def has_v2_collapsible(nodes: Any) -> bool:
+    """V2 컴포넌트 트리 안에 Collapsible(type 24) 노드가 존재하는지 재귀 검사합니다."""
+    if nodes is None:
+        return False
+    if isinstance(nodes, (list, tuple)):
+        return any(has_v2_collapsible(n) for n in nodes)
+    if not isinstance(nodes, dict):
+        return False
+    if nodes.get("type") == 24:
+        return True
+    if isinstance(nodes.get("components"), list) and has_v2_collapsible(nodes["components"]):
+        return True
+    if isinstance(nodes.get("accessory"), dict) and has_v2_collapsible(nodes["accessory"]):
+        return True
+    return False
+
+
+def flatten_v2_collapsibles(nodes: Any) -> list[dict]:
+    """Collapsible(type 24) 노드를 일반 H3 TextDisplay + 자식 컴포넌트 시퀀스로 안전하게 평탄화합니다."""
+    out: list[dict] = []
+    for n in (nodes or []):
+        if not isinstance(n, dict):
+            continue
+        ntype = n.get("type")
+        if ntype == 24:
+            for item in (n.get("items") or []):
+                if not isinstance(item, dict):
+                    continue
+                lbl = str(item.get("label") or "").strip()
+                sub_comps = flatten_v2_collapsibles(item.get("components") or [])
+                if lbl and sub_comps and sub_comps[0].get("type") == 10:
+                    first_txt = str(sub_comps[0].get("content") or "").strip()
+                    merged = f"### {lbl}\n{first_txt}" if first_txt else f"### {lbl}"
+                    out.append({"type": 10, "content": merged[:3900]})
+                    out.extend(sub_comps[1:])
+                else:
+                    if lbl:
+                        out.append({"type": 10, "content": f"### {lbl}"})
+                    out.extend(sub_comps)
+        elif ntype == 17 and isinstance(n.get("components"), list):
+            cp = dict(n)
+            cp["components"] = flatten_v2_collapsibles(n["components"])
+            out.append(cp)
+        else:
+            out.append(dict(n))
+    return out
 
 
 def _is_valid_v2_media_url(url: Any) -> bool:
@@ -2039,6 +2313,11 @@ def _count_v2_components(nodes: Any) -> int:
     if not isinstance(nodes, dict):
         return 0
     total = 1 if "type" in nodes else 0
+    if nodes.get("type") == 24 and isinstance(nodes.get("items"), list):
+        for it in nodes["items"]:
+            if isinstance(it, dict):
+                total += 1 + _count_v2_components(it.get("components"))
+        return total
     if isinstance(nodes.get("accessory"), dict):
         total += _count_v2_components(nodes["accessory"])
     if isinstance(nodes.get("components"), list):
@@ -2081,6 +2360,26 @@ def _compact_v2_components(top_nodes: list[dict], max_total: int = 40) -> list[d
                     break
             if _count_v2_components(nodes) <= max_total:
                 return nodes
+
+    # Pass 2.5: 여전히 40개 초과이면 Collapsible(type 24)을 평탄화 후 인접 TextDisplay 재병합
+    if _count_v2_components(nodes) > max_total and has_v2_collapsible(nodes):
+        nodes = flatten_v2_collapsibles(nodes)
+        for n in nodes:
+            if n.get("type") == 17 and isinstance(n.get("components"), list):
+                while _count_v2_components(nodes) > max_total:
+                    kids = n["components"]
+                    merged = False
+                    for i in range(len(kids) - 1):
+                        if kids[i].get("type") == 10 and kids[i + 1].get("type") == 10:
+                            combined = f"{kids[i].get('content', '')}\n\n{kids[i + 1].get('content', '')}".strip()[:3900]
+                            kids[i] = {"type": 10, "content": combined}
+                            kids.pop(i + 1)
+                            merged = True
+                            break
+                    if not merged:
+                        break
+                if _count_v2_components(nodes) <= max_total:
+                    return nodes
 
     # Pass 3: 여러 Container가 있는 경우 뒤쪽 Container 텍스트를 첫 Container로 병합
     while _count_v2_components(nodes) > max_total:
@@ -2183,6 +2482,9 @@ def build_v2_components_from_payload(
     file_filenames: Sequence[str] = (),
     action_row_dicts: Sequence[dict] = (),
     accent_color: Optional[int | discord.Color] = None,
+    collapsible_mode: str = "auto",
+    collapsible_keep_open: int = 1,
+    collapsible_expand_first: bool = False,
 ) -> list[dict]:
     """임의의 Embed 리스트·본문·첨부파일·ActionRow 딕셔너리를 Discord Components V2 컨테이너 트리로 변환합니다."""
     remaining_budget = 3900
@@ -2302,7 +2604,7 @@ def build_v2_components_from_payload(
 
         fields = list(getattr(emb, "fields", None) or [])
         if fields:
-            field_blocks: list[str] = []
+            parsed_fields: list[tuple[str, str]] = []
             for f in fields:
                 fname = str(getattr(f, "name", "") or "").strip()
                 fval = str(getattr(f, "value", "") or "").strip()
@@ -2310,32 +2612,113 @@ def build_v2_components_from_payload(
                     fname = ""
                 if fval in ("\u200b", "\u200c", "\u200d"):
                     fval = ""
-                if fname:
-                    clean_fn = fname
+                if fname or fval:
+                    parsed_fields.append((fname, fval))
+
+            def _format_field_md(fname_raw: str, fval_raw: str) -> str:
+                if fname_raw:
+                    clean_fn = fname_raw
                     if clean_fn.startswith("**") and clean_fn.endswith("**") and len(clean_fn) > 4 and "**" not in clean_fn[2:-2]:
                         clean_fn = clean_fn[2:-2].strip()
-                    if clean_fn.startswith(("#", "-#")):
-                        hdr_line = clean_fn
-                    else:
-                        hdr_line = f"### {clean_fn}"
-                    if fval:
-                        field_blocks.append(f"{hdr_line}\n{fval}")
-                    else:
-                        field_blocks.append(hdr_line)
-                elif fval:
-                    field_blocks.append(fval)
-            if field_blocks:
-                raw_fields_md = "\n\n".join(field_blocks)
-                chunks = _split_md_chunks(raw_fields_md, 1800)
+                    hdr_line = clean_fn if clean_fn.startswith(("#", "-#")) else f"### {clean_fn}"
+                    return f"{hdr_line}\n{fval_raw}" if fval_raw else hdr_line
+                return fval_raw
+
+            # Discord Components V2 Collapsible(type 24) 스마트 접기 판단
+            eff_mode = str(collapsible_mode or "auto").lower() if _V2_COLLAPSIBLE_API_ENABLED else "none"
+            named_pairs = [(fn, fv) for fn, fv in parsed_fields if fn and fv]
+            action_comp_est = _count_v2_components(action_rows[:5])
+            can_budget_collapsible = (len(emb_list) == 1) and (action_comp_est <= 26)
+            should_fold = False
+            keep_open = max(0, int(collapsible_keep_open))
+            expand_first = bool(collapsible_expand_first)
+
+            if can_budget_collapsible and eff_mode != "none" and len(named_pairs) >= 2:
+                if eff_mode == "accordion":
+                    should_fold = True
+                    keep_open = 0 if collapsible_keep_open == 1 else keep_open
+                    expand_first = True
+                elif eff_mode == "all":
+                    should_fold = len(named_pairs) > keep_open
+                elif eff_mode == "auto":
+                    total_fld_chars = sum(len(fn) + len(fv) for fn, fv in named_pairs)
+                    secondary_pairs = named_pairs[keep_open:]
+                    has_long_secondary = any(len(fv) >= 300 or fv.count("\n") >= 5 for _, fv in secondary_pairs)
+                    if secondary_pairs and (
+                        len(named_pairs) >= 4
+                        or (len(named_pairs) >= 3 and total_fld_chars >= 360)
+                        or has_long_secondary
+                    ):
+                        should_fold = True
+
+            if should_fold and len(parsed_fields) > keep_open:
+                open_pairs = parsed_fields[:keep_open]
+                fold_candidates = parsed_fields[keep_open:]
+                # 40-컴포넌트 예산 및 10항목 한도 내에서 접기 항목 수 제한
+                max_fold_items = max(1, min(10, (34 - action_comp_est - len(c_items)) // 2))
+                open_blocks = [_format_field_md(fn, fv) for fn, fv in open_pairs]
                 added_sep = False
-                for ch_txt in chunks:
-                    fc = _clip(ch_txt, 1800)
-                    if not fc:
-                        break
+                if open_blocks:
+                    for ch_txt in _split_md_chunks("\n\n".join(open_blocks), 1800):
+                        fc = _clip(ch_txt, 1800)
+                        if not fc:
+                            break
+                        if c_items and not added_sep:
+                            c_items.append({"type": 14, "divider": True, "spacing": 1})
+                            added_sep = True
+                        c_items.append({"type": 10, "content": fc})
+
+                # 접기 항목 구성 (10개 또는 예산 초과분은 마지막 항목에 병합)
+                grouped_fold: list[tuple[str, str]] = []
+                for fn, fv in fold_candidates:
+                    if not fn:
+                        if grouped_fold:
+                            prev_n, prev_v = grouped_fold[-1]
+                            grouped_fold[-1] = (prev_n, f"{prev_v}\n\n{fv}".strip())
+                        else:
+                            grouped_fold.append(("상세 정보", fv))
+                    elif len(grouped_fold) < max_fold_items:
+                        grouped_fold.append((fn, fv))
+                    else:
+                        prev_n, prev_v = grouped_fold[-1]
+                        grouped_fold[-1] = (prev_n, f"{prev_v}\n\n{_format_field_md(fn, fv)}".strip())
+
+                coll_items: list[dict] = []
+                for f_idx, (fn, fv) in enumerate(grouped_fold):
+                    lbl_plain = strip_v2_collapsible_plain_text(fn, max_len=100) or f"항목 {f_idx + 1}"
+                    body_clipped = _clip(fv, 1600)
+                    if not body_clipped:
+                        continue
+                    desc_plain = summarize_v2_collapsible_description(body_clipped, max_len=80)
+                    # label과 거의 동일한 description은 중복 방지를 위해 생략
+                    if desc_plain and desc_plain == lbl_plain:
+                        desc_plain = ""
+                    coll_items.append({
+                        "label": lbl_plain,
+                        "description": desc_plain,
+                        "expanded": bool(expand_first and f_idx == 0),
+                        "components": [{"type": 10, "content": body_clipped}],
+                    })
+
+                coll_node = build_v2_collapsible(coll_items)
+                if coll_node is not None:
                     if c_items and not added_sep:
                         c_items.append({"type": 14, "divider": True, "spacing": 1})
-                        added_sep = True
-                    c_items.append({"type": 10, "content": fc})
+                    c_items.append(coll_node)
+            else:
+                field_blocks = [_format_field_md(fn, fv) for fn, fv in parsed_fields]
+                if field_blocks:
+                    raw_fields_md = "\n\n".join(field_blocks)
+                    chunks = _split_md_chunks(raw_fields_md, 1800)
+                    added_sep = False
+                    for ch_txt in chunks:
+                        fc = _clip(ch_txt, 1800)
+                        if not fc:
+                            break
+                        if c_items and not added_sep:
+                            c_items.append({"type": 14, "divider": True, "spacing": 1})
+                            added_sep = True
+                        c_items.append({"type": 10, "content": fc})
 
         img_url = getattr(getattr(emb, "image", None), "url", None)
         if _is_valid_v2_media_url(img_url):
@@ -2440,6 +2823,9 @@ def build_v2_components_with_hero_cta(
     accent_color: Optional[int | discord.Color] = None,
     hero_custom_ids: Sequence[str] = (),
     hero_label_keywords: Sequence[str] = (),
+    collapsible_mode: str = "auto",
+    collapsible_keep_open: int = 1,
+    collapsible_expand_first: bool = False,
 ) -> list[dict]:
     """핵심 CTA 버튼 1개를 컨테이너 상단 Section(type 9)의 Button Accessory(type 2)로 승격합니다.
 
@@ -2485,6 +2871,9 @@ def build_v2_components_with_hero_cta(
             file_filenames=file_filenames,
             action_row_dicts=raw_rows,
             accent_color=accent_color,
+            collapsible_mode=collapsible_mode,
+            collapsible_keep_open=collapsible_keep_open,
+            collapsible_expand_first=collapsible_expand_first,
         )
 
     # 후보 버튼을 제외한 나머지 ActionRow 구성
@@ -2503,24 +2892,28 @@ def build_v2_components_with_hero_cta(
         file_filenames=file_filenames,
         action_row_dicts=rem_rows,
         accent_color=accent_color,
+        collapsible_mode=collapsible_mode,
+        collapsible_keep_open=collapsible_keep_open,
+        collapsible_expand_first=collapsible_expand_first,
     )
 
     c0 = next((n for n in base if isinstance(n, dict) and n.get("type") == 17), None)
     if c0 is None or not isinstance(c0.get("components"), list) or not c0["components"]:
-        # 승격 실패 -> 원본 ActionRow 복원
         return build_v2_components_from_payload(
             embeds,
             content=content,
             file_filenames=file_filenames,
             action_row_dicts=raw_rows,
             accent_color=accent_color,
+            collapsible_mode=collapsible_mode,
+            collapsible_keep_open=collapsible_keep_open,
+            collapsible_expand_first=collapsible_expand_first,
         )
 
     kids = c0["components"]
     placed = False
     if kids[0].get("type") == 10:
         txt = str(kids[0].get("content") or "")
-        # 헤더(author + ## title + 짧은 리드)만 Section에 넣고 긴 상세 본문은 아래 TextDisplay로 분리해 가독성 극대화
         lines = txt.splitlines()
         if len(lines) >= 4 and len(txt) > 180 and any(ln.strip().startswith("## ") for ln in lines[:2]):
             split_at = 2 if lines[0].strip().startswith("-# ") else 1
@@ -2545,7 +2938,6 @@ def build_v2_components_with_hero_cta(
             }
             placed = True
     elif kids[0].get("type") == 9:
-        # 썸네일 Section이 맨 앞에 있는 경우: 뒤따르는 첫 비-푸터 TextDisplay 옆에 CTA 버튼 배치
         for idx_k in range(1, min(len(kids), 4)):
             node_k = kids[idx_k]
             if node_k.get("type") == 10:
@@ -2566,6 +2958,9 @@ def build_v2_components_with_hero_cta(
             file_filenames=file_filenames,
             action_row_dicts=raw_rows,
             accent_color=accent_color,
+            collapsible_mode=collapsible_mode,
+            collapsible_keep_open=collapsible_keep_open,
+            collapsible_expand_first=collapsible_expand_first,
         )
 
     return _compact_v2_components(base, max_total=40)
@@ -3051,6 +3446,11 @@ def flatten_v2_action_rows(msg: Any) -> list[Any]:
             if ntype == 1:
                 children = [_dict_comp_to_ns(c) for c in (node.get("components") or [])]
                 rows.append(types.SimpleNamespace(children=children))
+                return
+            if ntype == 24 and isinstance(node.get("items"), list):
+                for it in node["items"]:
+                    if isinstance(it, dict) and it.get("components"):
+                        _walk(it["components"])
                 return
             acc = node.get("accessory")
             if isinstance(acc, dict) and acc.get("type") == 2:

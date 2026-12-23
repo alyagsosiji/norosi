@@ -919,6 +919,8 @@ class ServerStatsExcludedChannelsSelect(discord.ui.ChannelSelect):
 
 
 class ServerStatsDashboardView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("refresh_btn",)
     _ADMIN_COMPONENT_IDS = {
         "norosi:ServerStatsDashboardView:excluded_channels_select",
@@ -1542,6 +1544,8 @@ class ActivityRankExcludedChannelsSelect(discord.ui.ChannelSelect):
 
 
 class ActivityRankView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:ActivityRankView:refresh_btn",)
     _ADMIN_COMPONENT_IDS = {
         "norosi:ActivityRankView:mode_settings",
@@ -2643,6 +2647,7 @@ class SupporterHallOfFameModal(core.SafeModal, title="✍️ 명예 서포터 �
 
 
 class SponsorView(core.SafeView):
+    _v2_collapsible_mode = "accordion"
     """GitHub Sponsors 후원 페이지 바로가기 및 명예 서포터 전당(Hall of Fame) 탭 뷰"""
     _v2_hero_cta = ("btn_edit_hof_msg",)
 
@@ -3451,6 +3456,7 @@ class InviteHubView(core.SafeView):
 
 
 class TermsPrivacyView(core.SafeView):
+    _v2_collapsible_mode = "accordion"
     """/약관 4대 법률·컴플라이언스 탭 뷰 (이용약관 / 개인정보처리방침 / 저작권·면책 / 건전운영·사행성방지)"""
 
     def __init__(self, tab: str = "tos"):
@@ -3731,6 +3737,7 @@ class GuildDataDeleteView(core.SafeView):
 
 
 class BotStatusRefreshView(core.SafeView):
+    _v2_collapsible_mode = "accordion"
     """봇 주인 전용 /봇상태 실시간 새로고침 · 상세/요약 전환 · 메모리 정리 뷰"""
     _v2_hero_cta = ("btn_refresh",)
 
@@ -5499,6 +5506,8 @@ class StatsCog(commands.Cog):
 # 실시간 날씨 새로고침 뷰
 # ==========================================
 class WeatherRefreshView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("refresh_weather_btn",)
     def __init__(self, query: str, weather_info: dict, user: Optional[discord.User] = None):
         super().__init__(timeout=300)

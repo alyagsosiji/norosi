@@ -1923,6 +1923,8 @@ class HSRShopView(core.SafeView):
 
 
 class HSRPartyView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:HSRPartyView:auto",)
     def __init__(self, guild_id: int = 0, user: discord.User | None = None, parent_gacha_view=None):
         super().__init__(timeout=300)
@@ -2583,6 +2585,8 @@ class HSRProfileEditModal(core.SafeModal, title="✏️ 스타레일 개척자 �
 
 
 class HSRProfileView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("edit_btn",)
     """스타레일 개척자 프로필 인터랙티브 뷰 (멤버 전환 + 대표캐/상태문구 편집 + 보관함/편대 바로가기)"""
 

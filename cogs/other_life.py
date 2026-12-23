@@ -2016,6 +2016,8 @@ class OtherLifeSeedModal(core.SafeModal, title="🌱 시드 공유 모드로 새
 
 
 class OtherLifeSeasonChallengeView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_claim",)
     """타인의 삶 시즌 도전과제 현황 및 크리스탈 보상 일괄 수령 뷰"""
 

@@ -224,6 +224,8 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
 
 
 class AttendanceCalendarView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """이번 달 출석 날짜 시각적 달력과 개근 보상 마일스톤(7/14/21/28일)을 보여주는 전용 뷰"""
     _v2_hero_cta = ("check_now_btn", "refresh_cal_btn")
     def __init__(self, bot_instance, user: discord.User, cal_info: dict):
@@ -2405,6 +2407,8 @@ class DDayChannelSetupView(core.SafeView):
 
 
 class DDayListBoardView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """
     등록된 모든 D-Day 일정의 진행 상황을 남은 기간(diff)에 따라 색상이 동적으로 변하는
     '은하수 잔디 막대 그래프'로 시각화하는 인터랙티브 대시보드 뷰 (/디데이목록)
@@ -6054,6 +6058,8 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
 
 
 class ReminderHubView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("add_reminder_btn",)
     def __init__(
         self,

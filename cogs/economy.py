@@ -122,6 +122,8 @@ def build_profile_card_embed(stats: Dict[str, Any], target_user: Any = None) -> 
 
 
 class ProfileCardView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """통합 PNG 프로필 카드 하단 빠른 액션 뷰"""
     _v2_hero_cta = ("refresh_btn",)
 
@@ -858,6 +860,8 @@ class ProfileThemeSelect(discord.ui.Select):
 
 
 class TitleStudioView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:TitleStudioView:preview_card",)
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, stats: Optional[Dict[str, Any]] = None):
         super().__init__(timeout=300)
@@ -1070,6 +1074,8 @@ class LotteryManualPickModal(core.SafeModal, title="🔢 주간 추첨 번호 �
 
 
 class LotteryStudioView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_auto_1",)
     def __init__(
         self,

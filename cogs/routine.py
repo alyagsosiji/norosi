@@ -33,6 +33,8 @@ def _progress_bar(done: int, total: int, width: int = 10) -> str:
 # 1. ☀️ 오늘의 일일 루틴 통합 허브
 # ==========================================
 class DailyRoutineHubView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_bulk_claim", "btn_attend")
     def __init__(
         self,
@@ -351,6 +353,8 @@ class CurrencyExchangeView(core.SafeView):
 # 3. 🎯 통합 주간 미션 뷰
 # ==========================================
 class WeeklyMissionView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_claim",)
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
         super().__init__(timeout=300)

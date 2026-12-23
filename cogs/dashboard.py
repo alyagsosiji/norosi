@@ -2394,6 +2394,7 @@ def search_dashboard_features(dashboard_view: "MasterDashboardView", kw: str) ->
 
 
 class DashboardSearchResultView(core.SafeView):
+    _v2_collapsible_mode = "accordion"
     """통합 기능 검색 결과 즉시 실행 뷰 (최대 10개 원클릭 버튼 + 다시 검색 + 설정 홈)"""
     _v2_hero_cta = ("norosi:DashboardSearchResultView:again",)
 
@@ -3761,6 +3762,7 @@ def build_guild_health_check_embed(
 
 
 class GuildHealthCheckView(core.SafeView):
+    _v2_collapsible_mode = "accordion"
     """서버 관리자용 서버 권한·채널·역할 계층 자가진단 뷰"""
     _v2_hero_cta = ("btn_rescan",)
 
@@ -3799,6 +3801,8 @@ class GuildHealthCheckView(core.SafeView):
 # 🎛️ 통합 설정 허브 뷰 (MasterDashboardView / SettingsHubView)
 # ==========================================
 class MasterDashboardView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:Settings:nav_refresh", "norosi:Settings:sub_home")
     """
     Component V2 스타일 계층형 통합 `/설정` 뷰:

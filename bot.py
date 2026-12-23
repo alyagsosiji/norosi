@@ -4568,6 +4568,7 @@ def _resolve_version_entries_sync(force_refresh: bool = False) -> tuple[list[dic
 
 
 class OwnerVersionChangelogView(core.SafeView):
+    _v2_collapsible_mode = "accordion"
     """봇 주인 전용 !버전 — GitHub 커밋 기준 버전별 추가/수정/보안 변경사항 열람 뷰"""
 
     def __init__(self, entries: list[dict] | None = None, head_sha: str = "", repo_url: str = "", index: int = 0):

@@ -539,6 +539,8 @@ class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고�
 
 
 class ServerLogHubView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:ServerLogHubView:set_global_here",)
     """서버 관리자를 위한 7대 카테고리 감사 로그 통합 & 카테고리별 개별 채널·상세 설정 스튜디오 뷰"""
     def __init__(

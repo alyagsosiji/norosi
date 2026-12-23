@@ -1539,6 +1539,8 @@ class RaidActionSelect(discord.ui.Select):
 
 
 class RaidDefenseConfigView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("toggle_auto",)
     def __init__(self, author_id: int = 0, guild: Optional[discord.Guild] = None, cfg: Optional[dict] = None):
         super().__init__(timeout=300)
@@ -2675,6 +2677,8 @@ class TempVoiceCategoryChannelModal(core.SafeModal, title="📁 새 카테고리
 
 
 class TempVoiceSetupView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("toggle_btn",)
     """서버 관리자 전용 임시 음성방 생성기(Join-to-Create) 설정 대시보드"""
 
@@ -3894,6 +3898,8 @@ class WelcomeBannerCardModal(core.SafeModal, title="🎨 카드 안 환영·작�
 
 
 class WelcomeConfigView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("edit_modal_btn",)
     """서버 관리자 전용 웰컴/작별 이미지 배너 카드 및 자동 역할 설정 뷰"""
 

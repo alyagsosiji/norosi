@@ -8758,6 +8758,120 @@ class TestFishingBanners(unittest.TestCase):
                 os.environ["OWNER_DASHBOARD_TOKEN"] = prev_tok
             cleanup()
 
+    def test_components_v2_collapsible_accordion_and_fallback(self):
+        """Components V2 Collapsible(type 24) 자동 접기·아코디언·호환 복원·HTTP 400 폴백을 검증합니다."""
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+        import discord
+        from cogs import help as help_cog, stats as stats_cog
+
+        prev_enabled = core._V2_COLLAPSIBLE_API_ENABLED
+        core._V2_COLLAPSIBLE_API_ENABLED = True
+        try:
+            # 1) build_v2_collapsible enforces plain text <=100, 1..10 items, no nested 17/24
+            raw_items = [
+                {
+                    "label": f"**섹션 {i}** `[코드]` " + ("가" * 110),
+                    "description": f"## 설명 {i} " + ("나" * 110),
+                    "expanded": (i == 0),
+                    "components": [
+                        {"type": 10, "content": f"본문 {i}"},
+                        {"type": 24, "items": []},  # nested collapsible must be filtered out
+                        {"type": 17, "components": []},  # nested container must be filtered out
+                    ],
+                }
+                for i in range(12)
+            ]
+            coll = core.build_v2_collapsible(raw_items)
+            self.assertIsNotNone(coll)
+            self.assertEqual(coll["type"], 24)
+            self.assertEqual(len(coll["items"]), 10)
+            self.assertTrue(coll["items"][0]["expanded"])
+            self.assertFalse(coll["items"][1]["expanded"])
+            for it in coll["items"]:
+                self.assertLessEqual(len(it["label"]), 100)
+                self.assertNotIn("**", it["label"])
+                self.assertNotIn("`", it["label"])
+                self.assertLessEqual(len(it.get("description", "")), 100)
+                self.assertEqual([c["type"] for c in it["components"]], [10])
+
+            # 2) Auto mode: short 2-field card stays open; dense 4-field card keeps #1 open & folds #2..#4
+            short_emb = discord.Embed(title="간단 카드", description="요약")
+            short_emb.add_field(name="항목 A", value="값 A")
+            short_emb.add_field(name="항목 B", value="값 B")
+            v2_short = core.build_v2_components_from_payload([short_emb])
+            self.assertFalse(core.has_v2_collapsible(v2_short))
+
+            dense_emb = discord.Embed(title="📊 종합 대시보드", description="전체 현황 요약", color=0x38BDF8)
+            dense_emb.add_field(name="핵심 지표", value="채팅 500회 · 음성 3시간")
+            dense_emb.add_field(name="채널별 상세", value="일반: 200회\n잡담: 150회\n게임: 150회")
+            dense_emb.add_field(name="주간 추이", value="월 80 · 화 90 · 수 110 · 목 100 · 금 120")
+            dense_emb.add_field(name="집계 안내", value="도배 방지 쿨다운이 적용됩니다.")
+            v2_dense = core.build_v2_components_from_payload([dense_emb])
+            self.assertTrue(core.has_v2_collapsible(v2_dense))
+            self.assertLessEqual(core._count_v2_components(v2_dense), 40)
+            c_kids = v2_dense[0]["components"]
+            coll_nodes = [k for k in c_kids if isinstance(k, dict) and k.get("type") == 24]
+            self.assertEqual(len(coll_nodes), 1)
+            self.assertEqual(len(coll_nodes[0]["items"]), 3)
+            self.assertEqual(coll_nodes[0]["items"][0]["label"], "채널별 상세")
+            self.assertFalse(coll_nodes[0]["items"][0]["expanded"])
+            self.assertTrue(bool(coll_nodes[0]["items"][0].get("description")))
+
+            # Compat text extraction & embed reconstruction recover all folded fields
+            compat_msg = types.SimpleNamespace(
+                embeds=[], components=v2_dense, flags=types.SimpleNamespace(components_v2=True)
+            )
+            extracted = core.extract_message_text(compat_msg)
+            self.assertIn("채널별 상세", extracted)
+            self.assertIn("집계 안내", extracted)
+            recon = core.reconstruct_compat_embed_from_v2(compat_msg)
+            self.assertIsNotNone(recon)
+            recon_names = [f.name for f in recon.fields]
+            self.assertIn("핵심 지표", recon_names)
+            self.assertIn("채널별 상세", recon_names)
+            self.assertIn("집계 안내", recon_names)
+
+            # 3) Accordion mode on HelpCategoryView & TermsPrivacyView expands item 0, collapses rest
+            async def _check_views_and_fallback():
+                sample_user = types.SimpleNamespace(id=123, display_name="테스터", name="tester")
+                h_view = help_cog.HelpCategoryView(bot_instance=MagicMock(), author=sample_user)
+                h_view.bind_v2_payload(embeds=[dense_emb])
+                h_comps = h_view.to_components()
+                self.assertTrue(core.has_v2_collapsible(h_comps))
+                h_coll = next(k for k in h_comps[0]["components"] if k.get("type") == 24)
+                self.assertEqual(len(h_coll["items"]), 4)
+                self.assertTrue(h_coll["items"][0]["expanded"])
+                self.assertFalse(h_coll["items"][1]["expanded"])
+
+                t_view = stats_cog.TermsPrivacyView(tab="tos")
+                t_view.bind_v2_payload(embeds=[dense_emb])
+                t_comps = t_view.to_components()
+                self.assertTrue(core.has_v2_collapsible(t_comps))
+
+                # 4) HTTP 400/50035 graceful fallback flattens type 24 into H3 layout & retries once
+                sent_payloads = []
+
+                async def _flaky_send(**kw):
+                    comps = kw["view"].to_components()
+                    sent_payloads.append(comps)
+                    if core.has_v2_collapsible(comps):
+                        resp = types.SimpleNamespace(status=400, reason="Bad Request")
+                        raise discord.HTTPException(resp, {"code": 50035, "message": "Invalid component type 24"})
+                    return types.SimpleNamespace(id=5555)
+
+                ch_mock = types.SimpleNamespace(send=AsyncMock(side_effect=_flaky_send))
+                res = await core.send_v2(ch_mock, embed=dense_emb)
+                self.assertIsNotNone(res)
+                self.assertEqual(len(sent_payloads), 2)
+                self.assertTrue(core.has_v2_collapsible(sent_payloads[0]))
+                self.assertFalse(core.has_v2_collapsible(sent_payloads[1]))
+                self.assertFalse(core._V2_COLLAPSIBLE_API_ENABLED)
+
+            asyncio.run(_check_views_and_fallback())
+        finally:
+            core._V2_COLLAPSIBLE_API_ENABLED = prev_enabled
+
 
 if __name__ == "__main__":
     unittest.main()

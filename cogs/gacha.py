@@ -7770,6 +7770,7 @@ class EventForecastView(core.SafeView):
 
 
 class EventInfoView(core.SafeView):
+    _v2_collapsible_mode = "accordion"
     _v2_hero_cta = ("open_forecast",)
     """실시간 이벤트 조회 시 미래시 달력 및 봇주 전용 이벤트 픽업 동기화 바로가기 뷰"""
     def __init__(self, bot_instance=None, user: discord.User | None = None):
@@ -8512,6 +8513,8 @@ class MasterRankView(core.SafeView):
 
 
 class SekaiLiveView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_start_live",)
     """내 5인 유닛 덱 & 3D 의상 시너지로 즐기는 세카이 라이브 & 7회 스탬프 랠리 뷰"""
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, initial_song_id: str | None = None, parent_gacha_view=None):
@@ -10106,6 +10109,8 @@ class MySekaiGreetingModal(core.SafeModal, title="🪧 마이세카이 방 한�
 
 
 class MySekaiHubView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("edit_greeting_btn",)
     """크리스탈로 세카이 배경 테마와 가구·소품을 구매/배치하고 일일 출석 패시브 보너스를 받는 하우징 뷰"""
     def __init__(self, caller: discord.User | None = None, owner: discord.User | None = None, guild_id: int = 0, data: dict | None = None):

@@ -1254,6 +1254,8 @@ class ReactionRoleListView(core.SafeView):
 
 
 class ReactionRoleStudioView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("quick_button_panel_btn",)
     """서버 관리자용 반응역할 종합 메인 스튜디오 뷰"""
     def __init__(self, guild: Optional[discord.Guild] = None, author: Optional[discord.Member] = None):
@@ -1885,6 +1887,8 @@ class BulkRoleRoleSelect(discord.ui.RoleSelect):
 
 
 class BulkRoleManageView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("refresh_btn",)
     """서버 관리자용 역할 전체 지급 & 전체 제거 대화형 관리 패널"""
 
@@ -2135,6 +2139,8 @@ class AutoRoleMultiSelect(discord.ui.RoleSelect):
 
 
 class AutoRoleConfigView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("toggle_enabled_btn",)
     """서버 관리자용 신규 멤버 입장 자동 역할 지급 전용 설정 뷰"""
 
