@@ -5949,6 +5949,80 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_playlist_track_position_defaults_to_end_and_validates_requested_slot(self):
+        from types import SimpleNamespace
+
+        from cogs import music as music_cog
+
+        view = SimpleNamespace(
+            get_current_playlist=lambda: {"platform": "YouTube"},
+            message=None,
+        )
+        modal = music_cog.PlaylistAddTrackModal(view)
+        self.assertFalse(modal.position_input.required)
+        self.assertEqual(music_cog._playlist_track_insert_index("", 3), 3)
+        self.assertEqual(music_cog._playlist_track_insert_index("1", 3), 0)
+        self.assertEqual(music_cog._playlist_track_insert_index("2", 3), 1)
+        self.assertEqual(music_cog._playlist_track_insert_index("4", 3), 3)
+        self.assertIsNone(music_cog._playlist_track_insert_index("0", 3))
+        self.assertIsNone(music_cog._playlist_track_insert_index("5", 3))
+        self.assertIsNone(music_cog._playlist_track_insert_index("first", 3))
+
+    def test_playlist_add_track_inserts_at_the_selected_position(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        from cogs import music as music_cog
+
+        playlist = {
+            "id": "test-playlist",
+            "tracks": [{"title": "first"}, {"title": "last"}],
+        }
+        owner = SimpleNamespace(id=42, display_name="tester")
+        studio = SimpleNamespace(
+            owner=owner,
+            current_pl_id="test-playlist",
+            get_current_playlist=lambda: playlist,
+            message=None,
+            data={},
+            current_page=0,
+            items_per_page=10,
+            build_embed=lambda: None,
+        )
+        modal = music_cog.PlaylistAddTrackModal(studio)
+        modal.track_input._value = "middle"
+        modal.position_input._value = "2"
+        new_track = {
+            "title": "middle",
+            "artist": "artist",
+            "url": "https://example.com/track",
+            "platform": "YouTube",
+        }
+        interaction = SimpleNamespace(
+            followup=SimpleNamespace(send=AsyncMock()),
+        )
+
+        async def _run():
+            with (
+                patch.object(music_cog.core, "safe_defer", new=AsyncMock()),
+                patch.object(music_cog.core, "safe_edit_response", new=AsyncMock()),
+                patch.object(music_cog.core, "is_playlist_url", return_value=(False, None)),
+                patch.object(music_cog.core, "resolve_playlist_track", new=AsyncMock(return_value=new_track)),
+                patch.object(music_cog.core, "ensure_user_profile", return_value={}),
+                patch.object(music_cog.core, "ensure_user_playlists", return_value=[playlist]),
+                patch.object(
+                    music_cog.core,
+                    "async_mutate_data",
+                    new=AsyncMock(side_effect=lambda mutator: mutator(studio.data)),
+                ),
+            ):
+                await modal.on_submit(interaction)
+
+        asyncio.run(_run())
+        self.assertEqual([track["title"] for track in playlist["tracks"]], ["first", "middle", "last"])
+        self.assertIn("#02", interaction.followup.send.await_args.args[0])
+
     def test_mobile_button_ux_no_truncation_and_no_cramped_emojis(self):
         """Ensure SafeView mobile reflow threshold <=310px, zero cramped no-space emoji button labels, and mobile-safe widths across key feature views."""
         import ast
