@@ -759,6 +759,17 @@ class PlaylistCreateEditModal(core.SafeModal):
         await interaction.followup.send(action_msg, ephemeral=True)
 
 
+def _playlist_track_insert_index(position: str, track_count: int) -> int | None:
+    if not position:
+        return track_count
+    if not position.isdigit():
+        return None
+    one_based_position = int(position)
+    if not 1 <= one_based_position <= track_count + 1:
+        return None
+    return one_based_position - 1
+
+
 class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새 곡 추가"):
     def __init__(self, studio_view: "PlaylistStudioView", parent_message: Optional[discord.Message] = None):
         super().__init__()
@@ -791,13 +802,21 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
             required=False,
             max_length=100,
         )
+        self.position_input = discord.ui.TextInput(
+            placeholder="한 곡 추가 위치 · 비우면 맨 뒤 · 예: 1 (맨 앞)",
+            required=False,
+            max_length=3,
+        )
         self.add_item(discord.ui.Label(text="곡 제목 또는 스트리밍 링크(URL)", component=self.track_input))
         self.add_item(discord.ui.Label(text="아티스트 / 가수명 (선택)", component=self.artist_input))
         self.add_item(discord.ui.Label(text="플랫폼 선택", component=self.platform_input))
         self.add_item(discord.ui.Label(text="곡 한줄 메모 / 추천 코멘트 (선택)", component=self.memo_input))
+        self.add_item(discord.ui.Label(text="한 곡 추가 위치 (선택, 비우면 맨 뒤)", component=self.position_input))
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
+        position_value = (self.position_input.value or "").strip()
+
         raw_val = (self.track_input.value or "").strip()
         if "http://" in raw_val or "https://" in raw_val:
             m_u = re.search(r"https?://[^\s<>\"']+", raw_val)
@@ -866,6 +885,10 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
             )
             return
 
+        if position_value and not position_value.isdigit():
+            await interaction.followup.send("❌ 추가 위치는 숫자로 입력해 주세요. (예: `1`)", ephemeral=True)
+            return
+
         cur_pl = self.studio_view.get_current_playlist()
         chosen_plat = _parse_platform_input(self.platform_input.value or cur_pl.get("platform", "YouTube"), cur_pl.get("platform", "YouTube"))
 
@@ -881,20 +904,36 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
             profile = core.ensure_user_profile(data, u_key, owner_name)
             pls = core.ensure_user_playlists(profile, owner_name)
             target_pl = next((p for p in pls if p["id"] == target_pl_id), pls[0])
-            if len(target_pl["tracks"]) >= 100:
+            tracks = target_pl.setdefault("tracks", [])
+            if len(tracks) >= 100:
                 return core.skip_save((False, None))
-            target_pl["tracks"].append(resolved_track)
+            insert_index = _playlist_track_insert_index(position_value, len(tracks))
+            if insert_index is None:
+                return core.skip_save((False, ("invalid_position", len(tracks))))
+            tracks.insert(insert_index, resolved_track)
             target_pl["updated_at"] = core.get_today_str()
-            return True, (data, len(target_pl["tracks"]), target_pl.get("emoji", "🎧"), target_pl.get("name", "플레이리스트"))
+            return True, (
+                data,
+                len(tracks),
+                target_pl.get("emoji", "🎧"),
+                target_pl.get("name", "플레이리스트"),
+                insert_index + 1,
+            )
 
         ok, res = await core.async_mutate_data(_do_add_single)
         if not ok:
+            if isinstance(res, tuple) and res and res[0] == "invalid_position":
+                await interaction.followup.send(
+                    f"❌ 추가 위치는 `1` ~ `{res[1] + 1}` 사이여야 합니다.",
+                    ephemeral=True,
+                )
+                return
             await interaction.followup.send("❌ 하나의 플레이리스트에는 최대 **100곡**까지만 담을 수 있습니다.", ephemeral=True)
             return
 
-        fresh_data, trk_cnt, t_em, t_nm = res
+        fresh_data, trk_cnt, t_em, t_nm, position = res
         self.studio_view.data = fresh_data
-        self.studio_view.current_page = max(0, (trk_cnt - 1) // self.studio_view.items_per_page)
+        self.studio_view.current_page = max(0, (position - 1) // self.studio_view.items_per_page)
         if self.parent_message:
             try:
                 await core.edit_v2(self.parent_message, embed=self.studio_view.build_embed(), view=self.studio_view)
@@ -909,7 +948,7 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
         p_meta = core.PLAYLIST_PLATFORMS.get(resolved_track["platform"], core.PLAYLIST_PLATFORMS["YouTube"])
         await interaction.followup.send(
             f"✅ {p_meta['emoji']} **[{resolved_track['title']}]({resolved_track['url']})** — `{resolved_track['artist']}` 곡이 "
-            f"**`{t_em} {t_nm}`** 플레이리스트에 추가되었습니다!",
+            f"**`{t_em} {t_nm}`** 플레이리스트의 `#{position:02d}` 위치에 추가되었습니다!",
             ephemeral=True
         )
 
