@@ -486,22 +486,52 @@ class NorosiBot(commands.Bot):
                 embed.description = "\n".join(desc_lines)
                 embed.set_footer(text="GitHub Actions CI/CD • norosi 자동 배포")
 
-            if embed and target_channels_with_roles:
-                for cid, role_id in target_channels_with_roles:
-                    ch = await self.resolve_channel(cid)
-                    if ch:
-                        role_mention = f"<@&{role_id}>" if role_id else None
-                        try:
-                            await core.send_v2(ch, content=role_mention,
-                                embed=embed,
-                                allowed_mentions=discord.AllowedMentions(roles=True, everyone=False, users=False),)
-                        except Exception as send_err:
-                            print(f"⚠️ [GitHub 웹훅 메시지 전송 예외] 채널 {cid}: {send_err}", flush=True)
+            if embed is None:
+                return web.json_response({"status": "ignored", "event": event}, status=202)
+            if not target_channels_with_roles:
+                return web.json_response(
+                    {"error": "No enabled GitHub notification channels are configured", "event": event},
+                    status=503,
+                )
 
+            delivered_count = 0
+            failed_count = 0
+            for cid, role_id in target_channels_with_roles:
+                ch = await self.resolve_channel(cid)
+                if not ch:
+                    failed_count += 1
+                    print(f"⚠️ [GitHub 웹훅 채널 조회 실패] 채널 {cid}", flush=True)
+                    continue
+                role_mention = f"<@&{role_id}>" if role_id else None
+                try:
+                    await core.send_v2(
+                        ch,
+                        content=role_mention,
+                        embed=embed,
+                        allowed_mentions=discord.AllowedMentions(roles=True, everyone=False, users=False),
+                    )
+                    delivered_count += 1
+                except Exception as send_err:
+                    failed_count += 1
+                    print(
+                        f"⚠️ [GitHub 웹훅 메시지 전송 예외] 채널 {cid}: {core.redact_secrets(str(send_err))}",
+                        flush=True,
+                    )
+
+            if failed_count:
+                return web.json_response(
+                    {
+                        "error": "One or more GitHub notification deliveries failed",
+                        "event": event,
+                        "dispatched_channels": delivered_count,
+                        "failed_channels": failed_count,
+                    },
+                    status=502,
+                )
             return web.json_response({
                 "status": "success",
                 "event": event,
-                "dispatched_channels": len(target_channels_with_roles)
+                "dispatched_channels": delivered_count,
             })
         except Exception as e:
             print(f"⚠️ [handle_github_webhook 예외] {core.redact_secrets(str(e))}", flush=True)

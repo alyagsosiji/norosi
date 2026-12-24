@@ -216,7 +216,7 @@ BOT_OWNER_IDS=""
 # [선택] 웹서버 포트 (헬스체크 · GitHub 웹훅 · 내장 Emote CDN)
 PORT="10000"
 
-# [선택] GitHub Webhook HMAC-SHA256 서명 검증 시크릿 (/api/github/webhook 보안 검증용)
+# [GitHub 알림 사용 시 필수] GitHub Webhook HMAC-SHA256 서명 검증 시크릿
 GITHUB_WEBHOOK_SECRET=""
 
 # [선택] emote-cdn-rust 외부 CDN 주소 및 HMAC-SHA256 서명 키
@@ -224,9 +224,9 @@ GITHUB_WEBHOOK_SECRET=""
 EMOTE_CDN_BASE_URL="https://cdn.kamibot.app"
 SIGNING_KEY=""
 
-# [선택] 외부 접근 호스트 주소 (GitHub 웹훅 안내 및 내장 CDN URL 생성용)
-EXTERNAL_URL=""
-WEBHOOK_HOST=""
+# [GitHub 알림 사용 시 필수] 외부에서 접근 가능한 HTTPS 기반 공개 기본 URL
+# 예: https://bot.example.com (봇의 PORT로 프록시되어야 함)
+EXTERNAL_URL="https://bot.example.com"
 
 # [선택] Spotify 추천 음악 API (Spotify Developer Dashboard)
 SPOTIPY_CLIENT_ID=""
@@ -337,6 +337,7 @@ bash deploy/update_bot.sh
    - `GET /emoji/{id}` · `GET /e/{id}` · `GET /{name}` — 커스텀 이모지 `160×160` WebP 리사이징 제공
    - `GET /sticker/{id}` · `GET /s/{id}` — 스티커 `160×160` WebP 리사이징 제공
    - `POST /api/github/webhook` · `/github/webhook` · `/webhook/github` · `/github` — GitHub 푸시/배포 알림 웹훅 수신 (`GITHUB_WEBHOOK_SECRET` 서명 검증)
+   - GitHub 알림을 사용하려면 `.env`에 공개 HTTPS 주소 `EXTERNAL_URL`과 `GITHUB_WEBHOOK_SECRET`을 설정하고, GitHub 저장소 Webhook의 Payload URL에 `{EXTERNAL_URL}/api/github/webhook`, Secret에는 같은 시크릿을 입력합니다. `Pushes`와 `Workflow runs` 이벤트를 선택하세요.
    - 24시간 TTL 인메모리 캐시(`50,000` 엔트리), `ETag: W/"<sha256>"`(`304 Not Modified`), `Cache-Control: public, max-age=86400`, 선택적 `SIGNING_KEY`(`?ex={exp}&hm={hm}` HMAC-SHA256) 검증 지원
 
 ---

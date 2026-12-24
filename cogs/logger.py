@@ -1,10 +1,12 @@
 import os
 import io
+import ipaddress
 import re
 import copy
 import time
 import asyncio
 import datetime
+import urllib.parse
 from typing import Any, Optional
 import discord
 from discord import app_commands
@@ -668,7 +670,7 @@ class ServerLogHubView(core.SafeView):
 
             # Row 3: 기본 채널 현재 채널로 지정 / 전체 로그 마스터 ON·OFF
             btn_set_here = discord.ui.Button(
-                label="📢 현재 채널 지정",
+                label="📢 이 채널로",
                 style=discord.ButtonStyle.primary,
                 row=3,
                 custom_id="norosi:ServerLogHubView:set_global_here",
@@ -687,7 +689,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_toggle_master)
 
             btn_toggle_excluded = discord.ui.Button(
-                label="🚫 현재 채널 감지 제외/해제",
+                label="🚫 제외",
                 style=discord.ButtonStyle.secondary,
                 row=3,
                 custom_id="norosi:ServerLogHubView:toggle_excluded_channel",
@@ -856,7 +858,7 @@ class ServerLogHubView(core.SafeView):
                     "### 📋 카테고리별 채널 · ON/OFF · 상세 설정 현황\n"
                     + "\n".join(cat_lines)
                     + "\n\n💡 카테고리를 선택하면 **전용 수신 채널 분리 · 카테고리 ON/OFF · 세부 감지 이벤트**를 설정할 수 있습니다."
-                    + "\n🚫 현재 채널에서 `감지 제외/해제`를 누르면 이 채널의 메시지·음성·채널 활동 로그를 기록하지 않습니다."
+                    + "\n🚫 현재 채널의 `제외` 버튼을 누르면 이 채널의 메시지·음성·채널 활동 로그 감지가 켜지거나 꺼집니다."
                 ),
                 color=discord.Color.from_rgb(0, 204, 221) if active_route else discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST),
@@ -2020,6 +2022,39 @@ class GithubWebhookView(core.SafeView):
 GithubWebhookGuideView = GithubWebhookView
 
 
+def build_github_webhook_endpoint(base_url: str | None = None) -> str | None:
+    raw_url = (base_url if base_url is not None else os.getenv("EXTERNAL_URL") or "").strip()
+    if not raw_url:
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(raw_url)
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        _ = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or not hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    if hostname == "localhost" or hostname.endswith((".localhost", ".local", ".internal")):
+        return None
+    try:
+        if not ipaddress.ip_address(hostname).is_global:
+            return None
+    except ValueError:
+        if "." not in hostname:
+            return None
+
+    base = urllib.parse.urlunsplit(("https", parsed.netloc, parsed.path.rstrip("/"), "", ""))
+    return f"{base}/api/github/webhook"
+
+
 SERVER_LOG_WEBHOOK_NAME = "무로시"
 _LEGACY_LOG_WEBHOOK_NAMES = ("서버 감사 로그",)
 _LOG_WEBHOOK_CACHE: dict[int, discord.Webhook] = {}
@@ -3158,6 +3193,23 @@ class LoggerCog(commands.Cog):
             await core.safe_send_response(interaction, "❌ 알림을 수신할 **텍스트 채널**을 올바르게 지정해 주세요.", ephemeral=True)
             return
 
+        webhook_secret = (os.getenv("GITHUB_WEBHOOK_SECRET") or "").strip()
+        bot_webhook_url = build_github_webhook_endpoint()
+        missing_setup = []
+        if not webhook_secret:
+            missing_setup.append("봇 서버 `.env`의 `GITHUB_WEBHOOK_SECRET` 설정")
+        if not bot_webhook_url:
+            missing_setup.append("외부에서 접근 가능한 HTTPS 기반 `EXTERNAL_URL` 설정")
+        if missing_setup:
+            await core.safe_send_response(
+                interaction,
+                "⚠️ GitHub 웹훅 수신 준비가 완료되지 않았습니다.\n"
+                + "\n".join(f"• {item}" for item in missing_setup)
+                + "\n설정 후 봇을 재시작하고 `/깃허브연동`을 다시 실행해 주세요.",
+                ephemeral=True,
+            )
+            return
+
         role_id = 역할멘션.id if 역할멘션 else None
 
         def _set_wh(data: dict):
@@ -3166,36 +3218,18 @@ class LoggerCog(commands.Cog):
 
         total_linked = await core.async_mutate_data(_set_wh)
 
-        # 3. 디스코드 채널 자체 웹훅 자동 조회/생성 (0-config 초간편 연동)
-        discord_webhook_url = None
-        try:
-            if target_ch.permissions_for(interaction.guild.me).manage_webhooks:
-                whs = await target_ch.webhooks()
-                existing_wh = next((w for w in whs if w.name in ("GitHub 알림", "norosi-github")), None)
-                if not existing_wh:
-                    existing_wh = await target_ch.create_webhook(name="GitHub 알림", reason="GitHub 실시간 업데이트 알림 연동")
-                if existing_wh:
-                    discord_webhook_url = f"{existing_wh.url}/github"
-        except Exception:
-            pass
-
-        # 4. 봇 전용 aiohttp 웹훅 URL 계산
-        ext_host = os.getenv("EXTERNAL_URL") or os.getenv("WEBHOOK_HOST")
-        if not ext_host:
-            ext_host = f"http://<서버도메인_또는_IP>:{core.PORT}"
-
-        bot_webhook_url = f"{ext_host.rstrip('/')}/api/github/webhook"
-        primary_url = bot_webhook_url if "http" in ext_host and "<" not in ext_host else (discord_webhook_url or bot_webhook_url)
-
         embed = discord.Embed(
-            title="🚀 [👑 봇 주인 전용] GitHub 업데이트 알림 연동 완료",
+            title="🚀 [👑 봇 주인 전용] GitHub 알림 채널 설정 완료",
             description=(
                 f"• 📢 **수신 채널:** {target_ch.mention} (`#{target_ch.name}`)\n"
                 f"• 👥 **멘션 역할:** {역할멘션.mention if 역할멘션 else '지정 안함'}\n"
                 f"• 🌐 **연동 서버:** 총 `{total_linked}개` 채널\n\n"
-                f"### 📋 Webhook URL\n"
-                f"```{primary_url}```\n"
-                f"GitHub 저장소 > Settings > Webhooks > Add webhook의 Payload URL에 입력하고 Content type을 `application/json`으로 설정하세요."
+                f"### 📋 GitHub Webhook 설정\n"
+                f"• **Payload URL:** `{bot_webhook_url}`\n"
+                "• **Content type:** `application/json`\n"
+                "• **Secret:** 봇 서버 `.env`의 `GITHUB_WEBHOOK_SECRET`과 같은 값\n"
+                "• **Events:** `Pushes`와 `Workflow runs`\n\n"
+                "GitHub 저장소 > Settings > Webhooks에서 위 항목을 저장하세요. Discord 채널 웹훅 URL은 Payload URL로 사용할 수 없습니다."
             ),
             color=discord.Color.from_rgb(46, 204, 113),
             timestamp=datetime.datetime.now(core.KST)
