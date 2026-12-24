@@ -3824,6 +3824,7 @@ class TestFishingBanners(unittest.TestCase):
             "owner_sekai_pickup", "owner_gi_pickup", "owner_hsr_pickup",
             "owner_fishing_banner", "owner_terminal", "owner_backup_sync",
             "pokedex_hub", "ranking_hub", "fishing_personal", "bday_partner",
+            "meal_recommendation",
         ]
         for sk in sub_keys:
             sdef = dash._get_sub_mode_definition(sk)
@@ -5185,6 +5186,56 @@ class TestFishingBanners(unittest.TestCase):
                 cleanup()
 
         asyncio.run(_run())
+
+    def test_meal_recommendation_dashboard_randomizes_each_meal(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+
+        from cogs import dashboard
+
+        view = dashboard.MasterDashboardView(
+            user=SimpleNamespace(id=123, display_name="tester"),
+            data={},
+        )
+        self.assertIn(
+            "아침·점심·저녁 추천",
+            [item["label"] for item in view._pages_cache["personal"][2]["items"]],
+        )
+        self.assertEqual(dashboard.SUB_MODE_PARENT_MAP["meal_recommendation"], ("personal", 2))
+        self.assertEqual(
+            len(view._get_sub_mode_definition("meal_recommendation")["buttons"]),
+            4,
+        )
+
+        view.current_category = "personal"
+        view.current_page = 2
+        view.sub_mode = "meal_recommendation"
+        view.refresh_components()
+        with patch("cogs.dashboard.random.choice", side_effect=lambda options: options[0]):
+            initial = view._get_meal_recommendations().copy()
+        for meal, menu in initial.items():
+            self.assertIn(menu, dashboard._MEAL_RECOMMENDATION_OPTIONS[meal])
+
+        embed = view.build_current_embed()
+        for meal_label in ("아침", "점심", "저녁"):
+            self.assertIn(meal_label, embed.description)
+
+        new_breakfast = dashboard._MEAL_RECOMMENDATION_OPTIONS["breakfast"][-1]
+
+        async def _reroll_breakfast():
+            with patch("cogs.dashboard.random.choice", return_value=new_breakfast), patch.object(
+                core,
+                "safe_edit_response",
+                new=AsyncMock(),
+            ):
+                await view._sub_meal_recommend_breakfast(SimpleNamespace())
+
+        asyncio.run(_reroll_breakfast())
+        rerolled = view._get_meal_recommendations()
+        self.assertEqual(rerolled["breakfast"], new_breakfast)
+        self.assertEqual(rerolled["lunch"], initial["lunch"])
+        self.assertEqual(rerolled["dinner"], initial["dinner"])
 
     def test_dashboard_recent_used_features_mru_quick_jump_and_embed(self):
         """Verify #7 /설정 MRU tracking (cap 5), permission/disabled filtering in quick_jump_select, routing, and Home embed summary."""
