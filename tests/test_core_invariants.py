@@ -5191,7 +5191,8 @@ class TestFishingBanners(unittest.TestCase):
         import asyncio
         from types import SimpleNamespace
         from unittest.mock import AsyncMock, patch
-        import cogs.dashboard as dashboard
+
+        from cogs import dashboard
 
         view = dashboard.MasterDashboardView(
             user=SimpleNamespace(id=123, display_name="tester"),

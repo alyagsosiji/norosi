@@ -144,7 +144,7 @@ _NAV_CAT_TO_CODE: Dict[str, str] = {
 }
 _NAV_CODE_TO_CAT: Dict[str, str] = {v: k for k, v in _NAV_CAT_TO_CODE.items()}
 
-_MEAL_RECOMMENDATION_OPTIONS: Dict[str, Tuple[str, ...]] = {
+_MEAL_RECOMMENDATION_OPTIONS: dict[str, tuple[str, ...]] = {
     "breakfast": (
         "토스트", "김밥", "편의점 삼각김밥", "샌드위치", "죽", "콩나물국밥",
         "북엇국과 밥", "계란밥", "오트밀", "시리얼과 우유", "요거트와 과일",
@@ -3865,7 +3865,7 @@ class MasterDashboardView(core.SafeView):
         else:
             self.sub_mode = None
 
-        self._meal_recommendations: Optional[Dict[str, str]] = None
+        self._meal_recommendations: dict[str, str] | None = None
 
         # 직전 화면 복귀용 네비게이션 히스토리 스택 [(category, page, sub_mode), ...]
         self._nav_history: List[Tuple[str, int, Optional[str]]] = []
