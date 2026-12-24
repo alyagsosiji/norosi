@@ -7716,6 +7716,20 @@ def normalize_server_log_config(raw_cfg: Any) -> dict:
     cfg["events"] = events
     cfg["channels"] = channels
     cfg["sub_events"] = sub_events
+    raw_excluded = cfg.get("excluded_channel_ids", [])
+    if not isinstance(raw_excluded, (list, tuple, set)):
+        raw_excluded = []
+    excluded_channel_ids: list[int] = []
+    for channel_id in raw_excluded:
+        if type(channel_id) is int and channel_id > 0:
+            parsed_id = channel_id
+        elif isinstance(channel_id, str) and channel_id.strip().isdigit():
+            parsed_id = int(channel_id.strip())
+        else:
+            continue
+        if parsed_id not in excluded_channel_ids:
+            excluded_channel_ids.append(parsed_id)
+    cfg["excluded_channel_ids"] = excluded_channel_ids
     return cfg
 
 

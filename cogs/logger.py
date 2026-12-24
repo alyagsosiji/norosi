@@ -686,6 +686,15 @@ class ServerLogHubView(core.SafeView):
             btn_toggle_master.callback = self._on_toggle_master
             self.add_item(btn_toggle_master)
 
+            btn_toggle_excluded = discord.ui.Button(
+                label="🚫 현재 채널 감지 제외/해제",
+                style=discord.ButtonStyle.secondary,
+                row=3,
+                custom_id="norosi:ServerLogHubView:toggle_excluded_channel",
+            )
+            btn_toggle_excluded.callback = self._on_toggle_excluded_channel
+            self.add_item(btn_toggle_excluded)
+
             # Row 4: 항목 설정 모달 / 테스트 로그 발송 / 전체 초기화
             btn_modal = discord.ui.Button(
                 label="⚙️ 항목설정",
@@ -842,10 +851,12 @@ class ServerLogHubView(core.SafeView):
                 description=(
                     f"📢 **기본 통합 로그 채널:** {base_ch_str}\n"
                     f"⚙️ **전체 감사 로그 상태:** {status_str}\n"
+                    f"🚫 **감지 제외 채널:** {self._format_excluded_channels()}\n"
                     f"📨 **전송 방식:** {delivery_str}\n\n"
                     "### 📋 카테고리별 채널 · ON/OFF · 상세 설정 현황\n"
                     + "\n".join(cat_lines)
                     + "\n\n💡 카테고리를 선택하면 **전용 수신 채널 분리 · 카테고리 ON/OFF · 세부 감지 이벤트**를 설정할 수 있습니다."
+                    + "\n🚫 현재 채널에서 `감지 제외/해제`를 누르면 이 채널의 메시지·음성·채널 활동 로그를 기록하지 않습니다."
                 ),
                 color=discord.Color.from_rgb(0, 204, 221) if active_route else discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST),
@@ -900,6 +911,15 @@ class ServerLogHubView(core.SafeView):
         embed.set_footer(text=f"{guild_name} · 메시지 감사 로그 활성화 시 멤버에게 로그 운영 사실을 고지해 주세요.")
         return embed
 
+    def _format_excluded_channels(self) -> str:
+        excluded_ids = self.guild_cfg.get("excluded_channel_ids", [])
+        if not excluded_ids:
+            return "*(없음)*"
+        channels = [self._format_channel_label(channel_id) for channel_id in excluded_ids[:8]]
+        if len(excluded_ids) > 8:
+            channels.append(f"외 {len(excluded_ids) - 8}개")
+        return ", ".join(channels)
+
     async def _mutate_cfg_and_refresh(self, interaction: discord.Interaction, mutator_fn):
         if not _has_log_admin_perm(interaction):
             await core.safe_send_response(interaction, "❌ 서버 관리자(Administrator)만 변경할 수 있습니다.", ephemeral=True)
@@ -942,6 +962,19 @@ class ServerLogHubView(core.SafeView):
                     cfg["channel_id"] = interaction.channel_id
         await self._mutate_cfg_and_refresh(interaction, _mut)
 
+    async def _on_toggle_excluded_channel(self, interaction: discord.Interaction):
+        channel_id = interaction.channel_id
+
+        def _mut(cfg: dict):
+            excluded_ids = set(cfg.get("excluded_channel_ids", []))
+            if channel_id in excluded_ids:
+                excluded_ids.remove(channel_id)
+            else:
+                excluded_ids.add(channel_id)
+            cfg["excluded_channel_ids"] = sorted(excluded_ids)
+
+        await self._mutate_cfg_and_refresh(interaction, _mut)
+
     async def _on_open_modal(self, interaction: discord.Interaction):
         if not _has_log_admin_perm(interaction):
             await core.safe_send_response(interaction, "❌ 서버 관리자만 변경할 수 있습니다.", ephemeral=True)
@@ -953,6 +986,7 @@ class ServerLogHubView(core.SafeView):
             cfg["events"] = {k: True for k in LOG_CATEGORY_KEYS}
             cfg["channels"] = {k: None for k in LOG_CATEGORY_KEYS}
             cfg["sub_events"] = copy.deepcopy(core.SERVER_LOG_SUB_EVENTS_DEFAULT)
+            cfg["excluded_channel_ids"] = []
         await self._mutate_cfg_and_refresh(interaction, _mut)
 
     async def _on_toggle_selected_category(self, interaction: discord.Interaction):
@@ -2486,6 +2520,13 @@ class LoggerCog(commands.Cog):
             return False
         g_key = str(guild.id)
         log_cfg = core.safe_get_dict(data, "server_logs", g_key)
+        excluded_ids = set(normalize_guild_log_cfg(log_cfg).get("excluded_channel_ids", []))
+        if channel_id in excluded_ids:
+            return True
+        channel = guild.get_channel_or_thread(channel_id) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(channel_id)
+        parent_id = getattr(getattr(channel, "parent", None), "id", None)
+        if parent_id in excluded_ids:
+            return True
         if log_cfg.get("channel_id") == channel_id:
             return True
         ch_map = core.as_dict(log_cfg.get("channels"))
@@ -3191,6 +3232,12 @@ class LoggerCog(commands.Cog):
         if not member.guild or member.bot:
             return
         data = core.get_cached_data_ro()
+        if any(
+            self._is_configured_log_channel(member.guild, data, getattr(state.channel, "id", None))
+            for state in (before, after)
+            if getattr(state, "channel", None) is not None
+        ):
+            return
         now_kst = datetime.datetime.now(core.KST)
         v_key = (member.guild.id, member.id)
         user_info = f"👤 **유저:** {member.mention} (`{member.display_name}` / **ID: `{member.id}`**)"
@@ -3832,6 +3879,8 @@ class LoggerCog(commands.Cog):
 
         guild = user_messages[0].guild
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(guild, data, getattr(user_messages[0].channel, "id", None)):
+            return
         ch = self._get_log_channel(guild, data, category_key="messages", sub_event_key="bulk_delete")
         if not ch:
             return
@@ -3967,6 +4016,8 @@ class LoggerCog(commands.Cog):
         if not guild:
             return
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(guild, data, payload.channel_id):
+            return
         ch = self._get_log_channel(guild, data, category_key="messages", sub_event_key="bulk_delete")
         if not ch:
             return
@@ -4464,6 +4515,10 @@ class LoggerCog(commands.Cog):
         if not guild:
             return
         data = core.get_cached_data_ro()
+        execution_channel = getattr(execution, "channel", None)
+        execution_channel_id = getattr(execution, "channel_id", None) or getattr(execution_channel, "id", None)
+        if self._is_configured_log_channel(guild, data, execution_channel_id):
+            return
         ch = self._get_log_channel(guild, data, category_key="mod_admin", sub_event_key="automod_action")
         if not ch:
             return
@@ -4594,6 +4649,23 @@ class LoggerCog(commands.Cog):
             cat_key, sub_key = "mod_admin", "automod_action"
 
         data = core.get_cached_data_ro()
+        audit_channel_ids = []
+        extra = getattr(entry, "extra", None)
+        extra_channel = self._audit_extra_get(extra, "channel") if extra else None
+        extra_channel_id = self._audit_extra_get(extra, "channel_id") if extra else None
+        if extra_channel_id is None:
+            extra_channel_id = getattr(extra_channel, "id", None)
+        if extra_channel_id:
+            try:
+                audit_channel_ids.append(int(extra_channel_id))
+            except (TypeError, ValueError):
+                pass
+        if cat_key == "channels":
+            target_id = getattr(getattr(entry, "target", None), "id", None)
+            if target_id:
+                audit_channel_ids.append(target_id)
+        if any(self._is_configured_log_channel(entry.guild, data, channel_id) for channel_id in audit_channel_ids):
+            return
         ch = self._get_log_channel(entry.guild, data, category_key=cat_key, sub_event_key=sub_key)
         if not ch:
             return
@@ -4686,6 +4758,8 @@ class LoggerCog(commands.Cog):
         if not channel.guild:
             return
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(channel.guild, data, channel.id):
+            return
         ch = self._get_log_channel(channel.guild, data, category_key="channels", sub_event_key="channel_create")
         if not ch:
             return
@@ -4741,6 +4815,8 @@ class LoggerCog(commands.Cog):
         if not channel.guild:
             return
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(channel.guild, data, ch_id):
+            return
         ch = self._get_log_channel(channel.guild, data, category_key="channels", sub_event_key="channel_delete")
         if not ch:
             return
@@ -4804,6 +4880,8 @@ class LoggerCog(commands.Cog):
         if not before.guild:
             return
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(before.guild, data, after.id):
+            return
         ch = self._get_log_channel(before.guild, data, category_key="channels", sub_event_key="channel_update")
         if not ch:
             return
@@ -4960,6 +5038,10 @@ class LoggerCog(commands.Cog):
         if not thread.guild:
             return
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(thread.guild, data, thread.id) or self._is_configured_log_channel(
+            thread.guild, data, getattr(thread.parent, "id", None)
+        ):
+            return
         ch = self._get_log_channel(thread.guild, data, category_key="channels", sub_event_key="threads")
         if not ch:
             return
@@ -4986,6 +5068,10 @@ class LoggerCog(commands.Cog):
         if not thread.guild:
             return
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(thread.guild, data, thread.id) or self._is_configured_log_channel(
+            thread.guild, data, getattr(thread.parent, "id", None)
+        ):
+            return
         ch = self._get_log_channel(thread.guild, data, category_key="channels", sub_event_key="threads")
         if not ch:
             return
@@ -5022,6 +5108,10 @@ class LoggerCog(commands.Cog):
         if not before.guild:
             return
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(before.guild, data, after.id) or self._is_configured_log_channel(
+            before.guild, data, getattr(after.parent, "id", None)
+        ):
+            return
         ch = self._get_log_channel(before.guild, data, category_key="channels", sub_event_key="threads")
         if not ch:
             return
@@ -5066,6 +5156,8 @@ class LoggerCog(commands.Cog):
         if not isinstance(invite.guild, discord.Guild):
             return
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(invite.guild, data, getattr(invite.channel, "id", None)):
+            return
         ch = self._get_log_channel(invite.guild, data, category_key="channels", sub_event_key="invites_webhooks")
         if not ch:
             return
@@ -5100,6 +5192,8 @@ class LoggerCog(commands.Cog):
         if not isinstance(invite.guild, discord.Guild):
             return
         data = core.get_cached_data_ro()
+        if self._is_configured_log_channel(invite.guild, data, getattr(invite.channel, "id", None)):
+            return
         ch = self._get_log_channel(invite.guild, data, category_key="channels", sub_event_key="invites_webhooks")
         if not ch:
             return
