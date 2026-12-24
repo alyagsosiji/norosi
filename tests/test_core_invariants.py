@@ -84,6 +84,7 @@ class TestCoreInvariants(unittest.TestCase):
 
     def test_server_log_excluded_channels_normalize_and_filter_threads(self):
         from types import SimpleNamespace
+        from unittest.mock import AsyncMock
         import cogs.logger as logger_cog
 
         cfg = core.normalize_server_log_config({
@@ -104,6 +105,39 @@ class TestCoreInvariants(unittest.TestCase):
         self.assertTrue(cog._is_configured_log_channel(guild, data, 123))
         self.assertTrue(cog._is_configured_log_channel(guild, data, thread.id))
         self.assertFalse(cog._is_configured_log_channel(guild, data, 999))
+
+        selectable_channels = {
+            channel_id: SimpleNamespace(
+                id=channel_id,
+                type=logger_cog.discord.ChannelType.text,
+            )
+            for channel_id in (123, 456)
+        }
+        settings_guild = SimpleNamespace(
+            id=100,
+            name="테스트 서버",
+            get_channel=selectable_channels.get,
+        )
+        view = logger_cog.ServerLogHubView(settings_guild, cfg)
+        excluded_select = view.excluded_channel_select
+        self.assertIsNotNone(excluded_select)
+        self.assertEqual(excluded_select.max_values, 25)
+        self.assertEqual(
+            [default.id for default in excluded_select.default_values],
+            [123, 456],
+        )
+
+        async def _verify_multi_select_update():
+            update = AsyncMock()
+            view._mutate_cfg_and_refresh = update
+            excluded_select._values = list(selectable_channels.values())
+            await excluded_select.callback(SimpleNamespace())
+            update.assert_awaited_once()
+            updated_cfg = {}
+            update.await_args.args[1](updated_cfg)
+            self.assertEqual(updated_cfg["excluded_channel_ids"], [123, 456])
+
+        asyncio.run(_verify_multi_select_update())
 
     def test_proseka_rarity_short_labels_never_show_5star(self):
         r4 = next(c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_4")
@@ -1035,7 +1069,7 @@ class TestCoreInvariants(unittest.TestCase):
             {},
         )
         overview_cids = [getattr(c, "custom_id", "") for c in overview_view.children]
-        self.assertIn("norosi:ServerLogHubView:toggle_excluded_channel", overview_cids)
+        self.assertIn("norosi:ServerLogHubView:excluded_channels_select", overview_cids)
 
         # 3) GenshinPokedexView & HSRPokedexView restore tab, kind_filter, search_keyword, page
         fake_msg_dex = SimpleNamespace(

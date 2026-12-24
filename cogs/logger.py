@@ -394,6 +394,99 @@ class ServerLogChannelPicker(discord.ui.ChannelSelect):
                 pass
 
 
+def _build_log_excluded_channel_defaults(
+    guild: Optional[discord.Guild],
+    excluded_ids: set[str],
+) -> tuple[list[Any], set[str]]:
+    if not guild or not excluded_ids:
+        return [], set()
+
+    channel_types = {
+        discord.ChannelType.text,
+        discord.ChannelType.news,
+        discord.ChannelType.voice,
+        discord.ChannelType.stage_voice,
+        discord.ChannelType.forum,
+        discord.ChannelType.category,
+    }
+    defaults = []
+    selectable_ids = set()
+    select_default_cls = getattr(discord, "SelectDefaultValue", None)
+    select_default_type = getattr(discord, "SelectDefaultValueType", None)
+    for channel_id in sorted(excluded_ids):
+        if len(defaults) >= 25:
+            break
+        try:
+            parsed_id = int(channel_id)
+        except (TypeError, ValueError):
+            continue
+        channel = guild.get_channel(parsed_id)
+        if channel is None or getattr(channel, "type", None) not in channel_types:
+            continue
+        if select_default_cls is not None and select_default_type is not None and hasattr(select_default_type, "channel"):
+            defaults.append(select_default_cls(id=parsed_id, type=select_default_type.channel))
+        elif hasattr(discord, "Object"):
+            defaults.append(discord.Object(id=parsed_id))
+        selectable_ids.add(channel_id)
+    return defaults, selectable_ids
+
+
+class ServerLogExcludedChannelsSelect(discord.ui.ChannelSelect):
+    """관리자가 여러 채널을 한 번에 감사 로그 감지 제외 대상으로 설정합니다."""
+
+    def __init__(self, parent_view: "ServerLogHubView"):
+        self.parent_view = parent_view
+        excluded_ids = {str(channel_id) for channel_id in parent_view.guild_cfg.get("excluded_channel_ids", [])}
+        defaults, selectable_ids = _build_log_excluded_channel_defaults(parent_view.guild, excluded_ids)
+        self.preserved_ids = excluded_ids - selectable_ids
+        count = len(excluded_ids)
+        placeholder = (
+            f"🚫 제외 채널 선택 ({count}개 제외 중 · 여러 개 선택 가능)"
+            if count
+            else "🚫 감사 로그 감지에서 제외할 채널 선택 (여러 개 선택 가능)"
+        )
+        kwargs = {
+            "placeholder": placeholder[:100],
+            "channel_types": [
+                discord.ChannelType.text,
+                discord.ChannelType.news,
+                discord.ChannelType.voice,
+                discord.ChannelType.stage_voice,
+                discord.ChannelType.forum,
+                discord.ChannelType.category,
+            ],
+            "min_values": 0,
+            "max_values": 25,
+            "row": 3,
+            "custom_id": "norosi:ServerLogHubView:excluded_channels_select",
+        }
+        if defaults:
+            kwargs["default_values"] = defaults
+        try:
+            super().__init__(**kwargs)
+        except TypeError:
+            kwargs.pop("default_values", None)
+            super().__init__(**kwargs)
+
+    async def callback(self, interaction: discord.Interaction):
+        selected_ids = {
+            str(channel.id)
+            for channel in (getattr(self, "values", None) or [])
+            if getattr(channel, "id", None)
+        }
+
+        def _mut(cfg: dict):
+            cfg["excluded_channel_ids"] = [
+                int(channel_id)
+                for channel_id in sorted(
+                    self.preserved_ids | selected_ids,
+                    key=lambda channel_id: int(channel_id),
+                )
+            ]
+
+        await self.parent_view._mutate_cfg_and_refresh(interaction, _mut)
+
+
 class ServerLogCategorySelect(discord.ui.Select):
     """7대 감사 로그 카테고리를 1클릭 멀티 선택으로 즉시 켜고 끄는 드롭다운"""
     def __init__(self, parent_view: "ServerLogHubView"):
@@ -579,7 +672,7 @@ class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고�
 class ServerLogHubView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
-    _v2_hero_cta = ("norosi:ServerLogHubView:set_global_here",)
+    _v2_hero_cta = ("norosi:ServerLogHubView:open_modal",)
     """서버 관리자를 위한 7대 카테고리 감사 로그 통합 & 카테고리별 개별 채널·상세 설정 스튜디오 뷰"""
     def __init__(
         self,
@@ -594,6 +687,7 @@ class ServerLogHubView(core.SafeView):
         self.selected_category = selected_category if selected_category in LOG_CATEGORY_MAP else None
         self.parent_dashboard = parent_dashboard
         self.category_select: ServerLogCategorySelect | None = None
+        self.excluded_channel_select: ServerLogExcludedChannelsSelect | None = None
         self.rebuild_components()
 
     def refresh_select_options(self):
@@ -656,6 +750,7 @@ class ServerLogHubView(core.SafeView):
     def rebuild_components(self):
         self.clear_items()
         self.guild_cfg = normalize_guild_log_cfg(self.guild_cfg)
+        self.excluded_channel_select = None
 
         # Row 0: 통합 현황판 <-> 7대 카테고리별 상세 설정 전환 드롭다운
         self.add_item(ServerLogCategoryFocusSelect(self))
@@ -668,38 +763,24 @@ class ServerLogHubView(core.SafeView):
             self.category_select = ServerLogCategorySelect(self)
             self.add_item(self.category_select)
 
-            # Row 3: 기본 채널 현재 채널로 지정 / 전체 로그 마스터 ON·OFF
-            btn_set_here = discord.ui.Button(
-                label="📢 이 채널로",
-                style=discord.ButtonStyle.primary,
-                row=3,
-                custom_id="norosi:ServerLogHubView:set_global_here",
-            )
-            btn_set_here.callback = self._on_set_global_here
-            self.add_item(btn_set_here)
+            # Row 3: 여러 감사로그 감지 제외 채널 선택
+            self.excluded_channel_select = ServerLogExcludedChannelsSelect(self)
+            self.add_item(self.excluded_channel_select)
 
+            # Row 4: 전체 로그 / 상세 설정·테스트·초기화
             is_enabled = bool(self.guild_cfg.get("enabled", False))
             btn_toggle_master = discord.ui.Button(
-                label="🔴 로그 끄기" if is_enabled else "🟢 로그 켜기",
+                label="🔴 끔" if is_enabled else "🟢 켬",
                 style=discord.ButtonStyle.danger if is_enabled else discord.ButtonStyle.success,
-                row=3,
+                row=4,
                 custom_id="norosi:ServerLogHubView:toggle_master",
             )
             btn_toggle_master.callback = self._on_toggle_master
             self.add_item(btn_toggle_master)
 
-            btn_toggle_excluded = discord.ui.Button(
-                label="🚫 제외",
-                style=discord.ButtonStyle.secondary,
-                row=3,
-                custom_id="norosi:ServerLogHubView:toggle_excluded_channel",
-            )
-            btn_toggle_excluded.callback = self._on_toggle_excluded_channel
-            self.add_item(btn_toggle_excluded)
-
             # Row 4: 항목 설정 모달 / 테스트 로그 발송 / 전체 초기화
             btn_modal = discord.ui.Button(
-                label="⚙️ 항목설정",
+                label="⚙️ 설정",
                 style=discord.ButtonStyle.secondary,
                 row=4,
                 custom_id="norosi:ServerLogHubView:open_modal",
@@ -708,7 +789,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_modal)
 
             btn_test = discord.ui.Button(
-                label="🧪 테스트발송",
+                label="🧪 발송",
                 style=discord.ButtonStyle.success,
                 row=4,
                 custom_id="norosi:ServerLogHubView:test_log",
@@ -858,7 +939,7 @@ class ServerLogHubView(core.SafeView):
                     "### 📋 카테고리별 채널 · ON/OFF · 상세 설정 현황\n"
                     + "\n".join(cat_lines)
                     + "\n\n💡 카테고리를 선택하면 **전용 수신 채널 분리 · 카테고리 ON/OFF · 세부 감지 이벤트**를 설정할 수 있습니다."
-                    + "\n🚫 현재 채널의 `제외` 버튼을 누르면 이 채널의 메시지·음성·채널 활동 로그 감지가 켜지거나 꺼집니다."
+                    + "\n🚫 위 드롭다운에서 제외할 채널을 여러 개 선택하면 해당 채널과 하위 스레드의 감사 로그를 감지하지 않습니다."
                 ),
                 color=discord.Color.from_rgb(0, 204, 221) if active_route else discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST),
@@ -948,13 +1029,6 @@ class ServerLogHubView(core.SafeView):
             except Exception:
                 pass
 
-    async def _on_set_global_here(self, interaction: discord.Interaction):
-        ch_id = interaction.channel_id
-        def _mut(cfg: dict):
-            cfg["channel_id"] = ch_id
-            cfg["enabled"] = True
-        await self._mutate_cfg_and_refresh(interaction, _mut)
-
     async def _on_toggle_master(self, interaction: discord.Interaction):
         def _mut(cfg: dict):
             new_state = not bool(cfg.get("enabled", False))
@@ -962,19 +1036,6 @@ class ServerLogHubView(core.SafeView):
             if new_state and not cfg.get("channel_id") and not any(core.as_dict(cfg.get("channels")).values()):
                 if isinstance(interaction.channel, (discord.TextChannel, discord.VoiceChannel)):
                     cfg["channel_id"] = interaction.channel_id
-        await self._mutate_cfg_and_refresh(interaction, _mut)
-
-    async def _on_toggle_excluded_channel(self, interaction: discord.Interaction):
-        channel_id = interaction.channel_id
-
-        def _mut(cfg: dict):
-            excluded_ids = set(cfg.get("excluded_channel_ids", []))
-            if channel_id in excluded_ids:
-                excluded_ids.remove(channel_id)
-            else:
-                excluded_ids.add(channel_id)
-            cfg["excluded_channel_ids"] = sorted(excluded_ids)
-
         await self._mutate_cfg_and_refresh(interaction, _mut)
 
     async def _on_open_modal(self, interaction: discord.Interaction):
