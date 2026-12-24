@@ -18,6 +18,29 @@ import hsr_core  # noqa: E402
 
 
 class TestCoreInvariants(unittest.TestCase):
+    def test_server_log_excluded_channels_normalize_and_filter_threads(self):
+        from types import SimpleNamespace
+        import cogs.logger as logger_cog
+
+        cfg = core.normalize_server_log_config({
+            "excluded_channel_ids": [123, "456", "123", 0, "bad", -7, True],
+        })
+        self.assertEqual(cfg["excluded_channel_ids"], [123, 456])
+        self.assertEqual(core.normalize_server_log_config({})["excluded_channel_ids"], [])
+
+        cog = logger_cog.LoggerCog(bot=None)
+        parent = SimpleNamespace(id=123)
+        thread = SimpleNamespace(id=789, parent=parent)
+        guild = SimpleNamespace(
+            id=100,
+            get_channel_or_thread=lambda channel_id: thread if channel_id == thread.id else None,
+            get_channel=lambda _channel_id: None,
+        )
+        data = {"server_logs": {"100": cfg}}
+        self.assertTrue(cog._is_configured_log_channel(guild, data, 123))
+        self.assertTrue(cog._is_configured_log_channel(guild, data, thread.id))
+        self.assertFalse(cog._is_configured_log_channel(guild, data, 999))
+
     def test_proseka_rarity_short_labels_never_show_5star(self):
         r4 = next(c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_4")
         rb = next(c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_birthday")
@@ -943,6 +966,12 @@ class TestCoreInvariants(unittest.TestCase):
         self.assertEqual(log_view.selected_category, "messages")
         cids = [getattr(c, "custom_id", "") for c in log_view.children]
         self.assertIn("norosi:ServerLogHubView:sub_select", cids)
+        overview_view = logger_cog.ServerLogHubView(
+            SimpleNamespace(id=100, name="테스트 서버", get_channel=lambda _channel_id: None),
+            {},
+        )
+        overview_cids = [getattr(c, "custom_id", "") for c in overview_view.children]
+        self.assertIn("norosi:ServerLogHubView:toggle_excluded_channel", overview_cids)
 
         # 3) GenshinPokedexView & HSRPokedexView restore tab, kind_filter, search_keyword, page
         fake_msg_dex = SimpleNamespace(
