@@ -15448,6 +15448,20 @@ GUILD_FEATURE_CATALOG: list[dict] = [
 
     # 11. mod_routine_study (기본 ON)
     {
+        "key": "feat_meal_recommendation",
+        "module": "mod_routine_study",
+        "label": "아침·점심·저녁 랜덤 추천",
+        "emoji": "🍽️",
+        "default_on": True,
+        "callbacks": [
+            "_act_meal_recommendation",
+            "_sub_meal_recommend_breakfast",
+            "_sub_meal_recommend_lunch",
+            "_sub_meal_recommend_dinner",
+            "_sub_meal_recommend_all",
+        ],
+    },
+    {
         "key": "feat_daily_routine",
         "module": "mod_routine_study",
         "label": "오늘의 일일 루틴",

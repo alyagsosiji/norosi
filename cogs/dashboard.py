@@ -1,7 +1,7 @@
 """
 cogs/dashboard.py - norosi 통합 설정 (/설정) 컨트롤 허브 (Component V2 스타일 계층형 내비게이션 & 통합 페이지네이션)
 - 1단계 (홈): [🌐 일반] · [⚙️ 고급] · [🎮 미니게임] · [👤 개인] 4대 메인 카테고리 버튼 + 개인 커스텀 즐겨찾기 단축바 + 통합 페이지네이션
-- 2단계 (카테고리 내부): 카테고리별 세부 기능 버튼 (페이지당 6~7개, 총 15페이지 · 92개 기능) + [⬅️ 뒤로가기] + [◀ 이전 / 📄 현재·통합 / 다음 ▶]
+- 2단계 (카테고리 내부): 카테고리별 세부 기능 버튼 (페이지당 6~7개, 총 15페이지 · 93개 기능) + [⬅️ 뒤로가기] + [◀ 이전 / 📄 현재·통합 / 다음 ▶]
 - 3단계 (세부 제어판): 도감/랭킹/티켓/픽업/백업/초기화 등 하위 버튼 패널 + [⬅️ 뒤로가기] + [🏠 설정 홈으로]
 - 권한 3단계 완벽 분리: [👤 일반 이용자] / [🛡️ 서버 관리자] / [👑 봇 주인] 배지 표시 및 서버 측 이중 권한 검증
 """
@@ -99,7 +99,7 @@ CATEGORY_INFO = {
         "emoji": "👤",
         "perm_summary": "👤 일반 이용자",
         "color": (155, 89, 182),
-        "short_desc": "프로필카드 · 오시 · 칭호/배지 · 송금 · 보관함 & 덱/파티 · 오늘목표 · 집중모드 · 비밀디데이 · 파트너",
+        "short_desc": "프로필카드 · 오시 · 칭호/배지 · 송금 · 보관함 & 덱/파티 · 식사추천 · 오늘목표 · 집중모드 · 비밀디데이 · 파트너",
     },
 }
 
@@ -119,6 +119,7 @@ SUB_MODE_PARENT_MAP: Dict[str, Tuple[str, int]] = {
     "hsr_banner_hub": ("minigame", 1),
     "hsr_personal": ("personal", 1),
     "life_personal_hub": ("minigame", 2),
+    "meal_recommendation": ("personal", 2),
     "music_voice": ("general", 1),
     "owner_backup_sync": ("advanced", 3),
     "owner_fishing_banner": ("advanced", 3),
@@ -142,6 +143,27 @@ _NAV_CAT_TO_CODE: Dict[str, str] = {
     "personal": "p",
 }
 _NAV_CODE_TO_CAT: Dict[str, str] = {v: k for k, v in _NAV_CAT_TO_CODE.items()}
+
+_MEAL_RECOMMENDATION_OPTIONS: Dict[str, Tuple[str, ...]] = {
+    "breakfast": (
+        "토스트", "김밥", "편의점 삼각김밥", "샌드위치", "죽", "콩나물국밥",
+        "북엇국과 밥", "계란밥", "오트밀", "시리얼과 우유", "요거트와 과일",
+        "베이글", "바나나와 우유", "주먹밥", "떡국", "만둣국",
+        "감자수프와 빵", "스크램블에그와 식빵", "김치볶음밥", "컵라면",
+    ),
+    "lunch": (
+        "제육볶음 백반", "김치찌개", "순두부찌개", "된장찌개 백반", "비빔밥",
+        "돈까스", "짜장면", "짬뽕", "쌀국수", "마라탕", "냉면", "칼국수",
+        "부대찌개", "카레라이스", "불고기 덮밥", "김밥과 라면", "회덮밥",
+        "샤브샤브", "치킨마요 덮밥", "햄버거",
+    ),
+    "dinner": (
+        "삼겹살", "치킨", "닭갈비", "찜닭", "감자탕", "곱창구이", "족발과 보쌈",
+        "생선구이 백반", "불고기", "갈비찜", "초밥", "피자", "파스타",
+        "마라샹궈", "아귀찜", "샤브샤브", "부대찌개", "닭볶음탕",
+        "김치볶음밥", "떡볶이와 튀김",
+    ),
+}
 
 
 def detect_user_perm_tier_sync(user: Optional[discord.abc.User], guild: Optional[discord.Guild]) -> str:
@@ -3810,7 +3832,7 @@ class MasterDashboardView(core.SafeView):
     - 1단계 (홈 `current_category == 'home'`):
       [🌐 일반] · [⚙️ 고급] · [🎮 미니게임] · [👤 개인] 4대 카테고리 진입 버튼 + 개인 커스텀 즐겨찾기 단축바 + 통합 페이지네이션
     - 2단계 (카테고리 내부 `current_category in ('general', 'advanced', 'minigame', 'personal')`):
-      세부 기능 버튼 (페이지당 6개, 총 15페이지 · 90종 기능) + 카테고리 스위처 + [⬅️ 뒤로가기] + [◀ 이전 / 📄 페이지 / 다음 ▶]
+      세부 기능 버튼 (페이지당 6~7개, 총 15페이지 · 93종 기능) + 카테고리 스위처 + [⬅️ 뒤로가기] + [◀ 이전 / 📄 페이지 / 다음 ▶]
     - 3단계 (`sub_mode is not None`):
       도감/랭킹/티켓/픽업/백업/초기화 등 세부 제어 패널 + [⬅️ 뒤로가기] + [🏠 설정 홈으로]
     """
@@ -3842,6 +3864,8 @@ class MasterDashboardView(core.SafeView):
             self.sub_mode = "pokedex_hub"
         else:
             self.sub_mode = None
+
+        self._meal_recommendations: Optional[Dict[str, str]] = None
 
         # 직전 화면 복귀용 네비게이션 히스토리 스택 [(category, page, sub_mode), ...]
         self._nav_history: List[Tuple[str, int, Optional[str]]] = []
@@ -4278,7 +4302,7 @@ class MasterDashboardView(core.SafeView):
         return _guarded
 
     # ----------------------------------------------------
-    # 🗂️ 4대 카테고리 × 15페이지 (총 92개 기능) 통합 카탈로그
+    # 🗂️ 4대 카테고리 × 15페이지 (총 93개 기능) 통합 카탈로그
     # ----------------------------------------------------
     def _build_catalog_pages(self) -> Dict[str, List[Dict[str, Any]]]:
         return {
@@ -4913,7 +4937,7 @@ class MasterDashboardView(core.SafeView):
             ],
 
             # ==========================================
-            # 4. 👤 개인 (Personal) — 4 Pages (24 items)
+            # 4. 👤 개인 (Personal) — 4 Pages (25 items)
             # ==========================================
             "personal": [
                 {
@@ -5025,7 +5049,7 @@ class MasterDashboardView(core.SafeView):
                     ],
                 },
                 {
-                    "page_title": "🌱 오늘목표 잔디 · 집중 스터디 · 개인 일정 · 파트너",
+                    "page_title": "🌱 목표·스터디 · 🍽️ 식사추천 · 개인 일정·파트너",
                     "perm": PERM_USER,
                     "items": [
                         {
@@ -5075,6 +5099,14 @@ class MasterDashboardView(core.SafeView):
                             "perm": PERM_USER,
                             "desc": "내 생일 등록/수정(+500💎) 및 연인·친구 파트너 공동 D-Day·공유음악",
                             "cb": self._act_bday_partner_hub,
+                        },
+                        {
+                            "label": "아침·점심·저녁 추천",
+                            "emoji": "🍽️",
+                            "style": discord.ButtonStyle.success,
+                            "perm": PERM_USER,
+                            "desc": "한국에서 먹을 수 있는 메뉴를 아침·점심·저녁별로 조건 없이 균등 무작위 추천",
+                            "cb": self._act_meal_recommendation,
                         },
                     ],
                 },
@@ -6020,6 +6052,17 @@ class MasterDashboardView(core.SafeView):
                     ("나만의 비밀 D-Day 보드", "🔒", discord.ButtonStyle.secondary, self._act_secret_dday),
                 ],
             },
+            "meal_recommendation": {
+                "title": "🍽️ 아침 · 점심 · 저녁 랜덤 추천",
+                "desc": "한국에서 쉽게 구할 수 있는 메뉴 목록에서 끼니마다 조건 없이 균등 무작위로 추천합니다.",
+                "perm": PERM_USER,
+                "buttons": [
+                    ("아침 다시 뽑기", "🌅", discord.ButtonStyle.success, self._sub_meal_recommend_breakfast),
+                    ("점심 다시 뽑기", "☀️", discord.ButtonStyle.primary, self._sub_meal_recommend_lunch),
+                    ("저녁 다시 뽑기", "🌙", discord.ButtonStyle.secondary, self._sub_meal_recommend_dinner),
+                    ("세 끼 다시 뽑기", "🎲", discord.ButtonStyle.success, self._sub_meal_recommend_all),
+                ],
+            },
         }
         return defs.get(target_key, defs["pokedex_hub"])
 
@@ -6206,7 +6249,7 @@ class MasterDashboardView(core.SafeView):
             value=(
                 "• **`1p`** 프로필카드 · 프세카 프로필 · 오시 · 칭호/배지 · 크리스탈 송금 · 내 정보\n"
                 "• **`2p`** 프세카 보관함 · 중복환전 · 5인 덱/강화 · 원신 보관함/파티 · 스타레일 편대 · 낚시가방\n"
-                "• **`3p`** 오늘목표 잔디 · 뽀모도로 · 하드코어 스터디 · 알림설정 · 비밀 D-Day · 생일/파트너\n"
+                "• **`3p`** 식사추천 · 오늘목표 잔디 · 뽀모도로 · 하드코어 스터디 · 알림설정 · 비밀 D-Day · 생일/파트너\n"
                 "• **`4p`** 일일 루틴 · 주간 미션 · 골드⇄크리스탈 환전 · 수집품 쇼케이스 · 파트너 물주기 · 미니대전"
             ),
             inline=False,
@@ -6378,6 +6421,17 @@ class MasterDashboardView(core.SafeView):
             "",
             "\n".join(grouped_lines),
         ]
+        if self.sub_mode == "meal_recommendation":
+            recommendations = self._get_meal_recommendations()
+            desc_lines.extend([
+                "",
+                "### 오늘의 식사 추천",
+                f"🌅 **아침** · {recommendations['breakfast']}",
+                f"☀️ **점심** · {recommendations['lunch']}",
+                f"🌙 **저녁** · {recommendations['dinner']}",
+                "",
+                "🎲 취향·인기 가중치 없이 메뉴 목록에서 생 랜덤으로 뽑았습니다.",
+            ])
 
         embed = discord.Embed(
             title=sub_def["title"],
@@ -8458,6 +8512,49 @@ class MasterDashboardView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(interaction, f"❌ 비밀 D-Day 보드 로드 오류: {e}", ephemeral=True)
 
+    async def _act_meal_recommendation(self, interaction: discord.Interaction):
+        self._meal_recommendations = None
+        await self._enter_sub_mode(interaction, "meal_recommendation")
+
+    def _get_meal_recommendations(self) -> dict[str, str]:
+        if self._meal_recommendations is None:
+            self._meal_recommendations = {
+                meal: random.choice(options)
+                for meal, options in _MEAL_RECOMMENDATION_OPTIONS.items()
+            }
+        return self._meal_recommendations
+
+    async def _reroll_meal_recommendation(
+        self,
+        interaction: discord.Interaction,
+        meal: str,
+    ):
+        recommendations = self._get_meal_recommendations()
+        recommendations[meal] = random.choice(_MEAL_RECOMMENDATION_OPTIONS[meal])
+        await core.safe_edit_response(
+            interaction,
+            embed=self.build_current_embed(),
+            view=self,
+        )
+
+    async def _sub_meal_recommend_breakfast(self, interaction: discord.Interaction):
+        await self._reroll_meal_recommendation(interaction, "breakfast")
+
+    async def _sub_meal_recommend_lunch(self, interaction: discord.Interaction):
+        await self._reroll_meal_recommendation(interaction, "lunch")
+
+    async def _sub_meal_recommend_dinner(self, interaction: discord.Interaction):
+        await self._reroll_meal_recommendation(interaction, "dinner")
+
+    async def _sub_meal_recommend_all(self, interaction: discord.Interaction):
+        self._meal_recommendations = None
+        self._get_meal_recommendations()
+        await core.safe_edit_response(
+            interaction,
+            embed=self.build_current_embed(),
+            view=self,
+        )
+
     async def _act_bday_partner_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "bday_partner")
 
@@ -8975,7 +9072,7 @@ class Dashboard(commands.Cog, name="설정"):
             app_commands.Choice(name="🌐 [일반] 출석·일정·음악·날씨·통계·모집", value="general"),
             app_commands.Choice(name="⚙️ [고급] 서버 관리자 & 봇 주인 설정", value="advanced"),
             app_commands.Choice(name="🎮 [미니게임] 프로세카·원신·스타레일·낚시·농장·게임", value="minigame"),
-            app_commands.Choice(name="👤 [개인] 프로필·보관함·목표·루틴·환전·대전", value="personal"),
+            app_commands.Choice(name="👤 [개인] 프로필·식사추천·보관함·목표·루틴·환전·대전", value="personal"),
             app_commands.Choice(name="🏆 [랭킹] 통합 랭킹 보드", value="ranking"),
             app_commands.Choice(name="📖 [도감] 통합 도감 & 확률표", value="pokedex"),
         ]
