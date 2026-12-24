@@ -18,6 +18,70 @@ import hsr_core  # noqa: E402
 
 
 class TestCoreInvariants(unittest.TestCase):
+    def test_github_webhook_endpoint_and_delivery_failures(self):
+        import asyncio
+        import hashlib
+        import hmac
+        import json
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        import bot as bot_mod
+        import cogs.logger as logger_cog
+
+        self.assertEqual(
+            logger_cog.build_github_webhook_endpoint("https://alerts.example.com/norosi/"),
+            "https://alerts.example.com/norosi/api/github/webhook",
+        )
+        self.assertIsNone(logger_cog.build_github_webhook_endpoint("http://alerts.example.com"))
+        self.assertIsNone(logger_cog.build_github_webhook_endpoint("https://127.0.0.1:10000"))
+        self.assertIsNone(logger_cog.build_github_webhook_endpoint("https://localhost"))
+
+        async def _run():
+            secret = "test-webhook-secret"
+            raw_body = json.dumps({"zen": "Keep it logically awesome.", "repository": {"full_name": "org/repo"}}).encode()
+            signature = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+
+            def _request():
+                return SimpleNamespace(
+                    content_length=len(raw_body),
+                    headers={"X-Hub-Signature-256": signature, "X-GitHub-Event": "ping"},
+                    query={},
+                    read=AsyncMock(return_value=raw_body),
+                )
+
+            bot = bot_mod.NorosiBot()
+            with patch.dict(os.environ, {"GITHUB_WEBHOOK_SECRET": secret}), patch.object(
+                core, "get_cached_data_ro", return_value={"github_webhook_configs": {}}
+            ):
+                no_targets = await bot.handle_github_webhook(_request())
+            self.assertEqual(no_targets.status, 503)
+            self.assertIn("No enabled GitHub notification channels", no_targets.text)
+
+            configs = {"github_webhook_configs": {"100": {"channel_id": 42, "enabled": True}}}
+            with (
+                patch.dict(os.environ, {"GITHUB_WEBHOOK_SECRET": secret}),
+                patch.object(core, "get_cached_data_ro", return_value=configs),
+                patch.object(bot, "resolve_channel", new=AsyncMock(return_value=SimpleNamespace(id=42))),
+                patch.object(core, "send_v2", new=AsyncMock(side_effect=RuntimeError("send failed"))),
+            ):
+                failed_delivery = await bot.handle_github_webhook(_request())
+            self.assertEqual(failed_delivery.status, 502)
+            self.assertEqual(json.loads(failed_delivery.text)["failed_channels"], 1)
+
+            successful_send = AsyncMock()
+            with (
+                patch.dict(os.environ, {"GITHUB_WEBHOOK_SECRET": secret}),
+                patch.object(core, "get_cached_data_ro", return_value=configs),
+                patch.object(bot, "resolve_channel", new=AsyncMock(return_value=SimpleNamespace(id=42))),
+                patch.object(core, "send_v2", new=successful_send),
+            ):
+                delivered = await bot.handle_github_webhook(_request())
+            self.assertEqual(delivered.status, 200)
+            self.assertEqual(json.loads(delivered.text)["dispatched_channels"], 1)
+
+        asyncio.run(_run())
+
     def test_server_log_excluded_channels_normalize_and_filter_threads(self):
         from types import SimpleNamespace
         import cogs.logger as logger_cog
