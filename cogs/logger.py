@@ -668,7 +668,7 @@ class ServerLogHubView(core.SafeView):
 
             # Row 3: 기본 채널 현재 채널로 지정 / 전체 로그 마스터 ON·OFF
             btn_set_here = discord.ui.Button(
-                label="📢 현재 채널 지정",
+                label="📢 이 채널로",
                 style=discord.ButtonStyle.primary,
                 row=3,
                 custom_id="norosi:ServerLogHubView:set_global_here",
@@ -687,7 +687,7 @@ class ServerLogHubView(core.SafeView):
             self.add_item(btn_toggle_master)
 
             btn_toggle_excluded = discord.ui.Button(
-                label="🚫 현재 채널 감지 제외/해제",
+                label="🚫 제외",
                 style=discord.ButtonStyle.secondary,
                 row=3,
                 custom_id="norosi:ServerLogHubView:toggle_excluded_channel",
@@ -856,7 +856,7 @@ class ServerLogHubView(core.SafeView):
                     "### 📋 카테고리별 채널 · ON/OFF · 상세 설정 현황\n"
                     + "\n".join(cat_lines)
                     + "\n\n💡 카테고리를 선택하면 **전용 수신 채널 분리 · 카테고리 ON/OFF · 세부 감지 이벤트**를 설정할 수 있습니다."
-                    + "\n🚫 현재 채널에서 `감지 제외/해제`를 누르면 이 채널의 메시지·음성·채널 활동 로그를 기록하지 않습니다."
+                    + "\n🚫 현재 채널의 `제외` 버튼을 누르면 이 채널의 메시지·음성·채널 활동 로그 감지가 켜지거나 꺼집니다."
                 ),
                 color=discord.Color.from_rgb(0, 204, 221) if active_route else discord.Color.dark_grey(),
                 timestamp=datetime.datetime.now(core.KST),
