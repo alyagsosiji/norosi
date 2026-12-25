@@ -1203,6 +1203,20 @@ class HSRInventoryView(core.SafeView):
 
 
 class HSRItemDetailView(core.SafeView):
+    _v2_hero_cta = ('lvup',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 관리·이동', ('lock', 'back_to_inv', 'back_to_gacha')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'lock': '선택한 캐릭터·광추 잠금을 전환합니다.',
+        'back_to_inv': '스타레일 보관함으로 돌아갑니다.',
+        'back_to_gacha': '스타레일 워프 화면으로 돌아갑니다.',
+    }
     def __init__(
         self,
         guild_id: int = 0,
@@ -2599,6 +2613,20 @@ class HSRProfileEditModal(core.SafeModal, title="✏️ 스타레일 개척자 �
 
 
 class HSRProfileView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🔗 스타레일 바로가기', ('inv', 'party', 'png_card', 'refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'inv': '스타레일 보유 보관함을 엽니다.',
+        'party': '스타레일 편대 편성을 관리합니다.',
+        'png_card': '통합 프로필 명함 카드를 생성합니다.',
+        'refresh': '스타레일 프로필을 새로고침합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("edit_btn",)

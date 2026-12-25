@@ -791,6 +791,20 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
 
 class StickyDetailConfigView(core.SafeView):
     """자동 고정 메시지 상세 설정 패널 (갱신 방식·몇 개 메시지 이후·마지막 메시지 몇 초 뒤·색상·제목/본문 선택)"""
+    _v2_overflow_menus = (
+        {
+            'row': 4,
+            'groups': (
+                ('⚙️ 고정 설정', ('btn_embed_mode', 'btn_toggle')),
+                ('⚠️ 해제', ('btn_remove',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_embed_mode': '고정 메시지 카드(임베드) 표시 방식을 전환합니다.',
+        'btn_toggle': '자동 고정 메시지 전송을 켜거나 끕니다.',
+        'btn_remove': '이 채널의 고정 메시지 설정을 해제합니다.',
+    }
     _v2_hero_cta = ("btn_edit_modal",)
 
     def __init__(
@@ -1541,6 +1555,21 @@ class RaidActionSelect(discord.ui.Select):
 
 
 class RaidDefenseConfigView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 감지·관리', ('edit_threshold', 'refresh_raid_status_btn')),
+                ('🚨 비상 조치', ('manual_lockdown_btn', 'manual_unlock_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'edit_threshold': '레이드 자동 감지 임계치를 수정합니다.',
+        'refresh_raid_status_btn': '현재 서버 보안 상태를 새로고침합니다.',
+        'manual_lockdown_btn': '서버를 즉시 비상 잠금 상태로 전환합니다.',
+        'manual_unlock_btn': '서버 비상 잠금을 해제합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("toggle_auto",)
@@ -2197,6 +2226,19 @@ class TempVoiceTemplateModal(core.SafeModal, title="⚙️ 임시 음성방 기�
 
 
 class TempVoiceControlView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 방 보안·권한', ('lock_btn', 'hide_btn', 'claim_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'lock_btn': '임시 음성방 입장 잠금을 켜거나 끕니다.',
+        'hide_btn': '임시 음성방 공개 여부를 전환합니다.',
+        'claim_btn': '기존 방장이 없을 때 방장 권한을 인계받습니다.',
+    }
     _v2_hero_cta = ("rename_btn",)
     """임시 음성방 내부 채팅에 전송되는 영구 리모컨 View"""
 
@@ -3023,6 +3065,20 @@ def build_event_rsvp_embed(event: dict) -> discord.Embed:
 
 
 class EventRSVPView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('📣 주최자 관리', ('ping', 'rf')),
+                ('⚠️ 마감', ('cl',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'ping': '참가 신청한 멤버들을 멘션 호출합니다.',
+        'rf': '현재 참석 현황을 새로고침합니다.',
+        'cl': '일정 참가 모집을 마감·취소합니다.',
+    }
     _v2_hero_cta = ("norosi:EventRSVPView:go",)
     """예약 이벤트 신청표 카드 뷰 (재부팅 후에도 message_id/footer로 자동 복구)"""
 
@@ -4298,6 +4354,20 @@ def _build_countdown_card_embed(timer: dict) -> discord.Embed:
 
 class CountdownCardView(core.SafeView):
     """채널에 게시된 실시간 카운트다운 카드 하단 버튼 (멤버 알림 구독 + 대기 명단 + 관리자 연장/종료)"""
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⏱️ 타이머 관리', ('subscribers', 'extend10')),
+                ('⚠️ 취소', ('cancel',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'subscribers': '종료 알림을 신청한 대기 명단을 봅니다.',
+        'extend10': '현재 카운트다운을 10분 연장합니다.',
+        'cancel': '진행 중인 타이머를 취소합니다.',
+    }
     _v2_hero_cta = ("subscribe_btn",)
 
     def __init__(self, timer_id: str = "", disabled_all: bool = False):
@@ -4718,6 +4788,20 @@ class CountdownCreateModal(core.SafeModal, title="⏳ 실시간 카운트다운 
 
 
 class CountdownStudioView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 타이머 관리', ('cycle_mention_btn', 'refresh_btn')),
+                ('⚠️ 초기화', ('cancel_all_btn',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'cycle_mention_btn': '완료 시 멘션 대상을 순환 전환합니다.',
+        'refresh_btn': '활성 타이머 목록을 새로고침합니다.',
+        'cancel_all_btn': '등록된 모든 타이머를 일괄 취소합니다.',
+    }
     _v2_hero_cta = ("open_create_modal_btn",)
     """서버 관리자 전용 실시간 카운트다운 타이머 스튜디오 뷰"""
 

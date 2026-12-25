@@ -280,6 +280,19 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
 
 
 class AttendanceCalendarView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🔗 출석 바로가기', ('rank_btn', 'pokedex_btn', 'refresh_cal_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'rank_btn': '서버 및 전체 출석 랭킹 보드를 엽니다.',
+        'pokedex_btn': '프로세카 카드 도감을 확인합니다.',
+        'refresh_cal_btn': '출석 달력을 새로고침합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     """이번 달 출석 날짜 시각적 달력과 개근 보상 마일스톤(7/14/21/28일)을 보여주는 전용 뷰"""
@@ -894,6 +907,19 @@ class TodoAddModal(core.SafeModal, title="🌱 오늘의 새 목표 추가"):
 
 class TodoTrackerView(core.SafeView):
     """오늘의 목표 체크박스 전환 및 7일간의 은하수 잔디 시각화 뷰"""
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('⚙️ 목표 관리', ('recurring_btn', 'clear_done_btn', 'refresh_todo_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'recurring_btn': '매일 반복되는 루틴 목표를 관리합니다.',
+        'clear_done_btn': '완료 처리된 목표 항목을 비웁니다.',
+        'refresh_todo_btn': '오늘 목표 목록을 새로고침합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("add_task_btn",)
@@ -2204,6 +2230,20 @@ class DDayCategoryPickView(core.SafeView):
 
 
 class DDayChannelSetupView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 3,
+            'groups': (
+                ('⚙️ D-Day 관리', ('edit_dday', 'delete_dday', 'sync_names', 'open_board')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'edit_dday': '등록된 디데이 이름·날짜·옵션을 수정합니다.',
+        'delete_dday': '선택한 디데이를 삭제합니다.',
+        'sync_names': '연결된 디데이 음성 채널 이름을 갱신합니다.',
+        'open_board': '디데이 전광판 보드를 엽니다.',
+    }
     _v2_hero_cta = ("add_dday",)
     """
     서버 D-Day 전광판 음성채널 생성·이동, 기본 카테고리, 오전 9시 알림 채널을
@@ -2541,6 +2581,23 @@ class DDayChannelSetupView(core.SafeView):
 
 
 class DDayListBoardView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🛠️ 일정 관리', ('edit_dday_btn', 'delete_dday_btn', 'channel_setup_btn')),
+                ('🔗 보기·이동', ('past_dday_btn', 'refresh_dday_btn', 'open_menu_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'edit_dday_btn': '전광판에서 디데이를 바로 수정합니다.',
+        'delete_dday_btn': '등록된 디데이 일정을 삭제합니다.',
+        'channel_setup_btn': '디데이 채널 연동 및 알림을 설정합니다.',
+        'past_dday_btn': '지난 디데이 일정을 확인합니다.',
+        'refresh_dday_btn': '디데이 전광판을 새로고침합니다.',
+        'open_menu_btn': '통합 /설정 메뉴를 엽니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     """
@@ -5620,6 +5677,21 @@ def _format_countdown_entry_line(idx: int, entry: dict) -> str:
 
 
 class BirthdayBoardView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🎨 보드 관리', ('cycle_theme_btn', 'post_board_btn', 'refresh_bday_btn')),
+                ('⚠️ 삭제', ('delete_bday_btn',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'cycle_theme_btn': '생일 보드 표시 테마를 전환합니다.',
+        'post_board_btn': '현재 채널에 공개 생일 전광판을 게시합니다.',
+        'refresh_bday_btn': '생일 보드 정보를 새로고침합니다.',
+        'delete_bday_btn': '등록한 내 생일 정보를 삭제합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("register_bday_btn",)
@@ -6031,6 +6103,19 @@ class BirthdayBoardView(core.SafeView):
 
 class ServerBirthdayCountdownView(core.SafeView):
     """서버별 생일 카운트다운 전용 인터랙티브 컴포넌트 (멤버 선택 · 기간 필터 · 애니메이션 효과 미리보기)."""
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🎨 보기·도구', ('preview_theme_btn', 'focus_me_btn', 'refresh_cd_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'preview_theme_btn': '카운트다운 효과 테마를 전환합니다.',
+        'focus_me_btn': '내 생일 카운트다운 위치로 이동합니다.',
+        'refresh_cd_btn': '생일 카운트다운을 새로고침합니다.',
+    }
     _v2_hero_cta = ("focus_me_btn",)
 
     def __init__(
@@ -6269,6 +6354,21 @@ class ServerBirthdayCountdownView(core.SafeView):
 
 class PostedBirthdayBoardView(core.SafeView):
     """채널에 상시 게시되어 자정마다 자동 갱신되는 공개 생일 전광판용 영구 버튼 뷰."""
+    _v2_hero_cta = ('register_my_bday_btn',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🎨 보드 관리', ('cycle_theme_btn', 'refresh_public_board_btn')),
+                ('⚠️ 삭제', ('delete_my_bday_btn',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'cycle_theme_btn': '게시된 생일 전광판 테마를 전환합니다.',
+        'refresh_public_board_btn': '전광판 목록을 최신 상태로 갱신합니다.',
+        'delete_my_bday_btn': '등록된 내 생일 정보를 삭제합니다.',
+    }
 
     _REFRESH_COOLDOWN_SEC = 5.0
     _guild_refresh_ts: dict[int, float] = {}
@@ -6627,6 +6727,20 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
 
 
 class ReminderHubView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('⚙️ 알림 관리', ('notify_prefs_btn', 'refresh_rem_btn')),
+                ('⚠️ 비우기', ('clear_all_btn',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'notify_prefs_btn': '개인 알림 수신 및 방해금지 설정을 엽니다.',
+        'refresh_rem_btn': '예약된 알림 목록을 새로고침합니다.',
+        'clear_all_btn': '등록된 모든 알림을 삭제합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("add_reminder_btn",)

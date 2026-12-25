@@ -409,6 +409,18 @@ class FarmView(core.SafeView):
 # 2. 서버 공동 농장 View
 # ==========================================
 class CommunityFarmView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🎁 배당·관리', ('btn_daily', 'btn_refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_daily': '공동 농장 일일 배당 보상을 수령합니다.',
+        'btn_refresh': '공동 농장 현황을 새로고침합니다.',
+    }
     _v2_collapsible_mode = "auto"
     _v2_hero_cta = ("btn_water",)
     def __init__(
@@ -951,6 +963,19 @@ class CookingView(core.SafeView):
 # 5. 생활 통합 대시보드 View
 # ==========================================
 class LifeDashboardView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🧭 생활 메뉴', ('btn_pet', 'btn_cook', 'btn_refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_pet': '내 펫 돌보기 화면을 엽니다.',
+        'btn_cook': '요리 및 버프 제작 화면을 엽니다.',
+        'btn_refresh': '생활 대시보드를 새로고침합니다.',
+    }
     _v2_hero_cta = ("btn_refresh",)
     def __init__(
         self,

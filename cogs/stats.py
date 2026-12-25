@@ -184,6 +184,20 @@ def build_user_profile_embed(
 
 
 class UserProfileInspectView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🎮 게임·생활 프로필', ('sekai', 'genshin', 'hsr', 'fishing')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'sekai': '해당 멤버의 프로세카 프로필을 엽니다.',
+        'genshin': '해당 멤버의 원신 프로필을 엽니다.',
+        'hsr': '해당 멤버의 스타레일 프로필을 엽니다.',
+        'fishing': '해당 멤버의 낚시 프로필을 엽니다.',
+    }
     _v2_hero_cta = ("btn_png_card",)
     def __init__(self, author_id: int = 0, target_user: Optional[discord.abc.User] = None):
         super().__init__(timeout=600)
@@ -920,9 +934,21 @@ class ServerStatsExcludedChannelsSelect(discord.ui.ChannelSelect):
 
 
 class ServerStatsDashboardView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 통계 관리', ('refresh_btn', 'clear_excluded_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'refresh_btn': '서버 통계 데이터를 새로고침합니다.',
+        'clear_excluded_btn': '통계 제외 채널 목록을 초기화합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
-    _v2_hero_cta = ("refresh_btn",)
+    _v2_hero_cta = ('toggle_mode_btn',)
     _ADMIN_COMPONENT_IDS = {
         "norosi:ServerStatsDashboardView:excluded_channels_select",
         "norosi:ServerStatsDashboardView:clear_excluded_btn",
@@ -1545,6 +1571,19 @@ class ActivityRankExcludedChannelsSelect(discord.ui.ChannelSelect):
 
 
 class ActivityRankView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 랭킹 관리', ('mode_settings', 'refresh_btn', 'clear_excluded_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'mode_settings': '활동 랭킹 제외 채널을 설정합니다.',
+        'refresh_btn': '활동 랭킹 보드를 새로고침합니다.',
+        'clear_excluded_btn': '제외 채널 목록을 초기화합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:ActivityRankView:refresh_btn",)
@@ -2079,6 +2118,22 @@ class RecruitEditModal(core.SafeModal, title="✏️ 파티 모집 정보 수정
 
 
 class RecruitLobbyView(core.SafeView):
+    _v2_hero_cta = ('join_btn',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('📣 모집 관리', ('edit_btn', 'ping_members_btn', 'leave_btn')),
+                ('⚠️ 취소', ('cancel_btn',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'edit_btn': '파티 모집 조건과 안내를 수정합니다.',
+        'ping_members_btn': '참가 중인 파티원을 호출합니다.',
+        'leave_btn': '현재 파티 모집에서 나갑니다.',
+        'cancel_btn': '파티 모집을 취소하고 마감합니다.',
+    }
     def __init__(
         self,
         host: Optional[discord.Member] = None,
@@ -2652,6 +2707,20 @@ class SupporterHallOfFameModal(core.SafeModal, title="✍️ 명예 서포터 �
 
 
 class SponsorView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🔗 후원·약관 링크', ('GitHub Sponsors', '이용약관')),
+                ('⚙️ 전당 설정', ('btn_edit_hof_msg',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'GitHub Sponsors': 'GitHub Sponsors 후원 페이지로 이동합니다.',
+        '이용약관': '이용약관 및 개인정보처리방침 문서로 이동합니다.',
+        'btn_edit_hof_msg': '명예 서포터 전당 표시 문구를 편집합니다.',
+    }
     _v2_collapsible_mode = "accordion"
     """GitHub Sponsors 후원 페이지 바로가기 및 명예 서포터 전당(Hall of Fame) 탭 뷰"""
     _v2_hero_cta = ("btn_edit_hof_msg",)
@@ -2970,6 +3039,25 @@ class SupporterSearchFilterModal(core.SafeModal, title="🔎 후원자 키워드
 
 class SupporterManageView(core.SafeView):
     """👑 [봇 주인 전용] 후원자 데이터베이스 기반 등급·칭호·배지·만료일 대시보드 뷰"""
+    _v2_hero_cta = ('btn_grant_all',)
+    _v2_overflow_menus = (
+        {
+            'row': 3,
+            'groups': (
+                ('🛠️ 개별 관리', ('btn_grant_title', 'btn_toggle_badge', 'btn_open_custom_modal', 'btn_open_search_modal', 'btn_filter_tier')),
+                ('⚠️ 회수', ('btn_revoke_title', 'btn_revoke_all')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_grant_title': '선택한 후원자에게 칭호를 부여합니다.',
+        'btn_toggle_badge': '후원자 배지 표시를 전환합니다.',
+        'btn_open_custom_modal': '유저 ID를 직접 입력해 관리합니다.',
+        'btn_open_search_modal': '후원자 목록을 키워드로 검색합니다.',
+        'btn_filter_tier': '표시할 후원 등급 필터를 순환합니다.',
+        'btn_revoke_title': '선택한 후원자의 칭호를 회수합니다.',
+        'btn_revoke_all': '선택한 후원자의 모든 혜택을 회수합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
 
@@ -3463,6 +3551,19 @@ class InviteHubView(core.SafeView):
 
 
 class TermsPrivacyView(core.SafeView):
+    _v2_hero_cta = ('btn_tos',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🔗 공식 전문 (노션)', ('이용약관 전문', '개인정보처리방침 전문')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        '이용약관 전문': '이용약관 전체 문서를 외부 브라우저에서 엽니다.',
+        '개인정보처리방침 전문': '개인정보처리방침 전문을 외부 브라우저에서 엽니다.',
+    }
     _v2_collapsible_mode = "accordion"
     """/약관 4대 법률·컴플라이언스 탭 뷰 (이용약관 / 개인정보처리방침 / 저작권·면책 / 건전운영·사행성방지)"""
 
@@ -3744,6 +3845,18 @@ class GuildDataDeleteView(core.SafeView):
 
 
 class BotStatusRefreshView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🛠️ 시스템 점검', ('btn_gc_collect', 'btn_check_version')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_gc_collect': '메모리 가비지 컬렉션을 즉시 수행합니다.',
+        'btn_check_version': '원격 저장소와 봇 버전을 비교합니다.',
+    }
     _v2_collapsible_mode = "accordion"
     """봇 주인 전용 /봇상태 실시간 새로고침 · 상세/요약 전환 · 메모리 정리 뷰"""
     _v2_hero_cta = ("btn_refresh",)

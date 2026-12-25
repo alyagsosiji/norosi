@@ -33,6 +33,24 @@ def _progress_bar(done: int, total: int, width: int = 10) -> str:
 # 1. ☀️ 오늘의 일일 루틴 통합 허브
 # ==========================================
 class DailyRoutineHubView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🧭 생활·미션 이동', ('btn_farm', 'btn_quest', 'btn_weekly', 'btn_exchange', 'btn_todo', 'btn_partner_water', 'btn_showcase', 'btn_notify_prefs')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_farm': '내 개인 농장 화면으로 이동합니다.',
+        'btn_quest': '오늘의 낚시 의뢰를 확인합니다.',
+        'btn_weekly': '주간 미션 현황을 엽니다.',
+        'btn_exchange': '재화 환전소로 이동합니다.',
+        'btn_todo': '오늘 목표 체크리스트를 엽니다.',
+        'btn_partner_water': '파트너 농장에 물을 줍니다.',
+        'btn_showcase': '내 쇼케이스 화면을 엽니다.',
+        'btn_notify_prefs': '개인 알림 설정을 엽니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_bulk_claim", "btn_attend")
@@ -245,6 +263,19 @@ class DailyRoutineHubView(core.SafeView):
 # 2. 💱 크리스탈 ⇄ 낚시 골드 환전소
 # ==========================================
 class CurrencyExchangeView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🧭 바로가기', ('btn_goto_daily', 'btn_goto_weekly', 'btn_refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_goto_daily': '일일 루틴 허브로 이동합니다.',
+        'btn_goto_weekly': '주간 미션 화면으로 이동합니다.',
+        'btn_refresh': '환전소 잔액을 새로고침합니다.',
+    }
     _v2_hero_cta = ("btn_refresh",)
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
         super().__init__(timeout=300)
@@ -353,6 +384,19 @@ class CurrencyExchangeView(core.SafeView):
 # 3. 🎯 통합 주간 미션 뷰
 # ==========================================
 class WeeklyMissionView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🧭 바로가기', ('btn_daily', 'btn_goto_ex', 'btn_refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_daily': '일일 루틴 허브로 이동합니다.',
+        'btn_goto_ex': '재화 환전소로 이동합니다.',
+        'btn_refresh': '주간 미션 진행도를 새로고침합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_claim",)
@@ -458,6 +502,19 @@ class WeeklyMissionView(core.SafeView):
 # 4. 🏆 통합 수집품 쇼케이스 뷰
 # ==========================================
 class ShowcaseView(core.SafeView):
+    _v2_hero_cta = ('btn_sc_daily',)
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('⚙️ 관리', ('btn_badges', 'btn_refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_badges': '업적 및 보유 뱃지를 확인합니다.',
+        'btn_refresh': '쇼케이스 정보를 새로고침합니다.',
+    }
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, tab: str = "summary"):
         super().__init__(timeout=300)
         self.user = user

@@ -10644,6 +10644,334 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_all_features_all_buttons_v2_overflow_hero_and_layout_invariants(self):
+        """Verify ALL features & ALL buttons across SAFE_VIEW_REGISTRY + SafeLayoutView + Link items + auto-overflow."""
+        import asyncio
+        import collections
+        import importlib
+        import time
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+        import discord
+        import core
+        import bot as bot_mod
+        from cogs import tickets as tickets_cog, stats as stats_cog
+
+        for _cog_mod in (
+            "cogs.community", "cogs.dashboard", "cogs.dday", "cogs.economy",
+            "cogs.emoji_upscale", "cogs.fishing", "cogs.gacha", "cogs.genshin",
+            "cogs.help", "cogs.hsr", "cogs.life", "cogs.logger", "cogs.music",
+            "cogs.other_life", "cogs.roles", "cogs.routine", "cogs.stats", "cogs.tickets",
+        ):
+            importlib.import_module(_cog_mod)
+
+        orig_ov_until = core._V2_OVERFLOW_DISABLED_UNTIL
+        orig_co_until = core._V2_COLLAPSIBLE_DISABLED_UNTIL
+
+        def _collect_btn_and_link_refs(nodes):
+            cids, urls = [], []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                t = n.get("type")
+                if t in (2, 26):
+                    if n.get("custom_id"):
+                        cids.append(str(n["custom_id"]))
+                    if n.get("url"):
+                        urls.append(str(n["url"]))
+                if t == 25 and isinstance(n.get("groups"), list):
+                    for g in n["groups"]:
+                        if isinstance(g, dict):
+                            gc, gu = _collect_btn_and_link_refs(g.get("components"))
+                            cids.extend(gc)
+                            urls.extend(gu)
+                if isinstance(n.get("accessory"), dict):
+                    ac, au = _collect_btn_and_link_refs([n["accessory"]])
+                    cids.extend(ac)
+                    urls.extend(au)
+                if isinstance(n.get("components"), list):
+                    cc, cu = _collect_btn_and_link_refs(n["components"])
+                    cids.extend(cc)
+                    urls.extend(cu)
+                if isinstance(n.get("items"), list):
+                    for it in n["items"]:
+                        if isinstance(it, dict):
+                            ic, iu = _collect_btn_and_link_refs(it.get("components"))
+                            cids.extend(ic)
+                            urls.extend(iu)
+            return cids, urls
+
+        def _collect_overflow_nodes(nodes):
+            out = []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 25:
+                    out.append(n)
+                if isinstance(n.get("accessory"), dict):
+                    out.extend(_collect_overflow_nodes([n["accessory"]]))
+                if isinstance(n.get("components"), list):
+                    out.extend(_collect_overflow_nodes(n["components"]))
+                if isinstance(n.get("items"), list):
+                    for it in n["items"]:
+                        if isinstance(it, dict):
+                            out.extend(_collect_overflow_nodes(it.get("components")))
+            return out
+
+        def _collect_hero_cids(nodes):
+            out = []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 9 and isinstance(n.get("accessory"), dict):
+                    acc = n["accessory"]
+                    if acc.get("type") == 2 and acc.get("custom_id"):
+                        out.append(str(acc["custom_id"]))
+                if isinstance(n.get("components"), list):
+                    out.extend(_collect_hero_cids(n["components"]))
+            return out
+
+        def _total_text_len(nodes):
+            total = 0
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 10 and isinstance(n.get("content"), str):
+                    total += len(n["content"])
+                if isinstance(n.get("components"), list):
+                    total += _total_text_len(n["components"])
+                if isinstance(n.get("items"), list):
+                    for it in n["items"]:
+                        if isinstance(it, dict):
+                            total += _total_text_len(it.get("components"))
+            return total
+
+        async def _run():
+            try:
+                core._V2_OVERFLOW_DISABLED_UNTIL = 0.0
+                core._V2_COLLAPSIBLE_DISABLED_UNTIL = 0.0
+
+                sample_guild = types.SimpleNamespace(
+                    id=7771, name="전체검증서버", icon=None, roles=[], channels=[],
+                    text_channels=[], voice_channels=[], categories=[], members=[],
+                    get_channel=lambda _c: None, get_role=lambda _r: None, get_member=lambda _m: None,
+                )
+                sample_user = types.SimpleNamespace(
+                    id=8881, display_name="검증유저", name="verify", mention="<@8881>",
+                    display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png"),
+                    guild_permissions=discord.Permissions.all(),
+                )
+                sample_ch = types.SimpleNamespace(id=9991, name="일반", mention="<#9991>", guild=sample_guild)
+                sample_inter = types.SimpleNamespace(
+                    user=sample_user, guild=sample_guild, guild_id=7771,
+                    channel=sample_ch, channel_id=9991, client=MagicMock(), message=None, data={},
+                )
+                sample_emb = discord.Embed(title="🌟 전체 V2 버튼 점검", description="모든 기능 버튼 검증용 요약입니다.")
+                sample_emb.add_field(name="📊 요약", value="항목 A\n항목 B\n항목 C", inline=False)
+                sample_emb.add_field(name="📋 상세", value="세부 1\n세부 2", inline=False)
+
+                # 1) Full Registry Sweep (all unique SafeView classes)
+                skip_names = {"SafeView", "SafeLayoutView", "_V2EmbedCardView"}
+                seen_cls = set()
+                overflow_emitted = []
+                checked_safe_views = 0
+
+                for _name, v_cls in sorted(core.SAFE_VIEW_REGISTRY.items()):
+                    if v_cls in seen_cls or v_cls.__name__ in skip_names:
+                        continue
+                    seen_cls.add(v_cls)
+                    if not issubclass(v_cls, core.SafeView):
+                        continue
+                    inst = core.reconstruct_safe_view(v_cls, sample_inter)
+                    if inst is None:
+                        continue
+                    checked_safe_views += 1
+                    vname = v_cls.__name__
+
+                    pre_rows = discord.ui.View.to_components(inst)
+                    pre_cids, pre_urls = _collect_btn_and_link_refs(pre_rows)
+
+                    inst.bind_v2_payload(embeds=[sample_emb])
+                    v2_comps = inst.to_components()
+
+                    self.assertLessEqual(core._count_v2_components(v2_comps), 40, f"{vname} exceeded 40 V2 components")
+                    self.assertLessEqual(_total_text_len(v2_comps), 3950, f"{vname} exceeded 3950 TextDisplay chars")
+
+                    v2_cids, v2_urls = _collect_btn_and_link_refs(v2_comps)
+                    self.assertEqual(len(v2_cids), len(set(v2_cids)), f"{vname} duplicate custom_ids in V2: {v2_cids}")
+                    self.assertEqual(set(pre_cids), set(v2_cids), f"{vname} lost/changed button custom_ids in V2")
+                    self.assertEqual(set(pre_urls), set(v2_urls), f"{vname} lost/changed Link URLs in V2")
+
+                    hero_cids = set(_collect_hero_cids(v2_comps))
+                    ov_nodes = _collect_overflow_nodes(v2_comps)
+                    if ov_nodes:
+                        overflow_emitted.append(vname)
+                    for mnode in ov_nodes:
+                        groups = mnode.get("groups") or []
+                        self.assertTrue(1 <= len(groups) <= 8, f"{vname} overflow groups out of range: {len(groups)}")
+                        total_items = 0
+                        for grp in groups:
+                            for mi in (grp.get("components") or []):
+                                self.assertEqual(mi.get("type"), 26, f"{vname} overflow child must be type 26")
+                                st = mi.get("style")
+                                self.assertIn(st, (1, 2, 3), f"{vname} invalid menu item style: {st}")
+                                lbl = str(mi.get("label") or "")
+                                self.assertTrue(1 <= len(lbl) <= 80, f"{vname} invalid menu item label length: {len(lbl)}")
+                                if "description" in mi:
+                                    self.assertLessEqual(len(str(mi["description"])), 100, f"{vname} description > 100")
+                                if st in (1, 2):
+                                    cid = str(mi.get("custom_id") or "")
+                                    self.assertTrue(cid, f"{vname} style 1/2 missing custom_id")
+                                    self.assertNotIn(cid, hero_cids, f"{vname} Hero CTA {cid} duplicated inside Overflow Menu")
+                                else:
+                                    url = str(mi.get("url") or "")
+                                    self.assertTrue(url.startswith(("http://", "https://")), f"{vname} invalid link URL: {url}")
+                                    self.assertNotIn("custom_id", mi, f"{vname} Link item must not carry custom_id")
+                                total_items += 1
+                        self.assertTrue(2 <= total_items <= 8, f"{vname} overflow total_items out of range: {total_items}")
+
+                self.assertGreaterEqual(checked_safe_views, 100, f"Expected >=100 reconstructed SafeViews, got {checked_safe_views}")
+                self.assertGreaterEqual(len(overflow_emitted), 60, f"Expected >=60 views emitting Overflow Menu, got {len(overflow_emitted)}: {overflow_emitted[:15]}")
+
+                # 2) SafeLayoutView Overflow Menu (TicketWelcomeV2View)
+                tw_view = tickets_cog.TicketWelcomeV2View(
+                    rec={"ticket_no": 42, "status": "open", "subject": "문의 테스트", "details": "상세", "opener_id": 8881, "opener_name": "검증유저"},
+                    cfg={"staff_role_id": None},
+                )
+                tw_comps = tw_view.to_components()
+                self.assertTrue(core.has_v2_overflow_menu(tw_comps), "TicketWelcomeV2View must emit Overflow Menu (type 25)")
+                tw_ov_nodes = _collect_overflow_nodes(tw_comps)
+                tw_ov_map = {
+                    str(mi.get("custom_id")): mi
+                    for mn in tw_ov_nodes
+                    for grp in (mn.get("groups") or [])
+                    for mi in (grp.get("components") or [])
+                }
+                self.assertIn("norosi:TicketControlView:btn_add_member", tw_ov_map)
+                self.assertIn("norosi:TicketControlView:btn_export_txt", tw_ov_map)
+                self.assertIn("norosi:TicketControlView:btn_delete", tw_ov_map)
+                self.assertEqual(tw_ov_map["norosi:TicketControlView:btn_delete"].get("style"), 2, "btn_delete must be Danger (style 2)")
+                tw_all_cids, _ = _collect_btn_and_link_refs(tw_comps)
+                for keep_cid in ("norosi:TicketControlView:btn_claim", "norosi:TicketControlView:btn_close", "norosi:TicketControlView:btn_reopen"):
+                    self.assertIn(keep_cid, tw_all_cids)
+                    self.assertNotIn(keep_cid, tw_ov_map)
+
+                # ViewStore sync + belt-and-suspenders live dispatch for SafeLayoutView
+                tw_mid = 999111222
+                fake_vs = types.SimpleNamespace(_views={}, _synced_message_views={}, add_task=lambda _t: None)
+                fake_state = types.SimpleNamespace(_view_store=fake_vs)
+                core.sync_v2_overflow_view_store(tw_view, discord.Object(id=tw_mid), state=fake_state)
+                self.assertIn((26, "norosi:TicketControlView:btn_delete"), fake_vs._views[tw_mid])
+
+                fake_vs._views.clear()
+                fake_vs._synced_message_views[tw_mid] = tw_view
+                tw_dispatched = []
+                tw_view._dispatch_item = lambda item, inter: tw_dispatched.append(item) or None
+                dummy_bot = object.__new__(bot_mod.NorosiBot)
+                dummy_bot._connection = fake_state
+                dummy_bot._handled_interaction_ids = collections.OrderedDict()
+                dummy_bot._hot_reload_in_progress = False
+                dummy_bot.handle_persistent_button_fallback = AsyncMock()
+                await bot_mod.NorosiBot.on_interaction(dummy_bot, types.SimpleNamespace(
+                    id=777001,
+                    type=discord.InteractionType.component,
+                    data={"component_type": 26, "custom_id": "norosi:TicketControlView:btn_export_txt"},
+                    message=types.SimpleNamespace(id=tw_mid),
+                    user=sample_user,
+                    response=types.SimpleNamespace(is_done=lambda: False),
+                ))
+                self.assertEqual(len(tw_dispatched), 1)
+                self.assertIs(tw_dispatched[0], tw_view.btn_export_txt)
+                dummy_bot.handle_persistent_button_fallback.assert_not_awaited()
+
+                # HTTP 400/50035 fallback on SafeLayoutView
+                class _Fake400(discord.HTTPException):
+                    def __init__(self, msg):
+                        Exception.__init__(self, msg)
+                        self.status = 400
+                        self.code = 50035
+                        self.text = msg
+
+                tw_sent = []
+
+                async def _tw_send(**kw):
+                    tw_sent.append(kw["view"].to_components())
+                    if len(tw_sent) == 1:
+                        raise _Fake400("Invalid Form Body: component type 25 not supported")
+                    return types.SimpleNamespace(id=tw_mid)
+
+                core._V2_OVERFLOW_DISABLED_UNTIL = 0.0
+                await core.send_v2(types.SimpleNamespace(send=_tw_send), view=tw_view)
+                self.assertEqual(len(tw_sent), 2)
+                self.assertTrue(core.has_v2_overflow_menu(tw_sent[0]))
+                self.assertFalse(core.has_v2_overflow_menu(tw_sent[1]))
+                self.assertEqual(set(tw_all_cids), set(_collect_btn_and_link_refs(tw_sent[1])[0]))
+                self.assertGreater(core._V2_OVERFLOW_DISABLED_UNTIL, time.monotonic())
+                core._V2_OVERFLOW_DISABLED_UNTIL = 0.0
+
+                # 3) Link Action Items (style == 3) on SponsorView & TermsPrivacyView
+                for lv in (stats_cog.SponsorView(), stats_cog.TermsPrivacyView()):
+                    lv.bind_v2_payload(embeds=[sample_emb])
+                    lcomps = lv.to_components()
+                    link_items = [
+                        mi
+                        for mn in _collect_overflow_nodes(lcomps)
+                        for grp in (mn.get("groups") or [])
+                        for mi in (grp.get("components") or [])
+                        if mi.get("style") == 3
+                    ]
+                    self.assertGreaterEqual(len(link_items), 2, f"{lv.__class__.__name__} must have >=2 Link Menu Action Items")
+                    for li in link_items:
+                        self.assertEqual(li.get("type"), 26)
+                        self.assertTrue(str(li.get("url") or "").startswith("https://"))
+                        self.assertNotIn("custom_id", li)
+
+                # 4) Engine Auto-Overflow (apply_v2_auto_overflow_menu) + opt-out (_v2_overflow_mode = "none")
+                class _AdHocAutoView(core.SafeView):
+                    @discord.ui.button(label="실행", style=discord.ButtonStyle.success)
+                    async def run_btn(self, i, b):
+                        pass
+
+                    @discord.ui.button(label="옵션", style=discord.ButtonStyle.primary)
+                    async def opt_btn(self, i, b):
+                        pass
+
+                    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary)
+                    async def refresh_btn(self, i, b):
+                        pass
+
+                    @discord.ui.button(label="🗑️ 전체 삭제", style=discord.ButtonStyle.danger)
+                    async def delete_all_btn(self, i, b):
+                        pass
+
+                class _AdHocOptOutView(_AdHocAutoView):
+                    _v2_overflow_mode = "none"
+
+                auto_v = _AdHocAutoView()
+                auto_pre_cids, _ = _collect_btn_and_link_refs(discord.ui.View.to_components(auto_v))
+                auto_v.bind_v2_payload(embeds=[sample_emb])
+                auto_comps = auto_v.to_components()
+                self.assertTrue(core.has_v2_overflow_menu(auto_comps), "Auto-overflow must emit type 25 for 2 primary + 2 util/danger buttons")
+                auto_post_cids, _ = _collect_btn_and_link_refs(auto_comps)
+                self.assertEqual(set(auto_pre_cids), set(auto_post_cids))
+
+                auto_vs = types.SimpleNamespace(_views={}, _synced_message_views={}, add_task=lambda _t: None)
+                core.sync_v2_overflow_view_store(auto_v, discord.Object(id=555666), state=types.SimpleNamespace(_view_store=auto_vs))
+                self.assertIn((26, auto_v.refresh_btn.custom_id), auto_vs._views[555666])
+                self.assertIn((26, auto_v.delete_all_btn.custom_id), auto_vs._views[555666])
+
+                optout_v = _AdHocOptOutView()
+                optout_v.bind_v2_payload(embeds=[sample_emb])
+                self.assertFalse(core.has_v2_overflow_menu(optout_v.to_components()), "_v2_overflow_mode='none' must disable auto-overflow")
+            finally:
+                core.SAFE_VIEW_REGISTRY.pop("_AdHocAutoView", None)
+                core.SAFE_VIEW_REGISTRY.pop("_AdHocOptOutView", None)
+                core._V2_OVERFLOW_DISABLED_UNTIL = orig_ov_until
+                core._V2_COLLAPSIBLE_DISABLED_UNTIL = orig_co_until
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()
+

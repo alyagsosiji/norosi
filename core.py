@@ -1129,7 +1129,13 @@ def _view_has_v2_overflow_menu(view: Any) -> bool:
     raw_c = getattr(view, "_raw_components", None)
     if isinstance(raw_c, list):
         return has_v2_overflow_menu(raw_c)
-    if not getattr(view, "_v2_overflow_menus", ()):
+    has_explicit = bool(getattr(view, "_v2_overflow_menus", ()))
+    is_auto_v2 = (
+        isinstance(view, SafeView)
+        and bool(getattr(view, "_v2_payload", None))
+        and str(getattr(view, "_v2_overflow_mode", "auto") or "auto") != "none"
+    )
+    if not has_explicit and not is_auto_v2:
         return False
     if hasattr(view, "to_components") and callable(view.to_components):
         try:
@@ -1161,7 +1167,9 @@ def _is_v2_overflow_rejection_error(err: Any) -> bool:
 
 def sync_v2_overflow_view_store(view: Any, target_msg: Any = None, state: Any = None) -> None:
     """Overflow Menu(type 25)로 승격된 버튼의 Menu Action Item 클릭(component_type=26)이 ViewStore로 네이티브 라우팅되도록 (26, custom_id) 엔트리를 동기화합니다."""
-    if view is None or not isinstance(view, SafeView) or not getattr(view, "_v2_overflow_menus", ()):
+    if view is None or not isinstance(view, (SafeView, SafeLayoutView)):
+        return
+    if not getattr(view, "_v2_overflow_menus", ()) and not _view_has_v2_overflow_menu(view):
         return
     try:
         mid = getattr(target_msg, "id", None) or getattr(getattr(view, "message", None), "id", None)
@@ -1987,7 +1995,8 @@ class SafeView(discord.ui.View):
     _v2_collapsible_mode: str = "auto"
     _v2_collapsible_keep_open: int = 1
     _v2_collapsible_expand_first: bool = False
-    # Discord Components V2 신형 더보기 메뉴(Overflow Menu, type 25/26) 설정
+    # Discord Components V2 신형 더보기 메뉴(Overflow Menu, type 25/26) 설정: "auto" | "none"
+    _v2_overflow_mode: str = "auto"
     _v2_overflow_menus: tuple[dict, ...] = ()
     _v2_overflow_descriptions: dict[str, str] = {}
 
@@ -2061,28 +2070,30 @@ class SafeView(discord.ui.View):
         if not v2p:
             return action_rows
         hero_cids, hero_kws = self._resolve_v2_hero_cta_matchers()
-        if (
-            _is_v2_overflow_enabled()
-            and not getattr(self, "_v2_overflow_disabled", False)
-            and getattr(self, "_v2_overflow_menus", ())
-        ):
-            ov_specs = self._resolve_v2_overflow_specs()
-            if ov_specs:
-                protected_cids = set(hero_cids)
-                for row in action_rows:
-                    for comp in (row.get("components") or []):
-                        if isinstance(comp, dict) and comp.get("type") == 2:
-                            cid = str(comp.get("custom_id") or "")
-                            lbl = str(comp.get("label") or "")
-                            if cid and any(cid == hc or cid.endswith(f":{hc}") for hc in hero_cids):
+        if _is_v2_overflow_enabled() and not getattr(self, "_v2_overflow_disabled", False):
+            protected_cids = set(hero_cids)
+            for row in action_rows:
+                for comp in (row.get("components") or []):
+                    if isinstance(comp, dict) and comp.get("type") == 2:
+                        cid = str(comp.get("custom_id") or "")
+                        lbl = str(comp.get("label") or "")
+                        if cid and any(cid == hc or cid.endswith(f":{hc}") for hc in hero_cids):
+                            protected_cids.add(cid)
+                        elif lbl and any(kw in lbl for kw in hero_kws):
+                            if cid:
                                 protected_cids.add(cid)
-                            elif lbl and any(kw in lbl for kw in hero_kws):
-                                if cid:
-                                    protected_cids.add(cid)
-                action_rows = apply_v2_overflow_menus(
+            if getattr(self, "_v2_overflow_menus", ()):
+                ov_specs = self._resolve_v2_overflow_specs()
+                if ov_specs:
+                    action_rows = apply_v2_overflow_menus(
+                        action_rows,
+                        ov_specs,
+                        descriptions=getattr(self, "_v2_overflow_descriptions", None) or None,
+                        protected_cids=protected_cids,
+                    )
+            elif str(getattr(self, "_v2_overflow_mode", "auto") or "auto") != "none":
+                action_rows = apply_v2_auto_overflow_menu(
                     action_rows,
-                    ov_specs,
-                    descriptions=getattr(self, "_v2_overflow_descriptions", None) or None,
                     protected_cids=protected_cids,
                 )
         c_mode = "none" if getattr(self, "_v2_collapsible_disabled", False) else str(getattr(self, "_v2_collapsible_mode", "auto") or "auto")
@@ -2308,9 +2319,23 @@ class SafeLayoutView(discord.ui.LayoutView):
             if cur_cid:
                 seen_cids.add(str(cur_cid))
 
+    _v2_overflow_menus: tuple[dict, ...] = ()
+    _v2_overflow_descriptions: dict[str, str] = {}
+
     def to_components(self):
         self._normalize_layout_children()
-        return super().to_components()
+        comps = super().to_components()
+        if (
+            _is_v2_overflow_enabled()
+            and not getattr(self, "_v2_overflow_disabled", False)
+            and getattr(self, "_v2_overflow_menus", ())
+        ):
+            comps = apply_v2_overflow_menus_in_tree(
+                comps,
+                self._v2_overflow_menus,
+                descriptions=getattr(self, "_v2_overflow_descriptions", None) or None,
+            )
+        return comps
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         self._last_interaction = interaction
@@ -2816,11 +2841,238 @@ def _match_button_dict(btn: dict, target: str) -> bool:
         return False
     cid = str(btn.get("custom_id") or "")
     lbl = str(btn.get("label") or "")
+    url = str(btn.get("url") or "")
+    is_link = (int(btn.get("style", 1) or 1) == 5) or bool(url)
     if cid and (cid == target or cid.endswith(f":{target}")):
         return True
     if lbl and target == lbl:
         return True
+    if is_link:
+        if target in ("link", "*"):
+            return True
+        if target.startswith("url:"):
+            sub = target[4:].strip().lower()
+            if sub and sub in url.lower():
+                return True
+        if lbl and not cid and target.lower() in lbl.lower():
+            return True
     return False
+
+
+_V2_PAGE_BTN_LABELS = frozenset({
+    "◀", "▶", "⏮", "⏭", "-5", "+5", "-10", "+10", "이전", "다음", "◀ 이전", "다음 ▶",
+})
+_V2_PAGE_COUNTER_RE = re.compile(r"^\s*(?:📄\s*)?\d+\s*/\s*\d+\s*$")
+_V2_AUTO_DANGER_KWS = (
+    "delete", "삭제", "remove", "제거", "clear", "비우기", "초기화", "reset",
+    "revoke", "회수", "cancel", "취소", "stop", "중지", "종료", "sell_all",
+    "전체판매", "해제", "마감",
+)
+_V2_AUTO_UTIL_KWS = (
+    "refresh", "새로고침", "갱신", "back_to_", "돌아가기", "설정", "목록으로",
+    "처음으로", "미리보기", "preview", "download", "다운로드", "검색", "search",
+    "권한", "도움말", "알림", "테마", "시세", "환전", "도감", "가방", "보관함",
+    "수족관", "대회", "정리", "cleanup", "복원", "gc_collect", "check_version",
+    "호출", "ping", "스크랩", "공유", "export", "대화록",
+)
+_V2_AUTO_DESC_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("새로고침", "갱신", "refresh"), "현재 화면의 최신 상태를 다시 불러옵니다."),
+    (("돌아가기", "목록으로", "처음으로", "back_to_"), "이전 화면이나 기본 목록으로 돌아갑니다."),
+    (("설정", "config", "setting"), "세부 설정 옵션을 확인하거나 변경합니다."),
+    (("미리보기", "preview"), "현재 설정 내용을 미리 확인합니다."),
+    (("검색", "search"), "키워드로 원하는 항목을 검색합니다."),
+    (("다운로드", "download", "export", "대화록"), "데이터 또는 기록을 파일로 저장·다운로드합니다."),
+    (("도움말", "help"), "관련 사용법 및 안내를 확인합니다."),
+    (("알림", "notify", "reminder"), "알림 및 수신 설정을 관리합니다."),
+    (("테마", "theme"), "표시 테마나 스타일을 전환합니다."),
+    (("보관함", "가방", "inv", "bag"), "보유 중인 항목 보관함을 엽니다."),
+    (("도감", "pokedex", "dex"), "수집 현황 도감을 확인합니다."),
+    (("상점", "shop"), "관련 상점 메뉴를 엽니다."),
+    (("랭킹", "rank"), "순위 및 기록 보드를 확인합니다."),
+    (("시세", "market"), "현재 시세 정보를 확인합니다."),
+    (("환전", "exchange"), "재화 환전·교환 메뉴로 이동합니다."),
+    (("정리", "cleanup"), "불필요하거나 빈 항목을 정리합니다."),
+    (("호출", "ping"), "참여 중인 대상 멤버를 호출합니다."),
+    (("공유", "share"), "현재 항목을 공유합니다."),
+    (("복원", "restore"), "이전 상태를 복원합니다."),
+)
+
+
+def _infer_v2_overflow_description(btn: dict) -> str:
+    """자동 Overflow Menu 항목(type 26)의 간결한 1줄 한국어 설명(<=100자)을 생성합니다."""
+    if not isinstance(btn, dict):
+        return ""
+    raw_style = int(btn.get("style", 1) or 1)
+    if raw_style == 5 or btn.get("url"):
+        return "외부 안내 페이지로 이동합니다."
+    if raw_style == 4:
+        return "선택한 항목이나 설정을 삭제·초기화합니다."
+    cid_sfx = str(btn.get("custom_id") or "").rsplit(":", 1)[-1].lower()
+    raw_lbl = str(btn.get("label") or "").strip()
+    m_em = _LEADING_UNICODE_EMOJI_SPLIT_RE.match(raw_lbl)
+    clean_lbl = (m_em.group(2).strip() if m_em else raw_lbl) or raw_lbl or "메뉴"
+    haystack = f"{cid_sfx} {clean_lbl.lower()}"
+    for kws, desc in _V2_AUTO_DESC_RULES:
+        if any(kw in haystack for kw in kws):
+            return desc[:100]
+    return strip_v2_collapsible_plain_text(f"{clean_lbl} 작업을 실행합니다.", max_len=100)
+
+
+def apply_v2_auto_overflow_menu(
+    action_rows: list[dict],
+    *,
+    protected_cids: Optional[set[str]] = None,
+) -> list[dict]:
+    """명시적 _v2_overflow_menus가 없는 SafeView의 보조/링크/위험 버튼을 자동으로 Overflow Menu(type 25)로 정돈합니다."""
+    if not action_rows:
+        return action_rows
+    protected = set(protected_cids or ())
+    all_btns: list[dict] = []
+    for row in action_rows:
+        if not isinstance(row, dict):
+            continue
+        for comp in (row.get("components") or []):
+            if isinstance(comp, dict) and comp.get("type") == 2:
+                all_btns.append(comp)
+    total_btns = len(all_btns)
+    if total_btns < 4:
+        return action_rows
+
+    link_btns: list[tuple[str, dict]] = []
+    danger_btns: list[tuple[str, dict]] = []
+    util_btns: list[tuple[str, dict]] = []
+
+    for btn in all_btns:
+        if btn.get("disabled"):
+            continue
+        cid = str(btn.get("custom_id") or "")
+        if cid and cid in protected:
+            continue
+        raw_lbl = str(btn.get("label") or "").strip()
+        if raw_lbl in _V2_PAGE_BTN_LABELS or _V2_PAGE_COUNTER_RE.match(raw_lbl):
+            continue
+        raw_style = int(btn.get("style", 1) or 1)
+        url = str(btn.get("url") or "")
+        cid_sfx = cid.rsplit(":", 1)[-1].lower() if cid else ""
+        haystack = f"{cid_sfx} {raw_lbl.lower()}"
+
+        if raw_style == 5 and url.startswith(("http://", "https://")):
+            link_btns.append((raw_lbl or "link", btn))
+            continue
+        if not cid:
+            continue
+        if raw_style == 4 and any(kw in haystack for kw in _V2_AUTO_DANGER_KWS):
+            danger_btns.append((cid, btn))
+            continue
+        if any(kw in haystack for kw in _V2_AUTO_UTIL_KWS):
+            util_btns.append((cid, btn))
+
+    if not protected:
+        # Hero CTA가 없는 뷰에서는 최소 1개 이상의 인라인 버튼이 남도록 보장합니다.
+        max_absorb = max(0, total_btns - 1)
+    else:
+        max_absorb = total_btns
+    max_absorb = min(max_absorb, 8)
+    if max_absorb < 2:
+        return action_rows
+
+    chosen_util: list[tuple[str, dict]] = []
+    chosen_link: list[tuple[str, dict]] = []
+    chosen_danger: list[tuple[str, dict]] = []
+    picked = 0
+    for bucket, out in ((util_btns, chosen_util), (link_btns, chosen_link), (danger_btns, chosen_danger)):
+        for item in bucket:
+            if picked >= max_absorb:
+                break
+            out.append(item)
+            picked += 1
+
+    if picked < 2:
+        return action_rows
+
+    groups_spec: list[tuple[str, list[str]]] = []
+    auto_descs: dict[str, str] = {}
+    for g_lbl, items in (
+        ("⚙️ 관리·유틸", chosen_util),
+        ("🔗 외부 링크", chosen_link),
+        ("⚠️ 위험 작업", chosen_danger),
+    ):
+        if items:
+            targets: list[str] = []
+            for key, btn in items:
+                targets.append(key)
+                desc = _infer_v2_overflow_description(btn)
+                if desc:
+                    auto_descs[key] = desc
+                    if btn.get("label"):
+                        auto_descs[str(btn["label"])] = desc
+            groups_spec.append((g_lbl, targets))
+
+    if not groups_spec:
+        return action_rows
+    return apply_v2_overflow_menus(
+        action_rows,
+        [{"groups": groups_spec}],
+        descriptions=auto_descs,
+        protected_cids=protected,
+    )
+
+
+def apply_v2_overflow_menus_in_tree(
+    nodes: list[dict],
+    menu_specs: Sequence[dict],
+    *,
+    descriptions: Optional[dict[str, str]] = None,
+    protected_cids: Optional[set[str]] = None,
+) -> list[dict]:
+    """Container(type 17) 등 V2 컴포넌트 트리 내부의 ActionRow(type 1)들에 Overflow Menu(type 25)를 안전하게 적용합니다."""
+    if not isinstance(nodes, list) or not menu_specs:
+        return nodes
+
+    out_nodes: list[dict] = []
+    ar_indices: list[int] = []
+    ar_slice: list[dict] = []
+
+    for node in nodes:
+        if isinstance(node, dict) and node.get("type") == 17 and isinstance(node.get("components"), list):
+            new_c = dict(node)
+            new_c["components"] = apply_v2_overflow_menus_in_tree(
+                node["components"],
+                menu_specs,
+                descriptions=descriptions,
+                protected_cids=protected_cids,
+            )
+            out_nodes.append(new_c)
+        elif isinstance(node, dict) and node.get("type") == 1:
+            ar_indices.append(len(out_nodes))
+            ar_slice.append(node)
+            out_nodes.append(node)
+        else:
+            out_nodes.append(node)
+
+    if ar_slice:
+        updated_ars = apply_v2_overflow_menus(
+            ar_slice,
+            menu_specs,
+            descriptions=descriptions,
+            protected_cids=protected_cids,
+        )
+        rebuilt: list[dict] = []
+        ar_cursor = 0
+        ar_pos_set = set(ar_indices)
+        for idx, n in enumerate(out_nodes):
+            if idx in ar_pos_set:
+                if ar_cursor < len(updated_ars):
+                    rebuilt.append(updated_ars[ar_cursor])
+                    ar_cursor += 1
+            else:
+                rebuilt.append(n)
+        while ar_cursor < len(updated_ars):
+            rebuilt.append(updated_ars[ar_cursor])
+            ar_cursor += 1
+        return rebuilt
+
+    return out_nodes
 
 
 def apply_v2_overflow_menus(

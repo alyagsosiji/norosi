@@ -670,6 +670,22 @@ class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고�
 
 
 class ServerLogHubView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 4,
+            'groups': (
+                ('⚙️ 로그 관리', ('open_modal', 'test_log', 'cat_clear_ch', 'back_overview')),
+                ('⚠️ 초기화', ('reset_all',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'open_modal': '감사 로그 세부 옵션을 설정합니다.',
+        'test_log': '테스트 감사 로그 메시지를 발송합니다.',
+        'cat_clear_ch': '카테고리 전용 채널을 기본 채널로 돌립니다.',
+        'back_overview': '로그 카테고리 전체 목록으로 돌아갑니다.',
+        'reset_all': '모든 감사 로그 설정을 초기화합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:ServerLogHubView:open_modal",)
@@ -5988,6 +6004,21 @@ class AnnouncementV2View(core.SafeLayoutView):
 
 
 class AnnouncementPreviewView(core.SafeView):
+    _v2_hero_cta = ('send',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 공지 편집', ('edit', 'mention')),
+                ('⚠️ 취소', ('cancel',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'edit': '공지 제목과 본문 내용을 수정합니다.',
+        'mention': '공지 발송 시 멘션 대상을 전환합니다.',
+        'cancel': '공지 발송을 취소합니다.',
+    }
     def __init__(
         self,
         author: discord.Member,

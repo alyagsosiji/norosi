@@ -1171,6 +1171,20 @@ class TicketControlView(core.SafeView):
 
 class TicketWelcomeV2View(core.SafeLayoutView):
     """Discord Components V2 티켓 접수 환영 카드 & 제어판"""
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🛠️ 티켓 관리', ('btn_add_member', 'btn_export_txt')),
+                ('⚠️ 위험 작업', ('btn_delete',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_add_member': '이 티켓 채널에 멤버를 초대합니다.',
+        'btn_export_txt': '현재까지의 대화 기록을 파일로 저장합니다.',
+        'btn_delete': '티켓 채널을 영구적으로 삭제합니다.',
+    }
 
     def __init__(
         self,
@@ -1252,7 +1266,7 @@ class TicketWelcomeV2View(core.SafeLayoutView):
         )
         self.btn_delete = discord.ui.Button(
             label="🗑️ 티켓 삭제",
-            style=discord.ButtonStyle.secondary,
+            style=discord.ButtonStyle.danger,
             custom_id="norosi:TicketControlView:btn_delete",
         )
 
@@ -1402,6 +1416,19 @@ class TicketDeleteConfirmView(core.SafeView):
 
 
 class TicketConfigRoleView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 4,
+            'groups': (
+                ('⚙️ 티켓 옵션', ('btn_toggle_mode', 'btn_cycle_max_tickets', 'btn_clear_staff_role')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_toggle_mode': '티켓 생성 방식(채널/스레드)을 전환합니다.',
+        'btn_cycle_max_tickets': '유저당 최대 동시 티켓 수를 변경합니다.',
+        'btn_clear_staff_role': '담당자 멘션 역할을 해제합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_edit_button_label",)
@@ -1504,7 +1531,7 @@ class TicketConfigRoleView(core.SafeView):
         embed = _build_ticket_config_embed(cfg, guild)
         await core.safe_edit_response(interaction, content=f"✅ 기본 패널 채널을 <#{picked_ch.id}> 로 설정했습니다.", embed=embed, view=self)
 
-    @discord.ui.button(label="🔓 해제", style=discord.ButtonStyle.secondary, row=4)
+    @discord.ui.button(label="🔓 해제", style=discord.ButtonStyle.danger, row=4)
     async def btn_clear_staff_role(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild
         gid = self.guild_id or (guild.id if guild else 0)

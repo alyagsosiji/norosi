@@ -1295,6 +1295,21 @@ class OtherLifeRankingView(core.SafeView):
 # 5. 메인 인터랙티브 플레이 View
 # ==========================================
 class OtherLifeGameView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'groups': (
+                ('📖 기록·도감', ('open_chronicle', 'open_collection', 'open_ranking')),
+                ('⚙️ 진행 관리', ('refresh_time', 'request_reset')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'open_chronicle': '지금까지의 인생 일대기를 확인합니다.',
+        'open_collection': '수집한 엔딩 도감을 확인합니다.',
+        'open_ranking': '타인의 삶 랭킹을 봅니다.',
+        'refresh_time': '나이 및 시간 경과를 갱신합니다.',
+        'request_reset': '현재 인생을 마치고 새 인생을 시작합니다.',
+    }
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,

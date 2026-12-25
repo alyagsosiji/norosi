@@ -1440,7 +1440,7 @@ class NorosiBot(commands.Bot):
                         live_view = getattr(vs, "_synced_message_views", {}).get(mid)
                         if (
                             live_view is not None
-                            and isinstance(live_view, core.SafeView)
+                            and isinstance(live_view, (core.SafeView, core.SafeLayoutView))
                             and not live_view.is_finished()
                             and core.SAFE_VIEW_REGISTRY.get(live_view.__class__.__name__, live_view.__class__) is live_view.__class__
                         ):
@@ -4524,6 +4524,19 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
 
 class OwnerVersionUpdateView(core.SafeView):
     """!현재버전 및 !업데이트 화면에서 대기 중인 업데이트를 원클릭 반영하거나 전체 재시작·새로고침하는 봇 주인 전용 뷰"""
+    _v2_hero_cta = ('btn_apply_update',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 업데이트 관리', ('btn_refresh_version', 'btn_full_restart')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_refresh_version': '원격 저장소와 현재 버전을 다시 비교합니다.',
+        'btn_full_restart': '봇 프로세스를 전체 재시작합니다.',
+    }
 
     def __init__(self, has_pending: bool = False):
         super().__init__(timeout=300)
@@ -5188,6 +5201,21 @@ class UpdateNoticeEditModal(core.SafeModal, title="✏️ 업데이트 공지 �
 
 class UpdateNoticeEditView(core.SafeView):
     """[봇 주인 전용] 버전별 !업뎃공지 선택·편집·미리보기·발송 뷰"""
+    _v2_hero_cta = ('btn_publish',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 공지 관리', ('btn_edit', 'btn_bulk_send', 'btn_reset', 'btn_close')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_edit': '선택한 버전의 공지 문구를 수정합니다.',
+        'btn_bulk_send': '등록된 모든 공지 채널에 일괄 발송합니다.',
+        'btn_reset': '공지 초안을 기본 문구로 되돌립니다.',
+        'btn_close': '공지 편집 화면을 닫습니다.',
+    }
 
     def __init__(
         self,
@@ -5848,6 +5876,24 @@ class OwnerGuildManageLaunchView(core.SafeView):
 
 class OwnerOpsConsoleView(core.SafeView):
     """[봇 주인 전용] 통합 운영 콘솔 뷰 (!운영리포트 / /설정 -> 고급 4p)"""
+    _v2_hero_cta = ('btn_refresh_ops',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🛠️ 데이터·운영', ('btn_snapshot_create', 'btn_snapshot_restore_hub', 'btn_adjust_currency', 'btn_guild_manage', 'btn_open_prefix_help')),
+                ('⚠️ 초기화', ('btn_clear_errors',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_snapshot_create': '현재 데이터 스냅샷 백업을 즉시 생성합니다.',
+        'btn_snapshot_restore_hub': '저장된 백업 스냅샷 복원 화면을 엽니다.',
+        'btn_adjust_currency': '특정 유저의 재화를 지급하거나 조정합니다.',
+        'btn_guild_manage': '참여 서버 설정 및 관리 창을 엽니다.',
+        'btn_open_prefix_help': '봇 주인 전용 접두사 도움말을 엽니다.',
+        'btn_clear_errors': '누적된 오류 로그 기록을 초기화합니다.',
+    }
 
     def __init__(self, report: Optional[dict] = None):
         super().__init__(timeout=None)
@@ -6222,6 +6268,20 @@ def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -
 
 class OwnerPrefixHelpView(core.SafeView):
     """봇 주인 전용 `!도움말` 대화형 카테고리 탭 및 원클릭 운영 도구 실행 뷰"""
+    _v2_hero_cta = ('btn_quick_ops_console',)
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('⚡ 빠른 실행', ('btn_quick_maint', 'btn_quick_backup', 'btn_quick_version')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_quick_maint': '점검 모드를 빠르게 켜거나 끕니다.',
+        'btn_quick_backup': '현재 데이터를 즉시 백업합니다.',
+        'btn_quick_version': '최신 버전과 커밋 상태를 확인합니다.',
+    }
 
     def __init__(self, category: str = "overview"):
         super().__init__(timeout=600)

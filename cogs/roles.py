@@ -1904,6 +1904,20 @@ class BulkRoleRoleSelect(discord.ui.RoleSelect):
 
 
 class BulkRoleManageView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('⚙️ 작업 관리', ('scope_toggle_btn', 'refresh_btn')),
+                ('⚠️ 중지', ('stop_active_btn',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'scope_toggle_btn': '일괄 지급·제거 대상 범위를 전환합니다.',
+        'refresh_btn': '관리 패널 상태를 새로고침합니다.',
+        'stop_active_btn': '진행 중인 대량 역할 작업을 중지합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("refresh_btn",)
@@ -2156,6 +2170,22 @@ class AutoRoleMultiSelect(discord.ui.RoleSelect):
 
 
 class AutoRoleConfigView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🔗 연동·관리', ('toggle_bots_btn', 'open_bulk_btn', 'open_welcome_btn', 'refresh_btn')),
+                ('⚠️ 초기화', ('clear_all_btn',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'toggle_bots_btn': '봇 계정에 자동 역할을 부여할지 전환합니다.',
+        'open_bulk_btn': '전체 멤버 역할 지급·제거 화면을 엽니다.',
+        'open_welcome_btn': '환영 배너 설정 화면으로 이동합니다.',
+        'refresh_btn': '자동 역할 설정을 새로고침합니다.',
+        'clear_all_btn': '자동 부여 역할 목록을 모두 해제합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("toggle_enabled_btn",)

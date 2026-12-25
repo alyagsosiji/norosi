@@ -2133,6 +2133,18 @@ class HelpPageQuickOpenSelect(discord.ui.Select):
 
 class HelpCategoryView(core.SafeView):
     """페이지네이션(◀/▶), 권한별 필터(일반/관리자/봇주인), 키워드 검색, 통합 설정(/설정) 바로가기를 지원하는 도움말 뷰"""
+    _v2_overflow_menus = (
+        {
+            'row': 2,
+            'groups': (
+                ('🧭 빠른 이동', ('home_summary_btn', 'open_quick_menu_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'home_summary_btn': '도움말 첫 요약 화면으로 돌아갑니다.',
+        'open_quick_menu_btn': '통합 /설정 메뉴를 엽니다.',
+    }
     _v2_hero_cta = ("search_btn",)
     _v2_collapsible_mode = "accordion"
     def __init__(

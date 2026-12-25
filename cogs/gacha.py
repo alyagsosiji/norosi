@@ -826,6 +826,20 @@ async def send_gacha_pull_result(
 
 class DuplicateConvertConfirmView(core.SafeView):
     """2장 이상 중복 보유한 카드(잠금 제외)를 여러 개 직접 선택하거나 일괄 선택하여 크리스탈로 변환하는 뷰"""
+    _v2_overflow_menus = (
+        {
+            'row': 2,
+            'groups': (
+                ('⚙️ 선택·이동', ('toggle_page_btn', 'toggle_all_btn', 'cancel_btn', 'back_to_gacha_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'toggle_page_btn': '현재 페이지 중복 카드를 전체 선택/해제합니다.',
+        'toggle_all_btn': '필터된 모든 중복 카드를 전체 선택/해제합니다.',
+        'cancel_btn': '변환을 취소하고 창을 닫습니다.',
+        'back_to_gacha_btn': '프로세카 가챠 화면으로 돌아갑니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("convert_selected_btn",)
@@ -2400,6 +2414,7 @@ def _resolve_proseka_card_from_embed(emb: discord.Embed | None) -> dict | None:
 
 class SimpleCardIllustToggleView(core.SafeView):
     """단일 카드 임베드(도감·천장·교환·선물·덱·프로필 등)에서 기본 특훈 전 표시 후 특훈 전·후 및 커스텀 명함(PNG)을 전환하는 공용 뷰"""
+    _v2_hero_cta = ('custom_profile_btn',)
 
     def __init__(
         self,
@@ -2938,6 +2953,18 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
 
 class GachaCeilingExchangeView(core.SafeView):
     """가챠 배지 200개로 원하는 ★4 / 🎀생일 카드를 확정 교환하는 천장 교환소 뷰"""
+    _v2_overflow_menus = (
+        {
+            'row': 2,
+            'groups': (
+                ('⚙️ 필터·이동', ('unowned_toggle_btn', 'back_to_gacha_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'unowned_toggle_btn': '아직 보유하지 않은 카드만 표시합니다.',
+        'back_to_gacha_btn': '프로세카 가챠 화면으로 돌아갑니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("exchange_btn",)
@@ -3791,6 +3818,21 @@ class OwnerSelectTicketAmountModal(core.SafeModal, title="🎟️ [봇주 전용
 
 class OwnerSelectTicketGrantView(core.SafeView):
     """[봇주인 전용] 셀렉트 리스트 가챠 특수 티켓 지급·회수·보유자 관리 패널"""
+    _v2_hero_cta = ('custom_modal_btn',)
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🎟️ 빠른 지급·회수', ('give_1', 'give_3', 'give_5', 'revoke_1')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'give_1': '셀렉트 티켓 1장을 지급합니다.',
+        'give_3': '셀렉트 티켓 3장을 지급합니다.',
+        'give_5': '셀렉트 티켓 5장을 지급합니다.',
+        'revoke_1': '셀렉트 티켓 1장을 회수합니다.',
+    }
 
     def __init__(self, user: discord.User | None = None):
         super().__init__(timeout=300)
@@ -3907,6 +3949,20 @@ class OwnerSelectTicketGrantView(core.SafeView):
 
 class CharacterRankView(core.SafeView):
     """프로세카 26인 캐릭터 랭크(캐랭) 조회, 랭크업 크리스탈 보상 수령, 칭호 깃발 프로필 장착 뷰"""
+    _v2_hero_cta = ('claim_all_btn',)
+    _v2_overflow_menus = (
+        {
+            'row': 3,
+            'groups': (
+                ('⚙️ 깃발·관리', ('clear_flags_btn', 'refresh_btn', 'back_to_gacha_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'clear_flags_btn': '장착된 캐릭터 랭크 깃발을 모두 해제합니다.',
+        'refresh_btn': '캐릭터 랭크 정보를 새로고침합니다.',
+        'back_to_gacha_btn': '프로세카 가챠 화면으로 돌아갑니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
 
@@ -5355,6 +5411,21 @@ class InteractiveCardTradeStudioView(core.SafeView):
 
 class CardIllustToggleView(core.SafeView):
     """보유 카드 일러스트 감상 — ★3·★4 기본 특훈 전(Normal) 표시 및 특훈 전·후 버튼 전환, 잠금(🔒) 토글, 마스터 랭크 바로가기 뷰"""
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚡ 성장·강화', ('quick_max_enhance_btn', 'master_rank_btn')),
+                ('↩️ 이동', ('back_to_inventory_btn', 'back_to_gacha_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'quick_max_enhance_btn': '카드를 MAX 레벨까지 빠르게 강화합니다.',
+        'master_rank_btn': '마스터 랭크 돌파 화면을 엽니다.',
+        'back_to_inventory_btn': '카드 보관함으로 돌아갑니다.',
+        'back_to_gacha_btn': '프로세카 가챠 화면으로 돌아갑니다.',
+    }
     _v2_hero_cta = ("lock_toggle_btn",)
     def __init__(
         self,
@@ -6460,6 +6531,8 @@ class ProsekaRatePaginationView(core.SafeView):
 
 class MyInventoryView(core.SafeView):
     """내 캐릭터 보관함 (유닛/캐릭터별 필터 + 검색어 필터 + 정렬 + 잠금 표시 + 중복 카드 크리스탈 변환 + 일러스트 & 각성 전환)"""
+    _v2_hero_cta = ('dup_convert_btn',)
+    _v2_overflow_mode = 'none'
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     def __init__(
@@ -7926,6 +7999,21 @@ class EventInfoView(core.SafeView):
 
 class MasterRankView(core.SafeView):
     """보유 카드의 마스터 랭크(0~5) 한계 돌파 및 MR.2 어나더 컬러·한정 헤어 해금 뷰"""
+    _v2_hero_cta = ('btn_upgrade_dup',)
+    _v2_overflow_menus = (
+        {
+            'row': 3,
+            'groups': (
+                ('🎨 일러스트·이동', ('btn_goto_wardrobe', 'btn_stage_normal', 'btn_stage_trained', 'back_to_gacha_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_goto_wardrobe': '의상실 코디 화면으로 이동합니다.',
+        'btn_stage_normal': '특훈 전 일러스트로 전환합니다.',
+        'btn_stage_trained': '특훈 후 일러스트로 전환합니다.',
+        'back_to_gacha_btn': '프로세카 가챠 화면으로 돌아갑니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, initial_card_id: str | None = None, parent_gacha_view=None):
@@ -8620,6 +8708,18 @@ class MasterRankView(core.SafeView):
 
 
 class SekaiLiveView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('⚙️ 라이브 메뉴', ('btn_refresh', 'back_to_gacha_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_refresh': '세카이 라이브 현황을 새로고침합니다.',
+        'back_to_gacha_btn': '프로세카 가챠 화면으로 돌아갑니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_start_live",)
@@ -10221,6 +10321,18 @@ class MySekaiGreetingModal(core.SafeModal, title="🪧 마이세카이 방 한�
 
 
 class MySekaiHubView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 2,
+            'groups': (
+                ('⚙️ 방 관리', ('btn_stage_normal', 'refresh_room_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_stage_normal': '특훈 전 카드 이미지로 전환합니다.',
+        'refresh_room_btn': '마이세카이 방 정보를 새로고침합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("edit_greeting_btn",)

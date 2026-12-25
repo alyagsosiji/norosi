@@ -2631,6 +2631,20 @@ class DashboardSearchResultView(core.SafeView):
 
 class HomeShortcutEditView(core.SafeView):
     """유저별 `/설정` 홈 2번째 줄(Row 1) 즐겨찾기 단축바(최대 5개) 커스터마이징 뷰"""
+    _v2_hero_cta = ('save',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 바로가기 관리', ('reset', 'clear', 'home')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'reset': '즐겨찾기 단축바를 기본 구성으로 복원합니다.',
+        'clear': '즐겨찾기 단축바를 숨김 처리합니다.',
+        'home': '/설정 홈 화면으로 돌아갑니다.',
+    }
 
     def __init__(
         self,
@@ -3136,6 +3150,19 @@ class GuildFeatureToggleView(core.SafeView):
     - 기본 OFF인 서버 자동화 6종을 제외한 모든 기능은 기본 ON으로 동작하며, [🔄 기본값 복원] 원클릭 지원
     - 봇 주인 전용(PERM_OWNER) 기능은 목록에서 완전히 제외되어 절대 비활성화되지 않음
     """
+    _v2_hero_cta = ('toggle_overview',)
+    _v2_overflow_menus = (
+        {
+            'row': 3,
+            'groups': (
+                ('⚙️ 모듈 관리', ('reset_default', 'back_dash')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'reset_default': '기능 ON/OFF 설정을 기본값으로 복원합니다.',
+        'back_dash': '/설정 홈 대시보드로 돌아갑니다.',
+    }
 
     def __init__(
         self,
@@ -3838,6 +3865,7 @@ class GuildHealthCheckView(core.SafeView):
 # 🎛️ 통합 설정 허브 뷰 (MasterDashboardView / SettingsHubView)
 # ==========================================
 class MasterDashboardView(core.SafeView):
+    _v2_overflow_mode = 'none'
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:Settings:nav_refresh", "norosi:Settings:sub_home")
@@ -9308,6 +9336,19 @@ class OwnerBlacklistModal(core.SafeModal):
 
 class OwnerBlacklistManageView(core.SafeView):
     """봇 주인 전용 유저·서버 블랙리스트 조회 및 차단/해제 제어판"""
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🔓 해제·갱신', ('btn_unblock_user', 'btn_unblock_guild', 'btn_refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_unblock_user': '차단된 유저의 이용 제한을 해제합니다.',
+        'btn_unblock_guild': '차단된 서버의 이용 제한을 해제합니다.',
+        'btn_refresh': '블랙리스트 현황을 새로고침합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_block_user",)

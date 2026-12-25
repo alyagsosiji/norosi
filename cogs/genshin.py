@@ -915,6 +915,19 @@ class GenshinInventorySearchModal(core.SafeModal, title="🔍 원신 보관함 �
 
 
 class GenshinInventoryView(core.SafeView):
+    _v2_hero_cta = ('search',)
+    _v2_overflow_menus = (
+        {
+            'row': 2,
+            'groups': (
+                ('⚙️ 목록 관리', ('clear_search', 'back_to_gacha')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'clear_search': '적용된 이름 검색 필터를 해제합니다.',
+        'back_to_gacha': '원신 기원 화면으로 돌아갑니다.',
+    }
     def __init__(
         self,
         guild_id: int = 0,
@@ -1234,6 +1247,20 @@ class GenshinInventoryView(core.SafeView):
 
 
 class GenshinItemDetailView(core.SafeView):
+    _v2_hero_cta = ('lvup',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('⚙️ 관리·이동', ('lock', 'back_to_inv', 'back_to_gacha')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'lock': '선택한 캐릭터·무기 잠금을 전환합니다.',
+        'back_to_inv': '원신 보관함으로 돌아갑니다.',
+        'back_to_gacha': '원신 기원 화면으로 돌아갑니다.',
+    }
     def __init__(
         self,
         guild_id: int = 0,
@@ -2556,6 +2583,20 @@ class GenshinProfileEditModal(core.SafeModal, title="✏️ 원신 여행자 프
 
 
 class GenshinProfileView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🔗 원신 바로가기', ('inv', 'party', 'png_card', 'refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'inv': '원신 보유 보관함을 엽니다.',
+        'party': '원신 파티 편성을 관리합니다.',
+        'png_card': '통합 프로필 명함 카드를 생성합니다.',
+        'refresh': '원신 프로필을 새로고침합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("edit_btn",)

@@ -54,6 +54,18 @@ def _get_track_url_for_platform(trk: dict, plat: str) -> str:
 # 음악 추천 & 보관함 & 맞춤 타이머 모달/뷰 클래스
 # ==========================================
 class MusicRecommendView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('📚 보관함·플리', ('add_to_playlist_btn', 'open_my_library')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'add_to_playlist_btn': '추천 곡을 내 플레이리스트에 담습니다.',
+        'open_my_library': '좋아요·보관한 음악 목록을 엽니다.',
+    }
     _v2_hero_cta = ("shuffle_music",)
     def __init__(self, track_info, bot_instance, prefs, is_morning=False):
         super().__init__(timeout=3600)
@@ -4357,6 +4369,20 @@ class PlaylistTrackDeleteView(core.SafeView):
     - [이 페이지 전체 선택] / [선택 해제] / [🔢 번호로 삭제] 지원
     - [🗑️ 선택한 N곡 삭제] 클릭 시 확정 삭제 후 스튜디오 패널 자동 새로고침
     """
+    _v2_hero_cta = ('confirm_delete_btn',)
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('⚙️ 선택·번호삭제', ('select_page_btn', 'clear_sel_btn', 'delete_by_number_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'select_page_btn': '현재 페이지 곡을 모두 선택합니다.',
+        'clear_sel_btn': '선택한 곡 체크를 해제합니다.',
+        'delete_by_number_btn': '곡 번호를 입력해 삭제합니다.',
+    }
     PAGE_SIZE = 25
 
     def __init__(self, studio_view: "PlaylistStudioView", parent_message: Optional[discord.Message] = None):
@@ -4700,6 +4726,26 @@ class PlaylistConvenienceView(core.SafeView):
     - 🔍 곡 검색 / 🧹 중복 곡 정리 / 📄 플리 복제 / 📃 목록 내보내기 / 💣 전체 비우기
     - 🎛️ 음성채널 리모컨 열기
     """
+    _v2_hero_cta = ('bulk_add_btn',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🔀 정렬·정리', ('sort_title_btn', 'sort_artist_btn', 'reverse_order_btn', 'shuffle_order_btn', 'dedupe_btn')),
+                ('🗑️ 삭제·리모컨', ('pick_delete_btn', 'number_delete_btn', 'voice_remote_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'sort_title_btn': '곡을 제목 가나다순으로 정렬합니다.',
+        'sort_artist_btn': '곡을 가수명순으로 정렬합니다.',
+        'reverse_order_btn': '플레이리스트 순서를 역순으로 뒤집습니다.',
+        'shuffle_order_btn': '플레이리스트 곡 순서를 무작위로 섞습니다.',
+        'dedupe_btn': '중복 등록된 곡을 한 번에 정리합니다.',
+        'pick_delete_btn': '곡을 여러 개 골라 삭제합니다.',
+        'number_delete_btn': '번호를 입력해 곡을 삭제합니다.',
+        'voice_remote_btn': '음성채널 재생 리모컨을 엽니다.',
+    }
     def __init__(self, studio_view: "PlaylistStudioView", parent_message: Optional[discord.Message] = None):
         super().__init__(timeout=300)
         self.studio_view = studio_view
@@ -4905,6 +4951,22 @@ class PlaylistConvenienceView(core.SafeView):
 
 class PlaylistTrackDetailView(core.SafeView):
     """플레이리스트 내 개별 곡 선택 시: 3대 플랫폼 바로 듣기 + 이 곡부터 음성채널 재생 + 순번 이동(⬆️/⬇️/⏫) + 삭제 뷰"""
+    _v2_hero_cta = ('play_from_here_btn',)
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('↕️ 순서 이동', ('move_top_btn', 'move_up_btn', 'move_down_btn')),
+                ('⚠️ 삭제', ('delete_track_btn',)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'move_top_btn': '선택한 곡을 맨 위(1번)로 이동합니다.',
+        'move_up_btn': '선택한 곡을 한 칸 위로 이동합니다.',
+        'move_down_btn': '선택한 곡을 한 칸 아래로 이동합니다.',
+        'delete_track_btn': '선택한 곡을 플레이리스트에서 삭제합니다.',
+    }
     def __init__(self, track: dict, owner_id: int, playlist_id: str, parent_studio: Optional["PlaylistStudioView"] = None, parent_message: Optional[discord.Message] = None):
         super().__init__(timeout=600)
         self.track = core.normalize_playlist_track(track)
@@ -5180,6 +5242,21 @@ class ImportLikedMusicView(core.SafeView):
 
 
 class SharedPlaylistView(core.SafeView):
+    _v2_hero_cta = ('voice_play_shared_btn',)
+    _v2_overflow_menus = (
+        {
+            'row': 2,
+            'groups': (
+                ('🛠️ 공유 플리 도구', ('platform_view_btn', 'shuffle_btn', 'clone_pl_btn', 'open_my_studio_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'platform_view_btn': '표시 플랫폼(YT/SP/SC)을 전환합니다.',
+        'shuffle_btn': '재생 목록을 무작위로 섞어 봅니다.',
+        'clone_pl_btn': '이 공유 플레이리스트를 내 보관함에 복제합니다.',
+        'open_my_studio_btn': '내 플레이리스트 스튜디오를 엽니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     """
@@ -5559,6 +5636,26 @@ class SharedPlaylistView(core.SafeView):
 
 
 class PlaylistStudioView(core.SafeView):
+    _v2_hero_cta = ('voice_autoplay_btn',)
+    _v2_overflow_menus = (
+        {
+            'row': 3,
+            'groups': (
+                ('🛠️ 플리 관리', ('import_liked_btn', 'create_pl_btn', 'edit_pl_btn', 'share_pl_btn', 'import_url_btn', 'convenience_tools_btn')),
+                ('⚠️ 삭제', ('delete_pl_btn', 'delete_tracks_btn')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'import_liked_btn': '좋아요한 음악 보관함에서 곡을 가져옵니다.',
+        'create_pl_btn': '새 플레이리스트를 만듭니다.',
+        'edit_pl_btn': '현재 플레이리스트 이름을·설명을 수정합니다.',
+        'share_pl_btn': '플레이리스트를 채널에 공유합니다.',
+        'import_url_btn': '외부 플레이리스트 링크로 곡을 불러옵니다.',
+        'convenience_tools_btn': '정렬·중복정리 등 편집 도구를 엽니다.',
+        'delete_pl_btn': '현재 플레이리스트를 삭제합니다.',
+        'delete_tracks_btn': '여러 곡을 선택해 삭제합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     """

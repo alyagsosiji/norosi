@@ -1482,6 +1482,19 @@ async def _return_to_fishing_cast(
 
 class FishingBannerView(core.SafeView):
     """글로벌 낚시터 배너 열람 & [봇 주인 전용] 자동 로테이션/고정 배너 제어 뷰"""
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🔗 낚시 이동·갱신', ('btn_open_market', 'btn_refresh_banner', 'btn_back_fishing')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_open_market': '현재 어시장 특가 시세를 확인합니다.',
+        'btn_refresh_banner': '배너 정보를 새로고침합니다.',
+        'btn_back_fishing': '낚시터 출조 화면으로 돌아갑니다.',
+    }
     _v2_hero_cta = ("btn_banner_auto",)
 
     def __init__(
@@ -1835,6 +1848,25 @@ class FishingBagSelect(discord.ui.Select):
 
 
 class FishingBagView(core.SafeView):
+    _v2_hero_cta = ('btn_sell_one',)
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🔒 선택·잠금', ('btn_select_page', 'btn_clear_sel', 'btn_lock_sel', 'btn_unlock_sel')),
+                ('⚠️ 판매·이동', ('btn_to_tank', 'btn_sell_all', 'btn_back_fishing')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_select_page': '현재 페이지 어획물을 모두 선택합니다.',
+        'btn_clear_sel': '선택한 항목을 모두 해제합니다.',
+        'btn_lock_sel': '선택한 어획물을 판매 방지 잠금합니다.',
+        'btn_unlock_sel': '선택한 어획물의 잠금을 해제합니다.',
+        'btn_to_tank': '선택한 어획물을 수족관에 넣습니다.',
+        'btn_sell_all': '잠금되지 않은 어획물을 일괄 판매합니다.',
+        'btn_back_fishing': '낚시터 화면으로 돌아갑니다.',
+    }
     def __init__(
         self,
         user: discord.abc.User,
@@ -2887,6 +2919,20 @@ class TankThemeSelect(discord.ui.Select):
 
 
 class FishingAquariumView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('⚙️ 수족관 관리', ('btn_expand', 'btn_open_bag', 'btn_refresh', 'btn_back_fishing')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_expand': '수족관 전시 칸을 2칸 확장합니다.',
+        'btn_open_bag': '낚시 가방을 엽니다.',
+        'btn_refresh': '수족관 수익 상태를 새로고침합니다.',
+        'btn_back_fishing': '낚시터 화면으로 돌아갑니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_harvest",)
@@ -3246,6 +3292,23 @@ class FishingShopSelect(discord.ui.Select):
 
 
 class FishingShopView(core.SafeView):
+    _v2_hero_cta = ('btn_cat_market',)
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🛠️ 확장·강화·제작', ('btn_cat_tank', 'btn_cat_bag', 'btn_cat_enhance', 'btn_cat_craft', 'btn_cat_theme', 'btn_back_fishing')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_cat_tank': '수조 확장 상품을 확인합니다.',
+        'btn_cat_bag': '가방 확장 상품을 확인합니다.',
+        'btn_cat_enhance': '보유 낚시 장비를 강화합니다.',
+        'btn_cat_craft': '특수 미끼 제작 메뉴를 엽니다.',
+        'btn_cat_theme': '수족관 테마를 변경·구매합니다.',
+        'btn_back_fishing': '낚시터 화면으로 돌아갑니다.',
+    }
     def __init__(
         self,
         user: discord.abc.User,
@@ -3578,6 +3641,19 @@ class FishingRankerSelect(discord.ui.Select):
 
 
 class FishingRankingView(core.SafeView):
+    _v2_hero_cta = ('btn_open_tourney',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('📍 필터·이동', ('btn_hab', 'btn_back_fishing')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_hab': '낚시 서식지 필터를 전환합니다.',
+        'btn_back_fishing': '낚시터 화면으로 돌아갑니다.',
+    }
     def __init__(
         self,
         user: discord.abc.User,
@@ -3797,6 +3873,19 @@ class FishingRankingView(core.SafeView):
 # 7. 일일 낚시 의뢰 View
 # ==========================================
 class FishingQuestView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🔗 낚시 이동', ('btn_open_fishing', 'btn_pokedex_milestones', 'btn_refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_open_fishing': '낚시터 출조 화면을 엽니다.',
+        'btn_pokedex_milestones': '어종 도감 달성 보상을 확인합니다.',
+        'btn_refresh': '의뢰 진행 현황을 새로고침합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_claim_all",)
@@ -4334,6 +4423,20 @@ class FishingTournamentView(core.SafeView):
 # 9. 실시간 어시장 시세 & 오늘의 특가 매입 View
 # ==========================================
 class FishingMarketView(core.SafeView):
+    _v2_hero_cta = ('btn_sell_featured',)
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('🔗 바로가기', ('btn_open_bag', 'btn_refresh', 'btn_back_fishing')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_open_bag': '낚시 가방을 엽니다.',
+        'btn_refresh': '어시장 시세를 새로고침합니다.',
+        'btn_back_fishing': '낚시터 화면으로 돌아갑니다.',
+    }
     def __init__(self, user: discord.abc.User, guild_id: int = 0):
         super().__init__(timeout=None)
         self.user = user
@@ -4416,6 +4519,19 @@ class FishingMarketView(core.SafeView):
 # 10. 서버 협동 거대 대어 보스 레이드 View
 # ==========================================
 class FishingBossRaidView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 0,
+            'groups': (
+                ('📜 보스 메뉴', ('btn_history', 'btn_refresh', 'btn_back_fishing')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'btn_history': '역대 보스 토벌 기록을 확인합니다.',
+        'btn_refresh': '보스 체력 및 상태를 새로고침합니다.',
+        'btn_back_fishing': '낚시터 화면으로 돌아갑니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_attack",)
@@ -5058,6 +5174,20 @@ def _build_fishing_profile_embed(guild_id: int, target: discord.abc.User) -> dis
 
 
 class FishingProfileView(core.SafeView):
+    _v2_overflow_menus = (
+        {
+            'row': 1,
+            'groups': (
+                ('🔗 낚시 바로가기', ('bag', 'tank', 'pokedex', 'refresh')),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        'bag': '보유 중인 어획물 가방을 엽니다.',
+        'tank': '내 수족관 전시 현황을 봅니다.',
+        'pokedex': '어종 도감을 확인합니다.',
+        'refresh': '낚시 프로필을 새로고침합니다.',
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("cast_btn",)
