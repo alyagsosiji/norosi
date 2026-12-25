@@ -2296,10 +2296,9 @@ class DDayChannelSetupView(core.SafeView):
             dday_sel.callback = self._on_attach_dday_channel
             self.add_item(dday_sel)
 
-        # Row 3: 주요 실행 버튼
+        # Row 3: D-Day 등록 / 수정 / 삭제
         btn_add = discord.ui.Button(
-            label="새 D-Day+채널 추가",
-            emoji="➕",
+            label="➕ 새 D-Day",
             style=discord.ButtonStyle.success,
             row=3,
             custom_id="norosi:DDayChannelSetup:add_dday",
@@ -2307,19 +2306,17 @@ class DDayChannelSetupView(core.SafeView):
         btn_add.callback = self._on_add_clicked
         self.add_item(btn_add)
 
-        btn_sync = discord.ui.Button(
-            label="채널명 갱신",
-            emoji="🔄",
-            style=discord.ButtonStyle.secondary,
+        btn_edit = discord.ui.Button(
+            label="✏️ D-Day 수정",
+            style=discord.ButtonStyle.primary,
             row=3,
-            custom_id="norosi:DDayChannelSetup:sync_names",
+            custom_id="norosi:DDayChannelSetup:edit_dday",
         )
-        btn_sync.callback = self._on_sync_clicked
-        self.add_item(btn_sync)
+        btn_edit.callback = self._on_edit_clicked
+        self.add_item(btn_edit)
 
         btn_del = discord.ui.Button(
-            label="D-Day 삭제",
-            emoji="🗑️",
+            label="🗑️ D-Day 삭제",
             style=discord.ButtonStyle.danger,
             row=3,
             custom_id="norosi:DDayChannelSetup:delete_dday",
@@ -2327,11 +2324,20 @@ class DDayChannelSetupView(core.SafeView):
         btn_del.callback = self._on_delete_clicked
         self.add_item(btn_del)
 
+        # Row 4: 채널명 갱신 / D-Day 보드 열기
+        btn_sync = discord.ui.Button(
+            label="🔄 채널명 갱신",
+            style=discord.ButtonStyle.secondary,
+            row=4,
+            custom_id="norosi:DDayChannelSetup:sync_names",
+        )
+        btn_sync.callback = self._on_sync_clicked
+        self.add_item(btn_sync)
+
         btn_board = discord.ui.Button(
-            label="D-Day 보드",
-            emoji="📋",
+            label="📋 D-Day 보드",
             style=discord.ButtonStyle.primary,
-            row=3,
+            row=4,
             custom_id="norosi:DDayChannelSetup:open_board",
         )
         btn_board.callback = self._on_open_board_clicked
@@ -2444,6 +2450,26 @@ class DDayChannelSetupView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send("🔄 모든 D-Day 전광판 채널 이름을 최신 D-Day로 갱신했습니다!", ephemeral=True)
 
+    async def _on_edit_clicked(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        ddays = _filter_guild_ddays(data.get("ddays"), interaction.guild)
+        if not ddays:
+            await interaction.followup.send("📭 이 서버에 수정할 D-Day 일정이 없습니다.", ephemeral=True)
+            return
+        edit_view = DDayEditSelectView(
+            ddays,
+            self.bot_instance or interaction.client,
+            guild=interaction.guild,
+            parent_board_view=self,
+        )
+        await interaction.followup.send(
+            "✏️ 이 서버에서 수정할 D-Day 일정을 아래 메뉴에서 선택하세요 (연결된 전광판 채널 이름도 자동 반영됩니다):",
+            view=edit_view,
+            ephemeral=True,
+            wait=True,
+        )
+
     async def _on_delete_clicked(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
@@ -2451,7 +2477,12 @@ class DDayChannelSetupView(core.SafeView):
         if not ddays:
             await interaction.followup.send("📭 이 서버에 등록된 D-Day 일정이 없습니다.", ephemeral=True)
             return
-        del_view = DDayDeleteView(ddays, self.bot_instance or interaction.client, guild=interaction.guild)
+        del_view = DDayDeleteView(
+            ddays,
+            self.bot_instance or interaction.client,
+            guild=interaction.guild,
+            parent_board_view=self,
+        )
         await interaction.followup.send(
             "🗑️ 이 서버에서 삭제할 D-Day 일정을 선택하세요 (연결된 전광판 채널도 함께 삭제됩니다):",
             view=del_view,
@@ -2672,7 +2703,56 @@ class DDayListBoardView(core.SafeView):
     async def quick_add_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_send_modal(interaction, DDayQuickAddModal(self))
 
-    @discord.ui.button(label="📺 채널·알림", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="✏️ 수정", style=discord.ButtonStyle.primary, row=1)
+    async def edit_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 디데이 수정은 **서버 내 채널**에서만 실행할 수 있습니다.", ephemeral=True)
+            return
+        if not _has_dday_manage_perm(interaction):
+            await core.safe_send_response(
+                interaction,
+                "❌ D-Day 일정 수정은 **서버 관리자** 또는 **채널/서버 관리 권한**이 필요합니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        ddays = _filter_guild_ddays(data.get("ddays"), interaction.guild)
+        if not ddays:
+            await interaction.followup.send("📭 이 서버에 수정할 D-Day 일정이 없습니다.", ephemeral=True)
+            return
+        edit_view = DDayEditSelectView(
+            ddays,
+            self.bot_instance or interaction.client,
+            guild=interaction.guild,
+            parent_board_view=self,
+        )
+        await interaction.followup.send(
+            "✏️ 이 서버에서 수정할 D-Day 일정을 아래 메뉴에서 선택하세요 (연결된 전광판 채널 이름도 자동 반영됩니다):",
+            view=edit_view,
+            ephemeral=True,
+            wait=True,
+        )
+
+    @discord.ui.button(label="🗑️ 삭제", style=discord.ButtonStyle.danger, row=1)
+    async def delete_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 디데이 삭제는 **서버 내 채널**에서만 실행할 수 있습니다.", ephemeral=True)
+            return
+        is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
+        if (not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator) and not is_owner:
+            await core.safe_send_response(interaction, "❌ 디데이 일정 삭제는 **서버 관리자**만 실행할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        data = await asyncio.to_thread(core.load_data)
+        ddays = _filter_guild_ddays(data.get("ddays"), interaction.guild)
+        if not ddays:
+            await interaction.followup.send("📭 이 서버에 등록된 D-Day 일정이 없습니다.", ephemeral=True)
+            return
+        del_view = DDayDeleteView(ddays, self.bot_instance, guild=interaction.guild, parent_board_view=self)
+        await interaction.followup.send("🗑️ 이 서버에서 삭제할 D-Day 일정을 아래 메뉴에서 선택하세요 (연결된 전광판 채널도 함께 정리됩니다):", view=del_view, ephemeral=True, wait=True)
+
+    @discord.ui.button(label="📺 채널·알림", style=discord.ButtonStyle.primary, row=2)
     async def channel_setup_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
         has_perm = bool(
@@ -2696,25 +2776,7 @@ class DDayListBoardView(core.SafeView):
         msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
-    @discord.ui.button(label="🗑️ 삭제", style=discord.ButtonStyle.danger, row=1)
-    async def delete_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild:
-            await core.safe_send_response(interaction, "❌ 서버 디데이 삭제는 **서버 내 채널**에서만 실행할 수 있습니다.", ephemeral=True)
-            return
-        is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
-        if (not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator) and not is_owner:
-            await core.safe_send_response(interaction, "❌ 디데이 일정 삭제는 **서버 관리자**만 실행할 수 있습니다.", ephemeral=True)
-            return
-        await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        ddays = _filter_guild_ddays(data.get("ddays"), interaction.guild)
-        if not ddays:
-            await interaction.followup.send("📭 이 서버에 등록된 D-Day 일정이 없습니다.", ephemeral=True)
-            return
-        del_view = DDayDeleteView(ddays, self.bot_instance, guild=interaction.guild, parent_board_view=self)
-        await interaction.followup.send("🗑️ 이 서버에서 삭제할 D-Day 일정을 아래 메뉴에서 선택하세요 (연결된 전광판 채널도 함께 정리됩니다):", view=del_view, ephemeral=True, wait=True)
-
-    @discord.ui.button(label="⚙️ /설정", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="⚙️ /설정", style=discord.ButtonStyle.secondary, row=2)
     async def open_menu_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
@@ -3251,6 +3313,367 @@ def _dday_belongs_to_guild(info: dict, guild: discord.Guild | None) -> bool:
 def _filter_guild_ddays(ddays: dict, guild: discord.Guild | None) -> dict:
     """전체 D-Day 맵에서 현재 서버(guild) 소속 항목만 필터링합니다."""
     return core.filter_guild_ddays(ddays, guild)
+
+
+class DDayEditModal(core.SafeModal, title="✏️ D-Day 일정 수정"):
+    """기존 D-Day 일정의 이름·목표일·시작일·이모지·반복/+1 옵션을 수정하고 연결된 전광판 채널을 즉시 동기화하는 모달"""
+
+    def __init__(
+        self,
+        storage_key: str,
+        current_info: dict,
+        bot_instance=None,
+        guild: discord.Guild | None = None,
+        parent_board_view=None,
+    ):
+        super().__init__()
+        self.storage_key = str(storage_key)
+        self.bot_instance = bot_instance
+        self.guild = guild
+        self.parent_board_view = parent_board_view
+
+        info = core.as_dict(current_info)
+        cur_name = core.get_dday_display_name(self.storage_key, info)
+        cur_date = str(info.get("date") or "")
+        cur_start = str(info.get("start_date") or "")
+        cur_emoji = str(info.get("emoji") or "🌠")
+        cur_plus_one = bool(info.get("plus_one", False))
+        cur_repeat = bool(info.get("repeat", False))
+
+        self.d_name = discord.ui.TextInput(
+            default=cur_name[:50],
+            placeholder="예: 기말고사, 프로젝트 마감",
+            required=True,
+            max_length=50,
+        )
+        self.d_date = discord.ui.TextInput(
+            default=cur_date[:10],
+            placeholder="예: 2026-12-25",
+            required=True,
+            max_length=10,
+        )
+        self.d_start_date = discord.ui.TextInput(
+            default=cur_start[:10],
+            placeholder="예: 2026-01-01 (비우면 기존 시작일 유지)",
+            required=False,
+            max_length=10,
+        )
+        self.d_emoji = discord.ui.TextInput(
+            default=cur_emoji[:5],
+            placeholder="예: 🌠, 🔥, 🎶, 🎯",
+            required=False,
+            max_length=5,
+        )
+        self.d_options = discord.ui.CheckboxGroup(
+            required=False,
+            options=[
+                discord.CheckboxGroupOption(
+                    label="지나간 날짜 +1일 (D+1 기준)",
+                    value="plus_one",
+                    default=cur_plus_one,
+                ),
+                discord.CheckboxGroupOption(
+                    label="매년 자동 반복",
+                    value="repeat",
+                    default=cur_repeat,
+                ),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="D-Day 일정 이름", component=self.d_name))
+        self.add_item(discord.ui.Label(text="목표 날짜 (YYYY-MM-DD)", component=self.d_date))
+        self.add_item(discord.ui.Label(
+            text="시작일 (YYYY-MM-DD · 선택)",
+            description="은하수 진행률 계산 기준일",
+            component=self.d_start_date,
+        ))
+        self.add_item(discord.ui.Label(text="대표 이모지 (선택)", component=self.d_emoji))
+        self.add_item(discord.ui.Label(text="일정 계산 옵션 (선택)", component=self.d_options))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(
+                interaction,
+                "❌ 서버 D-Day 수정은 **서버 내 채널**에서만 실행할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        if not _has_dday_manage_perm(interaction):
+            await core.safe_send_response(
+                interaction,
+                "❌ D-Day 일정 수정은 **서버 관리자** 또는 **채널/서버 관리 권한**이 필요합니다.",
+                ephemeral=True,
+            )
+            return
+
+        name_val = self.d_name.value.strip()
+        if not name_val:
+            await core.safe_send_response(
+                interaction,
+                "❌ D-Day 일정 이름을 입력해 주세요.",
+                ephemeral=True,
+            )
+            return
+
+        target_val = self.d_date.value.strip()
+        try:
+            target_dt = datetime.datetime.strptime(target_val, "%Y-%m-%d").date()
+        except ValueError:
+            await core.safe_send_response(
+                interaction,
+                "❌ 목표 날짜 형식은 `YYYY-MM-DD` (예: `2026-12-25`)로 입력해 주세요.",
+                ephemeral=True,
+            )
+            return
+
+        start_raw = self.d_start_date.value.strip()
+        if start_raw:
+            try:
+                datetime.datetime.strptime(start_raw, "%Y-%m-%d").date()
+            except ValueError:
+                await core.safe_send_response(
+                    interaction,
+                    "❌ 시작일 형식은 `YYYY-MM-DD` (예: `2026-01-01`)로 입력해 주세요.",
+                    ephemeral=True,
+                )
+                return
+
+        emoji_val = self.d_emoji.value.strip() or "🌠"
+        opts = set(self.d_options.values or [])
+        plus_one_val = "plus_one" in opts
+        repeat_val = "repeat" in opts
+
+        await core.safe_defer(interaction, ephemeral=True)
+
+        target_guild = interaction.guild
+        target_guild_id = interaction.guild_id
+
+        def _apply_edit():
+            with core._DATA_LOCK:
+                data = core.load_data()
+                ddays_map = core.ensure_dict_path(data, "ddays")
+
+                resolved_key = self.storage_key
+                if resolved_key not in ddays_map:
+                    matched_key = next((k for k in ddays_map if str(k)[:100] == self.storage_key), None)
+                    if matched_key is None:
+                        return "not_found", None, None, None, None
+                    resolved_key = matched_key
+
+                old_info = core.as_dict(ddays_map.get(resolved_key))
+                if not old_info or not _dday_belongs_to_guild(old_info, target_guild):
+                    return "forbidden_guild", None, None, None, None
+
+                old_disp = core.get_dday_display_name(resolved_key, old_info)
+                if name_val != old_disp:
+                    new_key = core.resolve_dday_storage_key(ddays_map, name_val, target_guild_id)
+                    if (
+                        new_key != resolved_key
+                        and new_key in ddays_map
+                        and isinstance(ddays_map.get(new_key), dict)
+                        and _dday_belongs_to_guild(ddays_map[new_key], target_guild)
+                    ):
+                        return "collision", old_disp, None, None, None
+                else:
+                    new_key = resolved_key
+
+                actual_start = start_raw or str(old_info.get("start_date") or "") or core.get_today_str()
+                try:
+                    start_dt = datetime.datetime.strptime(actual_start, "%Y-%m-%d").date()
+                    if start_dt > target_dt:
+                        actual_start = min(core.get_today_str(), target_val)
+                except ValueError:
+                    actual_start = min(core.get_today_str(), target_val)
+
+                updated_payload = dict(old_info)
+                updated_payload.update({
+                    "display_name": name_val,
+                    "date": target_val,
+                    "start_date": actual_start,
+                    "emoji": emoji_val,
+                    "repeat": repeat_val,
+                    "plus_one": plus_one_val,
+                    "channel_id": old_info.get("channel_id"),
+                    "category_id": old_info.get("category_id"),
+                    "guild_id": target_guild_id or old_info.get("guild_id"),
+                })
+
+                if new_key != resolved_key:
+                    del ddays_map[resolved_key]
+                ddays_map[new_key] = updated_payload
+                core.save_data(data)
+                return "ok", old_disp, updated_payload, data, actual_start
+
+        status, old_disp, updated_info, latest_data, actual_start = await asyncio.to_thread(_apply_edit)
+
+        if status == "not_found":
+            await interaction.followup.send("❌ 이미 삭제되었거나 찾을 수 없는 D-Day 일정입니다.", ephemeral=True)
+            return
+        if status == "forbidden_guild":
+            await interaction.followup.send("❌ 다른 서버에 등록된 D-Day 일정은 수정할 수 없습니다.", ephemeral=True)
+            return
+        if status == "collision":
+            await interaction.followup.send(
+                f"❌ 이 서버에 이미 **`{name_val}`** 이름의 D-Day 일정이 있습니다. 다른 이름을 입력해 주세요.",
+                ephemeral=True,
+            )
+            return
+
+        ch_status_msg = "연결된 전광판 음성채널 없음"
+        ch_id = updated_info.get("channel_id")
+        if ch_id and target_guild:
+            ch = target_guild.get_channel(int(ch_id))
+            if not ch and hasattr(target_guild, "fetch_channel"):
+                try:
+                    ch = await target_guild.fetch_channel(int(ch_id))
+                except Exception:
+                    ch = None
+            if ch and getattr(ch, "guild", target_guild) == target_guild:
+                new_ch_name = core.format_dday_channel_name(name_val, target_val, emoji_val, plus_one=plus_one_val)
+                if getattr(ch, "name", None) != new_ch_name:
+                    try:
+                        await ch.edit(name=new_ch_name, reason=f"디데이 '{name_val}' 수정에 따른 전광판 채널 갱신")
+                        ch_status_msg = f"🔊 `{new_ch_name}` (자동 갱신됨)"
+                    except discord.Forbidden:
+                        ch_status_msg = "⚠️ 봇에 **채널 관리** 권한이 없어 음성채널 이름을 변경하지 못했습니다."
+                    except Exception as e:
+                        ch_status_msg = f"⚠️ 음성채널 이름 갱신 실패: {core.format_user_error(e, action='전광판 채널 수정')}"
+                else:
+                    ch_status_msg = f"🔊 `{new_ch_name}` (변경 없음)"
+            else:
+                ch_status_msg = f"⚠️ 연결된 채널(`{ch_id}`)을 찾을 수 없습니다."
+
+        if self.parent_board_view is not None:
+            self.parent_board_view.data = latest_data
+            if hasattr(self.parent_board_view, "refresh_components"):
+                self.parent_board_view.refresh_components()
+            elif hasattr(self.parent_board_view, "_sync_sort_styles"):
+                self.parent_board_view._sync_sort_styles()
+            parent_msg = getattr(self.parent_board_view, "message", None)
+            if parent_msg is not None:
+                try:
+                    await core.edit_v2(
+                        parent_msg,
+                        embed=self.parent_board_view.build_embed(),
+                        view=self.parent_board_view,
+                    )
+                except Exception:
+                    pass
+
+        diff, dday_text = core.get_dday_info(target_val, plus_one=plus_one_val)
+        bar_str = core.get_galaxy_progress_bar(actual_start, target_val)
+        rename_line = f"• **이름 변경:** `{old_disp}` → **{name_val}**\n" if old_disp != name_val else f"• **일정 이름:** {emoji_val} **{name_val}**\n"
+        opts_tags = []
+        if repeat_val:
+            opts_tags.append("매년 반복 🔄")
+        if plus_one_val:
+            opts_tags.append("지나간 날짜 +1일")
+        opts_line = ", ".join(opts_tags) if opts_tags else "기본 설정"
+
+        embed = discord.Embed(
+            title="✏️ D-Day 일정 수정 완료",
+            description=(
+                f"{rename_line}"
+                f"• **기간:** `{actual_start}` → `{target_val}` (**`{dday_text}`**)\n"
+                f"• **옵션:** `{opts_line}`\n"
+                f"• **전광판 채널:** {ch_status_msg}\n"
+                f"└ {bar_str}"
+            ),
+            color=core.get_embed_color(diff),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+        await core.send_v2(interaction.followup, embed=embed, ephemeral=True)
+
+
+class DDayEditSelect(discord.ui.Select):
+    def __init__(self, ddays=None, bot_instance=None, guild: discord.Guild | None = None, parent_board_view=None):
+        self.bot_instance = bot_instance
+        self.guild = guild
+        self.parent_board_view = parent_board_view
+        options = []
+        seen_vals = set()
+        scoped_ddays = _filter_guild_ddays(ddays, guild) if guild is not None else {
+            k: v for k, v in core.as_dict(ddays).items() if isinstance(v, dict)
+        }
+        sorted_ddays = sorted(scoped_ddays.items(), key=lambda x: str(x[1].get("date", "9999-12-31")))
+        for name, info in sorted_ddays:
+            val = str(name)[:100]
+            if not val or val in seen_vals:
+                continue
+            seen_vals.add(val)
+            display_name = core.get_dday_display_name(name, info)
+            date_str = str(info.get("date") or "")
+            dday_tag = ""
+            if date_str:
+                try:
+                    _, dday_tag = core.get_dday_info(date_str, plus_one=bool(info.get("plus_one", False)))
+                    dday_tag = f" ({dday_tag})"
+                except Exception:
+                    dday_tag = ""
+            repeat_icon = "🔄반복 | " if info.get("repeat") else ""
+            ch_icon = "🔊채널있음 | " if info.get("channel_id") else ""
+            options.append(discord.SelectOption(
+                label=str(display_name)[:100],
+                value=val,
+                description=(f"{ch_icon}{repeat_icon}목표일: {date_str}{dday_tag}" if date_str else "목표일 미지정")[:100],
+            ))
+            if len(options) >= 25:
+                break
+        if not options:
+            options.append(discord.SelectOption(label="이 서버에 수정할 일정이 없습니다", value="NONE"))
+        super().__init__(
+            placeholder="✏️ 수정할 D-Day 일정을 선택하세요...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            custom_id="norosi:DDayEditSelectView:dday_edit_select",
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 D-Day 수정은 **서버 내 채널**에서만 실행할 수 있습니다.", ephemeral=True)
+            return
+        if not _has_dday_manage_perm(interaction):
+            await core.safe_send_response(interaction, "❌ D-Day 일정 수정은 **서버 관리자** 또는 **채널/서버 관리 권한**이 필요합니다.", ephemeral=True)
+            return
+
+        selected_key = self.values[0]
+        if selected_key == "NONE":
+            await core.safe_send_response(interaction, "📭 이 서버에 수정할 D-Day 일정이 없습니다.", ephemeral=True)
+            return
+
+        with core._DATA_LOCK:
+            data = core.load_data()
+            ddays_map = dict(core.as_dict(data.get("ddays")))
+        resolved_key = selected_key
+        if resolved_key not in ddays_map:
+            matched_key = next((k for k in ddays_map if str(k)[:100] == selected_key), None)
+            if matched_key is not None:
+                resolved_key = matched_key
+        if resolved_key not in ddays_map:
+            await core.safe_send_response(interaction, "❌ 이미 삭제되었거나 찾을 수 없는 일정입니다.", ephemeral=True)
+            return
+
+        dday_info = core.as_dict(ddays_map.get(resolved_key))
+        if not _dday_belongs_to_guild(dday_info, interaction.guild):
+            await core.safe_send_response(interaction, "❌ 다른 서버에 등록된 D-Day 일정은 수정할 수 없습니다.", ephemeral=True)
+            return
+
+        await core.safe_send_modal(
+            interaction,
+            DDayEditModal(
+                resolved_key,
+                dday_info,
+                bot_instance=self.bot_instance or interaction.client,
+                guild=interaction.guild,
+                parent_board_view=self.parent_board_view,
+            ),
+        )
+
+
+class DDayEditSelectView(core.SafeView):
+    def __init__(self, ddays=None, bot_instance=None, guild: discord.Guild | None = None, parent_board_view=None):
+        super().__init__(timeout=120)
+        self.add_item(DDayEditSelect(ddays, bot_instance, guild=guild, parent_board_view=parent_board_view))
 
 
 class DDayDeleteSelect(discord.ui.Select):

@@ -5783,7 +5783,7 @@ class MasterDashboardView(core.SafeView):
             },
             "admin_dday": {
                 "title": "📅 [서버 관리자] 서버 공식 D-Day & 전광판 관리",
-                "desc": "서버 D-Day 일정을 등록/삭제하고 전광판 음성채널, 기본 카테고리, 오전 9시 알림 채널을 설정합니다.",
+                "desc": "서버 D-Day 일정을 등록/수정/삭제하고 전광판 음성채널, 기본 카테고리, 오전 9시 알림 채널을 설정합니다.",
                 "perm": PERM_ADMIN,
                 "buttons": [
                     ("채널·카테고리·알림 설정", "📺", discord.ButtonStyle.success, self._sub_dday_setup_board),

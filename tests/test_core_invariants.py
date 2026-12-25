@@ -10020,6 +10020,210 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_check_autocompletes())
 
+    def test_dday_board_edit_flow_rename_channel_sync_and_permissions(self):
+        """Verify D-Day editing from DDayListBoardView and DDayChannelSetupView:
+        button presence & mobile row widths, permission checks, prefilled DDayEditModal,
+        rename + voice banner channel sync + live board refresh, collision guard, and date validation."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import discord
+        import core
+        from cogs import dday as dday_cog
+
+        async def _run():
+            cleanup = self._setup_temp_env()
+            try:
+                fake_ch = MagicMock(id=9001, name="🌠ㅣ기말고사 / D-10")
+                fake_ch.edit = AsyncMock()
+                fake_guild = MagicMock(id=55501, name="테스트서버")
+                fake_ch.guild = fake_guild
+                fake_guild.channels = [fake_ch]
+                fake_guild.get_channel = lambda cid: fake_ch if int(cid) == 9001 else None
+
+                admin_member = MagicMock(spec=discord.Member)
+                admin_member.id = 1001
+                admin_member.display_name = "관리자"
+                admin_member.guild_permissions = discord.Permissions(administrator=True)
+
+                normal_member = MagicMock(spec=discord.Member)
+                normal_member.id = 1002
+                normal_member.display_name = "일반유저"
+                normal_member.guild_permissions = discord.Permissions(send_messages=True)
+
+                initial_data = {
+                    "ddays": {
+                        "기말고사": {
+                            "display_name": "기말고사",
+                            "date": "2027-06-20",
+                            "start_date": "2027-01-01",
+                            "emoji": "🌠",
+                            "repeat": False,
+                            "plus_one": False,
+                            "channel_id": 9001,
+                            "category_id": None,
+                            "guild_id": 55501,
+                        },
+                        "여름여행": {
+                            "display_name": "여름여행",
+                            "date": "2027-08-01",
+                            "start_date": "2027-01-01",
+                            "emoji": "🏖️",
+                            "repeat": False,
+                            "plus_one": False,
+                            "channel_id": None,
+                            "category_id": None,
+                            "guild_id": 55501,
+                        },
+                    }
+                }
+                core.save_data(initial_data)
+
+                fake_bot = types.SimpleNamespace(cogs={})
+                board_view = dday_cog.DDayListBoardView(fake_bot, admin_member, initial_data, guild=fake_guild)
+                board_view.message = MagicMock(id=7001)
+                setup_view = dday_cog.DDayChannelSetupView(fake_bot, admin_member, fake_guild, initial_data)
+
+                # 1) Both views expose edit button and pass mobile width (<= 385px) & <= 5 rows
+                board_rows = board_view.to_components()
+                self.assertLessEqual(len(board_rows), 5)
+                for r_idx, rdict in enumerate(board_rows):
+                    self.assertLessEqual(
+                        core.estimate_mobile_row_px(rdict),
+                        385.0,
+                        f"DDayListBoardView row {r_idx} exceeds 385px mobile budget",
+                    )
+                self.assertTrue(any(getattr(c, "label", "") == "✏️ 수정" for c in board_view.children))
+
+                setup_rows = setup_view.to_components()
+                self.assertLessEqual(len(setup_rows), 5)
+                for r_idx, rdict in enumerate(setup_rows):
+                    self.assertLessEqual(
+                        core.estimate_mobile_row_px(rdict),
+                        385.0,
+                        f"DDayChannelSetupView row {r_idx} exceeds 385px mobile budget",
+                    )
+                self.assertTrue(
+                    any(getattr(c, "custom_id", "") == "norosi:DDayChannelSetup:edit_dday" for c in setup_view.children)
+                )
+
+                # 2) Non-admin rejected from edit_dday_btn
+                inter_denied = MagicMock(
+                    user=normal_member,
+                    guild=fake_guild,
+                    guild_id=55501,
+                    client=fake_bot,
+                )
+                with patch.object(core, "safe_send_response", new=AsyncMock()) as deny_mock:
+                    await board_view.edit_dday_btn.callback(inter_denied)
+                    deny_mock.assert_awaited_once()
+                    self.assertIn("관리 권한", deny_mock.call_args.args[1])
+
+                # 3) Authorized admin clicking edit_dday_btn opens DDayEditSelectView
+                inter_open = MagicMock(
+                    user=admin_member,
+                    guild=fake_guild,
+                    guild_id=55501,
+                    client=fake_bot,
+                )
+                inter_open.followup = MagicMock(send=AsyncMock())
+                with patch.object(core, "safe_defer", new=AsyncMock()):
+                    await board_view.edit_dday_btn.callback(inter_open)
+                edit_sel_view = inter_open.followup.send.await_args.kwargs["view"]
+                self.assertIsInstance(edit_sel_view, dday_cog.DDayEditSelectView)
+
+                # Zero-arg reconstruction safety check
+                empty_sel = dday_cog.DDayEditSelectView()
+                self.assertIsInstance(empty_sel, core.SafeView)
+
+                # 4) Selecting a D-Day opens prefilled DDayEditModal
+                sel_item = edit_sel_view.children[0]
+                sel_item._values = ["기말고사"]
+                inter_sel = MagicMock(
+                    user=admin_member,
+                    guild=fake_guild,
+                    guild_id=55501,
+                    client=fake_bot,
+                )
+                with patch.object(core, "safe_send_modal", new=AsyncMock(return_value=True)) as modal_mock:
+                    await sel_item.callback(inter_sel)
+                modal_mock.assert_awaited_once()
+                sent_modal = modal_mock.await_args.args[1]
+                self.assertIsInstance(sent_modal, dday_cog.DDayEditModal)
+                self.assertEqual(sent_modal.d_name.default, "기말고사")
+                self.assertEqual(sent_modal.d_date.default, "2027-06-20")
+                self.assertEqual(sent_modal.d_start_date.default, "2027-01-01")
+                self.assertEqual(sent_modal.d_emoji.default, "🌠")
+
+                # 5) Invalid date rejected without mutating data
+                bad_modal = dday_cog.DDayEditModal("기말고사", initial_data["ddays"]["기말고사"], fake_bot, fake_guild, board_view)
+                bad_modal.d_name._value = "중간고사"
+                bad_modal.d_date._value = "2027/99/99"
+                bad_modal.d_start_date._value = "2027-01-01"
+                bad_modal.d_emoji._value = "🔥"
+                bad_modal.d_options._values = []
+                with patch.object(core, "safe_send_response", new=AsyncMock()) as bad_resp:
+                    await bad_modal.on_submit(inter_open)
+                    bad_resp.assert_awaited_once()
+                    self.assertIn("YYYY-MM-DD", bad_resp.await_args.args[1])
+                self.assertIn("기말고사", core.load_data()["ddays"])
+
+                # 6) Rename collision with existing D-Day in same guild blocked cleanly
+                col_modal = dday_cog.DDayEditModal("기말고사", initial_data["ddays"]["기말고사"], fake_bot, fake_guild, board_view)
+                col_modal.d_name._value = "여름여행"
+                col_modal.d_date._value = "2027-07-01"
+                col_modal.d_start_date._value = "2027-02-01"
+                col_modal.d_emoji._value = "🔥"
+                col_modal.d_options._values = []
+                inter_col = MagicMock(user=admin_member, guild=fake_guild, guild_id=55501, client=fake_bot)
+                inter_col.followup = MagicMock(send=AsyncMock())
+                with patch.object(core, "safe_defer", new=AsyncMock()):
+                    await col_modal.on_submit(inter_col)
+                self.assertIn("이미", inter_col.followup.send.await_args.args[0])
+                after_col = core.load_data()["ddays"]
+                self.assertIn("기말고사", after_col)
+                self.assertEqual(after_col["여름여행"]["date"], "2027-08-01")
+
+                # 7) Valid edit renames key, updates all fields, syncs voice channel, and refreshes board
+                sent_modal.d_name._value = "수능"
+                sent_modal.d_date._value = "2027-11-18"
+                sent_modal.d_start_date._value = "2027-03-01"
+                sent_modal.d_emoji._value = "🔥"
+                sent_modal.d_options._values = ["repeat", "plus_one"]
+                inter_submit = MagicMock(user=admin_member, guild=fake_guild, guild_id=55501, client=fake_bot)
+                inter_submit.followup = MagicMock(send=AsyncMock())
+                with (
+                    patch.object(core, "safe_defer", new=AsyncMock()),
+                    patch.object(core, "edit_v2", new=AsyncMock()) as edit_v2_mock,
+                    patch.object(core, "send_v2", new=AsyncMock()) as send_v2_mock,
+                ):
+                    await sent_modal.on_submit(inter_submit)
+
+                updated_ddays = core.load_data()["ddays"]
+                self.assertNotIn("기말고사", updated_ddays)
+                self.assertIn("수능", updated_ddays)
+                entry = updated_ddays["수능"]
+                self.assertEqual(entry["display_name"], "수능")
+                self.assertEqual(entry["date"], "2027-11-18")
+                self.assertEqual(entry["start_date"], "2027-03-01")
+                self.assertEqual(entry["emoji"], "🔥")
+                self.assertTrue(entry["repeat"])
+                self.assertTrue(entry["plus_one"])
+                self.assertEqual(entry["channel_id"], 9001)
+
+                expected_ch_name = core.format_dday_channel_name("수능", "2027-11-18", "🔥", plus_one=True)
+                fake_ch.edit.assert_awaited_once()
+                self.assertEqual(fake_ch.edit.await_args.kwargs["name"], expected_ch_name)
+                edit_v2_mock.assert_awaited_once()
+                send_v2_mock.assert_awaited_once()
+                confirm_emb = send_v2_mock.await_args.kwargs["embed"]
+                self.assertIn("수정 완료", confirm_emb.title)
+                self.assertIn("수능", confirm_emb.description)
+            finally:
+                cleanup()
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()
