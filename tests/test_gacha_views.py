@@ -266,6 +266,232 @@ class TestGachaDomainViews(unittest.TestCase):
             core.PROSEKA_KR_CARDS = orig_cards
             core._rebuild_proseka_card_index()
 
+    def test_proseka_gacha_v2_illust_toggle_restore_and_limits(self):
+        def _count_td_chars(node) -> int:
+            if isinstance(node, list):
+                return sum(_count_td_chars(it) for it in node)
+            if isinstance(node, dict):
+                t = node.get("type")
+                total = len(node.get("content", "")) if t == 10 and isinstance(node.get("content"), str) else 0
+                if t == 24:
+                    for it in node.get("items") or []:
+                        if isinstance(it, dict):
+                            total += _count_td_chars(it.get("components") or [])
+                    return total
+                if isinstance(node.get("accessory"), dict):
+                    total += _count_td_chars(node["accessory"])
+                if isinstance(node.get("components"), list):
+                    total += _count_td_chars(node["components"])
+                return total
+            return 0
+
+        async def _run():
+            user = _make_fake_user(777, "V2Tester")
+            guild = MagicMock(spec=discord.Guild)
+            guild.id = 9001
+            guild.name = "V2Guild"
+            guild.members = [user]
+
+            r4_cards = [c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_4"]
+            r2_cards = [c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_2"]
+            rb_cards = [c for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_birthday"]
+            self.assertTrue(r4_cards and r2_cards)
+            c4 = dict(r4_cards[0])
+
+            fake_png = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+            with (
+                patch.object(core, "fetch_proseka_card_image_bytes", side_effect=lambda c, m="normal": (fake_png, f"card_{c.get('id')}_{m}.png")),
+                patch.object(core, "build_dual_proseka_card_image_bytes", side_effect=lambda c: (fake_png, f"dual_{c.get('id')}.png")),
+                patch.object(core, "build_10pull_grid_image_bytes", return_value=(fake_png, "grid_10.png")),
+            ):
+                # 1) SimpleCardIllustToggleView: in-session and reconstructed V2 toggling (normal -> after_training -> dual)
+                s_emb = discord.Embed(
+                    title=f"🌟 ★4 🌸 [특훈 전] [{c4['prefix']}] {c4['char_name']}",
+                    description=f"도감 ID `{c4['id']}`",
+                )
+                s_emb.set_image(url=core.get_proseka_card_image_url(c4, "normal"))
+                sv = proseka_cog.SimpleCardIllustToggleView(c4, initial_mode="normal", target_user=user)
+                sv.bind_v2_payload(embeds=[s_emb])
+                v2_sv_msg = types.SimpleNamespace(
+                    id=10101,
+                    embeds=[],
+                    content="",
+                    attachments=[],
+                    flags=discord.MessageFlags(components_v2=True),
+                    components=sv.to_components(),
+                    interaction_metadata=types.SimpleNamespace(user=user),
+                )
+
+                # Verify media URL recovery on V2 compat embed
+                compat_sv = core.reconstruct_compat_embed_from_v2(v2_sv_msg)
+                self.assertIsNotNone(compat_sv)
+                self.assertEqual(compat_sv.image.url, core.get_proseka_card_image_url(c4, "normal"))
+
+                # In-session click -> after_training
+                sv_edits = []
+                sv_inter = _make_fake_interaction(user, guild=guild, msg=v2_sv_msg)
+                sv_inter.response.is_done = MagicMock(return_value=True)
+                sv_inter.edit_original_response = AsyncMock(side_effect=lambda **kw: sv_edits.append(kw))
+                await sv._switch_mode(sv_inter, "after_training")
+                self.assertTrue(sv_edits)
+                edited_emb = sv_edits[-1]["view"]._v2_payload["embeds"][0]
+                self.assertIn("✨ [특훈 후]", edited_emb.title)
+                self.assertIn("card_toggle_after_training_", edited_emb.image.url)
+
+                # Reconstructed after restart (no card, no _v2_payload) -> dual
+                sv_re = core.reconstruct_safe_view(proseka_cog.SimpleCardIllustToggleView, _make_fake_interaction(user, guild=guild, msg=v2_sv_msg))
+                self.assertIsNotNone(sv_re)
+                self.assertEqual(sv_re.card.get("id"), c4["id"])
+                sv_re_edits = []
+                sv_re_inter = _make_fake_interaction(user, guild=guild, msg=v2_sv_msg)
+                sv_re_inter.response.is_done = MagicMock(return_value=True)
+                sv_re_inter.edit_original_response = AsyncMock(side_effect=lambda **kw: sv_re_edits.append(kw))
+                await sv_re._switch_mode(sv_re_inter, "dual")
+                self.assertTrue(sv_re_edits)
+                re_emb = sv_re_edits[-1]["view"]._v2_payload["embeds"][0]
+                self.assertIn("🖼️ [특훈 전·후]", re_emb.title)
+                self.assertIn("card_toggle_dual_", re_emb.image.url)
+
+                # 2) ProsekaProfileView V2 toggle (inherits SimpleCardIllustToggleView)
+                prof_v = proseka_cog.ProsekaProfileView(c4, target_user=user, guild_id=guild.id)
+                prof_emb = discord.Embed(
+                    title=f"🌟 ★4 🌸 [특훈 전] [{c4['prefix']}] {c4['char_name']}",
+                    description=f"도감 ID `{c4['id']}`",
+                )
+                prof_emb.set_image(url=core.get_proseka_card_image_url(c4, "normal"))
+                prof_v.bind_v2_payload(embeds=[prof_emb])
+                v2_prof_msg = types.SimpleNamespace(
+                    id=10102,
+                    embeds=[],
+                    content="",
+                    attachments=[],
+                    flags=discord.MessageFlags(components_v2=True),
+                    components=prof_v.to_components(),
+                    interaction_metadata=types.SimpleNamespace(user=user),
+                )
+                prof_re = core.reconstruct_safe_view(proseka_cog.ProsekaProfileView, _make_fake_interaction(user, guild=guild, msg=v2_prof_msg))
+                self.assertIsNotNone(prof_re)
+                prof_edits = []
+                prof_inter = _make_fake_interaction(user, guild=guild, msg=v2_prof_msg)
+                prof_inter.response.is_done = MagicMock(return_value=True)
+                prof_inter.edit_original_response = AsyncMock(side_effect=lambda **kw: prof_edits.append(kw))
+                await prof_re._switch_mode(prof_inter, "after_training")
+                self.assertTrue(prof_edits)
+                self.assertIn("✨ [특훈 후]", prof_edits[-1]["view"]._v2_payload["embeds"][0].title)
+
+                # 3) Reconstructed V2 GachaPullAgainView (no _v2_payload) preserves content on build_v2_edit_kwargs and toggle_skip_anim
+                pickup_cfg = dict(core.DEFAULT_CONFIG["gacha_pickup"])
+                pity = {"badges": 50, "ceiling_cost": 200, "select_tickets": 1, "bonus_gauge": 50}
+                drawn_10 = [dict(c) for c in r2_cards[:9]] + [dict(c4)]
+                gv = proseka_cog.GachaPullAgainView(user, banner_type="normal", skip_anim=False, show_3star_illust=True, guild_id=guild.id, pity_info=pity)
+                gv.bind_pull_result(drawn_10, pickup_cfg=pickup_cfg, pull_count=10, banner_type="normal")
+                g_embeds, g_files, _, _ = await proseka_cog._build_gacha_result_payload(drawn_10, pickup_cfg, 10, user, banner_type="normal", pity_info=pity, show_3star_illust=True)
+                gv.bind_v2_payload(embeds=g_embeds, content=None, file_filenames=[fn for _, fn in g_files])
+                v2_g_msg = types.SimpleNamespace(
+                    id=10103,
+                    embeds=[],
+                    content="",
+                    attachments=[types.SimpleNamespace(filename=fn) for _, fn in g_files],
+                    flags=discord.MessageFlags(components_v2=True),
+                    components=gv.to_components(),
+                    interaction_metadata=types.SimpleNamespace(user=user),
+                )
+                gv_fresh = proseka_cog.GachaPullAgainView(user, banner_type="normal", skip_anim=False, show_3star_illust=True, guild_id=guild.id, pity_info=pity)
+                self.assertIsNone(getattr(gv_fresh, "_v2_payload", None))
+                edit_kw = core.build_v2_edit_kwargs(view=gv_fresh, existing_msg=v2_g_msg)
+                preserved_txt = core.extract_message_text(types.SimpleNamespace(embeds=[], components=edit_kw["view"].to_components()))
+                self.assertNotEqual(preserved_txt.strip(), "·")
+                self.assertIn("10연차", preserved_txt)
+
+                gv_re = core.reconstruct_safe_view(proseka_cog.GachaPullAgainView, _make_fake_interaction(user, guild=guild, msg=v2_g_msg))
+                self.assertIsNotNone(gv_re)
+                self.assertIsNone(getattr(gv_re, "_v2_payload", None))
+                skip_edits = []
+                skip_inter = _make_fake_interaction(user, guild=guild, msg=v2_g_msg)
+                skip_inter.response.is_done = MagicMock(return_value=True)
+                skip_inter.edit_original_response = AsyncMock(side_effect=lambda **kw: skip_edits.append(kw))
+                with patch.object(core, "set_user_ui_pref"):
+                    await gv_re.toggle_skip_anim.callback(skip_inter)
+                self.assertTrue(skip_edits)
+                self.assertTrue(gv_re.skip_anim)
+                self.assertEqual(len(skip_edits[-1]["view"]._v2_payload["embeds"]), len(g_embeds))
+
+                # 4) GachaPullAgainView emits no type 24 Collapsible and respects <=40 nodes & <=3950 total TextDisplay chars
+                long_r4 = sorted(
+                    r4_cards,
+                    key=lambda c: len(str(c.get("gachaPhrase", ""))) + len(str(c.get("prefix", ""))),
+                    reverse=True,
+                )
+                long_pickup = {
+                    "banner_type": "normal",
+                    "characters": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+                    "units": list(core.UNIT_ORDER),
+                    "cards": [c["id"] for c in long_r4[:10]],
+                }
+                worst_cases = [
+                    ([dict(r2_cards[0])], 1),
+                    ([dict(c, is_pickup=True, is_new=True, bonus_trigger="100pt") for c in long_r4[:10]], 10),
+                ]
+                if rb_cards:
+                    worst_cases.append(([dict(rb_cards[0])] + [dict(c, is_new=True) for c in long_r4[:9]], 10))
+                for drawn_case, p_cnt in worst_cases:
+                    wv = proseka_cog.GachaPullAgainView(user, banner_type="normal", skip_anim=True, show_3star_illust=True, guild_id=guild.id, pity_info=pity)
+                    wv.bind_pull_result(drawn_case, pickup_cfg=long_pickup, pull_count=p_cnt, banner_type="normal")
+                    w_embs, w_files, _, _ = await proseka_cog._build_gacha_result_payload(drawn_case, long_pickup, p_cnt, user, banner_type="normal", pity_info=pity, show_3star_illust=True)
+                    wv.bind_v2_payload(embeds=w_embs, content=None, file_filenames=[fn for _, fn in w_files])
+                    w_comps = wv.to_components()
+                    self.assertFalse(core.has_v2_collapsible(w_comps))
+                    self.assertLessEqual(core._count_v2_components(w_comps), 40)
+                    self.assertLessEqual(_count_td_chars(w_comps), 3950)
+
+                # 5) _compact_v2_components enforces <=3950 total TextDisplay chars across multiple containers & type-24
+                oversized = [
+                    {"type": 17, "accent_color": 0x5865F2, "spoiler": False, "components": [{"type": 10, "content": "가" * 1800}]},
+                    {"type": 17, "accent_color": 0x5865F2, "spoiler": False, "components": [{"type": 10, "content": "나" * 1800}]},
+                    {"type": 17, "accent_color": 0x5865F2, "spoiler": False, "components": [{"type": 24, "items": [{"label": "상세", "expanded": False, "components": [{"type": 10, "content": "다" * 1800}]}]}]},
+                ]
+                compacted = core._compact_v2_components(oversized, max_total=40)
+                self.assertLessEqual(_count_td_chars(compacted), 3950)
+                self.assertLessEqual(core._count_v2_components(compacted), 40)
+
+                # 6) _is_v2_collapsible_rejection_error catches Discord's exact type-24 value error without tripping on unrelated 400s
+                resp_400 = types.SimpleNamespace(status=400, reason="Bad Request")
+                type_err = discord.HTTPException(resp_400, {"code": 50035, "message": "In components.0.components.1.type: Value must be one of {1, 2, 3}"})
+                other_err = discord.HTTPException(resp_400, {"code": 50035, "message": "Invalid Form Body: attachment missing"})
+                self.assertTrue(core._is_v2_collapsible_rejection_error(type_err))
+                self.assertFalse(core._is_v2_collapsible_rejection_error(other_err))
+
+                # 7) proseka_pull_cmd_error uses format_user_error, records runtime errors, and formats HTTPException cleanly
+                cog = proseka_cog.GachaCog(bot=MagicMock())
+                err_inter = _make_fake_interaction(user, guild=guild)
+                runtime_err = RuntimeError("internal_secret_trace_xyz_999")
+                with (
+                    patch.object(core, "safe_send_response", new=AsyncMock()) as mock_resp,
+                    patch.object(core, "record_runtime_error") as mock_rec,
+                    patch("traceback.print_exc"),
+                    patch("builtins.print"),
+                ):
+                    await cog.proseka_pull_cmd_error(err_inter, runtime_err)
+                mock_rec.assert_called_once_with("proseka_pull_cmd", runtime_err)
+                sent_msg = str(mock_resp.await_args.args[1])
+                self.assertEqual(sent_msg, core.format_user_error(runtime_err, action="프로세카 뽑기"))
+                self.assertNotIn("❌ 뽑기 처리 중 오류가 발생했습니다:", sent_msg)
+                self.assertIn("프로세카 뽑기", sent_msg)
+
+                with (
+                    patch.object(core, "safe_send_response", new=AsyncMock()) as mock_resp_http,
+                    patch.object(core, "record_runtime_error") as mock_rec_http,
+                    patch("traceback.print_exc"),
+                    patch("builtins.print"),
+                ):
+                    await cog.proseka_pull_cmd_error(err_inter, type_err)
+                mock_rec_http.assert_not_called()
+                http_msg = str(mock_resp_http.await_args.args[1])
+                self.assertNotIn("components.0.components.1.type", http_msg)
+                self.assertIn("프로세카 뽑기", http_msg)
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

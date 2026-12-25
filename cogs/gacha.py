@@ -1566,6 +1566,7 @@ async def return_to_proseka_gacha_view(
 
 class GachaPullAgainView(core.SafeView):
     _v2_hero_cta = ("pull_ten_more",)
+    _v2_collapsible_mode = "none"
     """가챠 결과 화면에서 배너 전환, 연출 스킵, 재뽑기, 천장 교환(200배지), 셀렉트 리스트, 캐랭 깃발, 생일 단차 등을 여는 뷰"""
 
     def __init__(
@@ -1904,6 +1905,9 @@ class GachaPullAgainView(core.SafeView):
         self.skip_anim = not self.skip_anim
         await asyncio.to_thread(core.set_user_ui_pref, interaction.user.id, 'pjsk_skip_anim', self.skip_anim)
         self._refresh_components()
+        if not getattr(self, "_v2_payload", None) and self.drawn_cards:
+            await self._render_result_illust(interaction)
+            return
         await core.safe_edit_response(interaction, view=self)
 
     def _is_owner_pull(self, interaction: discord.Interaction) -> bool:
@@ -2039,6 +2043,9 @@ class GachaPullAgainView(core.SafeView):
         await asyncio.to_thread(_update_global_banner)
         self.banner_type = new_banner
         self._refresh_components()
+        if not getattr(self, "_v2_payload", None) and self.drawn_cards:
+            await self._render_result_illust(interaction)
+            return
         await core.safe_edit_response(interaction, view=self)
 
     @discord.ui.button(label="⚔️ 라이브", style=discord.ButtonStyle.primary, row=3)
@@ -2131,8 +2138,14 @@ class GachaPullAgainView(core.SafeView):
                 await core.safe_edit_response(interaction, embeds=embeds, attachments=[], view=self)
             return
 
-        # 봇 재시작 후 임베드 파싱이 불가한 예외 메시지에서도 일러스트를 전환
-        orig_embeds = list(getattr(interaction.message, "embeds", None) or [])
+        # 봇 재시작 후 임베드 파싱이 불가한 예외 메시지(V1/V2 공통)에서도 일러스트를 전환
+        orig_embeds = list((getattr(self, "_v2_payload", None) or {}).get("embeds") or [])
+        if not orig_embeds:
+            orig_embeds = list(getattr(interaction.message, "embeds", None) or [])
+        if not orig_embeds and interaction.message is not None:
+            compat_emb = core.reconstruct_compat_embed_from_v2(interaction.message)
+            if compat_emb is not None:
+                orig_embeds = [compat_emb]
         if not orig_embeds:
             await core.safe_edit_response(interaction, view=self)
             return
@@ -2424,7 +2437,7 @@ class SimpleCardIllustToggleView(core.SafeView):
 
     async def _switch_mode(self, interaction: discord.Interaction, target_mode: str):
         if not self.card or "id" not in self.card:
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         if not self.card or "id" not in self.card:
             await core.safe_send_response(interaction, "❌ 카드 정보를 찾을 수 없습니다.", ephemeral=True)
             return
@@ -2436,7 +2449,13 @@ class SimpleCardIllustToggleView(core.SafeView):
             self.current_mode = "normal"
         self.update_buttons()
 
-        orig_embeds = list(getattr(interaction.message, "embeds", None) or [])
+        orig_embeds = list((getattr(self, "_v2_payload", None) or {}).get("embeds") or [])
+        if not orig_embeds:
+            orig_embeds = list(getattr(interaction.message, "embeds", None) or [])
+        if not orig_embeds and interaction.message is not None:
+            compat_emb = core.reconstruct_compat_embed_from_v2(interaction.message)
+            if compat_emb is not None:
+                orig_embeds = [compat_emb]
         if not orig_embeds:
             await core.safe_edit_response(interaction, view=self)
             return
@@ -3110,7 +3129,7 @@ class GachaCeilingExchangeView(core.SafeView):
             return False
         if not self.user:
             self.user = interaction.user
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         return True
 
     @discord.ui.select(placeholder="🎯 교환 풀 필터 (현재 픽업 / 전체 / 유닛별)...", row=0, options=[discord.SelectOption(label="전체", value="ALL")])
@@ -3468,7 +3487,7 @@ class SelectListGachaView(core.SafeView):
             return False
         if not self.user:
             self.user = interaction.user
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         return True
 
     @discord.ui.select(placeholder="🏷️ 유닛 필터 (전체 / 유닛별 ★4)...", row=0, options=[discord.SelectOption(label="전체", value="ALL")])
@@ -4121,7 +4140,7 @@ class CharacterRankView(core.SafeView):
             return False
         if not self.user:
             self.user = interaction.user
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         return True
 
     @discord.ui.select(placeholder="🏷️ 유닛 선택 (전체 26인 요약 / 유닛별)...", row=0, options=[discord.SelectOption(label="요약", value="SUMMARY")])
@@ -5354,7 +5373,7 @@ class CardIllustToggleView(core.SafeView):
         if not await super().interaction_check(interaction):
             return False
         if not self.card or "id" not in self.card:
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         return True
 
     def update_buttons(self):
@@ -5724,7 +5743,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
             return False
         if not self.user:
             self.user = interaction.user
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
             self.update_components()
         return True
 
@@ -6527,7 +6546,7 @@ class MyInventoryView(core.SafeView):
         if not self.user:
             self.user = interaction.user
             self.viewer_id = self.viewer_id or interaction.user.id
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         elif not self.all_cards and not self.search_keyword:
             self.all_cards = self._load_user_cards()
             self.apply_filters_and_sort()
@@ -7949,9 +7968,9 @@ class MasterRankView(core.SafeView):
             return False
         if not self.user:
             self.user = interaction.user
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         if not self.selected_card_id:
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
             if not self.selected_card_id:
                 self._refresh_state(core.get_cached_data_ro(), sync_page_to_selected=True)
         return True
@@ -8408,7 +8427,7 @@ class MasterRankView(core.SafeView):
 
     async def _ensure_selected_card_id(self, interaction: discord.Interaction) -> str | None:
         if not self.selected_card_id:
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         if not self.selected_card_id:
             data = await asyncio.to_thread(core.load_data)
             self._refresh_state(data, sync_page_to_selected=True)
@@ -8583,7 +8602,7 @@ class SekaiLiveView(core.SafeView):
             return False
         if not self.user:
             self.user = interaction.user
-            self._restore_from_message(interaction)
+            self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         return True
 
     def _refresh_components(self):
@@ -8976,7 +8995,12 @@ class GachaCog(commands.Cog):
             msg = f"⏳ **봇의 원활한 서비스를 위해, 뽑기 쿨타임입니다!** `{rem:.1f}초` 후에 다시 눌러주세요."
             await core.safe_send_response(interaction, content=msg, ephemeral=True)
         else:
-            err_msg = f"❌ 뽑기 처리 중 오류가 발생했습니다: `{error}`"
+            import traceback
+            print(f"⚠️ [프로세카 뽑기 오류] {type(error).__name__}: {error}", flush=True)
+            traceback.print_exc()
+            if not isinstance(error, (discord.Forbidden, discord.NotFound, discord.HTTPException)):
+                core.record_runtime_error("proseka_pull_cmd", error)
+            err_msg = core.format_user_error(error, action="프로세카 뽑기")
             await core.safe_send_response(interaction, err_msg, ephemeral=True)
 
     @app_commands.command(name="프로세카등록", description="프로세카 가챠에 등록하고 ★1 카드 전체를 기본 지급받습니다 (등록 후 뽑기 가능).")

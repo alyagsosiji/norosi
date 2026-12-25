@@ -1015,7 +1015,20 @@ def build_v2_edit_kwargs(
     if view is not _MISSING and isinstance(view, SafeView) and (has_embed_arg or has_text_arg or is_existing_v2 or bool(getattr(view, "_v2_payload", None))):
         revive_view_if_stopped(view)
         if has_embed_arg or has_text_arg or not getattr(view, "_v2_payload", None):
-            view.bind_v2_payload(embeds=emb_list, content=text_content, file_filenames=att_filenames)
+            if not has_embed_arg and not has_text_arg and not getattr(view, "_v2_payload", None) and is_existing_v2 and existing_msg is not None:
+                compat_emb = reconstruct_compat_embed_from_v2(existing_msg)
+                preserved_filenames = (
+                    [str(a.filename) for a in (getattr(existing_msg, "attachments", None) or []) if getattr(a, "filename", None)]
+                    if attachments is _MISSING
+                    else att_filenames
+                )
+                view.bind_v2_payload(
+                    embeds=[compat_emb] if compat_emb is not None else [],
+                    content=None,
+                    file_filenames=preserved_filenames,
+                )
+            else:
+                view.bind_v2_payload(embeds=emb_list, content=text_content, file_filenames=att_filenames)
         kwargs["view"] = view
         _apply_v1_clear()
         return kwargs
@@ -1122,6 +1135,8 @@ def _is_v2_collapsible_rejection_error(err: Any) -> bool:
         return True
     if "not a valid component" in err_txt or "unknown component" in err_txt:
         return True
+    if ".type" in err_txt and "value must be one of" in err_txt:
+        return True
     return False
 
 
@@ -1143,7 +1158,7 @@ def _fallback_flatten_view_collapsible(view: Any, err: Any = None) -> bool:
             return False
     raw_c = getattr(view, "_raw_components", None)
     if isinstance(raw_c, list):
-        view._raw_components = flatten_v2_collapsibles(raw_c)
+        view._raw_components = _compact_v2_components(flatten_v2_collapsibles(raw_c), max_total=40)
         return True
     try:
         view._v2_collapsible_disabled = True
@@ -2576,7 +2591,63 @@ def _count_v2_components(nodes: Any) -> int:
     return total
 
 
-def _compact_v2_components(top_nodes: list[dict], max_total: int = 40) -> list[dict]:
+def _enforce_v2_total_text_limit(nodes: list[dict], max_chars: int = 3950) -> list[dict]:
+    """모든 TextDisplay(type 10) 본문 길이의 합이 Discord Components V2 제한(4,000자) 이하가 되도록 끝쪽부터 안전하게 축약합니다."""
+    td_nodes: list[dict] = []
+
+    def _collect(node: Any) -> None:
+        if isinstance(node, list):
+            for it in node:
+                _collect(it)
+            return
+        if not isinstance(node, dict):
+            return
+        t = node.get("type")
+        if t == 10 and isinstance(node.get("content"), str):
+            td_nodes.append(node)
+            return
+        if t == 24 and isinstance(node.get("items"), list):
+            for it in node["items"]:
+                if isinstance(it, dict) and isinstance(it.get("components"), list):
+                    _collect(it["components"])
+            return
+        if isinstance(node.get("accessory"), dict):
+            _collect(node["accessory"])
+        if isinstance(node.get("components"), list):
+            _collect(node["components"])
+
+    _collect(nodes)
+    total = sum(len(n["content"]) for n in td_nodes)
+    if total <= max_chars:
+        return nodes
+
+    excess = total - max_chars
+    # 뒤쪽 TextDisplay부터(최소 1자 '·' 유지) 초과 분량을 잘라내어 전체 길이를 max_chars 이하로 맞춤
+    for node in reversed(td_nodes):
+        if excess <= 0:
+            break
+        txt = node["content"]
+        if len(txt) <= 1:
+            continue
+        reducible = len(txt) - 1
+        cut = min(reducible, excess)
+        new_len = len(txt) - cut
+        if new_len <= 1:
+            node["content"] = "·"
+        else:
+            trimmed = txt[: max(1, new_len - 1)].rstrip()
+            node["content"] = f"{trimmed}…" if trimmed else "·"
+        excess = sum(len(n["content"]) for n in td_nodes) - max_chars
+
+    return nodes
+
+
+def _compact_v2_components(top_nodes: list[dict], max_total: int = 40, max_chars: int = 3950) -> list[dict]:
+    """V2 컴포넌트 트리가 max_total(Discord 40개 제한) 또는 max_chars(전체 텍스트 4,000자 제한)를 넘으면 안전하게 축약합니다."""
+    return _enforce_v2_total_text_limit(_compact_v2_component_count(top_nodes, max_total=max_total), max_chars=max_chars)
+
+
+def _compact_v2_component_count(top_nodes: list[dict], max_total: int = 40) -> list[dict]:
     """V2 컴포넌트 트리가 max_total(Discord 40개 제한)을 넘으면 구분선 제거 → 텍스트 병합 → 접기 항목 축약 → 컨테이너 병합 순으로 축약합니다."""
     nodes = [n for n in (top_nodes or []) if isinstance(n, dict)]
     if _count_v2_components(nodes) <= max_total:
@@ -3737,6 +3808,75 @@ def reconstruct_compat_embed_from_v2(msg: Any) -> Optional[discord.Embed]:
                 f_val = m_fld.group(3).strip()
                 if f_name and f_val and len(emb.fields) < 25:
                     emb.add_field(name=f_name[:256], value=f_val[:1024], inline=False)
+
+    # Thumbnail(type 11) 및 MediaGallery(type 12) 첫 유효 미디어 URL 복원
+    thumb_url: Optional[str] = None
+    image_url: Optional[str] = None
+
+    def _extract_media_url(obj: Any) -> Optional[str]:
+        if isinstance(obj, dict):
+            m = obj.get("media")
+            if isinstance(m, dict):
+                return m.get("url")
+            return obj.get("url")
+        m = getattr(obj, "media", None)
+        if m is not None:
+            return getattr(m, "url", None)
+        return getattr(obj, "url", None)
+
+    def _walk_media(node: Any) -> None:
+        nonlocal thumb_url, image_url
+        if node is None or (thumb_url and image_url):
+            return
+        if isinstance(node, (list, tuple)):
+            for it in node:
+                _walk_media(it)
+            return
+        if isinstance(node, dict):
+            ntype = node.get("type")
+            if ntype == 11 and not thumb_url:
+                u = _extract_media_url(node)
+                if _is_valid_v2_media_url(u):
+                    thumb_url = str(u).strip()
+            elif ntype == 12 and not image_url:
+                for it in (node.get("items") or []):
+                    u = _extract_media_url(it)
+                    if _is_valid_v2_media_url(u):
+                        image_url = str(u).strip()
+                        break
+            elif ntype == 24 and isinstance(node.get("items"), list):
+                for it in node["items"]:
+                    if isinstance(it, dict) and it.get("components"):
+                        _walk_media(it["components"])
+                return
+            if node.get("accessory"):
+                _walk_media(node["accessory"])
+            if node.get("components"):
+                _walk_media(node["components"])
+            return
+        ctype = getattr(node, "type", None)
+        if ctype == discord.ComponentType.thumbnail and not thumb_url:
+            u = _extract_media_url(node)
+            if _is_valid_v2_media_url(u):
+                thumb_url = str(u).strip()
+        elif ctype == discord.ComponentType.media_gallery and not image_url:
+            for it in (getattr(node, "items", None) or []):
+                u = _extract_media_url(it)
+                if _is_valid_v2_media_url(u):
+                    image_url = str(u).strip()
+                    break
+        acc = getattr(node, "accessory", None)
+        if acc is not None:
+            _walk_media(acc)
+        kids = getattr(node, "children", None) or getattr(node, "components", None) or []
+        if kids:
+            _walk_media(kids)
+
+    _walk_media(getattr(msg, "components", None) or [])
+    if thumb_url:
+        emb.set_thumbnail(url=thumb_url)
+    if image_url:
+        emb.set_image(url=image_url)
     return emb
 
 
