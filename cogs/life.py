@@ -221,6 +221,7 @@ class FarmPlantSelect(discord.ui.Select):
 
 
 class FarmView(core.SafeView):
+    _v2_collapsible_mode = "auto"
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, overview: Optional[Dict[str, Any]] = None):
         super().__init__(timeout=300)
         self.user = user
@@ -408,6 +409,8 @@ class FarmView(core.SafeView):
 # 2. 서버 공동 농장 View
 # ==========================================
 class CommunityFarmView(core.SafeView):
+    _v2_collapsible_mode = "auto"
+    _v2_hero_cta = ("btn_water",)
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,
@@ -584,6 +587,7 @@ class PetSelect(discord.ui.Select):
 
 
 class PetCareView(core.SafeView):
+    _v2_collapsible_mode = "auto"
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,
@@ -819,6 +823,7 @@ class EatDishSelect(discord.ui.Select):
 
 
 class CookingView(core.SafeView):
+    _v2_collapsible_mode = "auto"
     _v2_hero_cta = ("norosi:CookingView:refresh",)
     def __init__(
         self,

@@ -2516,7 +2516,7 @@ class SimpleCardIllustToggleView(core.SafeView):
             else:
                 await core.send_v2(interaction.followup, embed=cuff_embed)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 커스텀 명함 생성 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 커스텀 명함 생성"), ephemeral=True)
 
 
 def _build_proseka_profile_payload(guild_id: int, target_user: discord.abc.User) -> tuple[discord.Embed, Optional[dict]]:
@@ -2815,7 +2815,7 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
             await core.safe_defer(interaction)
             await self._render_profile_for(interaction, picked)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 멤버 프로세카 프로필 전환 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="멤버 프로세카 프로필 전환"), ephemeral=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ProsekaProfileView:refresh")
     async def refresh_profile_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2824,7 +2824,7 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
             target = self.target_user or interaction.user
             await self._render_profile_for(interaction, target)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로필 새로고침 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로필 새로고침"), ephemeral=True)
 
     @discord.ui.button(label="🪪 통합 PNG 카드", style=discord.ButtonStyle.primary, row=2, custom_id="norosi:ProsekaProfileView:png_card")
     async def open_png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2835,7 +2835,7 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
             gid = self.guild_id or (interaction.guild_id or 0)
             await economy._send_profile_card(interaction.followup.send, target, gid)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="통합 프로필 카드 조회"), ephemeral=True)
 
     @discord.ui.button(label="💖 오시 설정", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ProsekaProfileView:oshi")
     async def open_oshi_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2853,7 +2853,7 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
             )
             await core.safe_send_response(interaction, embed=embed, view=OshiQuickSelectView(interaction.user), ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 오시 설정 화면 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="오시 설정 화면"), ephemeral=True)
 
     @discord.ui.button(label="🎸 5인 덱 편성", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ProsekaProfileView:deck")
     async def open_deck_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2867,7 +2867,7 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
             )
             await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 5인 덱 편성 화면 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="5인 덱 편성 화면"), ephemeral=True)
 
 
 class GachaCeilingExchangeView(core.SafeView):
@@ -3816,7 +3816,7 @@ class OwnerSelectTicketGrantView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 먼저 상단 드롭다운에서 대상 유저를 선택해 주세요!", ephemeral=True)
             return
         self.message = interaction.message
-        await interaction.response.send_modal(OwnerSelectTicketAmountModal(self))
+        await core.safe_send_modal(interaction, OwnerSelectTicketAmountModal(self))
 
     @discord.ui.button(label="➖ 1장 회수", style=discord.ButtonStyle.danger, row=1)
     async def revoke_1(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5264,7 +5264,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(
                 interaction,
-                f"❌ 채널에 카드 교환 신청서를 발송하지 못했습니다 (`{e}`). 봇의 채널 메시지 전송 권한을 확인해 주세요.",
+                core.format_user_error(e, action="카드 교환 신청서 발송"),
                 ephemeral=True,
             )
             return
@@ -8339,7 +8339,7 @@ class MasterRankView(core.SafeView):
             print(f"⚠️ [MasterRankView UI 갱신 실패] {e}", flush=True)
             await core.safe_send_response(
                 interaction,
-                f"⚠️ 마스터 랭크 화면 갱신 실패: `{e}`",
+                core.format_user_error(e, action="️ 마스터 랭크 화면 갱신"),
                 ephemeral=True,
             )
 
@@ -10473,7 +10473,7 @@ class MySekaiHubView(core.SafeView):
         if interaction.user.id != self.owner.id:
             await core.safe_send_response(interaction, "❌ 본인의 마이세카이 소개글만 수정할 수 있습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(MySekaiGreetingModal(self))
+        await core.safe_send_modal(interaction, MySekaiGreetingModal(self))
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2)
     async def refresh_room_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

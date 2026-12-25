@@ -1007,7 +1007,7 @@ class OtherLifeCollectionView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_search(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(OtherLifeCollectionSearchModal(self))
+        await core.safe_send_modal(interaction, OtherLifeCollectionSearchModal(self))
 
     async def _on_open_play(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
@@ -1945,7 +1945,7 @@ class OtherLifeGameView(core.SafeView):
         await core.safe_edit_response(interaction, embed=rv.build_embed(), view=rv)
 
     async def _on_open_seed_modal(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(OtherLifeSeedModal(self))
+        await core.safe_send_modal(interaction, OtherLifeSeedModal(self))
 
     async def _on_open_challenges(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)

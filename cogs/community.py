@@ -791,6 +791,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
 
 class StickyDetailConfigView(core.SafeView):
     """자동 고정 메시지 상세 설정 패널 (갱신 방식·몇 개 메시지 이후·마지막 메시지 몇 초 뒤·색상·제목/본문 선택)"""
+    _v2_hero_cta = ("btn_edit_modal",)
 
     def __init__(
         self,
@@ -1050,7 +1051,7 @@ class StickyDetailConfigView(core.SafeView):
             existing=self.cfg or None,
             parent_view=self,
         )
-        await interaction.response.send_modal(modal)
+        await core.safe_send_modal(interaction, modal)
 
     @discord.ui.button(label="카드 ON", style=discord.ButtonStyle.success, row=4)
     async def btn_embed_mode(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1144,7 +1145,7 @@ class LinkCleanupView(core.SafeView):
             if interaction.message:
                 await interaction.message.delete()
         except Exception as e:
-            await interaction.followup.send(f"❌ 메시지 삭제 실패: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="메시지 삭제"), ephemeral=True)
 
 
 class LinkPreviewChannelIgnoreSelect(discord.ui.ChannelSelect):
@@ -1275,6 +1276,7 @@ class LinkPreviewConfigView(core.SafeView):
 # ==========================================
 class RaidAlertControlView(core.SafeView):
     """비상모드 알림 임베드에 첨부되는 영구 제어 버튼"""
+    _v2_hero_cta = ("unlock_btn",)
 
     def __init__(self):
         super().__init__(timeout=None)
@@ -1639,7 +1641,7 @@ class RaidDefenseConfigView(core.SafeView):
 
     @discord.ui.button(label="기준설정", style=discord.ButtonStyle.secondary, emoji="⚙️", row=0)
     async def edit_threshold(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(RaidThresholdModal(self))
+        await core.safe_send_modal(interaction, RaidThresholdModal(self))
 
     @discord.ui.button(label="🚨 비상잠금", style=discord.ButtonStyle.danger, row=4)
     async def manual_lockdown_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1795,7 +1797,7 @@ class RelayNovelView(core.SafeView):
                 )
                 return
         last_line = turns[-1].get("text", "") if turns else ""
-        await interaction.response.send_modal(RelayWriteModal(last_line=last_line))
+        await core.safe_send_modal(interaction, RelayWriteModal(last_line=last_line))
 
     @discord.ui.button(
         label="줄거리 확인",
@@ -2055,7 +2057,7 @@ class TempVoiceRenameModal(core.SafeModal, title="✏️ 임시 음성방 이름
             await interaction.followup.send("❌ 봇에게 채널 관리 권한이 부족하여 이름을 변경할 수 없습니다.", ephemeral=True)
             return
         except Exception as e:
-            await interaction.followup.send(f"❌ 방 이름 변경 실패: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="방 이름 변경"), ephemeral=True)
             return
 
         def _update_name():
@@ -2117,7 +2119,7 @@ class TempVoiceLimitModal(core.SafeModal, title="👥 음성방 최대 인원수
             await interaction.followup.send("❌ 봇에게 채널 관리 권한이 부족합니다.", ephemeral=True)
             return
         except Exception as e:
-            await interaction.followup.send(f"❌ 인원 제한 변경 실패: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="인원 제한 변경"), ephemeral=True)
             return
 
         def _update_limit():
@@ -2251,7 +2253,7 @@ class TempVoiceControlView(core.SafeView):
         vc, room = await self._check_owner_or_admin(interaction)
         if not vc or not room:
             return
-        await interaction.response.send_modal(TempVoiceRenameModal(vc))
+        await core.safe_send_modal(interaction, TempVoiceRenameModal(vc))
 
     @discord.ui.button(
         label="인원 제한",
@@ -2264,7 +2266,7 @@ class TempVoiceControlView(core.SafeView):
         vc, room = await self._check_owner_or_admin(interaction)
         if not vc or not room:
             return
-        await interaction.response.send_modal(TempVoiceLimitModal(vc))
+        await core.safe_send_modal(interaction, TempVoiceLimitModal(vc))
 
     @discord.ui.button(
         label="방 잠금 / 해제",
@@ -2306,7 +2308,7 @@ class TempVoiceControlView(core.SafeView):
             await interaction.followup.send("❌ 봇에게 채널 권한을 수정할 권한이 없습니다.", ephemeral=True)
             return
         except Exception as e:
-            await interaction.followup.send(f"❌ 방 잠금 상태 변경 실패: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="방 잠금 상태 변경"), ephemeral=True)
             return
 
         def _save_lock():
@@ -2366,7 +2368,7 @@ class TempVoiceControlView(core.SafeView):
             await interaction.followup.send("❌ 봇에게 채널 권한을 수정할 권한이 없습니다.", ephemeral=True)
             return
         except Exception as e:
-            await interaction.followup.send(f"❌ 방 숨김 상태 변경 실패: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="방 숨김 상태 변경"), ephemeral=True)
             return
 
         def _save_hide():
@@ -2652,7 +2654,7 @@ class TempVoiceCategoryChannelModal(core.SafeModal, title="📁 새 카테고리
                 reason=f"임시 음성방 자동생성 채널 개설 ({interaction.user})",
             )
         except Exception as e:
-            await interaction.followup.send(f"❌ 카테고리/음성 채널 생성 실패: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="카테고리/음성 채널 생성"), ephemeral=True)
             return
 
         guild_id = guild.id
@@ -2783,7 +2785,7 @@ class TempVoiceSetupView(core.SafeView):
                 reason=f"지정 카테고리에 임시 음성방 자동생성 채널 개설 ({interaction.user})",
             )
         except Exception as e:
-            await interaction.followup.send(f"❌ 음성 채널 생성 실패: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="음성 채널 생성"), ephemeral=True)
             return
 
         guild_id = guild.id
@@ -2812,7 +2814,7 @@ class TempVoiceSetupView(core.SafeView):
         if not _is_strict_server_admin(interaction.user):
             await core.safe_send_response(interaction, "❌ 자동생성 채널 추가는 **서버 관리자**만 가능합니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(TempVoiceCategoryChannelModal(self))
+        await core.safe_send_modal(interaction, TempVoiceCategoryChannelModal(self))
 
     @discord.ui.button(label="ON/OFF", style=discord.ButtonStyle.secondary, emoji="⚡", row=0)
     async def toggle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2844,7 +2846,7 @@ class TempVoiceSetupView(core.SafeView):
 
     @discord.ui.button(label="⚙️ 이름·정원 설정", style=discord.ButtonStyle.secondary, row=3)
     async def edit_template_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(TempVoiceTemplateModal(self))
+        await core.safe_send_modal(interaction, TempVoiceTemplateModal(self))
 
     @discord.ui.button(label="🧹 빈 방 정리", style=discord.ButtonStyle.secondary, row=3)
     async def cleanup_empty_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3347,7 +3349,7 @@ class EventCreateModal(core.SafeModal, title="🗓️ 새 예약 이벤트 생�
         try:
             sent_msg = await core.send_v2(self.target_channel, embed=rsvp_embed, view=rsvp_view)
         except Exception as e:
-            await interaction.followup.send(f"❌ 채널에 이벤트 신청표를 게시하지 못했습니다: {e}", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="이벤트 신청표 게시"), ephemeral=True)
             return
 
         if sent_msg:
@@ -3479,7 +3481,7 @@ class EventHubView(core.SafeView):
         if not interaction.guild or not interaction.channel:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 이벤트를 생성할 수 있습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(EventCreateModal(interaction.channel))
+        await core.safe_send_modal(interaction, EventCreateModal(interaction.channel))
 
     async def _on_refresh_clicked(self, interaction: discord.Interaction):
         if not interaction.guild:
@@ -4060,11 +4062,11 @@ class WelcomeConfigView(core.SafeView):
 
     @discord.ui.button(label="문구수정", style=discord.ButtonStyle.primary, row=0)
     async def edit_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(WelcomeTemplateModal(self))
+        await core.safe_send_modal(interaction, WelcomeTemplateModal(self))
 
     @discord.ui.button(label="이미지", style=discord.ButtonStyle.primary, row=0)
     async def edit_banner_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(WelcomeBannerCardModal(self))
+        await core.safe_send_modal(interaction, WelcomeBannerCardModal(self))
 
     @discord.ui.button(label="환영확인", style=discord.ButtonStyle.secondary, row=4)
     async def preview_test_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4268,6 +4270,7 @@ def _build_countdown_card_embed(timer: dict) -> discord.Embed:
 
 class CountdownCardView(core.SafeView):
     """채널에 게시된 실시간 카운트다운 카드 하단 버튼 (멤버 알림 구독 + 대기 명단 + 관리자 연장/종료)"""
+    _v2_hero_cta = ("subscribe_btn",)
 
     def __init__(self, timer_id: str = "", disabled_all: bool = False):
         super().__init__(timeout=None)
@@ -4663,7 +4666,7 @@ class CountdownCreateModal(core.SafeModal, title="⏳ 실시간 카운트다운 
                     core.save_data(d)
 
             await asyncio.to_thread(_rollback_timer)
-            await interaction.followup.send(f"❌ {target_ch.mention} 채널에 카운트다운 메시지를 보내지 못했습니다: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="카운트다운 메시지 발송"), ephemeral=True)
             return
 
         def _bind_msg_id():
@@ -4794,23 +4797,23 @@ class CountdownStudioView(core.SafeView):
 
     @discord.ui.button(label="새 타이머", style=discord.ButtonStyle.success, emoji="⏳", row=0)
     async def open_create_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(CountdownCreateModal(self))
+        await core.safe_send_modal(interaction, CountdownCreateModal(self))
 
     @discord.ui.button(label="10분", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
     async def preset_10m_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(CountdownCreateModal(self, default_time="10분"))
+        await core.safe_send_modal(interaction, CountdownCreateModal(self, default_time="10분"))
 
     @discord.ui.button(label="30분", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
     async def preset_30m_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(CountdownCreateModal(self, default_time="30분"))
+        await core.safe_send_modal(interaction, CountdownCreateModal(self, default_time="30분"))
 
     @discord.ui.button(label="1시간", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
     async def preset_1h_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(CountdownCreateModal(self, default_time="1시간"))
+        await core.safe_send_modal(interaction, CountdownCreateModal(self, default_time="1시간"))
 
     @discord.ui.button(label="2시간", style=discord.ButtonStyle.primary, emoji="⚡", row=0)
     async def preset_2h_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(CountdownCreateModal(self, default_time="2시간"))
+        await core.safe_send_modal(interaction, CountdownCreateModal(self, default_time="2시간"))
 
     @discord.ui.button(label="멘션전환", style=discord.ButtonStyle.secondary, emoji="🔔", row=3)
     async def cycle_mention_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5216,7 +5219,7 @@ class CommunityCog(commands.Cog):
             )
             if 제목:
                 modal.title_input.default = 제목[:120]
-            await interaction.response.send_modal(modal)
+            await core.safe_send_modal(interaction, modal)
             return
 
         await core.safe_defer(interaction, ephemeral=True)

@@ -1125,11 +1125,26 @@ class NorosiBot(commands.Bot):
         cmd_name = interaction.command.name if interaction.command else '알 수 없음'
 
         if isinstance(error, app_commands.MissingPermissions):
-            err_msg = "❌ 이 명령어를 실행할 관리자/서버 권한이 부족합니다."
+            perms_str = core.format_missing_permissions_ko(error.missing_permissions)
+            err_msg = (
+                f"❌ 이 명령어를 실행하려면 {perms_str} 권한이 필요해요.\n"
+                "-# 서버 관리자에게 권한을 요청해 주세요."
+            )
         elif isinstance(error, app_commands.BotMissingPermissions):
-            err_msg = "🚨 봇에게 이 작업을 수행할 채널/서버 권한이 부족합니다."
+            perms_str = core.format_missing_permissions_ko(error.missing_permissions)
+            err_msg = (
+                f"🚨 봇에게 {perms_str} 권한이 부족해 작업을 완료할 수 없어요.\n"
+                "-# 서버 설정 > 역할/채널 권한에서 봇 권한을 켜 주세요."
+            )
         elif isinstance(error, app_commands.CommandOnCooldown):
-            err_msg = f"⏳ **쿨다운 중:** {error.retry_after:.1f}초 후에 다시 시도해 주세요."
+            retry_sec = max(1.0, float(error.retry_after))
+            if retry_sec >= 60.0:
+                mins, secs = divmod(int(round(retry_sec)), 60)
+                rem_txt = f"{mins}분 {secs}초" if secs else f"{mins}분"
+            else:
+                rem_txt = f"{retry_sec:.1f}초"
+            retry_ts = int(time.time() + retry_sec)
+            err_msg = f"⏳ **잠시만 기다려 주세요!** {rem_txt} (<t:{retry_ts}:R>) 다시 사용할 수 있어요."
         elif isinstance(error, app_commands.CheckFailure):
             if interaction.response.is_done():
                 return
@@ -1137,7 +1152,7 @@ class NorosiBot(commands.Bot):
         else:
             core.record_runtime_error(f"/{cmd_name}", error)
             print(f"⚠️ [슬래시 커맨드 예외 포착] /{cmd_name}: {error}", flush=True)
-            err_msg = f"⚠️ `/{cmd_name}` 명령어 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
+            err_msg = core.format_user_error(error, action=f"/{cmd_name}")
 
         try:
             await core.safe_send_response(interaction, err_msg, ephemeral=True)
@@ -5244,7 +5259,7 @@ class UpdateNoticeEditView(core.SafeView):
 
     @discord.ui.button(label="✏️ 내용 수정", style=discord.ButtonStyle.primary, row=1)
     async def btn_edit(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(UpdateNoticeEditModal(self))
+        await core.safe_send_modal(interaction, UpdateNoticeEditModal(self))
 
     @discord.ui.button(label="📢 바로 발송", style=discord.ButtonStyle.success, row=1)
     async def btn_publish(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5801,7 +5816,7 @@ class OwnerGuildManageLaunchView(core.SafeView):
         if not await bot.is_bot_owner_user(interaction.user):
             await core.safe_send_response(interaction, "❌ 봇 주인만 사용할 수 있습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(OwnerGuildManageModal())
+        await core.safe_send_modal(interaction, OwnerGuildManageModal())
 
 
 class OwnerOpsConsoleView(core.SafeView):
@@ -5853,7 +5868,7 @@ class OwnerOpsConsoleView(core.SafeView):
             self._sync_button_styles(report)
             await core.safe_edit_response(interaction, embed=build_owner_ops_report_embed(report), view=self)
         else:
-            await interaction.response.send_modal(OwnerMaintenanceModal(parent_view=self))
+            await core.safe_send_modal(interaction, OwnerMaintenanceModal(parent_view=self))
 
     @discord.ui.button(label="📦 스냅샷 백업", style=discord.ButtonStyle.success, row=0)
     async def btn_snapshot_create(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5900,7 +5915,7 @@ class OwnerOpsConsoleView(core.SafeView):
     async def btn_adjust_currency(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not await self._check_owner(interaction):
             return
-        await interaction.response.send_modal(OwnerCurrencyAdjustModal())
+        await core.safe_send_modal(interaction, OwnerCurrencyAdjustModal())
 
     @discord.ui.button(label="🏰 서버·차단 관리", style=discord.ButtonStyle.secondary, row=1)
     async def btn_guild_manage(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -6281,7 +6296,7 @@ class OwnerPrefixHelpView(core.SafeView):
             emb = await asyncio.to_thread(build_owner_prefix_help_embed, self.category)
             await core.safe_edit_response(interaction, embed=emb, view=self)
         else:
-            await interaction.response.send_modal(OwnerMaintenanceModal(parent_view=self))
+            await core.safe_send_modal(interaction, OwnerMaintenanceModal(parent_view=self))
 
     @discord.ui.button(label="📦 즉시 백업", style=discord.ButtonStyle.primary, row=1)
     async def btn_quick_backup(self, interaction: discord.Interaction, button: discord.ui.Button):

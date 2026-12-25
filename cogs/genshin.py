@@ -1075,7 +1075,7 @@ class GenshinInventoryView(core.SafeView):
     async def _on_search(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
             return
-        await interaction.response.send_modal(GenshinInventorySearchModal(self))
+        await core.safe_send_modal(interaction, GenshinInventorySearchModal(self))
 
     async def _on_clear_search(self, interaction: discord.Interaction):
         if not await self._guard(interaction):
@@ -1611,7 +1611,7 @@ class GenshinPokedexView(core.SafeView):
                 return await core.safe_send_response(interaction, "❌ 본인 도감 화면에서만 검색할 수 있습니다.", ephemeral=True)
             self.user = self.user or interaction.user
             self.guild_id = self.guild_id or (interaction.guild_id or 0)
-            await interaction.response.send_modal(GenshinPokedexSearchModal(self))
+            await core.safe_send_modal(interaction, GenshinPokedexSearchModal(self))
 
         b_search.callback = _on_search
         self.add_item(b_search)
@@ -2605,7 +2605,7 @@ class GenshinProfileView(core.SafeView):
                 await core.safe_defer(interaction)
                 await self._render_for(interaction, picked)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 원신 프로필 전환 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="원신 프로필 전환"), ephemeral=True)
 
     @discord.ui.button(label="✏️ 프로필편집", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:GenshinProfileView:edit")
     async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2616,9 +2616,9 @@ class GenshinProfileView(core.SafeView):
             p_key = u_data.get("profile_char")
             cur_char = str(u_items.get(p_key, {}).get("name", "")) if p_key and isinstance(u_items.get(p_key), dict) else ""
             cur_note = str(u_data.get("profile_note") or "")
-            await interaction.response.send_modal(GenshinProfileEditModal(self, cur_char_name=cur_char, cur_note=cur_note))
+            await core.safe_send_modal(interaction, GenshinProfileEditModal(self, cur_char_name=cur_char, cur_note=cur_note))
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로필 편집 창 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로필 편집 창"), ephemeral=True)
 
     @discord.ui.button(label="🎒 보관함", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:inv")
     async def inv_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2629,7 +2629,7 @@ class GenshinProfileView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 원신 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 원신 보관함 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="원신 보관함 조회"), ephemeral=True)
 
     @discord.ui.button(label="⚔️ 파티편성", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:GenshinProfileView:party")
     async def party_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2640,7 +2640,7 @@ class GenshinProfileView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 원신 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 원신 파티 편성 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="원신 파티 편성"), ephemeral=True)
 
     @discord.ui.button(label="🪪 통합 명함", style=discord.ButtonStyle.success, row=2, custom_id="norosi:GenshinProfileView:png_card")
     async def png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2655,7 +2655,7 @@ class GenshinProfileView(core.SafeView):
                 gid = self.guild_id or (interaction.guild_id or 0)
                 await economy._send_profile_card(interaction.followup.send, target, gid)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="통합 프로필 카드 조회"), ephemeral=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:GenshinProfileView:refresh")
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2667,7 +2667,7 @@ class GenshinProfileView(core.SafeView):
                 await core.safe_defer(interaction)
                 await self._render_for(interaction, self.target_user or interaction.user)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 원신 프로필 새로고침 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="원신 프로필 새로고침"), ephemeral=True)
 
 
 # ==========================================
@@ -2735,6 +2735,7 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
 
     @app_commands.command(name="확률", description="📊 현재 원신 시각별 픽업 정보와 캐릭터·무기·성유물 천장 확률표를 확인합니다")
+    @app_commands.describe(배너="확률표를 확인할 원신 기원 배너")
     @app_commands.choices(배너=[
         app_commands.Choice(name="🌠 캐릭터 기원 ①", value="char1"),
         app_commands.Choice(name="🌙 캐릭터 기원 ②", value="char2"),
@@ -2747,6 +2748,7 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
 
     @app_commands.command(name="보관함", description="🎒 보유 중인 원신 캐릭터(운명의 자리) · 무기(재련) · 성유물(+20) · 잠금 관리")
+    @app_commands.describe(필터="표시할 보유 항목 분류")
     @app_commands.choices(필터=[
         app_commands.Choice(name="전체", value="all"),
         app_commands.Choice(name="캐릭터만", value="char"),
@@ -2762,6 +2764,7 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
 
     @app_commands.command(name="도감", description="📖 원신 전체 캐릭터·무기·성유물 실시간 DB 도감과 수집 달성률을 확인합니다")
+    @app_commands.describe(탭="처음 표시할 도감 탭 (보유/미보유/전체)")
     @app_commands.choices(탭=[
         app_commands.Choice(name="보유 목록", value="owned"),
         app_commands.Choice(name="미보유", value="unowned"),
@@ -2777,6 +2780,12 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
 
     @app_commands.command(name="파티편성", description="⚔️ 보유 원신 캐릭터 4명으로 파티를 편성하고 원소 공명 & 전투력을 계산합니다")
+    @app_commands.describe(
+        슬롯1="1번 파티원 캐릭터 (자동완성 지원)",
+        슬롯2="2번 파티원 캐릭터 (자동완성 지원)",
+        슬롯3="3번 파티원 캐릭터 (자동완성 지원)",
+        슬롯4="4번 파티원 캐릭터 (자동완성 지원)",
+    )
     @app_commands.autocomplete(
         슬롯1=_AC_GENSHIN_OWNED_CHAR,
         슬롯2=_AC_GENSHIN_OWNED_CHAR,
@@ -2811,6 +2820,11 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
         await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
 
     @app_commands.command(name="프로필", description="🪪 나 또는 다른 여행자의 원신 쇼케이스 카드(천장 · 대표캐릭터 · 파티)를 봅니다")
+    @app_commands.describe(
+        대상="조회할 멤버 (비우면 본인 프로필)",
+        대표캐릭터="본인 카드에 표시할 대표 보유 캐릭터",
+        상태문구="본인 프로필 카드 하단 상태 문구",
+    )
     @app_commands.autocomplete(대표캐릭터=_AC_GENSHIN_OWNED_CHAR)
     async def profile_cmd(
         self,
@@ -2873,6 +2887,19 @@ class GenshinCog(commands.GroupCog, group_name="원신", group_description="🌠
         app_commands.Choice(name="🌿 수메르 (나히다 / 방랑자)", value="sumeru_dendro"),
         app_commands.Choice(name="🧹 기본값 초기화", value="reset"),
     ])
+    @app_commands.describe(
+        프리셋="빠르게 적용할 테마 픽업 프리셋",
+        캐릭터1="픽업 5성 캐릭터 ①",
+        캐릭터2="픽업 5성 캐릭터 ②",
+        사성1="픽업 4성 캐릭터 ①",
+        사성2="픽업 4성 캐릭터 ②",
+        사성3="픽업 4성 캐릭터 ③",
+        무기1="픽업 5성 무기 ①",
+        무기2="픽업 5성 무기 ②",
+        성유물1="픽업 성유물 세트 ①",
+        성유물2="픽업 성유물 세트 ②",
+        배너이름="커스텀 배너 표시 이름",
+    )
     @app_commands.autocomplete(
         캐릭터1=_AC_GENSHIN_5STAR_CHAR,
         캐릭터2=_AC_GENSHIN_5STAR_CHAR,

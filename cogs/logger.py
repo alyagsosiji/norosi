@@ -1042,7 +1042,7 @@ class ServerLogHubView(core.SafeView):
         if not _has_log_admin_perm(interaction):
             await core.safe_send_response(interaction, "❌ 서버 관리자만 변경할 수 있습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(ServerLogConfigModal(self, self.guild_cfg))
+        await core.safe_send_modal(interaction, ServerLogConfigModal(self, self.guild_cfg))
 
     async def _on_reset_all_defaults(self, interaction: discord.Interaction):
         def _mut(cfg: dict):
@@ -1173,7 +1173,7 @@ class ServerLogHubView(core.SafeView):
         except Exception as e:
             await core.safe_send_response(
                 interaction,
-                f"❌ 테스트 로그 발송 중 오류가 발생했습니다: {e}",
+                core.format_user_error(e, action="테스트 로그 발송"),
                 ephemeral=True,
             )
 
@@ -2055,7 +2055,7 @@ class GithubWebhookView(core.SafeView):
             await core.send_v2(self.channel, content=content, embed=sample_embed)
             await core.safe_send_response(interaction, f"✅ {self.channel.mention} 채널로 **[🚀 업데이트 완료]** 테스트 알림이 성공적으로 발송되었습니다!", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 테스트 알림 발송 실패 (채널 메시지 전송 권한을 확인해 주세요): {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="테스트 알림 발송"), ephemeral=True)
 
     @discord.ui.button(label="연동 해제", style=discord.ButtonStyle.danger, emoji="🛑", row=0)
     async def disable_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3085,7 +3085,7 @@ class LoggerCog(commands.Cog):
         except discord.Forbidden:
             await interaction.followup.send("❌ 봇에게 `메시지 관리(Manage Messages)` 권한이 없어 메시지를 삭제할 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await interaction.followup.send(f"❌ 메시지 삭제 실행 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="메시지 삭제 실행"), ephemeral=True)
 
     # ==========================================
     # 테마 5 - 2: /공지발송 [서버 관리자 전용] (가독성 & 디자인 극대화)
@@ -6244,13 +6244,12 @@ class AnnouncementPreviewView(core.SafeView):
                 ephemeral=True
             )
         except Exception as e:
-            await interaction.followup.send(f"❌ 공지 발송 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="공지 발송"), ephemeral=True)
 
     async def on_edit_click(self, interaction: discord.Interaction):
         if not await self._check_admin(interaction):
             return
-        await interaction.response.send_modal(
-            AnnouncementEditModal(
+        await core.safe_send_modal(interaction, AnnouncementEditModal(
                 parent_view=self,
                 current_title=self.title,
                 current_content=self.content,

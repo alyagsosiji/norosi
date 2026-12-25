@@ -155,7 +155,7 @@ class ProfileCardView(core.SafeView):
             target = self.user or interaction.user
             await self._render_and_edit_card(interaction, target)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로필 카드 새로고침 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로필 카드 새로고침"), ephemeral=True)
 
     @discord.ui.button(
         label="🏷️ 칭호·테마",
@@ -177,7 +177,7 @@ class ProfileCardView(core.SafeView):
             embed = view.build_embed()
             await core.send_v2(interaction.followup, embed=embed, view=view)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 칭호·테마 스튜디오를 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="칭호·테마 스튜디오를 여는"), ephemeral=True)
 
     @discord.ui.button(
         label="💖 오시설정",
@@ -205,7 +205,7 @@ class ProfileCardView(core.SafeView):
                 ephemeral=True,
             )
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 최애(오시) 설정 화면을 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="최애(오시) 설정 화면을 여는"), ephemeral=True)
 
     @discord.ui.button(
         label="🎸 프세카",
@@ -222,7 +222,7 @@ class ProfileCardView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 프로세카 모듈을 불러올 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 프로필 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 프로필 조회"), ephemeral=True)
 
     @discord.ui.button(
         label="🏆 쇼케이스",
@@ -240,7 +240,7 @@ class ProfileCardView(core.SafeView):
             embed = view.build_embed()
             await core.send_v2(interaction.followup, embed=embed, view=view)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 수집품 쇼케이스 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="수집품 쇼케이스 조회"), ephemeral=True)
 
     @discord.ui.button(
         label="🎁 일일패스 보상",
@@ -262,7 +262,7 @@ class ProfileCardView(core.SafeView):
                 await self._render_and_edit_card(interaction, interaction.user)
             await interaction.followup.send(msg, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 일일미션 패스 보상 수령 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="일일미션 패스 보상 수령"), ephemeral=True)
 
     @discord.ui.button(
         label="🪪 프세카명함",
@@ -296,7 +296,7 @@ class ProfileCardView(core.SafeView):
             else:
                 await core.send_v2(interaction.followup, embed=cuff_embed)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 커스텀 명함 생성 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 커스텀 명함 생성"), ephemeral=True)
 
     @discord.ui.button(
         label="🖼️ 대표카드 전환",
@@ -321,7 +321,7 @@ class ProfileCardView(core.SafeView):
             await self._render_and_edit_card(interaction, interaction.user)
             await interaction.followup.send(msg, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 대표 쇼케이스 전환 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="대표 쇼케이스 전환"), ephemeral=True)
 
     @discord.ui.button(
         label="📊 가챠 성적표",
@@ -339,7 +339,7 @@ class ProfileCardView(core.SafeView):
             rv = GachaReportView(target, gid, report=report)
             await core.send_v2(interaction.followup, embed=rv.build_embed(), view=rv, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 가챠 성적표 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="가챠 성적표 조회"), ephemeral=True)
 
     @discord.ui.button(
         label="🎨 배경 커스텀",
@@ -366,7 +366,7 @@ class ProfileCardView(core.SafeView):
             )
             await core.send_v2(interaction.followup, embed=cv.build_embed(), view=cv, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 카드 커스텀 화면을 여는 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="카드 커스텀 화면을 여는"), ephemeral=True)
 
     @discord.ui.select(
         cls=discord.ui.UserSelect,
@@ -401,7 +401,7 @@ class ProfileCardView(core.SafeView):
                 self.guild_id = interaction.guild.id
             await self._render_and_edit_card(interaction, picked)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 멤버 프로필 카드 전환 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="멤버 프로필 카드 전환"), ephemeral=True)
 
 
 class GachaReportView(core.SafeView):
@@ -671,7 +671,7 @@ class ProfileCardCustomView(core.SafeView):
         btn_hex = discord.ui.Button(label="✏️ 직접 HEX 색상 입력", style=discord.ButtonStyle.primary, row=2)
 
         async def _on_hex(interaction: discord.Interaction):
-            await interaction.response.send_modal(ProfileCustomHexModal(self))
+            await core.safe_send_modal(interaction, ProfileCustomHexModal(self))
 
         btn_hex.callback = _on_hex
         self.add_item(btn_hex)
@@ -1179,7 +1179,7 @@ class LotteryStudioView(core.SafeView):
 
     @discord.ui.button(label="🔢 수동 번호 응모", style=discord.ButtonStyle.secondary, row=0)
     async def btn_manual(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(LotteryManualPickModal(self))
+        await core.safe_send_modal(interaction, LotteryManualPickModal(self))
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def btn_refresh_lotto(self, interaction: discord.Interaction, button: discord.ui.Button):

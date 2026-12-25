@@ -609,7 +609,7 @@ class MusicScheduleHubView(core.SafeView):
                 ephemeral=True,
             )
             return
-        await interaction.response.send_modal(MusicScheduleAddModal(self, self.default_channel or interaction.channel))
+        await core.safe_send_modal(interaction, MusicScheduleAddModal(self, self.default_channel or interaction.channel))
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2955,7 +2955,7 @@ class VoiceQueueView(core.SafeView):
 
     @discord.ui.button(label="➕ 곡추가", style=discord.ButtonStyle.secondary, row=2)
     async def add_quick_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(VoiceQuickPlayModal(self.player))
+        await core.safe_send_modal(interaction, VoiceQuickPlayModal(self.player))
 
     @discord.ui.button(label="💾 플리저장", style=discord.ButtonStyle.secondary, row=2)
     async def save_pl_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -3347,7 +3347,7 @@ class VoicePlayerControlView(core.SafeView):
                 ephemeral=True,
             )
             return
-        await interaction.response.send_modal(VoiceQuickPlayModal(self.player))
+        await core.safe_send_modal(interaction, VoiceQuickPlayModal(self.player))
 
     @discord.ui.button(label="대기열", style=discord.ButtonStyle.secondary, row=1)
     async def queue_view_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4467,7 +4467,7 @@ class PlaylistTrackDeleteView(core.SafeView):
 
     @discord.ui.button(label="🔢 번호로 삭제", style=discord.ButtonStyle.primary, row=2)
     async def delete_by_number_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(PlaylistDeleteByNumberModal(self.studio_view, parent_message=self.parent_message))
+        await core.safe_send_modal(interaction, PlaylistDeleteByNumberModal(self.studio_view, parent_message=self.parent_message))
 
 
 class PlaylistDeleteByNumberModal(core.SafeModal, title="🔢 번호로 곡 삭제"):
@@ -4667,15 +4667,15 @@ class PlaylistConvenienceView(core.SafeView):
     # Row 0: 추가 · 이동 (3개)
     @discord.ui.button(label="📋 여러곡추가", style=discord.ButtonStyle.success, row=0)
     async def bulk_add_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(PlaylistBulkAddModal(self.studio_view, parent_message=self.parent_message))
+        await core.safe_send_modal(interaction, PlaylistBulkAddModal(self.studio_view, parent_message=self.parent_message))
 
     @discord.ui.button(label="🔗 링크추가", style=discord.ButtonStyle.success, row=0)
     async def bulk_import_url_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(PlaylistImportUrlModal(self.studio_view, parent_message=self.parent_message, default_mode="2"))
+        await core.safe_send_modal(interaction, PlaylistImportUrlModal(self.studio_view, parent_message=self.parent_message, default_mode="2"))
 
     @discord.ui.button(label="🔢 순번이동", style=discord.ButtonStyle.primary, row=0)
     async def reorder_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(PlaylistReorderModal(self.studio_view, parent_message=self.parent_message))
+        await core.safe_send_modal(interaction, PlaylistReorderModal(self.studio_view, parent_message=self.parent_message))
 
     # Row 1: 삭제 도구 (3개)
     @discord.ui.button(label="🗑️ 선택삭제", style=discord.ButtonStyle.danger, row=1)
@@ -4688,7 +4688,7 @@ class PlaylistConvenienceView(core.SafeView):
 
     @discord.ui.button(label="🔢 번호삭제", style=discord.ButtonStyle.danger, row=1)
     async def number_delete_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(PlaylistDeleteByNumberModal(self.studio_view, parent_message=self.parent_message))
+        await core.safe_send_modal(interaction, PlaylistDeleteByNumberModal(self.studio_view, parent_message=self.parent_message))
 
     # Row 2: 정렬 · 셔플 (4개)
     @discord.ui.button(label="제목순", style=discord.ButtonStyle.secondary, row=2)
@@ -4752,7 +4752,7 @@ class PlaylistConvenienceView(core.SafeView):
     # Row 3: 검색 · 정리 · 복제 (3개)
     @discord.ui.button(label="🔍 곡 검색", style=discord.ButtonStyle.primary, row=3)
     async def search_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(PlaylistSearchModal(self.studio_view, parent_message=self.parent_message))
+        await core.safe_send_modal(interaction, PlaylistSearchModal(self.studio_view, parent_message=self.parent_message))
 
     @discord.ui.button(label="🧹 중복정리", style=discord.ButtonStyle.secondary, row=3)
     async def dedupe_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

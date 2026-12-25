@@ -1467,6 +1467,7 @@ async def _return_to_fishing_cast(
 
 class FishingBannerView(core.SafeView):
     """글로벌 낚시터 배너 열람 & [봇 주인 전용] 자동 로테이션/고정 배너 제어 뷰"""
+    _v2_hero_cta = ("btn_banner_auto",)
 
     def __init__(
         self,
@@ -2743,7 +2744,7 @@ class FishingPokedexView(core.SafeView):
     @discord.ui.button(label="🔍 검색", style=discord.ButtonStyle.secondary, row=1)
     async def btn_search(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.message = interaction.message or self.message
-        await interaction.response.send_modal(FishingPokedexSearchModal(self))
+        await core.safe_send_modal(interaction, FishingPokedexSearchModal(self))
 
     @discord.ui.button(label="▶", style=discord.ButtonStyle.secondary, row=1)
     async def btn_next(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4256,7 +4257,7 @@ class FishingTournamentView(core.SafeView):
                 ephemeral=True,
             )
             return
-        await interaction.response.send_modal(FishingTournamentStartModal(self, guild_id=self.guild_id))
+        await core.safe_send_modal(interaction, FishingTournamentStartModal(self, guild_id=self.guild_id))
 
     @discord.ui.button(label="🏅 대회 종료 및 시상", style=discord.ButtonStyle.danger, row=1)
     async def btn_settle(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5096,7 +5097,7 @@ class FishingProfileView(core.SafeView):
             await core.safe_defer(interaction)
             await self._render_for(interaction, picked)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 낚시 프로필 전환 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="낚시 프로필 전환"), ephemeral=True)
 
     @discord.ui.button(label="🎣 낚시 출조", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:FishingProfileView:cast")
     async def cast_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5107,7 +5108,7 @@ class FishingProfileView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 낚시 출조 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="낚시 출조"), ephemeral=True)
 
     @discord.ui.button(label="👜 낚시 가방", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:FishingProfileView:bag")
     async def bag_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5118,7 +5119,7 @@ class FishingProfileView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 낚시 가방 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="낚시 가방 조회"), ephemeral=True)
 
     @discord.ui.button(label="🐠 수족관", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:FishingProfileView:tank")
     async def tank_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5130,7 +5131,7 @@ class FishingProfileView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 수족관 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="수족관 조회"), ephemeral=True)
 
     @discord.ui.button(label="📖 도감", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:FishingProfileView:pokedex")
     async def pokedex_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5141,7 +5142,7 @@ class FishingProfileView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 물고기 도감 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="물고기 도감 조회"), ephemeral=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:FishingProfileView:refresh")
     async def refresh_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5149,7 +5150,7 @@ class FishingProfileView(core.SafeView):
             await core.safe_defer(interaction)
             await self._render_for(interaction, self.target_user or interaction.user)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 낚시 프로필 새로고침 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="낚시 프로필 새로고침"), ephemeral=True)
 
 
 # ==========================================

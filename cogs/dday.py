@@ -413,6 +413,7 @@ class AttendanceCalendarView(core.SafeView):
 
 class AttendanceQuickActionView(core.SafeView):
     """출석체크 결과 하단에서 바로 월간 캘린더, 일일 루틴, 출석 랭킹, 오늘목표, 카드도감, /설정으로 이동하는 버튼 뷰"""
+    _v2_hero_cta = ("open_calendar",)
     def __init__(self, bot_instance, user: discord.User):
         super().__init__(timeout=600)
         self.bot_instance = bot_instance
@@ -583,7 +584,7 @@ class CommandRemoteSelect(discord.ui.Select):
             if not interaction.guild:
                 await core.safe_send_response(interaction, "❌ **파티·팀원 모집** 기능은 디스코드 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
                 return
-            await interaction.response.send_modal(RecruitModal())
+            await core.safe_send_modal(interaction, RecruitModal())
             return
 
         if val == "attendance":
@@ -1003,7 +1004,7 @@ class TodoTrackerView(core.SafeView):
         if interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인의 목표 보드만 조작할 수 있습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(TodoAddModal(self))
+        await core.safe_send_modal(interaction, TodoAddModal(self))
 
     @discord.ui.button(label="🧹 완료비우기", style=discord.ButtonStyle.secondary, row=1)
     async def clear_done_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1193,7 +1194,7 @@ class RecurringTodoManageView(core.SafeView):
         )
 
         async def _on_add(interaction: discord.Interaction):
-            await interaction.response.send_modal(RecurringTodoAddModal(self))
+            await core.safe_send_modal(interaction, RecurringTodoAddModal(self))
 
         btn_add.callback = _on_add
         self.add_item(btn_add)
@@ -1410,7 +1411,7 @@ class PersonalNotifySettingsView(core.SafeView):
             if interaction.user.id != self.user.id:
                 await core.safe_send_response(interaction, "❌ 본인의 알림 설정만 변경할 수 있습니다.", ephemeral=True)
                 return
-            await interaction.response.send_modal(NotifyDndTimeModal(self))
+            await core.safe_send_modal(interaction, NotifyDndTimeModal(self))
 
         btn_dnd_modal.callback = _on_dnd_modal
         self.add_item(btn_dnd_modal)
@@ -2430,7 +2431,7 @@ class DDayChannelSetupView(core.SafeView):
             ephemeral=True,)
 
     async def _on_add_clicked(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(DDayQuickAddModal(self))
+        await core.safe_send_modal(interaction, DDayQuickAddModal(self))
 
     async def _on_sync_clicked(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
@@ -2669,7 +2670,7 @@ class DDayListBoardView(core.SafeView):
 
     @discord.ui.button(label="➕ 일정 등록", style=discord.ButtonStyle.success, row=1)
     async def quick_add_dday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(DDayQuickAddModal(self))
+        await core.safe_send_modal(interaction, DDayQuickAddModal(self))
 
     @discord.ui.button(label="📺 채널·알림", style=discord.ButtonStyle.primary, row=1)
     async def channel_setup_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2889,7 +2890,7 @@ class SecretDDayHubView(core.SafeView):
         if interaction.user.id != self.user.id:
             await core.safe_send_response(interaction, "❌ 본인의 비밀 디데이 보드만 조작할 수 있습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(SecretDDayAddModal(self))
+        await core.safe_send_modal(interaction, SecretDDayAddModal(self))
 
     @discord.ui.select(placeholder="✏️ 수정할 비밀 디데이를 선택하세요...", row=1, options=[discord.SelectOption(label="선택", value="NONE")])
     async def edit_select(self, interaction: discord.Interaction, select: discord.ui.Select):
@@ -2904,7 +2905,7 @@ class SecretDDayHubView(core.SafeView):
         if not target_k or target_k not in self.s_ddays:
             await core.safe_send_response(interaction, "❌ 선택한 일정을 찾을 수 없습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(SecretDDayAddModal(self, existing_name=target_k, existing_info=self.s_ddays[target_k]))
+        await core.safe_send_modal(interaction, SecretDDayAddModal(self, existing_name=target_k, existing_info=self.s_ddays[target_k]))
 
     @discord.ui.select(placeholder="🗑️ 삭제할 비밀 디데이를 선택하세요...", row=2, options=[discord.SelectOption(label="선택", value="NONE")])
     async def del_select(self, interaction: discord.Interaction, select: discord.ui.Select):
@@ -2996,6 +2997,7 @@ class PartnerDDayAddModal(core.SafeModal, title="💖 파트너 공동 D-Day 추
 
 class PartnerHubView(core.SafeView):
     """파트너 정보 확인, 공동 디데이 모달 추가/삭제, 공유 음악 보관함 열기를 한 곳에서 조작하는 뷰"""
+    _v2_hero_cta = ("add_partner_dday_btn",)
     def __init__(self, user: discord.User, partner_id: str, data: dict):
         super().__init__(timeout=600)
         self.user = user
@@ -3094,7 +3096,7 @@ class PartnerHubView(core.SafeView):
         if str(interaction.user.id) not in (str(self.user.id), str(self.partner_id)):
             await core.safe_send_response(interaction, "❌ 파트너 당사자만 공동 D-Day를 추가할 수 있습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(PartnerDDayAddModal(self))
+        await core.safe_send_modal(interaction, PartnerDDayAddModal(self))
 
     @discord.ui.button(label="🎵 공유 음악 보관함 열기", style=discord.ButtonStyle.success, row=0)
     async def open_shared_music_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4880,6 +4882,40 @@ class DDayCog(commands.Cog):
     # ==========================================
     # 카테고리 4 - 1: /알림예약 (개인 맞춤형 스마트 알리미)
     # ==========================================
+    async def _ac_reminder_time(
+        self,
+        interaction: discord.Interaction,
+        current: str,
+    ) -> list[app_commands.Choice[str]]:
+        presets = [
+            ("⏱️ 10분 뒤", "10분 뒤"),
+            ("⏱️ 30분 뒤", "30분 뒤"),
+            ("⏰ 1시간 뒤", "1시간 뒤"),
+            ("⏰ 3시간 뒤", "3시간 뒤"),
+            ("🌙 오늘 21:00", "오늘 21:00"),
+            ("🌅 내일 09:00", "내일 09:00"),
+            ("🌆 내일 21:00", "내일 21:00"),
+        ]
+        choices: list[app_commands.Choice[str]] = []
+        seen_vals: set[str] = set()
+        raw = (current or "").strip()
+        if raw:
+            dt, parsed_msg = core.parse_natural_reminder_time(raw)
+            if dt and parsed_msg:
+                choices.append(app_commands.Choice(name=f"✅ {raw} ({parsed_msg})"[:100], value=raw[:100]))
+                seen_vals.add(raw)
+        raw_low = raw.lower()
+        for label, val in presets:
+            if val in seen_vals:
+                continue
+            dt, _ = core.parse_natural_reminder_time(val)
+            if not dt:
+                continue
+            if not raw_low or raw_low in label.lower() or raw_low in val.lower():
+                choices.append(app_commands.Choice(name=label[:100], value=val[:100]))
+                seen_vals.add(val)
+        return choices[:25]
+
     @app_commands.command(name="알림예약", description="'30분 뒤', '1시간 후', '15:30' 등 원하는 시각에 잊지 않도록 DM 및 채널 멘션으로 개인 알림을 보내드립니다.")
     @app_commands.describe(
         시간="(선택) 알림 받을 시간 (예: 30분 뒤, 1시간 20분 후, 15:30, 오후 8시, 미입력 시 예약 관리창 열기)",
@@ -4891,6 +4927,7 @@ class DDayCog(commands.Cog):
         app_commands.Choice(name="📢 현재 채널 멘션으로만 받기", value="channel"),
         app_commands.Choice(name="🔒 개인 DM으로만 조용히 받기", value="dm")
     ])
+    @app_commands.autocomplete(시간=_ac_reminder_time)
     async def reminder_schedule_cmd(
         self,
         interaction: discord.Interaction,
@@ -5323,7 +5360,7 @@ class BirthdayBoardView(core.SafeView):
         existing = core.get_user_birthday_in_guild(
             self.data, guild.id, interaction.user.id, guild_name=guild.name
         )
-        await interaction.response.send_modal(BirthdayRegisterModal(self, existing_bday=existing))
+        await core.safe_send_modal(interaction, BirthdayRegisterModal(self, existing_bday=existing))
 
     @discord.ui.button(label="🗑️ 내 생일 삭제", style=discord.ButtonStyle.danger, row=2)
     async def delete_bday_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5835,8 +5872,7 @@ class PostedBirthdayBoardView(core.SafeView):
         )
         if interaction.response.is_done():
             return
-        await interaction.response.send_modal(
-            BirthdayRegisterModal(
+        await core.safe_send_modal(interaction, BirthdayRegisterModal(
                 board_view=None,
                 existing_bday=existing,
                 guild=guild,
@@ -6240,7 +6276,7 @@ class ReminderHubView(core.SafeView):
 
     @discord.ui.button(label="➕ 알림 예약", style=discord.ButtonStyle.primary, row=1)
     async def add_reminder_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(ReminderAddModal(self))
+        await core.safe_send_modal(interaction, ReminderAddModal(self))
 
     @discord.ui.button(label="🔔 알림 설정", style=discord.ButtonStyle.secondary, row=1)
     async def notify_prefs_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

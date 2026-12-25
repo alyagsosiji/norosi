@@ -576,7 +576,7 @@ class DashboardMessagePurgeModal(core.SafeModal, title="🧹 채널 메시지 �
         except discord.Forbidden:
             await interaction.followup.send("❌ 봇에게 `메시지 관리(Manage Messages)` 권한이 없습니다.", ephemeral=True)
         except Exception as e:
-            await interaction.followup.send(f"❌ 메시지 청소 중 오류 발생: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="메시지 청소"), ephemeral=True)
 
 
 class DashboardSekaiSearchModal(core.SafeModal, title="🔍 내 보유 프로세카 카드 키워드 검색"):
@@ -816,7 +816,7 @@ class DashboardGenshinProfileModal(core.SafeModal, title="✏️ 원신 여행�
             else:
                 await core.safe_send_response(interaction, "❌ 원신 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 원신 프로필 설정 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="원신 프로필 설정"), ephemeral=True)
 
 
 class DashboardHSRProfileModal(core.SafeModal, title="✏️ 스타레일 개척자 프로필 설정"):
@@ -858,7 +858,7 @@ class DashboardHSRProfileModal(core.SafeModal, title="✏️ 스타레일 개척
             else:
                 await core.safe_send_response(interaction, "❌ 스타레일 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 스타레일 프로필 설정 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="스타레일 프로필 설정"), ephemeral=True)
 
 
 class DashboardSekaiOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 프로세카 수동 픽업 배너 설정"):
@@ -1389,7 +1389,7 @@ class CrystalTransferUserSelectView(core.SafeView):
         if target_obj is None:
             await core.safe_send_response(interaction, "❌ 선택한 유저 정보를 불러올 수 없습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(CrystalTransferAmountModal(target_obj))
+        await core.safe_send_modal(interaction, CrystalTransferAmountModal(target_obj))
 
 
 class CardEnhanceQuickModal(core.SafeModal, title="🔨 보유 프로세카 카드 빠른 강화"):
@@ -1672,6 +1672,7 @@ class SekaiDeckCustomModal(core.SafeModal, title="✏️ 프로세카 5인 유�
 
 class SekaiDeckManageView(core.SafeView):
     """5인 유닛 덱 현황 창에서 자동 최고 종합력 편성 또는 직접 편성을 수행하는 뷰"""
+    _v2_hero_cta = ("auto_deck_btn",)
 
     def __init__(self, user: discord.abc.User, bot: commands.Bot):
         super().__init__(timeout=600)
@@ -1749,7 +1750,7 @@ class SekaiDeckManageView(core.SafeView):
 
     @discord.ui.button(label="5인 직접 편성", style=discord.ButtonStyle.primary, emoji="✏️", row=0)
     async def manual_deck_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(SekaiDeckCustomModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, SekaiDeckCustomModal(self.bot or interaction.client))
 
 
 class BotBannerModal(core.SafeModal, title="🖼️ [봇주 전용] 봇 프로필 배너 변경/초기화"):
@@ -2275,6 +2276,19 @@ _SEARCH_SYNONYM_MAP: Dict[str, tuple[str, ...]] = {
     "이벤트": ("예약 이벤트", "rsvp", "미래시"),
     "todo": ("오늘목표", "잔디"),
     "할일": ("오늘목표", "루틴"),
+    "밥": ("식사", "아침", "점심", "저녁", "추천"),
+    "식사": ("아침", "점심", "저녁", "추천"),
+    "점메추": ("식사", "점심", "추천"),
+    "저메추": ("식사", "저녁", "추천"),
+    "아침": ("식사", "추천"),
+    "점심": ("식사", "추천"),
+    "저녁": ("식사", "추천"),
+    "메뉴": ("식사", "추천"),
+    "제외": ("감사로그", "제외채널", "로그"),
+    "제외채널": ("감사로그", "로그"),
+    "음향": ("음악", "음향효과", "배속"),
+    "eq": ("음향", "음악", "배속"),
+    "배속": ("음악", "음향"),
 }
 
 
@@ -2560,7 +2574,7 @@ class DashboardSearchResultView(core.SafeView):
 
     async def _on_search_again(self, interaction: discord.Interaction):
         pv = await self._ensure_parent_view(interaction)
-        await interaction.response.send_modal(DashboardFeatureSearchModal(pv))
+        await core.safe_send_modal(interaction, DashboardFeatureSearchModal(pv))
 
     async def _on_open_dashboard_home(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
@@ -5667,7 +5681,7 @@ class MasterDashboardView(core.SafeView):
             self.refresh_components()
             await core.safe_edit_response(interaction, embed=self.build_current_embed(), view=self)
         except Exception as e:
-            await core.safe_send_response(interaction, f"⚠️ 새로고침 중 오류 발생: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="️ 새로고침"), ephemeral=True)
 
     # ----------------------------------------------------
     # 🧩 3단계 세부 제어판(Sub-Mode) 버튼 구성
@@ -6482,7 +6496,7 @@ class MasterDashboardView(core.SafeView):
             else:
                 await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 출석체크 처리 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="출석체크 처리"), ephemeral=True)
 
     async def _act_att_calendar(self, interaction: discord.Interaction):
         try:
@@ -6499,7 +6513,7 @@ class MasterDashboardView(core.SafeView):
             view = dday.AttendanceCalendarView(self.bot or interaction.client, interaction.user, cal_info)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 출석 달력 로드 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="출석 달력 로드"), ephemeral=True)
 
     async def _act_att_ranking(self, interaction: discord.Interaction):
         try:
@@ -6509,7 +6523,7 @@ class MasterDashboardView(core.SafeView):
             view = dday.AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 출석 랭킹 조회 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="출석 랭킹 조회"), ephemeral=True)
 
     async def _act_dday_list(self, interaction: discord.Interaction):
         try:
@@ -6519,7 +6533,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ D-Day 전광판 조회 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="D-Day 전광판 조회"), ephemeral=True)
 
     async def _act_birthday_board(self, interaction: discord.Interaction):
         try:
@@ -6542,7 +6556,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, **send_kw)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 생일 전광판 조회 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="생일 전광판 조회"), ephemeral=True)
 
     async def _act_sekai_schedule_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "sekai_schedule")
@@ -6555,7 +6569,7 @@ class MasterDashboardView(core.SafeView):
             embed = await asyncio.to_thread(view.build_embed)
             await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 미래시 조회 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="미래시 조회"), ephemeral=True)
 
     async def _sub_sekai_live_kr(self, interaction: discord.Interaction):
         await self._send_sekai_live_event(interaction, "kr")
@@ -6598,7 +6612,7 @@ class MasterDashboardView(core.SafeView):
             view = gacha.EventInfoView(self.bot or interaction.client, interaction.user)
             await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 실시간 이벤트 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="실시간 이벤트 조회"), ephemeral=True)
 
     async def _act_playlist_studio(self, interaction: discord.Interaction):
         try:
@@ -6607,7 +6621,7 @@ class MasterDashboardView(core.SafeView):
             view = music.PlaylistStudioView(interaction.user, interaction.user, data)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 플레이리스트 스튜디오 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="플레이리스트 스튜디오"), ephemeral=True)
 
     async def _act_music_now(self, interaction: discord.Interaction):
         try:
@@ -6622,7 +6636,7 @@ class MasterDashboardView(core.SafeView):
             embed, view = bot_ref.build_music_embed_and_view(track_info, prefs, is_morning=False)
             await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 음악 추천 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="음악 추천"), ephemeral=True)
 
     async def _act_home_shortcuts(self, interaction: discord.Interaction):
         try:
@@ -6637,21 +6651,21 @@ class MasterDashboardView(core.SafeView):
             )
             await core.send_v2(interaction.followup, embed=edit_view.build_embed(), view=edit_view, ephemeral=True, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 홈 즐겨찾기 편집기 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="홈 즐겨찾기 편집기 로드"), ephemeral=True)
 
     async def _act_mood_radio(self, interaction: discord.Interaction):
         try:
             from cogs.music import open_mood_radio_from_interaction
             await open_mood_radio_from_interaction(interaction, ephemeral=False)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 무드 음성 라디오 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="무드 음성 라디오 로드"), ephemeral=True)
 
     async def _act_guild_events(self, interaction: discord.Interaction):
         try:
             from cogs.community import open_guild_event_hub_from_interaction
             await open_guild_event_hub_from_interaction(interaction, ephemeral=False)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 예약 이벤트 신청표 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="예약 이벤트 신청표 로드"), ephemeral=True)
 
     async def _act_music_vault(self, interaction: discord.Interaction):
         try:
@@ -6661,7 +6675,7 @@ class MasterDashboardView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 음악 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 내 음악보관함 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="내 음악보관함 로드"), ephemeral=True)
 
     async def _act_music_voice_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "music_voice")
@@ -6673,9 +6687,9 @@ class MasterDashboardView(core.SafeView):
                 return
             import cogs.music as music_mod
             player = music_mod.get_voice_player(interaction.client, interaction.guild)
-            await interaction.response.send_modal(music_mod.VoiceQuickPlayModal(player))
+            await core.safe_send_modal(interaction, music_mod.VoiceQuickPlayModal(player))
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 즉석 재생 창 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="즉석 재생 창 열기"), ephemeral=True)
 
     async def _act_music_remote(self, interaction: discord.Interaction):
         try:
@@ -6699,7 +6713,7 @@ class MasterDashboardView(core.SafeView):
                     ephemeral=True,
                 )
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 음성 리모컨 호출 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="음성 리모컨 호출"), ephemeral=True)
 
     async def _act_music_queue(self, interaction: discord.Interaction):
         try:
@@ -6711,7 +6725,7 @@ class MasterDashboardView(core.SafeView):
             view = music_mod.VoiceQueueView(player, page=max(0, player.current_index // 10) if player.tracks else 0)
             await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 실시간 대기열 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="실시간 대기열 열기"), ephemeral=True)
 
     def _make_filter_cb(self, preset_key: str) -> Callable[[discord.Interaction], Awaitable[None]]:
         async def _cb(interaction: discord.Interaction):
@@ -6722,7 +6736,7 @@ class MasterDashboardView(core.SafeView):
                 else:
                     await core.safe_send_response(interaction, "❌ 음악 모듈을 찾을 수 없습니다.", ephemeral=True)
             except Exception as e:
-                await core.safe_send_response(interaction, f"❌ 음향효과 변경 오류: {e}", ephemeral=True)
+                await core.safe_send_response(interaction, core.format_user_error(e, action="음향효과 변경"), ephemeral=True)
         _cb._feat_cb_name = "_sub_music_filter"
         return _cb
 
@@ -6742,7 +6756,7 @@ class MasterDashboardView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 음악 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 음향효과 순환 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="음향효과 순환"), ephemeral=True)
 
     def _make_speed_cb(self, speed_val: float) -> Callable[[discord.Interaction], Awaitable[None]]:
         async def _cb(interaction: discord.Interaction):
@@ -6753,7 +6767,7 @@ class MasterDashboardView(core.SafeView):
                 else:
                     await core.safe_send_response(interaction, "❌ 음악 모듈을 찾을 수 없습니다.", ephemeral=True)
             except Exception as e:
-                await core.safe_send_response(interaction, f"❌ 배속 변경 오류: {e}", ephemeral=True)
+                await core.safe_send_response(interaction, core.format_user_error(e, action="배속 변경"), ephemeral=True)
         _cb._feat_cb_name = "_sub_music_speed"
         return _cb
 
@@ -6765,7 +6779,7 @@ class MasterDashboardView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 음악 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 헤드셋 제어 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="헤드셋 제어"), ephemeral=True)
 
     async def _act_audio_test(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="440Hz 음성 오디오 진단"):
@@ -6785,7 +6799,7 @@ class MasterDashboardView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 오디오 진단 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 오디오 진단 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="오디오 진단"), ephemeral=True)
 
     async def _act_server_stats(self, interaction: discord.Interaction):
         try:
@@ -6801,7 +6815,7 @@ class MasterDashboardView(core.SafeView):
             embed = view.build_embed()
             await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 서버 통계 생성 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="서버 통계 생성"), ephemeral=True)
 
     async def _act_activity_rank(self, interaction: discord.Interaction):
         try:
@@ -6842,16 +6856,16 @@ class MasterDashboardView(core.SafeView):
             if sent_msg is not None:
                 view.message = sent_msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 활동 랭크 조회 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="활동 랭크 조회"), ephemeral=True)
 
     async def _act_recruit(self, interaction: discord.Interaction):
         try:
             if not interaction.guild:
                 await core.safe_send_response(interaction, "❌ 서버 채널에서만 모집할 수 있습니다.", ephemeral=True)
                 return
-            await interaction.response.send_modal(stats.RecruitModal())
+            await core.safe_send_modal(interaction, stats.RecruitModal())
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 파티 모집 모달 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="파티 모집 모달 열기"), ephemeral=True)
 
     async def _act_weather(self, interaction: discord.Interaction):
         try:
@@ -6863,7 +6877,7 @@ class MasterDashboardView(core.SafeView):
             view = stats.WeatherRefreshView("서울", w_info, user=interaction.user)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 날씨 조회 중 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="날씨 조회"), ephemeral=True)
 
     async def _act_relay_novel_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "relay_novel")
@@ -6872,7 +6886,7 @@ class MasterDashboardView(core.SafeView):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(RelayStartQuickModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, RelayStartQuickModal(self.bot or interaction.client))
 
     async def _sub_relay_status(self, interaction: discord.Interaction):
         comm_cog = self._find_cog_with_attr("relay_status_cmd")
@@ -6900,7 +6914,7 @@ class MasterDashboardView(core.SafeView):
             sugg_view = stats.SuggestionTypeSelectView(self.bot or interaction.client)
             await core.safe_send_response(interaction, embed=sugg_view.build_overview_embed(), view=sugg_view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 건의함 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="건의함 열기"), ephemeral=True)
 
     async def _act_sponsor(self, interaction: discord.Interaction):
         try:
@@ -6910,7 +6924,7 @@ class MasterDashboardView(core.SafeView):
             view = stats.SponsorView()
             await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 후원 안내 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="후원 안내 열기"), ephemeral=True)
 
     async def _act_invite(self, interaction: discord.Interaction):
         try:
@@ -6921,21 +6935,21 @@ class MasterDashboardView(core.SafeView):
             view = stats.InviteHubView(bot_user or app_id)
             await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 봇 초대 안내 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="봇 초대 안내 열기"), ephemeral=True)
 
     async def _act_terms_privacy(self, interaction: discord.Interaction):
         try:
             view = stats.TermsPrivacyView(tab="tos")
             await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 약관·개인정보 안내 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="약관·개인정보 안내 열기"), ephemeral=True)
 
     async def _act_user_data_delete(self, interaction: discord.Interaction):
         try:
             view = stats.UserDataDeleteView(interaction.user)
             await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 데이터 삭제 확인창 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="데이터 삭제 확인창 열기"), ephemeral=True)
 
     async def _sub_reset_guild_all(self, interaction: discord.Interaction):
         try:
@@ -6952,13 +6966,13 @@ class MasterDashboardView(core.SafeView):
             view = stats.GuildDataDeleteView(interaction.user, interaction.guild.id, interaction.guild.name)
             await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 서버 데이터 파기 확인창 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="서버 데이터 파기 확인창 열기"), ephemeral=True)
 
     async def _act_feature_search(self, interaction: discord.Interaction):
         try:
-            await interaction.response.send_modal(DashboardFeatureSearchModal(self))
+            await core.safe_send_modal(interaction, DashboardFeatureSearchModal(self))
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 기능 검색 창 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="기능 검색 창 열기"), ephemeral=True)
 
     async def _act_achievements(self, interaction: discord.Interaction):
         try:
@@ -6967,7 +6981,7 @@ class MasterDashboardView(core.SafeView):
             view = routine.ShowcaseView(interaction.user, gid, tab="badges")
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 업적·뱃지 현황 로드 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="업적·뱃지 현황 로드"), ephemeral=True)
 
     async def _act_open_help(self, interaction: discord.Interaction):
         try:
@@ -6975,7 +6989,7 @@ class MasterDashboardView(core.SafeView):
             view = help_cog.HelpCategoryView(bot_instance=self.bot or interaction.client, category="all", search_kw="", author=interaction.user)
             await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 도움말 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="도움말 열기"), ephemeral=True)
 
     # ==========================================================
     # ⚙️ 2. 고급 (Advanced) 콜백 구현부 (서버 관리자 vs 봇 주인 엄격 분리)
@@ -7023,7 +7037,7 @@ class MasterDashboardView(core.SafeView):
     async def _act_admin_quick_role(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="사진 스타일 역할버튼 제작", require_roles_perm=True):
             return
-        await interaction.response.send_modal(roles.QuickRoleButtonModal(target_channel=interaction.channel))
+        await core.safe_send_modal(interaction, roles.QuickRoleButtonModal(target_channel=interaction.channel))
 
     async def _act_admin_role_studio(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="반응역할 종합 스튜디오", require_roles_perm=True):
@@ -7154,7 +7168,7 @@ class MasterDashboardView(core.SafeView):
         data = core.get_cached_data_ro()
         existing = community_core.get_sticky_config(data, interaction.guild.id, interaction.channel.id)
         modal = community.StickyConfigModal(interaction.channel, interval=1, color="gold", existing=existing)
-        await interaction.response.send_modal(modal)
+        await core.safe_send_modal(interaction, modal)
 
     async def _sub_sticky_list(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="고정메시지 목록", require_messages_perm=True):
@@ -7216,12 +7230,12 @@ class MasterDashboardView(core.SafeView):
     async def _act_admin_purge(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="채널 메시지 청소", require_messages_perm=True):
             return
-        await interaction.response.send_modal(DashboardMessagePurgeModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardMessagePurgeModal(self.bot or interaction.client))
 
     async def _act_admin_inactive(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="비활성 멤버 감사", require_strict_admin=True):
             return
-        await interaction.response.send_modal(DashboardInactiveAuditModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardInactiveAuditModal(self.bot or interaction.client))
 
     async def _act_admin_dday_hub(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="서버 D-Day 관리", require_channels_perm=True):
@@ -7231,7 +7245,7 @@ class MasterDashboardView(core.SafeView):
     async def _act_add_dday_modal(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="새 D-Day 등록", require_channels_perm=True):
             return
-        await interaction.response.send_modal(DashboardDDayAddModal(self))
+        await core.safe_send_modal(interaction, DashboardDDayAddModal(self))
 
     async def _sub_dday_past(self, interaction: discord.Interaction):
         dday_cog = self._find_cog_with_attr("past_dday_cmd")
@@ -7711,7 +7725,7 @@ class MasterDashboardView(core.SafeView):
     async def _sub_owner_bot_banner(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="봇 프로필 배너 변경/초기화"):
             return
-        await interaction.response.send_modal(BotBannerModal())
+        await core.safe_send_modal(interaction, BotBannerModal())
 
     async def _sub_owner_supporter_manage(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="후원자 전용 칭호·배지 관리"):
@@ -7822,7 +7836,7 @@ class MasterDashboardView(core.SafeView):
                 ephemeral=True,
             )
         else:
-            await interaction.response.send_modal(bot_mod.OwnerMaintenanceModal())
+            await core.safe_send_modal(interaction, bot_mod.OwnerMaintenanceModal())
 
     # ==========================================================
     # 🎮 3. 미니게임 (Minigames) 콜백 구현부
@@ -7832,14 +7846,14 @@ class MasterDashboardView(core.SafeView):
             repull_view = gacha.GachaPullAgainView(interaction.user, guild_id=interaction.guild_id or 0)
             await repull_view._handle_repull(interaction, 10, edit_in_place=False)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 10회 뽑기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 10회 뽑기"), ephemeral=True)
 
     async def _act_sekai_pull_1(self, interaction: discord.Interaction):
         try:
             repull_view = gacha.GachaPullAgainView(interaction.user, guild_id=interaction.guild_id or 0)
             await repull_view._handle_repull(interaction, 1, edit_in_place=False)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 1회 뽑기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 1회 뽑기"), ephemeral=True)
 
     async def _act_sekai_live(self, interaction: discord.Interaction):
         try:
@@ -7847,7 +7861,7 @@ class MasterDashboardView(core.SafeView):
             view = gacha.SekaiLiveView(interaction.user, guild_id=interaction.guild_id or 0)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 세카이 라이브 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="세카이 라이브 열기"), ephemeral=True)
 
     async def _act_sekai_master_rank(self, interaction: discord.Interaction):
         try:
@@ -7855,7 +7869,7 @@ class MasterDashboardView(core.SafeView):
             view = gacha.MasterRankView(interaction.user, guild_id=interaction.guild_id or 0)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 마스터 랭크 창 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="마스터 랭크 창 열기"), ephemeral=True)
 
     async def _act_sekai_char_rank(self, interaction: discord.Interaction):
         try:
@@ -7867,7 +7881,7 @@ class MasterDashboardView(core.SafeView):
             else:
                 await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 캐릭터 랭크 창 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="캐릭터 랭크 창 열기"), ephemeral=True)
 
     async def _act_sekai_wardrobe(self, interaction: discord.Interaction):
         try:
@@ -7875,7 +7889,7 @@ class MasterDashboardView(core.SafeView):
             view = gacha.CharacterCostumeWardrobeView(interaction.user, guild_id=interaction.guild_id or 0)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 3D 의상실 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="3D 의상실 열기"), ephemeral=True)
 
     async def _act_sekai_myroom(self, interaction: discord.Interaction):
         try:
@@ -7884,49 +7898,49 @@ class MasterDashboardView(core.SafeView):
             view = gacha.MySekaiHubView(interaction.user, interaction.user, interaction.guild_id or 0, data)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 마이세카이 미니룸 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="마이세카이 미니룸 열기"), ephemeral=True)
 
     async def _act_gi_pull_10(self, interaction: discord.Interaction):
         try:
             pv = genshin.GenshinPullAgainView(interaction.user, banner_key="char1", skip_anim=False, practice=False, last_count=10)
             await pv._run_repull_with_cooldown(interaction, 10)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 원신 기원 실행 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="원신 기원 실행"), ephemeral=True)
 
     async def _act_gi_fate(self, interaction: discord.Interaction):
         try:
             v = genshin.GenshinFatePathView(interaction.guild_id or 0, interaction.user)
             await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 신의 궤도 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="신의 궤도 로드"), ephemeral=True)
 
     async def _act_gi_shop(self, interaction: discord.Interaction):
         try:
             v = genshin.GenshinShopView(interaction.guild_id or 0, interaction.user)
             await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 페이몬 상점 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="페이몬 상점 로드"), ephemeral=True)
 
     async def _act_hsr_warp_10(self, interaction: discord.Interaction):
         try:
             wv = hsr.HSRWarpAgainView(interaction.user, banner_key="char1", skip_anim=False, practice=False, last_count=10)
             await wv._run_rewarp_with_cooldown(interaction, 10)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 스타레일 워프 실행 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="스타레일 워프 실행"), ephemeral=True)
 
     async def _act_hsr_300(self, interaction: discord.Interaction):
         try:
             v = hsr.HSRStandard300View(interaction.guild_id or 0, interaction.user)
             await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 상시 300회 보상 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="상시 300회 보상 로드"), ephemeral=True)
 
     async def _act_hsr_shop(self, interaction: discord.Interaction):
         try:
             v = hsr.HSRShopView(interaction.guild_id or 0, interaction.user)
             await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 스타레일 상점 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="스타레일 상점 로드"), ephemeral=True)
 
     async def _act_fishing_cast(self, interaction: discord.Interaction):
         try:
@@ -7942,7 +7956,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_dashboard_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 낚시 출조 창 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="낚시 출조 창 열기"), ephemeral=True)
 
     async def _act_fishing_tourney(self, interaction: discord.Interaction):
         try:
@@ -7953,7 +7967,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 낚시 대회 전광판 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="낚시 대회 전광판 열기"), ephemeral=True)
 
     async def _act_fishing_aquarium(self, interaction: discord.Interaction):
         try:
@@ -7969,7 +7983,7 @@ class MasterDashboardView(core.SafeView):
             msg = await view.send_initial(interaction, ephemeral=False)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 수족관 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="수족관 열기"), ephemeral=True)
 
     async def _act_fishing_shop(self, interaction: discord.Interaction):
         try:
@@ -7985,7 +7999,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 낚시 상점 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="낚시 상점 열기"), ephemeral=True)
 
     async def _act_life_dashboard(self, interaction: discord.Interaction):
         try:
@@ -8000,7 +8014,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 생활 대시보드 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="생활 대시보드 열기"), ephemeral=True)
 
     async def _act_life_farm(self, interaction: discord.Interaction):
         try:
@@ -8016,7 +8030,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 개인 농장 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="개인 농장 열기"), ephemeral=True)
 
     async def _act_other_life_play(self, interaction: discord.Interaction):
         try:
@@ -8032,7 +8046,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 타인의 삶 시작 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="타인의 삶 시작"), ephemeral=True)
 
     async def _act_other_life_codex(self, interaction: discord.Interaction):
         try:
@@ -8048,7 +8062,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 타인의 삶 엔딩도감 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="타인의 삶 엔딩도감 열기"), ephemeral=True)
 
     async def _act_other_life_rank(self, interaction: discord.Interaction):
         try:
@@ -8058,7 +8072,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 타인의 삶 랭킹 조회 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="타인의 삶 랭킹 조회"), ephemeral=True)
 
     async def _act_word_chain(self, interaction: discord.Interaction):
         try:
@@ -8067,7 +8081,7 @@ class MasterDashboardView(core.SafeView):
             view = stats.WordChainGameView(interaction.user, None, first_word)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 끝말잇기 시작 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="끝말잇기 시작"), ephemeral=True)
 
     async def _act_roulette(self, interaction: discord.Interaction):
         try:
@@ -8075,7 +8089,7 @@ class MasterDashboardView(core.SafeView):
             view = stats.RussianRouletteView(interaction.user, bullets=1, bet_crystals=0)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 러시안룰렛 시작 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="러시안룰렛 시작"), ephemeral=True)
 
     async def _act_pokedex_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "pokedex_hub")
@@ -8091,21 +8105,21 @@ class MasterDashboardView(core.SafeView):
             view = gacha.CardPokedexView(interaction.user, stats_data, guild_id=guild_id, initial_tab="char_rates")
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 카드도감 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 카드도감 로드"), ephemeral=True)
 
     async def _act_gi_pokedex(self, interaction: discord.Interaction):
         try:
             v = genshin.GenshinPokedexView(interaction.guild_id or 0, interaction.user, tab="owned")
             await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 원신 도감 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="원신 도감 로드"), ephemeral=True)
 
     async def _act_hsr_pokedex(self, interaction: discord.Interaction):
         try:
             v = hsr.HSRPokedexView(interaction.guild_id or 0, interaction.user, tab="owned")
             await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 스타레일 도감 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="스타레일 도감 로드"), ephemeral=True)
 
     async def _act_fishing_pokedex(self, interaction: discord.Interaction):
         try:
@@ -8116,7 +8130,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 낚시 도감 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="낚시 도감 로드"), ephemeral=True)
 
     async def _sub_sekai_rates(self, interaction: discord.Interaction):
         gacha_cog = self._find_cog_with_attr("proseka_rate_list_cmd")
@@ -8170,7 +8184,7 @@ class MasterDashboardView(core.SafeView):
             await core.safe_defer(interaction)
             await economy._send_profile_card(interaction.followup.send, interaction.user, interaction.guild_id or 0)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 통합 프로필카드 생성 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="통합 프로필카드 생성"), ephemeral=True)
 
     async def _act_sekai_profile(self, interaction: discord.Interaction):
         try:
@@ -8180,7 +8194,7 @@ class MasterDashboardView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 프로필 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 내 프로필 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 내 프로필 조회"), ephemeral=True)
 
     async def _act_oshi_setup(self, interaction: discord.Interaction):
         try:
@@ -8193,7 +8207,7 @@ class MasterDashboardView(core.SafeView):
             )
             await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 오시 설정 창 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="오시 설정 창 열기"), ephemeral=True)
 
     async def _act_title_shop(self, interaction: discord.Interaction):
         try:
@@ -8208,7 +8222,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 칭호 상점 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="칭호 상점 열기"), ephemeral=True)
 
     async def _act_crystal_transfer(self, interaction: discord.Interaction):
         if not interaction.guild:
@@ -8231,7 +8245,7 @@ class MasterDashboardView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 유저정보 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 유저정보 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="유저정보 조회"), ephemeral=True)
 
     async def _act_sekai_inv(self, interaction: discord.Interaction):
         try:
@@ -8247,7 +8261,7 @@ class MasterDashboardView(core.SafeView):
             )
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 보관함 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 보관함 로드"), ephemeral=True)
 
     async def _act_sekai_dup_convert(self, interaction: discord.Interaction):
         try:
@@ -8263,7 +8277,7 @@ class MasterDashboardView(core.SafeView):
             )
             await core.safe_send_response(interaction, embed=view.build_preview_embed(), view=view, ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 중복 카드 환전 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="중복 카드 환전"), ephemeral=True)
 
     async def _act_sekai_deck_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "sekai_deck")
@@ -8303,10 +8317,10 @@ class MasterDashboardView(core.SafeView):
             deck_view = SekaiDeckManageView(interaction.user, self.bot or interaction.client)
             await core.send_v2(interaction.followup, embed=embed, view=deck_view, ephemeral=True, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 덱 현황 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="덱 현황 조회"), ephemeral=True)
 
     async def _sub_sekai_card_enhance(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(CardEnhanceQuickModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, CardEnhanceQuickModal(self.bot or interaction.client))
 
     async def _sub_sekai_card_trade(self, interaction: discord.Interaction):
         if not interaction.guild:
@@ -8322,7 +8336,7 @@ class MasterDashboardView(core.SafeView):
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=True)
 
     async def _sub_sekai_card_gift(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(CardGiftQuickModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, CardGiftQuickModal(self.bot or interaction.client))
 
     async def _act_gi_personal_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "gi_personal")
@@ -8390,7 +8404,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 어시장 시세 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="어시장 시세 열기"), ephemeral=True)
 
     async def _sub_fishing_raid(self, interaction: discord.Interaction):
         try:
@@ -8401,7 +8415,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 보스 레이드 전광판 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="보스 레이드 전광판 열기"), ephemeral=True)
 
     async def _sub_fishing_workshop(self, interaction: discord.Interaction):
         try:
@@ -8417,7 +8431,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 강화·제작 공방 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="강화·제작 공방 열기"), ephemeral=True)
 
     async def _act_todo_grass(self, interaction: discord.Interaction):
         try:
@@ -8432,7 +8446,7 @@ class MasterDashboardView(core.SafeView):
             view = dday.TodoTrackerView(interaction.user, profile)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 오늘 목표 보드 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="오늘 목표 보드 로드"), ephemeral=True)
 
     async def _act_pomodoro(self, interaction: discord.Interaction):
         try:
@@ -8456,9 +8470,9 @@ class MasterDashboardView(core.SafeView):
                     ephemeral=True,
                 )
                 return
-            await interaction.response.send_modal(DashboardPomodoroModal(self.bot or interaction.client))
+            await core.safe_send_modal(interaction, DashboardPomodoroModal(self.bot or interaction.client))
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 집중모드 실행 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="집중모드 실행"), ephemeral=True)
 
     async def _act_hardcore_study(self, interaction: discord.Interaction):
         try:
@@ -8489,9 +8503,9 @@ class MasterDashboardView(core.SafeView):
                 )
                 return
 
-            await interaction.response.send_modal(DashboardHardcoreStudyModal(self.bot or interaction.client))
+            await core.safe_send_modal(interaction, DashboardHardcoreStudyModal(self.bot or interaction.client))
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 하드코어 스터디 실행 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="하드코어 스터디 실행"), ephemeral=True)
 
     async def _act_reminder_hub(self, interaction: discord.Interaction):
         try:
@@ -8500,7 +8514,7 @@ class MasterDashboardView(core.SafeView):
             view = dday.ReminderHubView(interaction.user, interaction.channel_id, interaction.guild_id, data)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 알림 예약 허브 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="알림 예약 허브 로드"), ephemeral=True)
 
     async def _act_secret_dday(self, interaction: discord.Interaction):
         try:
@@ -8510,7 +8524,7 @@ class MasterDashboardView(core.SafeView):
             view = dday.SecretDDayHubView(interaction.user, core.as_dict(prof.get("secret_ddays")))
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 비밀 D-Day 보드 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="비밀 D-Day 보드 로드"), ephemeral=True)
 
     async def _act_meal_recommendation(self, interaction: discord.Interaction):
         self._meal_recommendations = None
@@ -8530,7 +8544,10 @@ class MasterDashboardView(core.SafeView):
         meal: str,
     ):
         recommendations = self._get_meal_recommendations()
-        recommendations[meal] = random.choice(_MEAL_RECOMMENDATION_OPTIONS[meal])
+        options = _MEAL_RECOMMENDATION_OPTIONS[meal]
+        current = recommendations.get(meal)
+        pool = [opt for opt in options if opt != current] if len(options) > 1 else list(options)
+        recommendations[meal] = random.choice(pool)
         await core.safe_edit_response(
             interaction,
             embed=self.build_current_embed(),
@@ -8547,8 +8564,11 @@ class MasterDashboardView(core.SafeView):
         await self._reroll_meal_recommendation(interaction, "dinner")
 
     async def _sub_meal_recommend_all(self, interaction: discord.Interaction):
-        self._meal_recommendations = None
-        self._get_meal_recommendations()
+        prev = dict(self._meal_recommendations or {})
+        self._meal_recommendations = {
+            meal: random.choice([opt for opt in options if opt != prev.get(meal)] if len(options) > 1 else list(options))
+            for meal, options in _MEAL_RECOMMENDATION_OPTIONS.items()
+        }
         await core.safe_edit_response(
             interaction,
             embed=self.build_current_embed(),
@@ -8577,7 +8597,7 @@ class MasterDashboardView(core.SafeView):
             view = dday.PartnerHubView(interaction.user, partner_id, data)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 파트너 스튜디오 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="파트너 스튜디오 조회"), ephemeral=True)
 
     async def _sub_partner_propose(self, interaction: discord.Interaction):
         view = PartnerProposeUserSelectView(interaction.user, self.bot or interaction.client)
@@ -8611,7 +8631,7 @@ class MasterDashboardView(core.SafeView):
     async def _sub_ticket_custom_panel(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="커스텀 티켓 패널 생성"):
             return
-        await interaction.response.send_modal(DashboardTicketCustomPanelModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardTicketCustomPanelModal(self.bot or interaction.client))
 
     async def _sub_ticket_member_modal(self, interaction: discord.Interaction):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
@@ -8627,7 +8647,7 @@ class MasterDashboardView(core.SafeView):
                 ephemeral=True,
             )
             return
-        await interaction.response.send_modal(DashboardTicketMemberModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardTicketMemberModal(self.bot or interaction.client))
 
     async def _sub_ticket_close_current(self, interaction: discord.Interaction):
         ticket_cog = self._find_cog_with_attr("ticket_close_cmd")
@@ -8692,7 +8712,7 @@ class MasterDashboardView(core.SafeView):
     async def _sub_music_prefs_modal(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="모닝 음악 추천 상세 설정"):
             return
-        await interaction.response.send_modal(DashboardMorningMusicPrefsModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardMorningMusicPrefsModal(self.bot or interaction.client))
 
     async def _sub_owner_sekai_normal(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="프로세카 일반 픽업 배너 전환"):
@@ -8751,7 +8771,7 @@ class MasterDashboardView(core.SafeView):
     async def _sub_owner_sekai_custom_modal(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="프로세카 수동 픽업 설정"):
             return
-        await interaction.response.send_modal(DashboardSekaiOwnerPickupModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardSekaiOwnerPickupModal(self.bot or interaction.client))
 
     async def _sub_owner_sekai_select_tickets(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="셀렉트 리스트 특수 티켓 지급·관리"):
@@ -8762,17 +8782,17 @@ class MasterDashboardView(core.SafeView):
             msg_obj = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
             view.message = msg_obj
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 셀렉트 티켓 제어판 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="셀렉트 티켓 제어판 열기"), ephemeral=True)
 
     async def _sub_owner_gi_custom_modal(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="원신 수동 픽업 설정"):
             return
-        await interaction.response.send_modal(DashboardGenshinOwnerPickupModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardGenshinOwnerPickupModal(self.bot or interaction.client))
 
     async def _sub_owner_hsr_custom_modal(self, interaction: discord.Interaction):
         if not await self.check_bot_owner_permission(interaction, action_name="스타레일 수동 픽업 설정"):
             return
-        await interaction.response.send_modal(DashboardHSROwnerPickupModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardHSROwnerPickupModal(self.bot or interaction.client))
 
     async def _act_sekai_register(self, interaction: discord.Interaction):
         try:
@@ -8782,7 +8802,7 @@ class MasterDashboardView(core.SafeView):
             )
             await core.safe_send_response(interaction, f"{'🎉' if ok else 'ℹ️'} {msg}", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 등록 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 등록"), ephemeral=True)
 
     async def _act_sekai_pull_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "sekai_pull_hub")
@@ -8795,7 +8815,7 @@ class MasterDashboardView(core.SafeView):
             view = gacha.GachaCeilingExchangeView(interaction.user, guild_id=interaction.guild_id or 0)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 천장 교환소 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="천장 교환소 열기"), ephemeral=True)
 
     async def _sub_sekai_select_list(self, interaction: discord.Interaction):
         try:
@@ -8805,7 +8825,7 @@ class MasterDashboardView(core.SafeView):
             view = gacha.SelectListGachaView(interaction.user, guild_id=interaction.guild_id or 0)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 셀렉트 리스트 가챠 열기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="셀렉트 리스트 가챠 열기"), ephemeral=True)
 
     async def _sub_sekai_destiny_reroll(self, interaction: discord.Interaction):
         gacha_cog = self._find_cog_with_attr("proseka_pull_cmd")
@@ -8832,7 +8852,7 @@ class MasterDashboardView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 가챠 모듈을 찾을 수 없습니다.", ephemeral=True)
 
     async def _sub_sekai_card_search(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(DashboardSekaiSearchModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardSekaiSearchModal(self.bot or interaction.client))
 
     async def _act_gi_banner_hub(self, interaction: discord.Interaction):
         await self._enter_sub_mode(interaction, "gi_banner_hub")
@@ -8849,7 +8869,7 @@ class MasterDashboardView(core.SafeView):
                 )
                 await pv._run_repull_with_cooldown(interaction, count)
             except Exception as e:
-                await core.safe_send_response(interaction, f"❌ 원신 기원 실행 오류: {e}", ephemeral=True)
+                await core.safe_send_response(interaction, core.format_user_error(e, action="원신 기원 실행"), ephemeral=True)
         _cb._feat_cb_name = "_sub_gi_banner_pull"
         return _cb
 
@@ -8868,7 +8888,7 @@ class MasterDashboardView(core.SafeView):
                 )
                 await wv._run_rewarp_with_cooldown(interaction, count)
             except Exception as e:
-                await core.safe_send_response(interaction, f"❌ 스타레일 워프 실행 오류: {e}", ephemeral=True)
+                await core.safe_send_response(interaction, core.format_user_error(e, action="스타레일 워프 실행"), ephemeral=True)
         _cb._feat_cb_name = "_sub_hsr_banner_warp"
         return _cb
 
@@ -8888,7 +8908,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 공동 농장 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="공동 농장 열기"), ephemeral=True)
 
     async def _sub_life_pet(self, interaction: discord.Interaction):
         try:
@@ -8904,7 +8924,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 펫 돌보기 창 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="펫 돌보기 창 열기"), ephemeral=True)
 
     async def _sub_life_cook(self, interaction: discord.Interaction):
         try:
@@ -8920,7 +8940,7 @@ class MasterDashboardView(core.SafeView):
             msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
             view.message = msg
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 요리 주방 열기 실패: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="요리 주방 열기"), ephemeral=True)
 
     async def _sub_life_buffs(self, interaction: discord.Interaction):
         life_cog = self._find_cog_with_attr("life_buffs")
@@ -8938,7 +8958,7 @@ class MasterDashboardView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 원신 모듈을 찾을 수 없습니다.", ephemeral=True)
 
     async def _sub_gi_profile_edit(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(DashboardGenshinProfileModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardGenshinProfileModal(self.bot or interaction.client))
 
     async def _sub_hsr_profile(self, interaction: discord.Interaction):
         bot_ref = self.bot or interaction.client
@@ -8949,7 +8969,7 @@ class MasterDashboardView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 스타레일 모듈을 찾을 수 없습니다.", ephemeral=True)
 
     async def _sub_hsr_profile_edit(self, interaction: discord.Interaction):
-        await interaction.response.send_modal(DashboardHSRProfileModal(self.bot or interaction.client))
+        await core.safe_send_modal(interaction, DashboardHSRProfileModal(self.bot or interaction.client))
 
     async def _sub_fishing_env(self, interaction: discord.Interaction):
         fishing_cog = self._find_cog_with_attr("fishing_env_cmd")
@@ -8983,7 +9003,7 @@ class MasterDashboardView(core.SafeView):
             view = routine.DailyRoutineHubView(self.bot or interaction.client, interaction.user, gid, status=st)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 일일 루틴 허브 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="일일 루틴 허브 로드"), ephemeral=True)
 
     async def _act_weekly_missions(self, interaction: discord.Interaction):
         try:
@@ -8992,7 +9012,7 @@ class MasterDashboardView(core.SafeView):
             view = routine.WeeklyMissionView(interaction.user, gid)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 주간 미션 보드 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="주간 미션 보드 로드"), ephemeral=True)
 
     async def _act_currency_exchange(self, interaction: discord.Interaction):
         try:
@@ -9001,7 +9021,7 @@ class MasterDashboardView(core.SafeView):
             view = routine.CurrencyExchangeView(interaction.user, gid)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 환전소 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="환전소 로드"), ephemeral=True)
 
     async def _act_showcase(self, interaction: discord.Interaction):
         try:
@@ -9010,7 +9030,7 @@ class MasterDashboardView(core.SafeView):
             view = routine.ShowcaseView(interaction.user, gid)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 수집품 쇼케이스 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="수집품 쇼케이스 로드"), ephemeral=True)
 
     async def _act_partner_farm_water(self, interaction: discord.Interaction):
         try:
@@ -9021,7 +9041,7 @@ class MasterDashboardView(core.SafeView):
             )
             await interaction.followup.send(msg, ephemeral=not ok)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 파트너 농장 물주기 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="파트너 농장 물주기"), ephemeral=True)
 
     async def _act_mini_battle_hub(self, interaction: discord.Interaction):
         try:
@@ -9029,7 +9049,7 @@ class MasterDashboardView(core.SafeView):
             view = routine.MiniBattleHubView(interaction.user)
             await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 즉석 미니 대전 로드 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="즉석 미니 대전 로드"), ephemeral=True)
 
 
 # 외부 참조용 별칭
@@ -9058,6 +9078,68 @@ class Dashboard(commands.Cog, name="설정"):
         "pokedex": "pokedex", "도감": "pokedex", "확률": "pokedex",
     }
 
+    async def _ac_settings_search(
+        self,
+        interaction: discord.Interaction,
+        current: str,
+    ) -> List[app_commands.Choice[str]]:
+        tier = detect_user_perm_tier_sync(interaction.user, interaction.guild)
+        allowed_perms = {PERM_USER}
+        if tier in (PERM_ADMIN, PERM_OWNER):
+            allowed_perms.add(PERM_ADMIN)
+        if tier == PERM_OWNER:
+            allowed_perms.add(PERM_OWNER)
+        cached = core.get_cached_data()
+        dash_view = MasterDashboardView(
+            bot=self.bot,
+            user=interaction.user,
+            guild=interaction.guild,
+            data=cached if isinstance(cached, dict) else {},
+            initial_tab="home",
+        )
+        kw = (current or "").strip()
+        choices: List[app_commands.Choice[str]] = []
+        seen_vals: set[str] = set()
+        if kw:
+            matches = search_dashboard_features(dash_view, kw)
+            for m in matches:
+                item = m.get("item") or {}
+                if item.get("perm", PERM_USER) not in allowed_perms:
+                    continue
+                lbl = str(item.get("label") or "").strip()
+                if not lbl or lbl in seen_vals:
+                    continue
+                em = str(item.get("emoji") or "🔹").strip()
+                cat_lbl = str(m.get("cat_label") or "").strip()
+                name = f"{em} {lbl} · {cat_lbl}"[:100] if cat_lbl else f"{em} {lbl}"[:100]
+                choices.append(app_commands.Choice(name=name, value=lbl[:100]))
+                seen_vals.add(lbl)
+                if len(choices) >= 25:
+                    break
+        else:
+            popular_keys = (
+                "출석", "아침·점심·저녁 추천", "프로필", "낚시",
+                "프로세카", "원신", "스타레일", "음성",
+                "농장", "타인의 삶", "D-Day", "감사로그", "티켓",
+            )
+            for pk in popular_keys:
+                for m in search_dashboard_features(dash_view, pk):
+                    item = m.get("item") or {}
+                    if item.get("perm", PERM_USER) not in allowed_perms:
+                        continue
+                    lbl = str(item.get("label") or "").strip()
+                    if not lbl or lbl in seen_vals:
+                        continue
+                    em = str(item.get("emoji") or "🔹").strip()
+                    cat_lbl = str(m.get("cat_label") or "").strip()
+                    name = f"{em} {lbl} · {cat_lbl}"[:100] if cat_lbl else f"{em} {lbl}"[:100]
+                    choices.append(app_commands.Choice(name=name, value=lbl[:100]))
+                    seen_vals.add(lbl)
+                    break
+                if len(choices) >= 25:
+                    break
+        return choices[:25]
+
     @app_commands.command(
         name="설정",
         description="⚙️ 기능 카테고리 및 키워드 검색으로 모든 봇 기능을 실행·관리합니다.",
@@ -9077,6 +9159,7 @@ class Dashboard(commands.Cog, name="설정"):
             app_commands.Choice(name="📖 [도감] 통합 도감 & 확률표", value="pokedex"),
         ]
     )
+    @app_commands.autocomplete(검색=_ac_settings_search)
     async def slash_settings(
         self,
         interaction: discord.Interaction,
@@ -9227,6 +9310,7 @@ class OwnerBlacklistManageView(core.SafeView):
     """봇 주인 전용 유저·서버 블랙리스트 조회 및 차단/해제 제어판"""
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
+    _v2_hero_cta = ("btn_block_user",)
 
     def __init__(self, bot: Optional[commands.Bot], owner_id: int):
         super().__init__(timeout=300)
@@ -9266,19 +9350,19 @@ class OwnerBlacklistManageView(core.SafeView):
 
     @discord.ui.button(label="👤 유저 차단", style=discord.ButtonStyle.danger, row=0)
     async def btn_block_user(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(OwnerBlacklistModal(self, "user", True))
+        await core.safe_send_modal(interaction, OwnerBlacklistModal(self, "user", True))
 
     @discord.ui.button(label="✅ 유저 해제", style=discord.ButtonStyle.success, row=0)
     async def btn_unblock_user(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(OwnerBlacklistModal(self, "user", False))
+        await core.safe_send_modal(interaction, OwnerBlacklistModal(self, "user", False))
 
     @discord.ui.button(label="🏰 서버 차단", style=discord.ButtonStyle.danger, row=1)
     async def btn_block_guild(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(OwnerBlacklistModal(self, "guild", True))
+        await core.safe_send_modal(interaction, OwnerBlacklistModal(self, "guild", True))
 
     @discord.ui.button(label="✅ 서버 해제", style=discord.ButtonStyle.success, row=1)
     async def btn_unblock_guild(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(OwnerBlacklistModal(self, "guild", False))
+        await core.safe_send_modal(interaction, OwnerBlacklistModal(self, "guild", False))
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):

@@ -9884,6 +9884,142 @@ class TestFishingBanners(unittest.TestCase):
             core.PROSEKA_KR_QUOTES[:] = orig_quotes
             cleanup()
 
+    def test_all_features_ux_polish_modals_errors_autocomplete_and_describe(self):
+        """Verify 0 raw send_modal calls outside core.py, 100% @app_commands.describe coverage,
+        Korean error/permission formatting, synonym search, autocomplete callbacks, and meal reroll UX."""
+        import ast
+        import asyncio
+        import pathlib
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import discord
+        from discord import app_commands
+        import core
+        from cogs import dashboard, dday, help as help_cog
+
+        root = pathlib.Path(__file__).resolve().parent.parent
+
+        # 1) 0 raw .response.send_modal(...) calls outside core.py
+        raw_modal_hits = []
+        for py_path in [root / "bot.py"] + sorted((root / "cogs").glob("*.py")):
+            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "send_modal"
+                    and isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "response"
+                ):
+                    raw_modal_hits.append((py_path.name, node.lineno))
+        self.assertEqual(raw_modal_hits, [], f"Found raw .response.send_modal calls: {raw_modal_hits}")
+
+        # 2) 100% @app_commands.describe coverage on slash commands with params beyond (self, interaction)
+        missing_describe = []
+        for py_path in sorted((root / "cogs").glob("*.py")):
+            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.AsyncFunctionDef):
+                    decs = [ast.unparse(d) for d in node.decorator_list]
+                    if any("app_commands.command" in d for d in decs):
+                        params = [a.arg for a in node.args.args if a.arg not in ("self", "interaction")]
+                        if params and not any("app_commands.describe" in d for d in decs):
+                            missing_describe.append((py_path.name, node.name, params))
+        self.assertEqual(missing_describe, [], f"Slash commands missing @app_commands.describe: {missing_describe}")
+
+        # 3) core.format_missing_permissions_ko & core.format_user_error
+        perms_ko = core.format_missing_permissions_ko(["manage_messages", "manage_webhooks", "administrator"])
+        self.assertIn("메시지 관리", perms_ko)
+        self.assertIn("웹훅 관리", perms_ko)
+        self.assertIn("관리자", perms_ko)
+
+        dummy_resp = types.SimpleNamespace(status=429, reason="Too Many Requests")
+        err_429 = discord.HTTPException(dummy_resp, {"message": "rate limited", "code": 0})
+        err_429.status = 429
+        self.assertIn("Rate Limit", core.format_user_error(err_429, action="테스트"))
+        self.assertIn("권한이 부족", core.format_user_error(discord.Forbidden(dummy_resp, {"message": "forbidden"}), action="테스트"))
+        self.assertIn("유효 시간", core.format_user_error(discord.NotFound(dummy_resp, {"message": "missing"}), action="테스트"))
+        self.assertIn("대기 시간", core.format_user_error(TimeoutError("boom"), action="테스트"))
+        self.assertIn("시간 형식이 올바르지 않아요", core.format_user_error(ValueError("시간 형식이 올바르지 않아요"), action="알림"))
+
+        with patch.object(core, "TOKEN", "super_secret_token_12345"):
+            redacted_msg = core.format_user_error(RuntimeError("failed with super_secret_token_12345"), action="작업")
+            self.assertNotIn("super_secret_token_12345", redacted_msg)
+            self.assertIn("REDACTED", redacted_msg)
+
+        # 4) help.py synonym search & autocomplete
+        for kw, expected_substr in (("점메추", "추천"), ("프세카", "프로세카"), ("출첵", "출석")):
+            hits = help_cog._filter_catalog(category="all", search_kw=kw)
+            self.assertTrue(
+                any(expected_substr in (h["name"] + h["desc"]) for h in hits),
+                f"help synonym search {kw!r} did not match {expected_substr!r}",
+            )
+
+        async def _check_autocompletes():
+            help_cog_inst = help_cog.HelpCog(MagicMock())
+            h_choices = await help_cog_inst._ac_help_search(MagicMock(), "점메추")
+            self.assertTrue(1 <= len(h_choices) <= 25)
+            for ch in h_choices:
+                self.assertIsInstance(ch, app_commands.Choice)
+                self.assertLessEqual(len(ch.name), 100)
+                self.assertLessEqual(len(ch.value), 100)
+
+            # 5) dashboard autocomplete respects permission tier and matches synonyms
+            normal_user = types.SimpleNamespace(
+                id=12345,
+                display_name="일반유저",
+                guild_permissions=discord.Permissions(send_messages=True),
+            )
+            fake_guild = types.SimpleNamespace(id=55555, owner_id=99999)
+            fake_bot = types.SimpleNamespace(owner_id=99999, owner_ids=set())
+            inter_user = types.SimpleNamespace(user=normal_user, guild=fake_guild)
+            dash_cog = dashboard.Dashboard(fake_bot)
+            d_choices = await dash_cog._ac_settings_search(inter_user, "점메추")
+            self.assertTrue(1 <= len(d_choices) <= 25)
+            self.assertTrue(any("추천" in c.value for c in d_choices))
+
+            # Regular user must NOT see admin-only audit log item via autocomplete
+            d_admin_choices = await dash_cog._ac_settings_search(inter_user, "제외채널")
+            self.assertFalse(
+                any("감사로그" in c.value for c in d_admin_choices),
+                f"Regular user should not see admin-only audit log item: {d_admin_choices}",
+            )
+
+            admin_user = types.SimpleNamespace(
+                id=77777,
+                display_name="관리자",
+                guild_permissions=discord.Permissions(administrator=True),
+            )
+            inter_admin = types.SimpleNamespace(user=admin_user, guild=fake_guild)
+            d_admin_ok = await dash_cog._ac_settings_search(inter_admin, "제외채널")
+            self.assertTrue(any("감사로그" in c.value for c in d_admin_ok))
+
+            # 6) dday reminder time autocomplete
+            dday_cog = dday.DDayCog(fake_bot)
+            r_choices_empty = await dday_cog._ac_reminder_time(inter_user, "")
+            self.assertTrue(1 <= len(r_choices_empty) <= 25)
+            r_choices_custom = await dday_cog._ac_reminder_time(inter_user, "45분 뒤")
+            self.assertTrue(len(r_choices_custom) >= 1)
+            self.assertEqual(r_choices_custom[0].value, "45분 뒤")
+            self.assertIn("45분 뒤", r_choices_custom[0].name)
+
+            # 7) meal recommendation reroll avoids repeating current item
+            mv = dashboard.MasterDashboardView(user=normal_user, data={})
+            mv._meal_recommendations = {
+                meal: opts[0]
+                for meal, opts in dashboard._MEAL_RECOMMENDATION_OPTIONS.items()
+            }
+            prev_all = dict(mv._meal_recommendations)
+            with patch.object(core, "safe_edit_response", new=AsyncMock()):
+                await mv._reroll_meal_recommendation(types.SimpleNamespace(), "breakfast")
+                self.assertNotEqual(mv._meal_recommendations["breakfast"], prev_all["breakfast"])
+                prev_before_all = dict(mv._meal_recommendations)
+                await mv._sub_meal_recommend_all(types.SimpleNamespace())
+                for meal in dashboard._MEAL_RECOMMENDATION_OPTIONS:
+                    self.assertNotEqual(mv._meal_recommendations[meal], prev_before_all[meal])
+
+        asyncio.run(_check_autocompletes())
+
 
 if __name__ == "__main__":
     unittest.main()

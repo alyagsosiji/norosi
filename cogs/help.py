@@ -41,7 +41,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/설정",
         "perm": "user",
         "settings_path": "⚙️ /설정 홈 (일반·고급·미니게임·개인)",
-        "desc": "대시보드와 메뉴를 하나로 통합한 컴포넌트 V2 스타일 올인원 설정 허브! [🌐 일반 · ⚙️ 고급 · 🎮 미니게임 · 👤 개인] 4대 분류, 개인 커스텀 즐겨찾기 단축바, [⬅️ 뒤로가기], 15페이지 통합 페이지네이션으로 92개 전 기능을 누락 없이 제어합니다.",
+        "desc": "대시보드와 메뉴를 하나로 통합한 컴포넌트 V2 스타일 올인원 설정 허브! [🌐 일반 · ⚙️ 고급 · 🎮 미니게임 · 👤 개인] 4대 분류, 개인 커스텀 즐겨찾기 단축바, [⬅️ 뒤로가기], 15페이지 통합 페이지네이션으로 93개 전 기능을 누락 없이 제어합니다.",
         "params": "카테고리: [홈/일반/고급/미니게임/개인(선택)]",
         "example": "/설정",
         "source": "cogs/dashboard.py",
@@ -56,6 +56,17 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "params": "카테고리: [카테고리(선택)] 검색: [검색어(선택)]",
         "example": "/도움말 카테고리:admin",
         "source": "cogs/help.py",
+    },
+    {
+        "category": "games",
+        "cat_label": "🎲 미니게임 & 파티 모집 & 날씨",
+        "name": "아침·점심·저녁 추천",
+        "perm": "user",
+        "settings_path": "👤 개인 3p > 🍽️ 아침·점심·저녁 추천",
+        "desc": "한국에서 쉽게 먹을 수 있는 메뉴를 아침·점심·저녁별로 직전 메뉴 중복 없이 랜덤 추천합니다.",
+        "params": "없음 (/설정 버튼 실행)",
+        "example": "/설정 검색:식사추천",
+        "source": "cogs/dashboard.py",
     },
     {
         "category": "admin",
@@ -74,7 +85,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "/로그채널설정",
         "perm": "admin",
         "settings_path": "⚙️ 고급 2p > 📜 실시간 감사로그",
-        "desc": "[서버 관리자] 7대 카테고리(Mod/Admin·Channels·Messages·Members·Voice·Roles·Server)별 전용 수신 채널·ON/OFF 및 35개 세부 감지 항목 설정 (전용 웹훅 `무로시` 발송 · 봇에 `웹훅 관리` 권한 필요, 실행자·상세 사유·삭제된 원본 내용 자동 복원, 봇 메시지 삭제 자동 제외)",
+        "desc": "[서버 관리자] 7대 카테고리(Mod/Admin·Channels·Messages·Members·Voice·Roles·Server)별 전용 수신 채널·ON/OFF·제외채널(로그 감지 제외)·35개 세부 감지 항목 설정 (전용 웹훅 `무로시` 발송 · 봇에 `웹훅 관리` 권한 필요, 실행자·상세 사유·삭제된 원본 내용 자동 복원, 봇 메시지 삭제 자동 제외)",
         "params": "채널: [#채널] 카테고리: [카테고리(선택)] 상태: [활성화/비활성화]",
         "example": "/로그채널설정 채널:#서버-로그 카테고리:messages 상태:활성화",
         "source": "cogs/logger.py",
@@ -1795,6 +1806,31 @@ _CORE_SLASH_DISPLAY_SET = frozenset({
 _RE_HELP_PERM_PREFIX = re.compile(r"^\[(?:서버\s*관리자|봇\s*주인(?:\s*전용)?)\]\s*")
 
 
+_HELP_SYNONYM_MAP: Dict[str, tuple[str, ...]] = {
+    "밥": ("식사", "아침", "점심", "저녁", "추천"),
+    "식사": ("아침", "점심", "저녁", "추천"),
+    "점메추": ("식사", "점심", "추천"),
+    "저메추": ("식사", "저녁", "추천"),
+    "메뉴": ("식사", "추천"),
+    "프세카": ("프로세카", "세카이", "가챠"),
+    "pjsk": ("프로세카", "세카이"),
+    "붕스": ("스타레일", "워프"),
+    "hsr": ("스타레일", "워프"),
+    "출첵": ("출석", "출석체크", "달력"),
+    "어항": ("수족관", "낚시"),
+    "청소": ("메시지청소", "삭제"),
+    "최애": ("오시", "프로필"),
+    "브금": ("음악", "플리", "라디오"),
+    "노래": ("음악", "플리", "라디오"),
+    "공부": ("뽀모도로", "스터디", "목표"),
+    "문의": ("티켓", "건의"),
+    "디데이": ("d-day", "전광판"),
+    "순위": ("랭킹",),
+    "제외채널": ("감사로그", "제외", "로그"),
+    "제외": ("감사로그", "제외채널"),
+}
+
+
 def _filter_catalog(category: str = "all", search_kw: str = "", perm_filter: str = "all") -> List[Dict[str, Any]]:
     filtered = COMMAND_CATALOG
     if category != "all":
@@ -1804,10 +1840,17 @@ def _filter_catalog(category: str = "all", search_kw: str = "", perm_filter: str
     if search_kw.strip():
         kw = search_kw.strip().lower()
         kw_compact = kw.replace(" ", "")
+        variants = {kw}
+        for syn in _HELP_SYNONYM_MAP.get(kw, ()):
+            variants.add(syn.lower())
+        if kw_compact != kw:
+            for syn in _HELP_SYNONYM_MAP.get(kw_compact, ()):
+                variants.add(syn.lower())
         out = []
         for c in filtered:
             blob = f"{c['name']} {c['desc']} {c['example']} {c['cat_label']} {c.get('settings_path', '')}".lower()
-            if kw in blob or (kw_compact and kw_compact in blob.replace(" ", "")):
+            blob_compact = blob.replace(" ", "")
+            if any((v in blob) or (v.replace(" ", "") and v.replace(" ", "") in blob_compact) for v in variants):
                 out.append(c)
         filtered = out
     return filtered
@@ -2301,7 +2344,7 @@ class HelpCategoryView(core.SafeView):
 
     @discord.ui.button(label="검색", style=discord.ButtonStyle.secondary, row=1)
     async def search_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(HelpSearchModal(self))
+        await core.safe_send_modal(interaction, HelpSearchModal(self))
 
     # Row 2: 페이지네이션 & 통합 설정(/설정) 바로가기
     @discord.ui.button(label="◀", style=discord.ButtonStyle.secondary, row=2)
@@ -2349,6 +2392,28 @@ class HelpCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    async def _ac_help_search(
+        self,
+        interaction: discord.Interaction,
+        current: str,
+    ) -> List[app_commands.Choice[str]]:
+        kw = (current or "").strip()
+        items = _filter_catalog(category="all", search_kw=kw) if kw else COMMAND_CATALOG[:25]
+        choices: List[app_commands.Choice[str]] = []
+        seen_vals: set[str] = set()
+        for c in items:
+            val = str(c.get("name") or "").strip()[:100]
+            if not val or val in seen_vals:
+                continue
+            badge = PERM_SHORT_BADGE.get(c.get("perm", "user"), "[👤일반]")
+            desc = str(c.get("desc") or "").strip().replace("\n", " ")[:45]
+            label = f"{badge} {val} — {desc}"[:100] if desc else f"{badge} {val}"[:100]
+            choices.append(app_commands.Choice(name=label, value=val))
+            seen_vals.add(val)
+            if len(choices) >= 25:
+                break
+        return choices[:25]
+
     @app_commands.command(
         name="도움말",
         description="📖 norosi 기능 및 /설정 카테고리·권한별 도움말",
@@ -2376,6 +2441,7 @@ class HelpCog(commands.Cog):
             app_commands.Choice(name="🎵 음악 & 플레이리스트", value="music"),
         ]
     )
+    @app_commands.autocomplete(search=_ac_help_search)
     async def help_cmd(
         self,
         interaction: discord.Interaction,

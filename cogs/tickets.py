@@ -502,7 +502,7 @@ async def _handle_open_ticket_click(interaction: discord.Interaction) -> None:
     if not allowed:
         await core.safe_send_response(interaction, err_msg, ephemeral=True)
         return
-    await interaction.response.send_modal(TicketCreateModal())
+    await core.safe_send_modal(interaction, TicketCreateModal())
 
 
 async def _handle_ticket_claim(interaction: discord.Interaction, view: Any) -> None:
@@ -553,7 +553,7 @@ async def _handle_ticket_add_member(interaction: discord.Interaction) -> None:
             ephemeral=True,
         )
         return
-    await interaction.response.send_modal(TicketMemberModal())
+    await core.safe_send_modal(interaction, TicketMemberModal())
 
 
 async def _handle_ticket_close(interaction: discord.Interaction, view: Any) -> None:
@@ -1096,6 +1096,7 @@ class TicketPanelV2View(core.SafeLayoutView):
 
 
 class TicketControlView(core.SafeView):
+    _v2_hero_cta = ("btn_claim",)
     def __init__(self):
         super().__init__(timeout=None)
 
@@ -1539,8 +1540,7 @@ class TicketConfigRoleView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
             return
         cur_cfg = ticket_core.get_ticket_config(gid)
-        await interaction.response.send_modal(
-            TicketButtonLabelModal(
+        await core.safe_send_modal(interaction, TicketButtonLabelModal(
                 guild_id=gid,
                 current_label=cur_cfg.get("button_label") or ticket_core.DEFAULT_TICKET_BUTTON_LABEL,
                 config_view=self,

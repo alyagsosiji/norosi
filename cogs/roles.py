@@ -671,7 +671,7 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패�
         try:
             panel_msg = await out_channel.send(view=v2_panel)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 메시지 발행 실패: `{e}`", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="메시지 발행"), ephemeral=True)
             return
 
         # 이모지가 입력된 경우 리액션도 추가
@@ -711,6 +711,7 @@ class ReactionRoleBuilderView(core.SafeView):
     """역할-이모지 매핑을 추가하고 최종 발행하는 빌더 뷰"""
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
+    _v2_hero_cta = ("publish_btn",)
     def __init__(self, studio_view: "ReactionRoleStudioView", title: str, description: str, mode: str):
         super().__init__(timeout=600)
         self.studio_view = studio_view
@@ -777,7 +778,7 @@ class ReactionRoleBuilderView(core.SafeView):
         if len(self.roles_list) >= 20:
             await core.safe_send_response(interaction, "❌ 하나의 패널에는 최대 20개까지만 역할을 등록할 수 있습니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(AddRoleMappingModal(self))
+        await core.safe_send_modal(interaction, AddRoleMappingModal(self))
 
     @discord.ui.button(label="🧹 마지막 매핑 삭제", style=discord.ButtonStyle.secondary, row=1)
     async def pop_role_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1305,15 +1306,15 @@ class ReactionRoleStudioView(core.SafeView):
 
     @discord.ui.button(label="🚀 간편 역할 버튼 패널", style=discord.ButtonStyle.primary, row=0)
     async def quick_button_panel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(QuickRoleButtonModal())
+        await core.safe_send_modal(interaction, QuickRoleButtonModal())
 
     @discord.ui.button(label="➕ 새 패널 발행", style=discord.ButtonStyle.success, row=0)
     async def create_panel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(ReactionRolePanelModal(self))
+        await core.safe_send_modal(interaction, ReactionRolePanelModal(self))
 
     @discord.ui.button(label="🔗 기존 메시지에 연결", style=discord.ButtonStyle.secondary, row=0)
     async def attach_existing_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(AttachExistingMessageModal(self))
+        await core.safe_send_modal(interaction, AttachExistingMessageModal(self))
 
     @discord.ui.button(label="📋 등록 목록 & 관리", style=discord.ButtonStyle.secondary, row=1)
     async def list_panels_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2557,7 +2558,7 @@ class Roles(commands.Cog, name="역할"):
             return
 
         target_ch = 채널 or interaction.channel
-        await interaction.response.send_modal(QuickRoleButtonModal(target_channel=target_ch))
+        await core.safe_send_modal(interaction, QuickRoleButtonModal(target_channel=target_ch))
 
     @app_commands.command(name="역할버튼생성", description="[관리자 전용] 제목, 본문, 버튼 이름과 이모지를 지정해 역할 버튼 패널을 발행합니다.")
     @app_commands.describe(

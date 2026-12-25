@@ -644,6 +644,7 @@ class ShowcaseView(core.SafeView):
 # 5. 🎲 채널 즉석 미니 대전 (주사위 대결 & 초성 퀴즈)
 # ==========================================
 class DiceDuelView(core.SafeView):
+    _v2_hero_cta = ("btn_roll",)
     def __init__(self, host: Optional[discord.abc.User] = None, bet: int = 0):
         super().__init__(timeout=300)
         self.host = host
@@ -761,6 +762,7 @@ class ChosungAnswerModal(core.SafeModal, title="🔤 초성 퀴즈 정답 제출
 
 
 class ChosungQuizView(core.SafeView):
+    _v2_hero_cta = ("btn_answer",)
     def __init__(self, host: Optional[discord.abc.User] = None):
         super().__init__(timeout=300)
         self.host = host
@@ -835,7 +837,7 @@ class ChosungQuizView(core.SafeView):
         if self.solved:
             await core.safe_send_response(interaction, "✅ 이미 맞힌 문제입니다.", ephemeral=True)
             return
-        await interaction.response.send_modal(ChosungAnswerModal(self))
+        await core.safe_send_modal(interaction, ChosungAnswerModal(self))
 
     @discord.ui.button(label="💡 힌트 보기", style=discord.ButtonStyle.primary, row=0)
     async def btn_hint(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -887,6 +889,7 @@ class ChosungQuizView(core.SafeView):
 
 class OXQuizView(core.SafeView):
     """채널 멤버 누구나 참여하는 실시간 OX 퀴즈"""
+    _v2_hero_cta = ("btn_o",)
 
     def __init__(self, host: discord.abc.User):
         super().__init__(timeout=300)
@@ -1022,7 +1025,7 @@ class NumberBaseballView(core.SafeView):
     async def btn_guess(self, interaction: discord.Interaction, button: discord.ui.Button):
         if self.finished:
             return await core.safe_send_response(interaction, "✅ 이미 종료된 게임입니다.", ephemeral=True)
-        await interaction.response.send_modal(BaseballGuessModal(self))
+        await core.safe_send_modal(interaction, BaseballGuessModal(self))
 
     @discord.ui.button(label="🔄 새 게임 (3자리)", style=discord.ButtonStyle.primary, row=0)
     async def btn_new3(self, interaction: discord.Interaction, button: discord.ui.Button):

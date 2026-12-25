@@ -184,6 +184,7 @@ def build_user_profile_embed(
 
 
 class UserProfileInspectView(core.SafeView):
+    _v2_hero_cta = ("btn_png_card",)
     def __init__(self, author_id: int = 0, target_user: Optional[discord.abc.User] = None):
         super().__init__(timeout=600)
         self.author_id = author_id
@@ -264,7 +265,7 @@ class UserProfileInspectView(core.SafeView):
             embed = build_user_profile_embed(sel_inter, picked, data, live_msg_bonus=live_bonus)
             await core.safe_edit_response(sel_inter, embed=embed, view=self)
         except Exception as e:
-            await core.safe_send_response(sel_inter, f"❌ 멤버 프로필 조회 중 오류가 발생했습니다: {e}", ephemeral=True)
+            await core.safe_send_response(sel_inter, core.format_user_error(e, action="멤버 프로필 조회"), ephemeral=True)
 
     @discord.ui.button(label="🪪 통합 카드", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:UserProfileInspectView:png_card")
     async def btn_png_card(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -274,7 +275,7 @@ class UserProfileInspectView(core.SafeView):
             target = self._resolve_target(interaction)
             await economy._send_profile_card(interaction.followup.send, target, interaction.guild_id or 0)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 통합 프로필 카드 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="통합 프로필 카드 조회"), ephemeral=True)
 
     @discord.ui.button(label="🎸 프세카", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:sekai")
     async def btn_sekai_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -286,7 +287,7 @@ class UserProfileInspectView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 프로세카 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 프로세카 프로필 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="프로세카 프로필 조회"), ephemeral=True)
 
     @discord.ui.button(label="🌠 원신", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:genshin")
     async def btn_gi_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -298,7 +299,7 @@ class UserProfileInspectView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 원신 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 원신 프로필 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="원신 프로필 조회"), ephemeral=True)
 
     @discord.ui.button(label="🚄 스타레일", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:hsr")
     async def btn_hsr_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -310,7 +311,7 @@ class UserProfileInspectView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 스타레일 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 스타레일 프로필 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="스타레일 프로필 조회"), ephemeral=True)
 
     @discord.ui.button(label="🎣 낚시", style=discord.ButtonStyle.secondary, row=1, custom_id="norosi:UserProfileInspectView:fishing")
     async def btn_fish_prof(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -322,7 +323,7 @@ class UserProfileInspectView(core.SafeView):
             else:
                 await core.safe_send_response(interaction, "❌ 낚시 모듈을 찾을 수 없습니다.", ephemeral=True)
         except Exception as e:
-            await core.safe_send_response(interaction, f"❌ 낚시 프로필 조회 오류: {e}", ephemeral=True)
+            await core.safe_send_response(interaction, core.format_user_error(e, action="낚시 프로필 조회"), ephemeral=True)
 
 
 _STAFF_ROLE_PERM_ATTRS = (
@@ -2385,7 +2386,7 @@ class RecruitLobbyView(core.SafeView):
             await core.safe_send_response(interaction, content="❌ 방장 또는 서버 관리자만 모집 정보를 수정할 수 있습니다.", ephemeral=True)
             return
 
-        await interaction.response.send_modal(RecruitEditModal(self))
+        await core.safe_send_modal(interaction, RecruitEditModal(self))
 
     @discord.ui.button(label="📣 파티원 호출", style=discord.ButtonStyle.primary, row=1)
     async def ping_members_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -2724,7 +2725,7 @@ class SponsorView(core.SafeView):
                 ephemeral=True,
             )
             return
-        await interaction.response.send_modal(SupporterHallOfFameModal(self, st))
+        await core.safe_send_modal(interaction, SupporterHallOfFameModal(self, st))
 
 
 async def _send_supporter_welcome_dm(bot, user_id: int, status: dict) -> bool:
@@ -3339,11 +3340,11 @@ class SupporterManageView(core.SafeView):
 
     @discord.ui.button(label="ID입력", style=discord.ButtonStyle.primary, row=3)
     async def btn_open_custom_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(SupporterCustomModal(self))
+        await core.safe_send_modal(interaction, SupporterCustomModal(self))
 
     @discord.ui.button(label="검색", style=discord.ButtonStyle.secondary, row=3)
     async def btn_open_search_modal(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(SupporterSearchFilterModal(self))
+        await core.safe_send_modal(interaction, SupporterSearchFilterModal(self))
 
     @discord.ui.button(label="◀", style=discord.ButtonStyle.secondary, row=4)
     async def btn_prev_page(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5278,8 +5279,7 @@ class StatsCog(commands.Cog):
         # 2. 유형·제목·내용·이메일 중 하나라도 입력되었으면 작성 창을 바로 열어(기존 입력 자동 채움) 편의성 극대화
         if 유형 or 제목 or 내용 or (이메일 is not None):
             is_anon = (유형.value == "anonymous") if isinstance(유형, app_commands.Choice) else (유형 == "anonymous")
-            await interaction.response.send_modal(
-                SuggestionSubmitModal(
+            await core.safe_send_modal(interaction, SuggestionSubmitModal(
                     self.bot,
                     is_anonymous=is_anon,
                     initial_title=제목 or "",
@@ -5486,7 +5486,7 @@ class StatsCog(commands.Cog):
 
         # 옵션 없이 /모집 만 실행한 경우 -> 직접 작성할 수 있는 팝업 창(Modal) 띄우기
         if not 게임:
-            await interaction.response.send_modal(RecruitModal())
+            await core.safe_send_modal(interaction, RecruitModal())
             return
 
         # 슬래시 옵션에 직접 텍스트로 작성하여 실행한 경우
@@ -5606,7 +5606,7 @@ class WeatherRefreshView(core.SafeView):
 
     @discord.ui.button(label="🌏 다른 지역 검색", style=discord.ButtonStyle.secondary, row=0)
     async def search_region_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(WeatherRegionSearchModal(self))
+        await core.safe_send_modal(interaction, WeatherRegionSearchModal(self))
 
 
 class WeatherRegionSearchModal(core.SafeModal, title="🌏 실시간 기상 & 미세먼지 지역 검색"):
@@ -5822,7 +5822,7 @@ class WordChainGameView(core.SafeView):
         if interaction.user.id != self.turn_user.id:
             await core.safe_send_response(interaction, content=f"⏳ 지금은 **{self.turn_user.display_name}**님의 차례입니다!", ephemeral=True)
             return
-        await interaction.response.send_modal(WordChainInputModal(self))
+        await core.safe_send_modal(interaction, WordChainInputModal(self))
 
     @discord.ui.button(label="🏳️ 기권", style=discord.ButtonStyle.danger, row=0)
     async def surrender_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -5881,7 +5881,7 @@ class WordChainGameView(core.SafeView):
 
     @discord.ui.button(label="⚙️ 맞춤 설정", style=discord.ButtonStyle.secondary, row=0)
     async def custom_setup_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(WordChainCustomSetupModal(self))
+        await core.safe_send_modal(interaction, WordChainCustomSetupModal(self))
 
 
 class WordChainCustomSetupModal(core.SafeModal, title="⚙️ 끝말잇기 맞춤 설정 (유저대결 / 시작단어)"):
@@ -6067,7 +6067,7 @@ class RussianRouletteView(core.SafeView):
 
     @discord.ui.button(label="⚙️ 탄환 수 변경", style=discord.ButtonStyle.secondary, row=0)
     async def custom_roulette_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(RouletteCustomSetupModal(self))
+        await core.safe_send_modal(interaction, RouletteCustomSetupModal(self))
 
 
 class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 탄환 수 설정"):
@@ -6265,7 +6265,7 @@ class SuggestionOwnerReplyModal(core.SafeModal):
             )
             return
         except Exception as e:
-            await interaction.followup.send(f"⚠️ DM 답장 전송 중 오류: `{e}`", ephemeral=True)
+            await interaction.followup.send(core.format_user_error(e, action="️ DM 답장 전송"), ephemeral=True)
             return
 
         s_id = self.reply_view.sugg_id
@@ -6343,7 +6343,7 @@ class SuggestionOwnerReplyView(core.SafeView):
                 ephemeral=True,
             )
             return
-        await interaction.response.send_modal(SuggestionOwnerReplyModal(self))
+        await core.safe_send_modal(interaction, SuggestionOwnerReplyModal(self))
 
 
 async def save_and_notify_suggestion(
@@ -6772,8 +6772,7 @@ class SuggestionTypeSelectView(core.SafeView):
 
     @discord.ui.button(label="공개 건의", style=discord.ButtonStyle.primary, emoji="📢", row=1)
     async def public_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(
-            SuggestionSubmitModal(
+        await core.safe_send_modal(interaction, SuggestionSubmitModal(
                 self.bot or interaction.client,
                 is_anonymous=False,
                 category=self.category,
@@ -6784,8 +6783,7 @@ class SuggestionTypeSelectView(core.SafeView):
 
     @discord.ui.button(label="익명 건의", style=discord.ButtonStyle.secondary, emoji="🔒", row=1)
     async def anon_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(
-            SuggestionSubmitModal(
+        await core.safe_send_modal(interaction, SuggestionSubmitModal(
                 self.bot or interaction.client,
                 is_anonymous=True,
                 category=self.category,

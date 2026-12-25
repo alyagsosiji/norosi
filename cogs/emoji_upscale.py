@@ -2224,7 +2224,7 @@ class EmojiUpscaleConfigView(core.SafeView):
                 ephemeral=True,
             )
             return
-        await interaction.response.send_modal(EmoteCdnConfigModal(self))
+        await core.safe_send_modal(interaction, EmoteCdnConfigModal(self))
 
 
 # ==========================================

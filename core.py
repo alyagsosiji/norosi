@@ -490,6 +490,99 @@ def redact_secrets(text: str) -> str:
     return out
 
 
+DISCORD_PERM_KO_MAP: dict[str, str] = {
+    "administrator": "관리자",
+    "manage_guild": "서버 관리",
+    "manage_channels": "채널 관리",
+    "manage_roles": "역할 관리",
+    "manage_messages": "메시지 관리",
+    "manage_webhooks": "웹훅 관리",
+    "manage_nicknames": "별명 관리",
+    "manage_threads": "스레드 관리",
+    "manage_expressions": "이모지·스티커 관리",
+    "manage_emojis": "이모지·스티커 관리",
+    "manage_emojis_and_stickers": "이모지·스티커 관리",
+    "manage_events": "이벤트 관리",
+    "kick_members": "멤버 추방",
+    "ban_members": "멤버 차단",
+    "moderate_members": "멤버 타임아웃",
+    "view_audit_log": "감사 로그 보기",
+    "view_channel": "채널 보기",
+    "send_messages": "메시지 보내기",
+    "send_messages_in_threads": "스레드에서 메시지 보내기",
+    "embed_links": "링크 임베드",
+    "attach_files": "파일 첨부",
+    "read_message_history": "메시지 기록 보기",
+    "add_reactions": "반응 추가",
+    "mention_everyone": "@everyone 멘션",
+    "connect": "음성 연결",
+    "speak": "말하기",
+    "mute_members": "멤버 마이크 끄기",
+    "deafen_members": "멤버 헤드셋 끄기",
+    "move_members": "멤버 이동",
+    "create_instant_invite": "초대 코드 만들기",
+}
+
+
+def format_missing_permissions_ko(perms: Any) -> str:
+    """디스코드 권한 키 목록을 읽기 쉬운 한국어 권한명 문자열로 변환합니다."""
+    if not perms:
+        return "필요한 권한"
+    labels: list[str] = []
+    seen: set[str] = set()
+    for p in perms:
+        key = str(p or "").strip()
+        if not key:
+            continue
+        ko = DISCORD_PERM_KO_MAP.get(key, key)
+        if ko not in seen:
+            seen.add(ko)
+            labels.append(f"`{ko}`")
+    return ", ".join(labels) if labels else "필요한 권한"
+
+
+def format_user_error(error: Exception, action: str = "") -> str:
+    """예외를 시크릿이 마스킹된 친절하고 행동 가능한 한국어 안내 메시지로 변환합니다."""
+    prefix = f"**{action}** " if action else ""
+    if isinstance(error, discord.Forbidden):
+        return (
+            f"❌ {prefix}봇에 필요한 채널/서버 권한이 부족해요.\n"
+            "-# 서버 관리자에게 봇 권한(메시지·임베드·역할·웹훅 관리 등)을 확인해 달라고 요청해 주세요."
+        )
+    if isinstance(error, discord.NotFound):
+        return (
+            f"⌛ {prefix}대상을 찾을 수 없거나 요청 유효 시간이 지났어요.\n"
+            "-# 화면을 새로 열거나 잠시 후 다시 시도해 주세요."
+        )
+    if isinstance(error, discord.HTTPException):
+        if getattr(error, "status", None) == 429:
+            return (
+                f"⏳ {prefix}요청이 잠시 몰려 제한(Rate Limit)이 걸렸어요.\n"
+                "-# 2~3초 뒤에 다시 시도해 주세요."
+            )
+        return (
+            f"⚠️ {prefix}디스코드 서버와 통신 중 일시적인 오류가 발생했어요.\n"
+            "-# 잠시 후 다시 시도해 주세요."
+        )
+    if isinstance(error, (asyncio.TimeoutError, TimeoutError)):
+        return (
+            f"⌛ {prefix}응답 대기 시간이 초과되었어요.\n"
+            "-# 네트워크 상태를 확인한 뒤 잠시 후 다시 시도해 주세요."
+        )
+    if isinstance(error, ValueError):
+        raw_val = redact_secrets(str(error)).strip()
+        if raw_val and len(raw_val) <= 140 and any("\uac00" <= ch <= "\ud7a3" for ch in raw_val):
+            first_line = raw_val.splitlines()[0][:140]
+            return f"⚠️ {prefix}{first_line}"
+        return f"⚠️ {prefix}입력 형식을 확인한 뒤 다시 시도해 주세요."
+    raw_msg = redact_secrets(str(error)).strip()
+    safe_err = raw_msg.splitlines()[0][:140] if raw_msg else type(error).__name__
+    return (
+        f"⚠️ {prefix}처리 중 일시적인 오류가 발생했어요.\n"
+        f"-# 잠시 후 다시 시도해 주세요. (`{safe_err}`)"
+    )
+
+
 _ALLOWED_MUSIC_DOMAINS = (
     "youtube.com",
     "www.youtube.com",
@@ -684,7 +777,10 @@ async def safe_send_modal(interaction: discord.Interaction, modal: discord.ui.Mo
     if getattr(interaction, "_norosi_expired_10062", False):
         return False
     resp = getattr(interaction, "response", None)
-    if resp is None or resp.is_done():
+    if resp is None:
+        return False
+    is_done_fn = getattr(resp, "is_done", None)
+    if callable(is_done_fn) and is_done_fn() is True:
         return False
     try:
         await resp.send_modal(modal)
@@ -1943,19 +2039,9 @@ class SafeView(discord.ui.View):
             return
         print(f"⚠️ [UI View 버튼 오류] {type(self).__name__}.{item_label}: {type(error).__name__}: {error}", flush=True)
         traceback.print_exc()
-        if isinstance(error, discord.Forbidden):
-            msg = "❌ 봇에 이 채널·역할을 제어할 권한이 부족해요.\n-# 서버 관리자에게 봇 권한(메시지·임베드·역할 관리)을 확인해 달라고 요청해 주세요."
-        elif isinstance(error, discord.NotFound):
-            msg = "⌛ 이 버튼 메뉴의 유효 시간이 지났어요.\n-# `/설정` 또는 해당 명령어를 다시 입력해 새 화면을 열어 주세요!"
-        elif isinstance(error, discord.HTTPException):
-            if getattr(error, "status", None) == 429:
-                msg = "⏳ 잠시 요청이 몰려 제한(Rate Limit)이 걸렸어요.\n-# 2~3초 뒤에 버튼을 다시 눌러 주세요!"
-            else:
-                msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했어요.\n-# 잠시 후 버튼을 다시 눌러 주세요."
-        else:
+        if not isinstance(error, (discord.Forbidden, discord.NotFound, discord.HTTPException)):
             record_runtime_error(f"{type(self).__name__}.{item_label}", error)
-            safe_err = redact_secrets(str(error))[:160]
-            msg = f"⚠️ 버튼 처리 중 일시적인 오류가 발생했어요.\n-# 잠시 후 다시 시도하거나 문제가 계속되면 관리자에게 알려주세요. (`{safe_err}`)"
+        msg = format_user_error(error, action="버튼 처리")
         try:
             await safe_send_response(interaction, msg, ephemeral=True)
         except Exception:
@@ -2137,19 +2223,9 @@ class SafeLayoutView(discord.ui.LayoutView):
             return
         print(f"⚠️ [UI LayoutView 버튼 오류] {type(self).__name__}.{item_label}: {type(error).__name__}: {error}", flush=True)
         traceback.print_exc()
-        if isinstance(error, discord.Forbidden):
-            msg = "❌ 봇에 이 채널·역할을 제어할 권한이 부족해요.\n-# 서버 관리자에게 봇 권한(메시지·임베드·역할 관리)을 확인해 달라고 요청해 주세요."
-        elif isinstance(error, discord.NotFound):
-            msg = "⌛ 이 버튼 메뉴의 유효 시간이 지났어요.\n-# `/설정` 또는 해당 명령어를 다시 입력해 새 화면을 열어 주세요!"
-        elif isinstance(error, discord.HTTPException):
-            if getattr(error, "status", None) == 429:
-                msg = "⏳ 잠시 요청이 몰려 제한(Rate Limit)이 걸렸어요.\n-# 2~3초 뒤에 버튼을 다시 눌러 주세요!"
-            else:
-                msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했어요.\n-# 잠시 후 버튼을 다시 눌러 주세요."
-        else:
+        if not isinstance(error, (discord.Forbidden, discord.NotFound, discord.HTTPException)):
             record_runtime_error(f"{type(self).__name__}.{item_label}", error)
-            safe_err = redact_secrets(str(error))[:160]
-            msg = f"⚠️ 버튼 처리 중 일시적인 오류가 발생했어요.\n-# 잠시 후 다시 시도하거나 문제가 계속되면 관리자에게 알려주세요. (`{safe_err}`)"
+        msg = format_user_error(error, action="버튼 처리")
         try:
             await safe_send_response(interaction, msg, ephemeral=True)
         except Exception:
@@ -4049,19 +4125,9 @@ class SafeModal(discord.ui.Modal):
             print(f"ℹ️ [중복 모달 응답 무시(40060)] {type(self).__name__}: 이미 처리된 인터랙션입니다.", flush=True)
             return
         print(f"⚠️ [UI Modal 입력 오류]: {error}", flush=True)
-        if isinstance(error, discord.Forbidden):
-            msg = "❌ 봇에 이 작업을 수행할 채널/서버 권한이 부족합니다."
-        elif isinstance(error, discord.NotFound):
-            msg = "⌛ 요청이 만료되었습니다. 창을 다시 열어 시도해 주세요."
-        elif isinstance(error, discord.HTTPException):
-            if getattr(error, "status", None) == 429:
-                msg = "⏳ 디스코드 요청 제한(Rate Limit)이 잠시 발생했습니다. 2~3초 뒤 다시 제출해 주세요."
-            else:
-                msg = "⚠️ 디스코드 서버와 통신 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."
-        else:
+        if not isinstance(error, (discord.Forbidden, discord.NotFound, discord.HTTPException)):
             record_runtime_error("SafeModal", error)
-            safe_err = redact_secrets(str(error))[:160]
-            msg = f"⚠️ 모달 제출 처리 중 일시적인 오류가 발생했습니다.\n-# 사유: `{safe_err}`"
+        msg = format_user_error(error, action="모달 제출")
         try:
             await safe_send_response(interaction, msg, ephemeral=True)
         except Exception:
