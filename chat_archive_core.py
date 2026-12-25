@@ -1,0 +1,974 @@
+"""서버별 채팅 내역 SQLite 아카이브 · 대화록(.txt/.json) 포맷터 · 기존 감사로그 역추출 엔진.
+
+모든 기록/조회는 `threading.RLock()`으로 직렬화되며 await 구간을 절대 점유하지 않습니다.
+기본적으로 아카이브 저장은 서버 관리자(Administrator / 서버 소유자)가 직접 켜는 Opt-in(OFF)입니다.
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import sqlite3
+import threading
+import time
+from typing import Any, Iterable, Optional
+
+import core
+
+_ARCHIVE_LOCK = threading.RLock()
+CHAT_ARCHIVE_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_archive.sqlite3")
+MAX_EXPORT_BYTES = 15 * 1024 * 1024  # 15 MiB (20 MiB 기본 업로드 한도 대비 여유 확보)
+
+_PRUNE_INTERVAL_INSERTS = 200
+_insert_counts: dict[int, int] = {}
+
+DEFAULT_RETENTION_DAYS = 90
+MIN_RETENTION_DAYS = 1
+MAX_RETENTION_DAYS = 3650
+
+DEFAULT_MAX_MESSAGES_PER_GUILD = 50000
+MIN_MAX_MESSAGES_PER_GUILD = 500
+MAX_MAX_MESSAGES_PER_GUILD = 200000
+
+_GUILD_ARCHIVE_CFG_KEY = "chat_archive_configs"
+
+
+def _connect(db_path: Optional[str] = None) -> sqlite3.Connection:
+    target = db_path or CHAT_ARCHIVE_DB_PATH
+    parent_dir = os.path.dirname(os.path.abspath(target))
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    conn = sqlite3.connect(target, timeout=5.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
+    return conn
+
+
+def init_db(db_path: Optional[str] = None) -> None:
+    """SQLite 아카이브 스키마 및 인덱스를 멱등하게 생성합니다."""
+    with _ARCHIVE_LOCK:
+        conn = _connect(db_path)
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS archived_channels (
+                    guild_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    channel_name TEXT NOT NULL DEFAULT '',
+                    parent_id INTEGER,
+                    is_deleted INTEGER NOT NULL DEFAULT 0,
+                    deleted_at INTEGER,
+                    last_message_at INTEGER,
+                    PRIMARY KEY (guild_id, channel_id)
+                );
+
+                CREATE TABLE IF NOT EXISTS archived_messages (
+                    message_id INTEGER PRIMARY KEY,
+                    guild_id INTEGER NOT NULL,
+                    channel_id INTEGER NOT NULL,
+                    channel_name TEXT NOT NULL DEFAULT '',
+                    author_id INTEGER NOT NULL,
+                    author_name TEXT NOT NULL DEFAULT '',
+                    author_display_name TEXT NOT NULL DEFAULT '',
+                    is_bot INTEGER NOT NULL DEFAULT 0,
+                    content TEXT NOT NULL DEFAULT '',
+                    attachments_json TEXT NOT NULL DEFAULT '[]',
+                    stickers_json TEXT NOT NULL DEFAULT '[]',
+                    embeds_summary TEXT NOT NULL DEFAULT '',
+                    reply_to_id INTEGER,
+                    created_at INTEGER NOT NULL,
+                    edited_at INTEGER,
+                    is_deleted INTEGER NOT NULL DEFAULT 0,
+                    deleted_at INTEGER
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_arch_msg_guild_ch_ts
+                    ON archived_messages (guild_id, channel_id, created_at, message_id);
+                CREATE INDEX IF NOT EXISTS idx_arch_msg_guild_ts
+                    ON archived_messages (guild_id, created_at);
+                CREATE INDEX IF NOT EXISTS idx_arch_msg_author
+                    ON archived_messages (author_id);
+                """
+            )
+        finally:
+            conn.close()
+
+
+# ==========================================
+# ⚙️ 서버별 아카이브 설정 정규화 & 필터링
+# ==========================================
+def _clamp_int(val: Any, default: int, lo: int, hi: int) -> int:
+    try:
+        parsed = int(str(val).strip()) if isinstance(val, str) else int(val)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, parsed))
+
+
+def normalize_archive_config(raw_cfg: Any) -> dict[str, Any]:
+    cfg = core.coerce_dict_like(raw_cfg) if isinstance(raw_cfg, dict) else {}
+    raw_excl = cfg.get("excluded_channel_ids", [])
+    if not isinstance(raw_excl, (list, tuple, set)):
+        raw_excl = []
+    excl_ids: list[int] = []
+    for item in raw_excl:
+        if type(item) is int and item > 0:
+            cid = item
+        elif isinstance(item, str) and item.strip().isdigit():
+            cid = int(item.strip())
+        else:
+            continue
+        if cid not in excl_ids:
+            excl_ids.append(cid)
+    return {
+        "enabled": bool(cfg.get("enabled", False)),
+        "include_bots": bool(cfg.get("include_bots", False)),
+        "retention_days": _clamp_int(
+            cfg.get("retention_days", DEFAULT_RETENTION_DAYS),
+            DEFAULT_RETENTION_DAYS,
+            MIN_RETENTION_DAYS,
+            MAX_RETENTION_DAYS,
+        ),
+        "max_messages_per_guild": _clamp_int(
+            cfg.get("max_messages_per_guild", DEFAULT_MAX_MESSAGES_PER_GUILD),
+            DEFAULT_MAX_MESSAGES_PER_GUILD,
+            MIN_MAX_MESSAGES_PER_GUILD,
+            MAX_MAX_MESSAGES_PER_GUILD,
+        ),
+        "excluded_channel_ids": excl_ids,
+        "auto_backup_on_channel_delete": bool(cfg.get("auto_backup_on_channel_delete", True)),
+    }
+
+
+def get_archive_config(data: dict | None, guild_id: int | str) -> dict[str, Any]:
+    raw = core.safe_get_dict(data if isinstance(data, dict) else {}, _GUILD_ARCHIVE_CFG_KEY, str(guild_id))
+    return normalize_archive_config(raw)
+
+
+def set_archive_config(data: dict, guild_id: int | str, **updates: Any) -> dict[str, Any]:
+    root = core.ensure_dict_path(data, _GUILD_ARCHIVE_CFG_KEY)
+    g_key = str(guild_id)
+    cur = normalize_archive_config(root.get(g_key))
+    for k, v in updates.items():
+        if v is not None and k in (
+            "enabled",
+            "include_bots",
+            "retention_days",
+            "max_messages_per_guild",
+            "excluded_channel_ids",
+            "auto_backup_on_channel_delete",
+        ):
+            cur[k] = v
+    normalized = normalize_archive_config(cur)
+    root[g_key] = normalized
+    return normalized
+
+
+def is_channel_archived(
+    guild_id: int | str,
+    channel_id: Optional[int],
+    parent_id: Optional[int],
+    data: dict | None,
+    *,
+    is_bot: bool = False,
+) -> bool:
+    """해당 채널의 메시지가 채팅 아카이브 저장 대상인지 판별합니다."""
+    if not guild_id or not channel_id:
+        return False
+    cfg = get_archive_config(data, guild_id)
+    if not cfg["enabled"]:
+        return False
+    if is_bot and not cfg["include_bots"]:
+        return False
+    excl = set(cfg["excluded_channel_ids"])
+    if int(channel_id) in excl:
+        return False
+    if parent_id and int(parent_id) in excl:
+        return False
+
+    # 감사로그 전용 채널 자체는 무한 재귀·중복 방지를 위해 제외
+    log_cfg = core.normalize_server_log_config(
+        core.safe_get_dict(data if isinstance(data, dict) else {}, "server_logs", str(guild_id))
+    )
+    if log_cfg.get("channel_id") and int(log_cfg["channel_id"]) == int(channel_id):
+        return False
+    log_ch_map = core.as_dict(log_cfg.get("channels"))
+    if any(v and int(v) == int(channel_id) for v in log_ch_map.values()):
+        return False
+    return True
+
+
+# ==========================================
+# 💾 SQLite CRUD & 보존 정책 정리
+# ==========================================
+def _to_json_list(val: Any) -> str:
+    if not val:
+        return "[]"
+    if isinstance(val, str):
+        return val
+    try:
+        return json.dumps(list(val), ensure_ascii=False)
+    except Exception:
+        return "[]"
+
+
+def _from_json_list(raw: Any) -> list[str]:
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        return [str(x) for x in raw if x]
+    try:
+        parsed = json.loads(str(raw))
+        return [str(x) for x in parsed if x] if isinstance(parsed, list) else []
+    except Exception:
+        return []
+
+
+def record_message(
+    *,
+    guild_id: int,
+    channel_id: int,
+    channel_name: str,
+    parent_id: Optional[int] = None,
+    message_id: int,
+    author_id: int,
+    author_name: str = "",
+    author_display_name: str = "",
+    is_bot: bool = False,
+    content: str = "",
+    attachments: Optional[Iterable[str]] = None,
+    stickers: Optional[Iterable[str]] = None,
+    embeds_summary: str = "",
+    reply_to_id: Optional[int] = None,
+    created_at: Optional[int] = None,
+    retention_days: int = DEFAULT_RETENTION_DAYS,
+    max_messages: int = DEFAULT_MAX_MESSAGES_PER_GUILD,
+    db_path: Optional[str] = None,
+) -> None:
+    """새 메시지를 SQLite 아카이브에 저장(UPSERT)하고 채널 메타데이터를 갱신합니다."""
+    if not guild_id or not channel_id or not message_id:
+        return
+    gid = int(guild_id)
+    cid = int(channel_id)
+    mid = int(message_id)
+    ts = int(created_at if created_at is not None else time.time())
+    safe_ch_name = str(channel_name or f"channel-{cid}")[:120]
+    safe_content = core.redact_secrets(str(content or ""))[:4000]
+    safe_embeds = core.redact_secrets(str(embeds_summary or ""))[:1000]
+    att_json = _to_json_list(attachments)
+    stk_json = _to_json_list(stickers)
+
+    should_prune = False
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            conn.execute(
+                """
+                INSERT INTO archived_channels (guild_id, channel_id, channel_name, parent_id, is_deleted, last_message_at)
+                VALUES (?, ?, ?, ?, 0, ?)
+                ON CONFLICT(guild_id, channel_id) DO UPDATE SET
+                    channel_name = CASE WHEN excluded.channel_name != '' THEN excluded.channel_name ELSE archived_channels.channel_name END,
+                    parent_id = COALESCE(excluded.parent_id, archived_channels.parent_id),
+                    last_message_at = MAX(COALESCE(archived_channels.last_message_at, 0), excluded.last_message_at)
+                """,
+                (gid, cid, safe_ch_name, int(parent_id) if parent_id else None, ts),
+            )
+            conn.execute(
+                """
+                INSERT INTO archived_messages (
+                    message_id, guild_id, channel_id, channel_name,
+                    author_id, author_name, author_display_name, is_bot,
+                    content, attachments_json, stickers_json, embeds_summary,
+                    reply_to_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(message_id) DO UPDATE SET
+                    content = excluded.content,
+                    attachments_json = excluded.attachments_json,
+                    stickers_json = excluded.stickers_json,
+                    embeds_summary = excluded.embeds_summary,
+                    channel_name = excluded.channel_name
+                """,
+                (
+                    mid,
+                    gid,
+                    cid,
+                    safe_ch_name,
+                    int(author_id or 0),
+                    str(author_name or "")[:100],
+                    str(author_display_name or author_name or "알 수 없음")[:100],
+                    1 if is_bot else 0,
+                    safe_content,
+                    att_json,
+                    stk_json,
+                    safe_embeds,
+                    int(reply_to_id) if reply_to_id else None,
+                    ts,
+                ),
+            )
+        finally:
+            conn.close()
+
+        cnt = _insert_counts.get(gid, 0) + 1
+        if cnt >= _PRUNE_INTERVAL_INSERTS:
+            _insert_counts[gid] = 0
+            should_prune = True
+        else:
+            _insert_counts[gid] = cnt
+
+    if should_prune:
+        prune_guild_archive(
+            gid,
+            retention_days=retention_days,
+            max_messages=max_messages,
+            db_path=db_path,
+        )
+
+
+def mark_message_edited(
+    message_id: int,
+    new_content: str,
+    *,
+    edited_at: Optional[int] = None,
+    attachments: Optional[Iterable[str]] = None,
+    embeds_summary: Optional[str] = None,
+    db_path: Optional[str] = None,
+) -> bool:
+    if not message_id:
+        return False
+    ts = int(edited_at if edited_at is not None else time.time())
+    safe_content = core.redact_secrets(str(new_content or ""))[:4000]
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            sets = ["content = ?", "edited_at = ?"]
+            params: list[Any] = [safe_content, ts]
+            if attachments is not None:
+                sets.append("attachments_json = ?")
+                params.append(_to_json_list(attachments))
+            if embeds_summary is not None:
+                sets.append("embeds_summary = ?")
+                params.append(core.redact_secrets(str(embeds_summary))[:1000])
+            params.append(int(message_id))
+            cur = conn.execute(
+                f"UPDATE archived_messages SET {', '.join(sets)} WHERE message_id = ?",
+                tuple(params),
+            )
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def mark_messages_deleted(
+    message_ids: Iterable[int],
+    *,
+    deleted_at: Optional[int] = None,
+    db_path: Optional[str] = None,
+) -> int:
+    ids = [int(mid) for mid in message_ids if mid]
+    if not ids:
+        return 0
+    ts = int(deleted_at if deleted_at is not None else time.time())
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            placeholders = ",".join("?" for _ in ids)
+            cur = conn.execute(
+                f"UPDATE archived_messages SET is_deleted = 1, deleted_at = ? WHERE message_id IN ({placeholders})",
+                (ts, *ids),
+            )
+            return cur.rowcount
+        finally:
+            conn.close()
+
+
+def mark_channel_deleted(
+    guild_id: int,
+    channel_id: int,
+    *,
+    channel_name: Optional[str] = None,
+    deleted_at: Optional[int] = None,
+    db_path: Optional[str] = None,
+) -> bool:
+    if not guild_id or not channel_id:
+        return False
+    ts = int(deleted_at if deleted_at is not None else time.time())
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            if channel_name:
+                cur = conn.execute(
+                    """
+                    UPDATE archived_channels
+                    SET is_deleted = 1, deleted_at = ?, channel_name = ?
+                    WHERE guild_id = ? AND channel_id = ?
+                    """,
+                    (ts, str(channel_name)[:120], int(guild_id), int(channel_id)),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE archived_channels
+                    SET is_deleted = 1, deleted_at = ?
+                    WHERE guild_id = ? AND channel_id = ?
+                    """,
+                    (ts, int(guild_id), int(channel_id)),
+                )
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def _row_to_msg_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "message_id": int(row["message_id"]),
+        "guild_id": int(row["guild_id"]),
+        "channel_id": int(row["channel_id"]),
+        "channel_name": str(row["channel_name"] or ""),
+        "author_id": int(row["author_id"]),
+        "author_name": str(row["author_name"] or ""),
+        "author_display_name": str(row["author_display_name"] or row["author_name"] or "알 수 없음"),
+        "is_bot": bool(row["is_bot"]),
+        "content": str(row["content"] or ""),
+        "attachments": _from_json_list(row["attachments_json"]),
+        "stickers": _from_json_list(row["stickers_json"]),
+        "embeds_summary": str(row["embeds_summary"] or ""),
+        "reply_to_id": int(row["reply_to_id"]) if row["reply_to_id"] else None,
+        "created_at": int(row["created_at"]),
+        "edited_at": int(row["edited_at"]) if row["edited_at"] else None,
+        "is_deleted": bool(row["is_deleted"]),
+        "deleted_at": int(row["deleted_at"]) if row["deleted_at"] else None,
+    }
+
+
+def list_archived_channels(
+    guild_id: int,
+    *,
+    deleted_only: bool = False,
+    limit: int = 50,
+    db_path: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    if not guild_id:
+        return []
+    safe_limit = max(1, min(200, int(limit or 50)))
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            where_del = "AND c.is_deleted = 1" if deleted_only else ""
+            rows = conn.execute(
+                f"""
+                SELECT
+                    c.channel_id,
+                    c.channel_name,
+                    c.parent_id,
+                    c.is_deleted,
+                    c.deleted_at,
+                    c.last_message_at,
+                    COUNT(m.message_id) AS message_count,
+                    MIN(m.created_at) AS first_at,
+                    MAX(m.created_at) AS newest_at
+                FROM archived_channels c
+                LEFT JOIN archived_messages m
+                    ON c.guild_id = m.guild_id AND c.channel_id = m.channel_id
+                WHERE c.guild_id = ? {where_del}
+                GROUP BY c.guild_id, c.channel_id
+                ORDER BY COALESCE(MAX(m.created_at), c.last_message_at, 0) DESC
+                LIMIT ?
+                """,
+                (int(guild_id), safe_limit),
+            ).fetchall()
+            return [
+                {
+                    "channel_id": int(r["channel_id"]),
+                    "channel_name": str(r["channel_name"] or f"channel-{r['channel_id']}"),
+                    "parent_id": int(r["parent_id"]) if r["parent_id"] else None,
+                    "is_deleted": bool(r["is_deleted"]),
+                    "deleted_at": int(r["deleted_at"]) if r["deleted_at"] else None,
+                    "last_message_at": int(r["newest_at"] or r["last_message_at"] or 0) or None,
+                    "first_at": int(r["first_at"]) if r["first_at"] else None,
+                    "message_count": int(r["message_count"] or 0),
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+
+def query_archived_messages(
+    guild_id: int,
+    channel_id: int,
+    *,
+    limit: int = 2000,
+    since_ts: Optional[int] = None,
+    until_ts: Optional[int] = None,
+    author_id: Optional[int] = None,
+    keyword: Optional[str] = None,
+    include_deleted: bool = True,
+    db_path: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    """최신순 limit건을 추출한 뒤 시간 오름차순(대화 순서)으로 정렬해 반환합니다."""
+    if not guild_id or not channel_id:
+        return []
+    safe_limit = max(1, min(10000, int(limit or 2000)))
+    clauses = ["guild_id = ?", "channel_id = ?"]
+    params: list[Any] = [int(guild_id), int(channel_id)]
+    if since_ts is not None:
+        clauses.append("created_at >= ?")
+        params.append(int(since_ts))
+    if until_ts is not None:
+        clauses.append("created_at <= ?")
+        params.append(int(until_ts))
+    if author_id is not None:
+        clauses.append("author_id = ?")
+        params.append(int(author_id))
+    if not include_deleted:
+        clauses.append("is_deleted = 0")
+    kw = (keyword or "").strip().lower()
+    if kw:
+        clauses.append("(LOWER(content) LIKE ? OR LOWER(embeds_summary) LIKE ? OR LOWER(attachments_json) LIKE ?)")
+        like_kw = f"%{kw}%"
+        params.extend([like_kw, like_kw, like_kw])
+    params.append(safe_limit)
+
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM (
+                    SELECT * FROM archived_messages
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY created_at DESC, message_id DESC
+                    LIMIT ?
+                ) sub
+                ORDER BY created_at ASC, message_id ASC
+                """,
+                tuple(params),
+            ).fetchall()
+            return [_row_to_msg_dict(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def get_guild_archive_stats(guild_id: int, *, db_path: Optional[str] = None) -> dict[str, Any]:
+    if not guild_id:
+        return {"total_messages": 0, "total_channels": 0, "deleted_channels": 0, "oldest_at": None, "newest_at": None}
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            row_m = conn.execute(
+                "SELECT COUNT(*) AS cnt, MIN(created_at) AS oldest_at, MAX(created_at) AS newest_at FROM archived_messages WHERE guild_id = ?",
+                (int(guild_id),),
+            ).fetchone()
+            row_c = conn.execute(
+                "SELECT COUNT(*) AS cnt, SUM(CASE WHEN is_deleted = 1 THEN 1 ELSE 0 END) AS del_cnt FROM archived_channels WHERE guild_id = ?",
+                (int(guild_id),),
+            ).fetchone()
+            return {
+                "total_messages": int(row_m["cnt"] or 0) if row_m else 0,
+                "total_channels": int(row_c["cnt"] or 0) if row_c else 0,
+                "deleted_channels": int(row_c["del_cnt"] or 0) if row_c else 0,
+                "oldest_at": int(row_m["oldest_at"]) if row_m and row_m["oldest_at"] else None,
+                "newest_at": int(row_m["newest_at"]) if row_m and row_m["newest_at"] else None,
+            }
+        finally:
+            conn.close()
+
+
+def prune_guild_archive(
+    guild_id: int,
+    *,
+    retention_days: int = DEFAULT_RETENTION_DAYS,
+    max_messages: int = DEFAULT_MAX_MESSAGES_PER_GUILD,
+    db_path: Optional[str] = None,
+) -> int:
+    if not guild_id:
+        return 0
+    gid = int(guild_id)
+    keep_days = _clamp_int(retention_days, DEFAULT_RETENTION_DAYS, MIN_RETENTION_DAYS, MAX_RETENTION_DAYS)
+    cap = _clamp_int(max_messages, DEFAULT_MAX_MESSAGES_PER_GUILD, MIN_MAX_MESSAGES_PER_GUILD, MAX_MAX_MESSAGES_PER_GUILD)
+    cutoff_ts = int(time.time()) - keep_days * 86400
+    removed = 0
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            cur1 = conn.execute(
+                "DELETE FROM archived_messages WHERE guild_id = ? AND created_at < ?",
+                (gid, cutoff_ts),
+            )
+            removed += cur1.rowcount
+            cur2 = conn.execute(
+                """
+                DELETE FROM archived_messages
+                WHERE guild_id = ? AND message_id NOT IN (
+                    SELECT message_id FROM archived_messages
+                    WHERE guild_id = ?
+                    ORDER BY created_at DESC, message_id DESC
+                    LIMIT ?
+                )
+                """,
+                (gid, gid, cap),
+            )
+            removed += cur2.rowcount
+            conn.execute(
+                """
+                DELETE FROM archived_channels
+                WHERE guild_id = ? AND is_deleted = 1 AND channel_id NOT IN (
+                    SELECT DISTINCT channel_id FROM archived_messages WHERE guild_id = ?
+                )
+                """,
+                (gid, gid),
+            )
+            return removed
+        finally:
+            conn.close()
+
+
+def purge_guild_archive(guild_id: int, *, db_path: Optional[str] = None) -> int:
+    """서버 데이터 영구 파기(/서버데이터삭제 또는 관리자 기록 비우기) 시 해당 서버 아카이브를 모두 삭제합니다."""
+    if not guild_id or int(guild_id) < 0:
+        return 0
+    gid = int(guild_id)
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            cur = conn.execute("DELETE FROM archived_messages WHERE guild_id = ?", (gid,))
+            conn.execute("DELETE FROM archived_channels WHERE guild_id = ?", (gid,))
+            _insert_counts.pop(gid, None)
+            return cur.rowcount
+        finally:
+            conn.close()
+
+
+def purge_user_archive(user_id: int, *, db_path: Optional[str] = None) -> int:
+    """개인정보 영구 파기(/데이터삭제) 시 해당 유저가 작성한 아카이브 메시지를 모두 삭제합니다."""
+    if not user_id or int(user_id) < 0:
+        return 0
+    with _ARCHIVE_LOCK:
+        init_db(db_path)
+        conn = _connect(db_path)
+        try:
+            cur = conn.execute("DELETE FROM archived_messages WHERE author_id = ?", (int(user_id),))
+            return cur.rowcount
+        finally:
+            conn.close()
+
+
+# ==========================================
+# 📄 대화록(.txt / .json) 포맷터
+# ==========================================
+def _fmt_kst(ts: Optional[int]) -> str:
+    if not ts:
+        return "시각 미상"
+    try:
+        return datetime.datetime.fromtimestamp(int(ts), tz=core.KST).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return str(ts)
+
+
+def _truncate_utf8(raw_bytes: bytes, limit_bytes: int = MAX_EXPORT_BYTES, suffix: str = "\n\n... [용량 상한(15MB) 초과로 이후 내역이 생략되었습니다] ...\n") -> bytes:
+    if len(raw_bytes) <= limit_bytes:
+        return raw_bytes
+    suf_b = suffix.encode("utf-8")
+    keep = max(0, limit_bytes - len(suf_b))
+    cut = raw_bytes[:keep].decode("utf-8", errors="ignore").encode("utf-8")
+    return cut + suf_b
+
+
+def format_transcript_txt(
+    guild_name: str,
+    channel_name: str,
+    channel_id: int,
+    messages: list[dict[str, Any]],
+    *,
+    source_label: str = "채팅 아카이브",
+    is_deleted_channel: bool = False,
+    extra_header_lines: Optional[list[str]] = None,
+) -> bytes:
+    now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S KST")
+    ch_state = " (삭제된 채널)" if is_deleted_channel else ""
+    lines: list[str] = [
+        f"=== [{guild_name}] #{channel_name}{ch_state} 채팅 내역 대화록 ===",
+        f"채널 ID: {channel_id}",
+        f"수집 출처: {source_label}",
+        f"추출 시각: {now_str}",
+        f"총 메시지 수: {len(messages):,}건",
+    ]
+    if extra_header_lines:
+        lines.extend(extra_header_lines)
+    lines.append("=" * 60)
+    lines.append("")
+
+    for m in messages:
+        ts_str = _fmt_kst(m.get("created_at"))
+        disp = m.get("author_display_name") or m.get("author_name") or "알 수 없음"
+        aid = m.get("author_id") or 0
+        tags: list[str] = []
+        if m.get("is_bot"):
+            tags.append("봇")
+        if m.get("edited_at"):
+            tags.append("수정됨")
+        if m.get("is_deleted"):
+            tags.append("삭제됨")
+        tag_str = f" [{' · '.join(tags)}]" if tags else ""
+        reply_id = m.get("reply_to_id")
+        reply_str = f" (↩ 답장 대상 ID: {reply_id})" if reply_id else ""
+        header = f"[{ts_str}] {disp} (ID: {aid}){tag_str}{reply_str}"
+        lines.append(header)
+
+        body = (m.get("content") or "").strip()
+        if body:
+            for b_line in body.splitlines():
+                lines.append(f"  {b_line}")
+        atts = m.get("attachments") or []
+        if atts:
+            lines.append(f"  [첨부파일] {', '.join(str(a) for a in atts)}")
+        stks = m.get("stickers") or []
+        if stks:
+            lines.append(f"  [스티커] {', '.join(str(s) for s in stks)}")
+        emb_s = (m.get("embeds_summary") or "").strip()
+        if emb_s:
+            lines.append(f"  [임베드] {emb_s}")
+        if not (body or atts or stks or emb_s):
+            lines.append("  (내용 없음)")
+        lines.append("")
+
+    text = core.redact_secrets("\n".join(lines))
+    return _truncate_utf8(text.encode("utf-8"))
+
+
+def format_transcript_json(
+    guild_name: str,
+    channel_name: str,
+    channel_id: int,
+    messages: list[dict[str, Any]],
+    *,
+    source_label: str = "채팅 아카이브",
+    is_deleted_channel: bool = False,
+) -> bytes:
+    payload = {
+        "guild_name": guild_name,
+        "channel_name": channel_name,
+        "channel_id": str(channel_id),
+        "is_deleted_channel": bool(is_deleted_channel),
+        "source": source_label,
+        "exported_at_kst": datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S KST"),
+        "message_count": len(messages),
+        "messages": [
+            {
+                "message_id": str(m.get("message_id", "")),
+                "created_at": m.get("created_at"),
+                "created_at_kst": _fmt_kst(m.get("created_at")),
+                "edited_at": m.get("edited_at"),
+                "is_deleted": bool(m.get("is_deleted", False)),
+                "deleted_at": m.get("deleted_at"),
+                "author_id": str(m.get("author_id", "")),
+                "author_name": m.get("author_name", ""),
+                "author_display_name": m.get("author_display_name", ""),
+                "is_bot": bool(m.get("is_bot", False)),
+                "reply_to_id": str(m["reply_to_id"]) if m.get("reply_to_id") else None,
+                "content": core.redact_secrets(str(m.get("content") or "")),
+                "attachments": list(m.get("attachments") or []),
+                "stickers": list(m.get("stickers") or []),
+                "embeds_summary": core.redact_secrets(str(m.get("embeds_summary") or "")),
+            }
+            for m in messages
+        ],
+    }
+    raw = json.dumps(payload, ensure_ascii=False, indent=2)
+    return raw.encode("utf-8")
+
+
+# ==========================================
+# 🔎 기존 감사로그 채널 역추출 파서 (V1 Embed + V2 TextDisplay 모두 지원)
+# ==========================================
+def _walk_v2_component_texts(nodes: Any) -> list[str]:
+    out: list[str] = []
+    if not nodes:
+        return out
+    for node in nodes:
+        if isinstance(node, dict):
+            ntype = node.get("type")
+            if ntype == 10 and node.get("content"):
+                out.append(str(node["content"]))
+            elif ntype == 24 and node.get("summary"):
+                out.append(str(node["summary"]))
+            if isinstance(node.get("components"), list):
+                out.extend(_walk_v2_component_texts(node["components"]))
+            if isinstance(node.get("accessory"), dict):
+                out.extend(_walk_v2_component_texts([node["accessory"]]))
+            if isinstance(node.get("children"), list):
+                out.extend(_walk_v2_component_texts(node["children"]))
+        else:
+            # discord.ui / discord.components 객체 지원
+            c_txt = getattr(node, "content", None)
+            if isinstance(c_txt, str) and c_txt.strip():
+                out.append(c_txt)
+            summary = getattr(node, "summary", None)
+            if isinstance(summary, str) and summary.strip():
+                out.append(summary)
+            children = getattr(node, "children", None) or getattr(node, "components", None)
+            if children:
+                out.extend(_walk_v2_component_texts(children))
+            acc = getattr(node, "accessory", None)
+            if acc is not None:
+                out.extend(_walk_v2_component_texts([acc]))
+    return out
+
+
+def extract_text_from_discord_message(msg: Any) -> str:
+    """V1 content/Embed 및 Components V2 TextDisplay 메시지에서 평문 텍스트를 통합 추출합니다."""
+    parts: list[str] = []
+    content = getattr(msg, "content", None)
+    if isinstance(content, str) and content.strip():
+        parts.append(content.strip())
+    for emb in getattr(msg, "embeds", None) or []:
+        if getattr(emb, "title", None):
+            parts.append(str(emb.title))
+        if getattr(emb, "description", None):
+            parts.append(str(emb.description))
+        for field in getattr(emb, "fields", None) or []:
+            fn = getattr(field, "name", "") or ""
+            fv = getattr(field, "value", "") or ""
+            if fn or fv:
+                parts.append(f"{fn}: {fv}".strip(": "))
+        footer = getattr(emb, "footer", None)
+        ftxt = getattr(footer, "text", None) if footer else None
+        if ftxt:
+            parts.append(str(ftxt))
+    comps = getattr(msg, "components", None) or []
+    if comps:
+        parts.extend(_walk_v2_component_texts(comps))
+    return "\n".join(p for p in parts if p).strip()
+
+
+def extract_audit_log_entries_for_channel(
+    log_messages: Iterable[Any],
+    target_channel_id: int,
+    *,
+    target_channel_name: str = "",
+    attachment_texts: Optional[dict[int, list[tuple[str, str]]]] = None,
+) -> list[dict[str, Any]]:
+    """이미 감사로그 채널에 올라온 V1/V2 로그 중 특정 채널(삭제된 채널 ID 포함) 기록만 역추출합니다."""
+    cid = int(target_channel_id or 0)
+    clean_name = (target_channel_name or "").strip().lstrip("#").lower()
+    if not cid and not clean_name:
+        return []
+
+    id_patterns: list[re.Pattern[str]] = []
+    if cid:
+        id_patterns = [
+            re.compile(rf"<#{cid}>"),
+            re.compile(rf"ID:\s*`?{cid}`?"),
+            re.compile(rf"(?:채널|channel)[^\n]{{0,30}}\b{cid}\b", re.IGNORECASE),
+            re.compile(rf"\b{cid}\b"),
+        ]
+    name_pat = re.compile(rf"#{re.escape(clean_name)}(?![\w-])", re.IGNORECASE) if clean_name else None
+
+    entries: list[dict[str, Any]] = []
+    for msg in log_messages:
+        mid = int(getattr(msg, "id", 0) or 0)
+        text = extract_text_from_discord_message(msg)
+        att_list = (attachment_texts or {}).get(mid, [])
+        att_blob = "\n".join(body for _fn, body in att_list if body)
+        haystack = f"{text}\n{att_blob}" if att_blob else text
+        if not haystack.strip():
+            continue
+
+        matched = False
+        if cid:
+            if any(pat.search(haystack) for pat in id_patterns[:3]):
+                matched = True
+            elif id_patterns[3].search(haystack):
+                matched = True
+        if not matched and name_pat is not None and name_pat.search(haystack):
+            matched = True
+        if not matched:
+            continue
+
+        created_at = getattr(msg, "created_at", None)
+        ts = int(created_at.timestamp()) if created_at and hasattr(created_at, "timestamp") else int(time.time())
+        first_line = next((ln.strip().lstrip("#").strip() for ln in text.splitlines() if ln.strip()), "감사로그 항목")
+        entries.append(
+            {
+                "log_message_id": mid,
+                "created_at": ts,
+                "created_at_kst": _fmt_kst(ts),
+                "title": first_line[:120],
+                "text": core.redact_secrets(text),
+                "jump_url": str(getattr(msg, "jump_url", "") or ""),
+                "attachments": [
+                    {"filename": fn, "content": core.redact_secrets(body)}
+                    for fn, body in att_list
+                ],
+            }
+        )
+
+    entries.sort(key=lambda e: (e["created_at"], e["log_message_id"]))
+    return entries
+
+
+def format_audit_extract_txt(
+    guild_name: str,
+    target_channel_id: int,
+    target_channel_name: str,
+    entries: list[dict[str, Any]],
+    *,
+    scanned_count: int = 0,
+) -> bytes:
+    now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S KST")
+    label = f"#{target_channel_name}" if target_channel_name else f"채널 ID {target_channel_id}"
+    lines = [
+        f"=== [{guild_name}] 기존 감사로그 역추출 리포트 ===",
+        f"대상 채널: {label} (ID: {target_channel_id or '미지정'})",
+        f"스캔한 감사로그 메시지 수: {scanned_count:,}건",
+        f"매칭된 기록 수: {len(entries):,}건",
+        f"추출 시각: {now_str}",
+        "=" * 60,
+        "",
+    ]
+    for idx, ent in enumerate(entries, 1):
+        lines.append(f"[{idx}] {ent['created_at_kst']} | {ent['title']}")
+        if ent.get("jump_url"):
+            lines.append(f"  원본 로그 링크: {ent['jump_url']}")
+        for ln in (ent.get("text") or "").splitlines():
+            lines.append(f"  {ln}")
+        for att in ent.get("attachments") or []:
+            lines.append(f"  --- 첨부 파일: {att['filename']} ---")
+            for aln in (att.get("content") or "").splitlines():
+                lines.append(f"    {aln}")
+        lines.append("")
+    text = core.redact_secrets("\n".join(lines))
+    return _truncate_utf8(text.encode("utf-8"))
+
+
+def format_audit_extract_json(
+    guild_name: str,
+    target_channel_id: int,
+    target_channel_name: str,
+    entries: list[dict[str, Any]],
+    *,
+    scanned_count: int = 0,
+) -> bytes:
+    payload = {
+        "guild_name": guild_name,
+        "target_channel_id": str(target_channel_id) if target_channel_id else None,
+        "target_channel_name": target_channel_name,
+        "source": "existing_audit_log_reverse_extract",
+        "scanned_count": scanned_count,
+        "matched_count": len(entries),
+        "exported_at_kst": datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S KST"),
+        "entries": entries,
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")

@@ -93,6 +93,17 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
     {
         "category": "admin",
         "cat_label": "⚙️ 통합 설정 & 서버 관리",
+        "name": "/채팅내역",
+        "perm": "admin",
+        "settings_path": "⚙️ 고급 2p > 🗃️ 채팅 내역 아카이브",
+        "desc": "[서버 관리자 전용] ① 살아 있는 채널 실시간 추출(`.txt/.json`) ② SQLite 아카이브 저장 및 **삭제된 채널 포함** 추출 ③ 채널 삭제 시 자동 대화록 백업 ④ 기존 감사로그 채널 V1/V2 역추출 (모든 파일 본인에게만 비공개 전송)",
+        "params": "모드: [허브/실시간/아카이브/감사로그역추출] 채널/삭제된채널id/형식/개수/기간일수/유저/키워드",
+        "example": "/채팅내역 모드:아카이브 삭제된채널id:123456789012345678 형식:txt",
+        "source": "cogs/logger.py",
+    },
+    {
+        "category": "admin",
+        "cat_label": "⚙️ 통합 설정 & 서버 관리",
         "name": "/공지발송",
         "perm": "admin",
         "settings_path": "⚙️ 고급 1p > 📢 스마트 공지발송",

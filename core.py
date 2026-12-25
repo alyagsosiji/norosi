@@ -16324,6 +16324,7 @@ SYSTEM_ALWAYS_ON_CALLBACK_NAMES: frozenset[str] = frozenset({
     "_act_terms_privacy",
     "_act_user_data_delete",
     "_sub_reset_guild_all",
+    "_act_admin_chat_archive",
 })
 
 # 🔒 기본 OFF 서버 자동화 기능 키 6종 (관리자가 명시적으로 켜기 전까지 기본 OFF 유지)
@@ -18201,6 +18202,15 @@ def delete_all_user_data(user_id: int | str) -> dict:
 
         save_data(data)
 
+    if uid_str.isdigit():
+        try:
+            import chat_archive_core
+            purged_msgs = chat_archive_core.purge_user_archive(int(uid_str))
+            if purged_msgs > 0:
+                removed_sections.append(f"채팅 아카이브 본인 메시지 ({purged_msgs:,}건)")
+        except Exception:
+            pass
+
     return {
         "user_id": uid_str,
         "removed_sections": removed_sections,
@@ -18219,6 +18229,7 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
             ("guild_settings", "서버 기본·디데이 채널 설정"),
             ("guild_music_prefs", "서버 음악 추천 설정"),
             ("server_logs", "감사 로그 채널·필터 설정"),
+            ("chat_archive_configs", "채팅 내역 아카이브 설정"),
             ("server_stats", "서버 채팅·음성 통계"),
             ("activity_ranks", "서버 채팅·음성 랭크 기록"),
             ("guild_attendance", "서버 출석부 기록"),
@@ -18307,6 +18318,15 @@ def delete_all_guild_data(guild_id: int | str) -> dict:
             lot["announce_channels"].pop(gid_str, None)
 
         save_data(data)
+
+    if gid_int > 0:
+        try:
+            import chat_archive_core
+            purged_arch = chat_archive_core.purge_guild_archive(gid_int)
+            if purged_arch > 0:
+                removed_sections.append(f"채팅 내역 아카이브 기록 ({purged_arch:,}건)")
+        except Exception:
+            pass
 
     return {
         "guild_id": gid_str,

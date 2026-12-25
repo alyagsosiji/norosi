@@ -1934,6 +1934,7 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "레이드 비상방어": "비상방어",
     "이모지 업스케일": "화질확대",
     "실시간 감사로그": "감사로그",
+    "채팅 내역 아카이브": "채팅내역",
     "환영/작별 배너 설정": "환영배너",
     "채널 메시지청소": "채팅청소",
     "비활성 멤버감사": "잠수감사",
@@ -4702,6 +4703,14 @@ class MasterDashboardView(core.SafeView):
                             "desc": "7대 카테고리별 감사 로그 채널·ON/OFF·35개 세부 항목 설정 (삭제 원본·상세 사유 복원)",
                             "cb": self._act_admin_audit_log,
                         },
+                        {
+                            "label": "채팅 내역 아카이브",
+                            "emoji": "🗃️",
+                            "style": discord.ButtonStyle.secondary,
+                            "perm": PERM_ADMIN,
+                            "desc": "[서버 관리자 전용] 실시간/아카이브(삭제된 채널 포함) 추출·채널 삭제 자동백업·기존 감사로그 역추출",
+                            "cb": self._act_admin_chat_archive,
+                        },
                     ],
                 },
                 {
@@ -7319,6 +7328,22 @@ class MasterDashboardView(core.SafeView):
         logs_dict[g_key] = core.normalize_server_log_config(logs_dict.get(g_key))
         guild_cfg = logs_dict[g_key]
         hub_view = logger.ServerLogHubView(interaction.guild, guild_cfg, parent_dashboard=self)
+        await core.send_v2(interaction.followup, embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
+
+    async def _act_admin_chat_archive(self, interaction: discord.Interaction):
+        if not await self.check_admin_permission(interaction, action_name="채팅 내역 아카이브", require_strict_admin=True):
+            return
+        if not logger._is_strict_server_admin(interaction):
+            await core.safe_send_response(
+                interaction,
+                content="❌ 이 기능은 **서버 관리자(Administrator)** 만 사용할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        bot_obj = self.bot or interaction.client
+        logger_cog = bot_obj.get_cog("LoggerCog") if bot_obj and hasattr(bot_obj, "get_cog") else None
+        hub_view = await logger._build_chat_archive_hub_view(interaction.guild, logger_cog=logger_cog)
         await core.send_v2(interaction.followup, embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
 
     async def _act_admin_purge(self, interaction: discord.Interaction):

@@ -12,6 +12,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 import core
+import chat_archive_core
 
 ANNOUNCEMENT_COLORS = {
     "cyan": (discord.Color.from_rgb(0, 204, 221), "청록 (시그니처 민트)"),
@@ -272,6 +273,19 @@ def _has_log_admin_perm(interaction: discord.Interaction) -> bool:
     if interaction.user.id in owner_ids:
         return True
     return False
+
+
+def _is_strict_server_admin(interaction: discord.Interaction) -> bool:
+    """채팅 내역 조회·추출·아카이브 설정 전용 엄격한 서버 관리자 검사 (Administrator 또는 서버 소유자만 허용)."""
+    guild = getattr(interaction, "guild", None)
+    user = getattr(interaction, "user", None)
+    if not guild or not user:
+        return False
+    owner_id = getattr(guild, "owner_id", None)
+    if owner_id and getattr(user, "id", None) == owner_id:
+        return True
+    perms = getattr(user, "guild_permissions", None)
+    return bool(getattr(perms, "administrator", False))
 
 
 class ServerLogCategoryFocusSelect(discord.ui.Select):
@@ -3028,6 +3042,179 @@ class LoggerCog(commands.Cog):
         hub_view = ServerLogHubView(interaction.guild, guild_cfg, selected_category=cat_val)
         await core.send_v2(interaction.followup, embed=hub_view.build_embed(), view=hub_view, ephemeral=True, wait=True)
 
+    async def _collect_merged_channel_messages(
+        self,
+        guild_id: int,
+        channel_id: int,
+        *,
+        limit: int = 2000,
+        since_ts: Optional[int] = None,
+        author_id: Optional[int] = None,
+        keyword: Optional[str] = None,
+        pop_ram: bool = False,
+    ) -> list[dict[str, Any]]:
+        """SQLite 아카이브와 메모리(_recent_messages) 캐시를 message_id 기준으로 중복 제거·병합해 시간순 반환합니다."""
+        db_msgs = await asyncio.to_thread(
+            chat_archive_core.query_archived_messages,
+            guild_id,
+            channel_id,
+            limit=limit,
+            since_ts=since_ts,
+            author_id=author_id,
+            keyword=keyword,
+        )
+        by_id: dict[int, dict[str, Any]] = {int(m["message_id"]): dict(m) for m in db_msgs}
+        kw = (keyword or "").strip().lower()
+        ram_keys_to_pop: list[int] = []
+        for mid, snap in list(self._recent_messages.items()):
+            if int(snap.get("guild_id") or 0) != int(guild_id) or int(snap.get("channel_id") or 0) != int(channel_id):
+                continue
+            ram_keys_to_pop.append(mid)
+            if int(mid) in by_id:
+                continue
+            created_unix = int(snap.get("created_unix") or 0)
+            if since_ts is not None and created_unix and created_unix < int(since_ts):
+                continue
+            if author_id is not None and int(snap.get("author_id") or 0) != int(author_id):
+                continue
+            content_txt = str(snap.get("content") or "")
+            emb_sum = " | ".join(str(x) for x in (snap.get("embeds_summary") or []))
+            att_txt = str(snap.get("att_str") or "")
+            if kw and kw not in content_txt.lower() and kw not in emb_sum.lower() and kw not in att_txt.lower():
+                continue
+            by_id[int(mid)] = {
+                "message_id": int(mid),
+                "guild_id": int(guild_id),
+                "channel_id": int(channel_id),
+                "channel_name": "",
+                "author_id": int(snap.get("author_id") or 0),
+                "author_name": str(snap.get("author_name") or ""),
+                "author_display_name": str(snap.get("author_display_name") or snap.get("author_name") or "알 수 없음"),
+                "is_bot": bool(snap.get("is_bot", False)),
+                "content": content_txt,
+                "attachments": [att_txt] if att_txt else [],
+                "stickers": list(snap.get("stickers") or []),
+                "embeds_summary": emb_sum,
+                "reply_to_id": int(snap["ref_message_id"]) if snap.get("ref_message_id") else None,
+                "created_at": created_unix or int(time.time()),
+                "edited_at": None,
+                "is_deleted": False,
+                "deleted_at": None,
+            }
+        if pop_ram:
+            for rk in ram_keys_to_pop:
+                self._recent_messages.pop(rk, None)
+        merged = sorted(by_id.values(), key=lambda m: (int(m.get("created_at") or 0), int(m.get("message_id") or 0)))
+        if len(merged) > limit:
+            merged = merged[-limit:]
+        return merged
+
+    @app_commands.command(
+        name="채팅내역",
+        description="[서버 관리자 전용] 실시간/아카이브/삭제된 채널 채팅 내역 추출 및 기존 감사로그 역추출",
+    )
+    @app_commands.describe(
+        모드="실행할 작업 (관리 허브 / 실시간 추출 / 아카이브 추출 / 기존 감사로그 역추출)",
+        채널="추출 대상 채널 (살아 있는 채널용)",
+        삭제된채널id="삭제된 채널의 숫자 ID (아카이브·감사로그 역추출용)",
+        형식="내보내기 파일 형식 (TXT / JSON)",
+        개수="추출 또는 스캔할 최대 메시지 수 (기본 500)",
+        기간일수="최근 N일 이내 메시지만 필터링 (선택)",
+        유저="특정 유저의 메시지만 필터링 (선택)",
+        키워드="특정 키워드가 포함된 메시지만 필터링 (선택)",
+    )
+    @app_commands.choices(
+        모드=[
+            app_commands.Choice(name="🗃️ 관리 허브 패널 열기 (설정·제외채널·삭제된 채널 목록)", value="hub"),
+            app_commands.Choice(name="💬 살아 있는 채널 실시간 추출 (history)", value="live"),
+            app_commands.Choice(name="🗄️ 아카이브 추출 (삭제된 채널 포함)", value="archive"),
+            app_commands.Choice(name="🔎 기존 감사로그 채널 역추출 (삭제·수정 기록)", value="audit"),
+        ],
+        형식=[
+            app_commands.Choice(name="📄 텍스트 대화록 (.txt)", value="txt"),
+            app_commands.Choice(name="🧾 구조화 데이터 (.json)", value="json"),
+        ],
+    )
+    @app_commands.guild_only()
+    @app_commands.default_permissions(administrator=True)
+    async def chat_history_cmd(
+        self,
+        interaction: discord.Interaction,
+        모드: Optional[app_commands.Choice[str]] = None,
+        채널: Optional[discord.abc.GuildChannel] = None,
+        삭제된채널id: Optional[str] = None,
+        형식: Optional[app_commands.Choice[str]] = None,
+        개수: app_commands.Range[int, 10, 5000] = 500,
+        기간일수: Optional[app_commands.Range[int, 1, 365]] = None,
+        유저: Optional[discord.User] = None,
+        키워드: Optional[str] = None,
+    ):
+        if not _is_strict_server_admin(interaction):
+            await core.safe_send_response(
+                interaction,
+                content="❌ 이 기능은 **서버 관리자(Administrator)** 만 사용할 수 있습니다.",
+                ephemeral=True,
+            )
+            return
+
+        await core.safe_defer(interaction, ephemeral=True, thinking=True)
+        mode_val = 모드.value if 모드 else "hub"
+        fmt_val = 형식.value if 형식 else "txt"
+        raw_del_id = (삭제된채널id or "").strip()
+        target_cid = int(raw_del_id) if raw_del_id.isdigit() else (getattr(채널, "id", 0) or 0)
+        if raw_del_id and not raw_del_id.isdigit():
+            await interaction.followup.send("❌ `삭제된채널id`는 숫자 ID만 입력해 주세요.", ephemeral=True)
+            return
+
+        if mode_val == "hub":
+            view = await _build_chat_archive_hub_view(interaction.guild, self)
+            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+            return
+
+        if mode_val == "live":
+            live_ch = 채널 or (interaction.guild.get_channel_or_thread(target_cid) if target_cid and hasattr(interaction.guild, "get_channel_or_thread") else None) or interaction.channel
+            await _export_live_channel_history(
+                interaction,
+                live_ch,
+                limit=int(개수),
+                days=int(기간일수) if 기간일수 else None,
+                author_id=유저.id if 유저 else None,
+                keyword=키워드,
+                fmt=fmt_val,
+            )
+            return
+
+        if mode_val == "archive":
+            if not target_cid:
+                await interaction.followup.send("❌ 아카이브에서 추출할 `채널` 또는 `삭제된채널id`를 지정해 주세요.", ephemeral=True)
+                return
+            await _export_archived_channel_history(
+                interaction,
+                self,
+                channel_id=target_cid,
+                channel_name=core.format_channel_display_name(채널) if 채널 else "",
+                limit=int(개수),
+                days=int(기간일수) if 기간일수 else None,
+                author_id=유저.id if 유저 else None,
+                keyword=키워드,
+                fmt=fmt_val,
+            )
+            return
+
+        if mode_val == "audit":
+            if not target_cid and not (키워드 or "").strip():
+                await interaction.followup.send("❌ 역추출할 `채널`, `삭제된채널id`, 또는 채널명을 `키워드`로 지정해 주세요.", ephemeral=True)
+                return
+            target_nm = core.format_channel_display_name(채널) if 채널 else ((키워드 or "").strip() if not target_cid else "")
+            await _export_audit_log_reverse_extract(
+                interaction,
+                target_channel_id=target_cid,
+                target_channel_name=target_nm,
+                scan_limit=min(3000, max(50, int(개수))),
+                fmt=fmt_val,
+            )
+            return
+
     @app_commands.command(name="메시지삭제", description="[서버 관리자 전용] 채널 메시지를 조건별(유저, 봇, 미디어, 키워드)로 선택하여 일괄 삭제합니다.")
     @app_commands.describe(
         개수="검사 및 삭제할 메시지 수 (1~1000개)",
@@ -3582,15 +3769,59 @@ class LoggerCog(commands.Cog):
     async def on_message(self, message: discord.Message):
         if not message.guild:
             return
-        if self._is_bot_or_webhook_message(message):
+        is_bot_or_wh = self._is_bot_or_webhook_message(message)
+        data = core.get_cached_data_ro()
+        ch_obj = getattr(message, "channel", None)
+        ch_id = getattr(ch_obj, "id", None)
+        parent_id = getattr(getattr(ch_obj, "parent", None), "id", None)
+        if chat_archive_core.is_channel_archived(message.guild.id, ch_id, parent_id, data, is_bot=is_bot_or_wh):
+            arch_cfg = chat_archive_core.get_archive_config(data, message.guild.id)
+            author = getattr(message, "author", None)
+            atts = [
+                f"{getattr(a, 'filename', 'file')} ({getattr(a, 'url', '')})".strip()
+                for a in (getattr(message, "attachments", None) or [])
+            ]
+            stks = [str(getattr(s, "name", s)) for s in (getattr(message, "stickers", None) or [])]
+            emb_parts = []
+            for emb in (getattr(message, "embeds", None) or [])[:3]:
+                et = getattr(emb, "title", None) or ""
+                ed = getattr(emb, "description", None) or ""
+                if et or ed:
+                    emb_parts.append(f"{et}: {ed[:120]}".strip(": "))
+            ref = getattr(message, "reference", None)
+            created_dt = getattr(message, "created_at", None)
+            created_ts = int(created_dt.timestamp()) if created_dt and hasattr(created_dt, "timestamp") else int(time.time())
+            try:
+                await asyncio.to_thread(
+                    chat_archive_core.record_message,
+                    guild_id=message.guild.id,
+                    channel_id=ch_id,
+                    channel_name=core.format_channel_display_name(ch_obj),
+                    parent_id=parent_id,
+                    message_id=message.id,
+                    author_id=getattr(author, "id", 0) or 0,
+                    author_name=getattr(author, "name", "") or "",
+                    author_display_name=getattr(author, "display_name", getattr(author, "name", "")) or "",
+                    is_bot=is_bot_or_wh,
+                    content=getattr(message, "content", "") or "",
+                    attachments=atts,
+                    stickers=stks,
+                    embeds_summary=" | ".join(emb_parts),
+                    reply_to_id=getattr(ref, "message_id", None) if ref else None,
+                    created_at=created_ts,
+                    retention_days=arch_cfg["retention_days"],
+                    max_messages=arch_cfg["max_messages_per_guild"],
+                )
+            except Exception as arch_err:
+                print(f"⚠️ [채팅 아카이브 저장 예외] {type(arch_err).__name__}: {arch_err}", flush=True)
+        if is_bot_or_wh:
             self._record_bot_message_id(getattr(message, "id", None))
             return
         self._cache_message_snapshot(message)
         poll = getattr(message, "poll", None)
         if poll is None:
             return
-        data = core.get_cached_data_ro()
-        if self._is_configured_log_channel(message.guild, data, getattr(message.channel, "id", None)):
+        if self._is_configured_log_channel(message.guild, data, ch_id):
             return
         ch = self._get_log_channel(message.guild, data, category_key="messages", sub_event_key="message_poll")
         if not ch:
@@ -3645,6 +3876,11 @@ class LoggerCog(commands.Cog):
 
         data = core.get_cached_data_ro()
         ch_id = getattr(message.channel, "id", None)
+        if chat_archive_core.get_archive_config(data, message.guild.id)["enabled"]:
+            try:
+                await asyncio.to_thread(chat_archive_core.mark_messages_deleted, [message.id])
+            except Exception:
+                pass
         if self._is_configured_log_channel(message.guild, data, ch_id):
             return
         ch = self._get_log_channel(message.guild, data, category_key="messages", sub_event_key="message_delete")
@@ -3773,6 +4009,11 @@ class LoggerCog(commands.Cog):
             return
 
         data = core.get_cached_data_ro()
+        if chat_archive_core.get_archive_config(data, guild.id)["enabled"]:
+            try:
+                await asyncio.to_thread(chat_archive_core.mark_messages_deleted, [payload.message_id])
+            except Exception:
+                pass
         if self._is_configured_log_channel(guild, data, payload.channel_id):
             return
         ch = self._get_log_channel(guild, data, category_key="messages", sub_event_key="message_delete")
@@ -3850,6 +4091,29 @@ class LoggerCog(commands.Cog):
         else:
             self._cache_message_snapshot(after)
         data = core.get_cached_data_ro()
+        edit_ch_id = getattr(after.channel, "id", None)
+        edit_parent_id = getattr(getattr(after.channel, "parent", None), "id", None)
+        if chat_archive_core.is_channel_archived(before.guild.id, edit_ch_id, edit_parent_id, data, is_bot=self._is_bot_or_webhook_message(after)):
+            edit_atts = [
+                f"{getattr(a, 'filename', 'file')} ({getattr(a, 'url', '')})".strip()
+                for a in (getattr(after, "attachments", None) or [])
+            ]
+            edit_emb_parts = []
+            for emb in (getattr(after, "embeds", None) or [])[:3]:
+                et = getattr(emb, "title", None) or ""
+                ed = getattr(emb, "description", None) or ""
+                if et or ed:
+                    edit_emb_parts.append(f"{et}: {ed[:120]}".strip(": "))
+            try:
+                await asyncio.to_thread(
+                    chat_archive_core.mark_message_edited,
+                    after.id,
+                    getattr(after, "content", "") or "",
+                    attachments=edit_atts,
+                    embeds_summary=" | ".join(edit_emb_parts),
+                )
+            except Exception:
+                pass
         if self._is_configured_log_channel(before.guild, data, getattr(before.channel, "id", None)):
             return
 
@@ -3990,6 +4254,11 @@ class LoggerCog(commands.Cog):
 
         guild = user_messages[0].guild
         data = core.get_cached_data_ro()
+        if chat_archive_core.get_archive_config(data, guild.id)["enabled"]:
+            try:
+                await asyncio.to_thread(chat_archive_core.mark_messages_deleted, [m.id for m in user_messages if getattr(m, "id", None)])
+            except Exception:
+                pass
         if self._is_configured_log_channel(guild, data, getattr(user_messages[0].channel, "id", None)):
             return
         ch = self._get_log_channel(guild, data, category_key="messages", sub_event_key="bulk_delete")
@@ -4126,6 +4395,11 @@ class LoggerCog(commands.Cog):
         guild = self.bot.get_guild(payload.guild_id)
         if not guild:
             return
+        if chat_archive_core.get_archive_config(core.get_cached_data_ro(), guild.id)["enabled"] and payload.message_ids:
+            try:
+                await asyncio.to_thread(chat_archive_core.mark_messages_deleted, list(payload.message_ids))
+            except Exception:
+                pass
         data = core.get_cached_data_ro()
         if self._is_configured_log_channel(guild, data, payload.channel_id):
             return
@@ -4926,6 +5200,17 @@ class LoggerCog(commands.Cog):
         if not channel.guild:
             return
         data = core.get_cached_data_ro()
+        ch_display_name = core.format_channel_display_name(channel)
+        if ch_id:
+            try:
+                await asyncio.to_thread(
+                    chat_archive_core.mark_channel_deleted,
+                    channel.guild.id,
+                    ch_id,
+                    channel_name=ch_display_name,
+                )
+            except Exception:
+                pass
         if self._is_configured_log_channel(channel.guild, data, ch_id):
             return
         ch = self._get_log_channel(channel.guild, data, category_key="channels", sub_event_key="channel_delete")
@@ -4969,20 +5254,43 @@ class LoggerCog(commands.Cog):
 
         details_block = ("\n\n📝 **삭제된 채널 상세 정보:**\n" + "\n".join(deleted_details)) if deleted_details else ""
 
+        # 채널 삭제 시 SQLite 아카이브 + 메모리 캐시(_recent_messages) 대화록 자동 백업
+        arch_cfg = chat_archive_core.get_archive_config(data, channel.guild.id)
+        backup_file = None
+        backup_line = ""
+        if ch_id and arch_cfg.get("auto_backup_on_channel_delete", True):
+            merged_msgs = await self._collect_merged_channel_messages(channel.guild.id, ch_id, limit=2000, pop_ram=True)
+            if merged_msgs:
+                txt_bytes = await asyncio.to_thread(
+                    chat_archive_core.format_transcript_txt,
+                    getattr(channel.guild, "name", "서버"),
+                    ch_display_name,
+                    ch_id,
+                    merged_msgs,
+                    source_label="채널 삭제 시 자동 백업 (아카이브 + 최근 캐시 병합)",
+                    is_deleted_channel=True,
+                )
+                backup_file = discord.File(io.BytesIO(txt_bytes), filename=f"deleted_channel_{ch_id}_transcript.txt")
+                backup_line = f"\n📜 **자동 백업 대화록:** `{len(merged_msgs):,}건` 첨부 완료 (아카이브 + 최근 캐시)"
+
         embed = discord.Embed(
             title="➖ 채널 삭제",
             description=(
-                f"📢 **삭제된 채널:** `#{core.format_channel_display_name(channel)}` (**ID: `{channel.id}`**)\n"
+                f"📢 **삭제된 채널:** `#{ch_display_name}` (**ID: `{channel.id}`**)\n"
                 f"🏷️ **채널 유형:** `{ch_type_kr}`"
                 f"{cat_line}"
                 f"{mod_line}"
+                f"{backup_line}"
                 f"{details_block}"
             ),
             color=discord.Color.dark_red(),
             timestamp=datetime.datetime.now(core.KST),
         )
         try:
-            await ch.send(embed=embed)
+            if backup_file is not None:
+                await ch.send(embed=embed, file=backup_file)
+            else:
+                await ch.send(embed=embed)
         except Exception:
             pass
 
@@ -6603,6 +6911,893 @@ class InactiveUserListView(core.SafeView):
             file=file,
             ephemeral=True
         )
+
+
+# ==========================================
+# 🗃️ 서버 관리자 전용 채팅 내역 아카이브 · 내보내기 · 감사로그 역추출 UI & 실행기
+# ==========================================
+def _extract_discord_msg_record(m: Any, guild_id: int, channel_id: int, channel_name: str) -> dict[str, Any]:
+    author = getattr(m, "author", None)
+    atts = [
+        f"{getattr(a, 'filename', 'file')} ({getattr(a, 'url', '')})".strip()
+        for a in (getattr(m, "attachments", None) or [])
+    ]
+    stks = [str(getattr(s, "name", s)) for s in (getattr(m, "stickers", None) or [])]
+    emb_parts = []
+    for emb in (getattr(m, "embeds", None) or [])[:3]:
+        et = getattr(emb, "title", None) or ""
+        ed = getattr(emb, "description", None) or ""
+        if et or ed:
+            emb_parts.append(f"{et}: {ed[:120]}".strip(": "))
+    if not emb_parts and getattr(m, "components", None):
+        v2_txt = chat_archive_core.extract_text_from_discord_message(m)
+        if v2_txt and not (getattr(m, "content", None) or "").strip():
+            emb_parts.append(v2_txt[:200])
+    ref = getattr(m, "reference", None)
+    c_dt = getattr(m, "created_at", None)
+    e_dt = getattr(m, "edited_at", None)
+    return {
+        "message_id": int(getattr(m, "id", 0) or 0),
+        "guild_id": int(guild_id),
+        "channel_id": int(channel_id),
+        "channel_name": channel_name,
+        "author_id": int(getattr(author, "id", 0) or 0),
+        "author_name": str(getattr(author, "name", "") or ""),
+        "author_display_name": str(getattr(author, "display_name", getattr(author, "name", "")) or "알 수 없음"),
+        "is_bot": bool(getattr(author, "bot", False) or getattr(m, "webhook_id", None) is not None),
+        "content": str(getattr(m, "content", "") or ""),
+        "attachments": atts,
+        "stickers": stks,
+        "embeds_summary": " | ".join(emb_parts),
+        "reply_to_id": int(getattr(ref, "message_id", 0) or 0) or None if ref else None,
+        "created_at": int(c_dt.timestamp()) if c_dt and hasattr(c_dt, "timestamp") else int(time.time()),
+        "edited_at": int(e_dt.timestamp()) if e_dt and hasattr(e_dt, "timestamp") else None,
+        "is_deleted": False,
+        "deleted_at": None,
+    }
+
+
+async def _export_live_channel_history(
+    interaction: discord.Interaction,
+    channel: Any,
+    *,
+    limit: int = 500,
+    days: Optional[int] = None,
+    author_id: Optional[int] = None,
+    keyword: Optional[str] = None,
+    fmt: str = "txt",
+) -> None:
+    if not _is_strict_server_admin(interaction):
+        await core.safe_send_response(interaction, content="❌ **서버 관리자(Administrator)** 만 사용할 수 있습니다.", ephemeral=True)
+        return
+    if not channel or not hasattr(channel, "history"):
+        await core.safe_send_response(interaction, content="❌ 메시지 기록을 읽을 수 있는 채널을 선택해 주세요.", ephemeral=True)
+        return
+    guild = interaction.guild
+    me = getattr(guild, "me", None)
+    if me and hasattr(channel, "permissions_for"):
+        perms = channel.permissions_for(me)
+        if not (getattr(perms, "view_channel", True) and getattr(perms, "read_message_history", True)):
+            await core.safe_send_response(
+                interaction,
+                content=f"❌ 봇에게 <#{channel.id}> 채널의 **채널 보기 / 메시지 기록 보기** 권한이 필요합니다.",
+                ephemeral=True,
+            )
+            return
+
+    safe_limit = max(10, min(5000, int(limit or 500)))
+    after_dt = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=int(days))) if days else None
+    kw = (keyword or "").strip().lower()
+    ch_name = core.format_channel_display_name(channel)
+    ch_id = int(getattr(channel, "id", 0) or 0)
+
+    collected: list[dict[str, Any]] = []
+    try:
+        async for msg in channel.history(limit=safe_limit, after=after_dt, oldest_first=False):
+            rec = _extract_discord_msg_record(msg, guild.id, ch_id, ch_name)
+            if author_id and rec["author_id"] != int(author_id):
+                continue
+            if kw and kw not in rec["content"].lower() and kw not in rec["embeds_summary"].lower():
+                continue
+            collected.append(rec)
+    except discord.Forbidden:
+        await core.safe_send_response(interaction, content="❌ 해당 채널의 메시지 기록을 읽을 권한이 없습니다.", ephemeral=True)
+        return
+    except Exception as e:
+        await core.safe_send_response(interaction, content=core.format_user_error(e, action="실시간 채팅 내역 추출"), ephemeral=True)
+        return
+
+    collected.sort(key=lambda m: (m["created_at"], m["message_id"]))
+    if not collected:
+        await core.safe_send_response(interaction, content="ℹ️ 조건에 맞는 메시지가 없습니다.", ephemeral=True)
+        return
+
+    is_json = (fmt == "json")
+    raw_bytes = await asyncio.to_thread(
+        chat_archive_core.format_transcript_json if is_json else chat_archive_core.format_transcript_txt,
+        guild.name,
+        ch_name,
+        ch_id,
+        collected,
+        source_label="살아 있는 채널 실시간 조회 (channel.history)",
+        is_deleted_channel=False,
+    )
+    ext = "json" if is_json else "txt"
+    fn = core.sanitize_attachment_filename(f"chat_live_{ch_id}.{ext}")
+    file = discord.File(io.BytesIO(raw_bytes), filename=fn)
+    emb = discord.Embed(
+        title="💬 실시간 채팅 내역 추출 완료",
+        description=(
+            f"• **대상 채널:** <#{ch_id}> (`#{ch_name}`)\n"
+            f"• **추출 건수:** **`{len(collected):,}건`** (`{len(raw_bytes) / 1024:.1f} KB`)\n"
+            f"• **형식:** `{ext.upper()}` · **조회 상한:** `{safe_limit:,}건`"
+            + (f" · **기간:** 최근 `{days}일`" if days else "")
+            + (f" · **키워드:** `{keyword}`" if keyword else "")
+            + "\n-# 🔒 민감 시크릿 자동 마스킹 적용 · 관리자 본인에게만 비공개 전송됩니다."
+        ),
+        color=discord.Color.from_rgb(0, 204, 221),
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    await core.send_v2(interaction.followup, embed=emb, file=file, ephemeral=True)
+
+
+async def _export_archived_channel_history(
+    interaction: discord.Interaction,
+    logger_cog: Optional["LoggerCog"],
+    *,
+    channel_id: int,
+    channel_name: str = "",
+    limit: int = 2000,
+    days: Optional[int] = None,
+    author_id: Optional[int] = None,
+    keyword: Optional[str] = None,
+    fmt: str = "txt",
+) -> None:
+    if not _is_strict_server_admin(interaction):
+        await core.safe_send_response(interaction, content="❌ **서버 관리자(Administrator)** 만 사용할 수 있습니다.", ephemeral=True)
+        return
+    guild = interaction.guild
+    since_ts = int(time.time()) - int(days) * 86400 if days else None
+    safe_limit = max(10, min(10000, int(limit or 2000)))
+
+    if logger_cog is not None and hasattr(logger_cog, "_collect_merged_channel_messages"):
+        msgs = await logger_cog._collect_merged_channel_messages(
+            guild.id,
+            channel_id,
+            limit=safe_limit,
+            since_ts=since_ts,
+            author_id=author_id,
+            keyword=keyword,
+            pop_ram=False,
+        )
+    else:
+        msgs = await asyncio.to_thread(
+            chat_archive_core.query_archived_messages,
+            guild.id,
+            channel_id,
+            limit=safe_limit,
+            since_ts=since_ts,
+            author_id=author_id,
+            keyword=keyword,
+        )
+
+    arch_channels = await asyncio.to_thread(chat_archive_core.list_archived_channels, guild.id, limit=200)
+    ch_meta = next((c for c in arch_channels if int(c["channel_id"]) == int(channel_id)), None)
+    live_ch = guild.get_channel_or_thread(channel_id) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(channel_id)
+    is_deleted = bool((ch_meta and ch_meta.get("is_deleted")) or live_ch is None)
+    disp_name = channel_name or (ch_meta.get("channel_name") if ch_meta else "") or (core.format_channel_display_name(live_ch) if live_ch else f"channel-{channel_id}")
+
+    if not msgs:
+        await core.safe_send_response(
+            interaction,
+            content=(
+                f"ℹ️ 채널 ID `{channel_id}`에 저장된 아카이브/최근 캐시 기록이 없습니다.\n"
+                "-# 이전에 감사로그 채널에 올라온 삭제·수정 로그가 있다면 **`🔎 감사로그 역추출`** 모드를 이용해 주세요."
+            ),
+            ephemeral=True,
+        )
+        return
+
+    is_json = (fmt == "json")
+    raw_bytes = await asyncio.to_thread(
+        chat_archive_core.format_transcript_json if is_json else chat_archive_core.format_transcript_txt,
+        guild.name,
+        disp_name,
+        channel_id,
+        msgs,
+        source_label="SQLite 채팅 아카이브 + 최근 메모리 캐시",
+        is_deleted_channel=is_deleted,
+    )
+    ext = "json" if is_json else "txt"
+    prefix = "deleted" if is_deleted else "archive"
+    fn = core.sanitize_attachment_filename(f"chat_{prefix}_{channel_id}.{ext}")
+    file = discord.File(io.BytesIO(raw_bytes), filename=fn)
+    del_cnt = sum(1 for m in msgs if m.get("is_deleted"))
+    ch_badge = "🗑️ 삭제된 채널" if is_deleted else "💬 활성 채널"
+    emb = discord.Embed(
+        title="🗄️ 아카이브 채팅 내역 추출 완료",
+        description=(
+            f"• **대상 채널:** `#{disp_name}` (ID: `{channel_id}`) · {ch_badge}\n"
+            f"• **추출 건수:** **`{len(msgs):,}건`** (삭제 표시 메시지 `{del_cnt:,}건` 포함)\n"
+            f"• **파일 크기:** `{len(raw_bytes) / 1024:.1f} KB` · **형식:** `{ext.upper()}`\n"
+            "-# 🔒 민감 시크릿 자동 마스킹 적용 · 관리자 본인에게만 비공개 전송됩니다."
+        ),
+        color=discord.Color.green(),
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    await core.send_v2(interaction.followup, embed=emb, file=file, ephemeral=True)
+
+
+async def _export_audit_log_reverse_extract(
+    interaction: discord.Interaction,
+    *,
+    target_channel_id: int = 0,
+    target_channel_name: str = "",
+    scan_limit: int = 1000,
+    fmt: str = "txt",
+) -> None:
+    if not _is_strict_server_admin(interaction):
+        await core.safe_send_response(interaction, content="❌ **서버 관리자(Administrator)** 만 사용할 수 있습니다.", ephemeral=True)
+        return
+    guild = interaction.guild
+    data = await asyncio.to_thread(core.get_cached_data_ro)
+    raw_log_cfg = core.safe_get_dict(data, "server_logs", str(guild.id))
+    norm_cfg = normalize_guild_log_cfg(raw_log_cfg)
+
+    cand_log_cids: list[int] = []
+    for cid in (
+        norm_cfg.get("channels", {}).get("messages"),
+        norm_cfg.get("channels", {}).get("channels"),
+        norm_cfg.get("channel_id"),
+    ):
+        if isinstance(cid, int) and cid > 0 and cid not in cand_log_cids:
+            cand_log_cids.append(cid)
+
+    if not cand_log_cids:
+        await core.safe_send_response(
+            interaction,
+            content="❌ 설정된 감사로그 수신 채널이 없습니다. 먼저 `/로그채널설정`으로 감사로그 채널을 지정해 주세요.",
+            ephemeral=True,
+        )
+        return
+
+    safe_scan = max(50, min(3000, int(scan_limit or 1000)))
+    per_ch_limit = max(50, safe_scan // len(cand_log_cids))
+    scanned_msgs: list[Any] = []
+    scanned_ch_labels: list[str] = []
+    me = getattr(guild, "me", None)
+    for lcid in cand_log_cids:
+        lch = guild.get_channel_or_thread(lcid) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(lcid)
+        if not lch or not hasattr(lch, "history"):
+            continue
+        if me and hasattr(lch, "permissions_for"):
+            perms = lch.permissions_for(me)
+            if not (getattr(perms, "view_channel", True) and getattr(perms, "read_message_history", True)):
+                continue
+        scanned_ch_labels.append(f"<#{lcid}>")
+        try:
+            async for lm in lch.history(limit=per_ch_limit):
+                scanned_msgs.append(lm)
+        except Exception:
+            continue
+
+    if not scanned_msgs:
+        await core.safe_send_response(
+            interaction,
+            content="❌ 감사로그 채널에서 메시지를 읽을 수 없습니다. 봇 권한(`채널 보기`, `메시지 기록 보기`)을 확인해 주세요.",
+            ephemeral=True,
+        )
+        return
+
+    # 대량 삭제/채널 삭제 첨부 .txt 파일(최대 20개, 개당 1MB 이하)도 함께 읽어 역추출
+    att_texts: dict[int, list[tuple[str, str]]] = {}
+    fetched_files = 0
+    for lm in scanned_msgs:
+        if fetched_files >= 20:
+            break
+        for att in getattr(lm, "attachments", None) or []:
+            fn = str(getattr(att, "filename", "") or "")
+            sz = int(getattr(att, "size", 0) or 0)
+            if fn.lower().endswith(".txt") and 0 < sz <= 1024 * 1024:
+                try:
+                    raw = await att.read()
+                    decoded = raw.decode("utf-8", errors="ignore")
+                    att_texts.setdefault(int(lm.id), []).append((fn, decoded))
+                    fetched_files += 1
+                except Exception:
+                    pass
+            if fetched_files >= 20:
+                break
+
+    entries = await asyncio.to_thread(
+        chat_archive_core.extract_audit_log_entries_for_channel,
+        scanned_msgs,
+        target_channel_id,
+        target_channel_name=target_channel_name,
+        attachment_texts=att_texts,
+    )
+    if not entries:
+        await core.safe_send_response(
+            interaction,
+            content=(
+                f"ℹ️ 감사로그 `{len(scanned_msgs):,}건`({', '.join(scanned_ch_labels)})을 스캔했지만 "
+                f"대상 채널(`{target_channel_id or target_channel_name}`) 관련 기록을 찾지 못했습니다."
+            ),
+            ephemeral=True,
+        )
+        return
+
+    is_json = (fmt == "json")
+    raw_bytes = await asyncio.to_thread(
+        chat_archive_core.format_audit_extract_json if is_json else chat_archive_core.format_audit_extract_txt,
+        guild.name,
+        target_channel_id,
+        target_channel_name,
+        entries,
+        scanned_count=len(scanned_msgs),
+    )
+    ext = "json" if is_json else "txt"
+    tag = str(target_channel_id) if target_channel_id else core.sanitize_attachment_filename(target_channel_name or "channel")
+    fn = core.sanitize_attachment_filename(f"audit_extract_{tag}.{ext}")
+    file = discord.File(io.BytesIO(raw_bytes), filename=fn)
+    emb = discord.Embed(
+        title="🔎 기존 감사로그 역추출 완료",
+        description=(
+            f"• **대상 채널:** `{target_channel_name or f'ID {target_channel_id}'}`"
+            + (f" (`{target_channel_id}`)" if target_channel_id else "")
+            + f"\n• **스캔 범위:** {', '.join(scanned_ch_labels)} (`{len(scanned_msgs):,}건`)\n"
+            f"• **매칭 기록:** **`{len(entries):,}건`** (첨부 대화록 `{fetched_files}개` 분석)\n"
+            f"• **파일 크기:** `{len(raw_bytes) / 1024:.1f} KB` · **형식:** `{ext.upper()}`\n"
+            "-# 🔒 민감 시크릿 자동 마스킹 적용 · 관리자 본인에게만 비공개 전송됩니다."
+        ),
+        color=discord.Color.blurple(),
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    await core.send_v2(interaction.followup, embed=emb, file=file, ephemeral=True)
+
+
+async def _build_chat_archive_hub_view(guild: discord.Guild, logger_cog: Optional["LoggerCog"] = None) -> "ChatArchiveHubView":
+    data = await asyncio.to_thread(core.get_cached_data_ro)
+    cfg = chat_archive_core.get_archive_config(data, guild.id)
+    channels = await asyncio.to_thread(chat_archive_core.list_archived_channels, guild.id, limit=25)
+    stats = await asyncio.to_thread(chat_archive_core.get_guild_archive_stats, guild.id)
+    return ChatArchiveHubView(
+        guild=guild,
+        cfg=cfg,
+        archived_channels=channels,
+        stats=stats,
+        logger_cog=logger_cog,
+    )
+
+
+class ChatArchiveConfigModal(core.SafeModal, title="⚙️ 채팅 아카이브 상세 설정"):
+    _modal_intro = "채팅 내역 SQLite 아카이브의 보존 기간, 최대 저장량, 봇 포함 및 자동 백업 옵션을 설정합니다."
+    _modal_field_descriptions = {
+        "retention_days": "메시지 보존 일수를 입력하세요. (1 ~ 3650일, 기본 90일)",
+        "max_messages": "서버당 최대 저장 메시지 수입니다. (500 ~ 200000)",
+        "include_bots": "체크하면 봇·웹훅 메시지도 아카이브에 함께 저장합니다.",
+        "auto_backup_on_delete": "체크 시 채널 삭제 시점에 대화록(.txt)을 감사로그에 자동 첨부합니다.",
+    }
+
+    def __init__(self, parent_view: Optional["ChatArchiveHubView"] = None):
+        super().__init__()
+        self.parent_view = parent_view
+        cfg = chat_archive_core.normalize_archive_config(getattr(parent_view, "cfg", None))
+        self.retention_days = discord.ui.TextInput(
+            default=str(cfg["retention_days"]),
+            placeholder="예: 90",
+            required=True,
+            max_length=4,
+        )
+        self.max_messages = discord.ui.TextInput(
+            default=str(cfg["max_messages_per_guild"]),
+            placeholder="예: 50000",
+            required=True,
+            max_length=6,
+        )
+        self.include_bots = discord.ui.Checkbox(default=bool(cfg["include_bots"]))
+        self.auto_backup_on_delete = discord.ui.Checkbox(default=bool(cfg["auto_backup_on_channel_delete"]))
+        self.add_item(discord.ui.Label(text="보존 기간 (일)", component=self.retention_days))
+        self.add_item(discord.ui.Label(text="서버당 최대 메시지 수", component=self.max_messages))
+        self.add_item(discord.ui.Label(text="봇·웹훅 메시지 포함 저장", component=self.include_bots))
+        self.add_item(discord.ui.Label(text="채널 삭제 시 자동 대화록 백업", component=self.auto_backup_on_delete))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not _is_strict_server_admin(interaction):
+            await core.safe_send_response(interaction, content="❌ **서버 관리자(Administrator)** 만 설정할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        gid = interaction.guild.id
+        r_days = self.retention_days.value.strip()
+        m_cap = self.max_messages.value.strip()
+        inc_b = bool(self.include_bots.value)
+        auto_bk = bool(self.auto_backup_on_delete.value)
+
+        def _save():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                updated = chat_archive_core.set_archive_config(
+                    d,
+                    gid,
+                    retention_days=r_days,
+                    max_messages_per_guild=m_cap,
+                    include_bots=inc_b,
+                    auto_backup_on_channel_delete=auto_bk,
+                )
+                core.save_data(d)
+                return updated
+
+        new_cfg = await asyncio.to_thread(_save)
+        await asyncio.to_thread(
+            chat_archive_core.prune_guild_archive,
+            gid,
+            retention_days=new_cfg["retention_days"],
+            max_messages=new_cfg["max_messages_per_guild"],
+        )
+        if self.parent_view is not None:
+            self.parent_view.cfg = new_cfg
+            self.parent_view.stats = await asyncio.to_thread(chat_archive_core.get_guild_archive_stats, gid)
+            self.parent_view.archived_channels = await asyncio.to_thread(chat_archive_core.list_archived_channels, gid, limit=25)
+            self.parent_view._rebuild_items()
+            await core.safe_edit_response(interaction, embed=self.parent_view.build_embed(), view=self.parent_view)
+        await interaction.followup.send(
+            f"✅ 아카이브 설정 저장 완료! (보존 `{new_cfg['retention_days']}일` · 상한 `{new_cfg['max_messages_per_guild']:,}건`)",
+            ephemeral=True,
+        )
+
+
+class ChatHistoryExportModal(core.SafeModal, title="📥 채팅 내역 파일 추출"):
+    _modal_intro = "채널 ID(삭제된 채널 포함), 추출 개수, 기간, 키워드 및 파일 형식을 지정해 내려받습니다."
+    _modal_field_descriptions = {
+        "target_channel_id": "추출할 채널의 숫자 ID (비우면 현재 채널 또는 선택된 채널 사용)",
+        "limit_input": "추출할 최대 메시지 수 (10 ~ 5000, 아카이브는 최대 10000)",
+        "days_input": "최근 N일 이내만 추출 (비우면 전체 기간)",
+        "keyword_input": "특정 단어가 포함된 메시지만 필터링 (선택)",
+        "format_radio": "내보낼 대화록 파일 형식을 선택하세요.",
+    }
+
+    def __init__(self, mode: str = "archive", default_channel_id: Optional[int] = None, logger_cog: Optional["LoggerCog"] = None):
+        super().__init__()
+        self.mode = mode if mode in ("live", "archive") else "archive"
+        self.logger_cog = logger_cog
+        self.target_channel_id = discord.ui.TextInput(
+            default=str(default_channel_id) if default_channel_id else "",
+            placeholder="숫자 채널 ID (삭제된 채널도 가능)",
+            required=False,
+            max_length=24,
+        )
+        self.limit_input = discord.ui.TextInput(
+            default="1000",
+            placeholder="예: 500, 1000, 2000",
+            required=True,
+            max_length=5,
+        )
+        self.days_input = discord.ui.TextInput(
+            default="",
+            placeholder="예: 7, 30 (비우면 전체)",
+            required=False,
+            max_length=4,
+        )
+        self.keyword_input = discord.ui.TextInput(
+            default="",
+            placeholder="포함 단어 (선택)",
+            required=False,
+            max_length=80,
+        )
+        self.format_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="📄 텍스트 대화록 (.txt)", value="txt", default=True),
+                discord.RadioGroupOption(label="🧾 구조화 JSON (.json)", value="json"),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="대상 채널 ID", component=self.target_channel_id))
+        self.add_item(discord.ui.Label(text="추출 최대 개수", component=self.limit_input))
+        self.add_item(discord.ui.Label(text="최근 N일 필터 (선택)", component=self.days_input))
+        self.add_item(discord.ui.Label(text="키워드 필터 (선택)", component=self.keyword_input))
+        self.add_item(discord.ui.Label(text="파일 형식", component=self.format_radio))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not _is_strict_server_admin(interaction):
+            await core.safe_send_response(interaction, content="❌ **서버 관리자(Administrator)** 만 사용할 수 있습니다.", ephemeral=True)
+            return
+        raw_cid = (self.target_channel_id.value or "").strip()
+        if raw_cid and not raw_cid.isdigit():
+            await core.safe_send_response(interaction, content="❌ 채널 ID는 숫자만 입력해 주세요.", ephemeral=True)
+            return
+        cid = int(raw_cid) if raw_cid else (getattr(interaction.channel, "id", 0) or 0)
+        try:
+            lim = int((self.limit_input.value or "1000").strip())
+        except ValueError:
+            lim = 1000
+        raw_days = (self.days_input.value or "").strip()
+        days_val = int(raw_days) if raw_days.isdigit() and int(raw_days) > 0 else None
+        kw = (self.keyword_input.value or "").strip() or None
+        fmt = "json" if self.format_radio.value == "json" else "txt"
+        await core.safe_defer(interaction, ephemeral=True, thinking=True)
+        if self.mode == "live":
+            live_ch = interaction.guild.get_channel_or_thread(cid) if hasattr(interaction.guild, "get_channel_or_thread") else interaction.guild.get_channel(cid)
+            await _export_live_channel_history(interaction, live_ch or interaction.channel, limit=lim, days=days_val, keyword=kw, fmt=fmt)
+        else:
+            await _export_archived_channel_history(interaction, self.logger_cog, channel_id=cid, limit=lim, days=days_val, keyword=kw, fmt=fmt)
+
+
+class ChatHistoryAuditExtractModal(core.SafeModal, title="🔎 기존 감사로그 역추출"):
+    _modal_intro = "이미 감사로그 채널에 기록된 삭제·수정·채널삭제 로그를 채널 ID나 이름으로 역추출합니다."
+    _modal_field_descriptions = {
+        "target_channel_id": "추적할 채널의 숫자 ID (삭제된 채널 ID 입력 가능)",
+        "target_channel_name": "또는 채널명 (예: 자유채팅, # 제외)",
+        "scan_limit": "스캔할 최근 감사로그 메시지 수 (50 ~ 3000)",
+        "format_radio": "내보낼 역추출 리포트 파일 형식을 선택하세요.",
+    }
+
+    def __init__(self, default_channel_id: Optional[int] = None):
+        super().__init__()
+        self.target_channel_id = discord.ui.TextInput(
+            default=str(default_channel_id) if default_channel_id else "",
+            placeholder="예: 123456789012345678",
+            required=False,
+            max_length=24,
+        )
+        self.target_channel_name = discord.ui.TextInput(
+            default="",
+            placeholder="예: 자유채팅 (ID 미입력 시 사용)",
+            required=False,
+            max_length=80,
+        )
+        self.scan_limit = discord.ui.TextInput(
+            default="1000",
+            placeholder="50 ~ 3000",
+            required=True,
+            max_length=4,
+        )
+        self.format_radio = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="📄 텍스트 리포트 (.txt)", value="txt", default=True),
+                discord.RadioGroupOption(label="🧾 구조화 JSON (.json)", value="json"),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="대상 채널 ID (삭제된 채널 가능)", component=self.target_channel_id))
+        self.add_item(discord.ui.Label(text="대상 채널 이름 (선택)", component=self.target_channel_name))
+        self.add_item(discord.ui.Label(text="스캔할 감사로그 메시지 수", component=self.scan_limit))
+        self.add_item(discord.ui.Label(text="파일 형식", component=self.format_radio))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        if not _is_strict_server_admin(interaction):
+            await core.safe_send_response(interaction, content="❌ **서버 관리자(Administrator)** 만 사용할 수 있습니다.", ephemeral=True)
+            return
+        raw_cid = (self.target_channel_id.value or "").strip()
+        raw_nm = (self.target_channel_name.value or "").strip().lstrip("#")
+        if raw_cid and not raw_cid.isdigit():
+            await core.safe_send_response(interaction, content="❌ 채널 ID는 숫자만 입력해 주세요.", ephemeral=True)
+            return
+        if not raw_cid and not raw_nm:
+            await core.safe_send_response(interaction, content="❌ 채널 ID 또는 채널 이름 중 하나 이상 입력해 주세요.", ephemeral=True)
+            return
+        try:
+            lim = int((self.scan_limit.value or "1000").strip())
+        except ValueError:
+            lim = 1000
+        fmt = "json" if self.format_radio.value == "json" else "txt"
+        await core.safe_defer(interaction, ephemeral=True, thinking=True)
+        await _export_audit_log_reverse_extract(
+            interaction,
+            target_channel_id=int(raw_cid) if raw_cid else 0,
+            target_channel_name=raw_nm,
+            scan_limit=lim,
+            fmt=fmt,
+        )
+
+
+class ChatArchivePurgeConfirmView(core.SafeView):
+    """서버 채팅 아카이브 전체 비우기 2단계 관리자 확인 뷰"""
+    _v2_hero_cta = ("btn_confirm_purge",)
+
+    def __init__(self, guild_id: int = 0, parent_view: Optional["ChatArchiveHubView"] = None):
+        super().__init__(timeout=60)
+        self.guild_id = int(guild_id or 0)
+        self.parent_view = parent_view
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if not _is_strict_server_admin(interaction):
+            await core.safe_send_response(interaction, content="❌ **서버 관리자(Administrator)** 만 사용할 수 있습니다.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="🗑️ 영구 삭제 확인", style=discord.ButtonStyle.danger, row=0)
+    async def btn_confirm_purge(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_defer(interaction, ephemeral=True)
+        gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
+        deleted_cnt = await asyncio.to_thread(chat_archive_core.purge_guild_archive, gid)
+        if self.parent_view is not None:
+            self.parent_view.archived_channels = []
+            self.parent_view.selected_channel_id = None
+            self.parent_view.stats = await asyncio.to_thread(chat_archive_core.get_guild_archive_stats, gid)
+            self.parent_view._rebuild_items()
+        embed = discord.Embed(
+            title="🧹 서버 채팅 아카이브 삭제 완료",
+            description=f"저장되어 있던 **`{deleted_cnt:,}건`** 의 아카이브 메시지를 영구 삭제했습니다.",
+            color=discord.Color.orange(),
+        )
+        await core.safe_edit_response(interaction, embed=embed, view=None)
+
+    @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_edit_response(
+            interaction,
+            embed=discord.Embed(title="취소됨", description="채팅 아카이브 삭제를 취소했습니다.", color=discord.Color.greyple()),
+            view=None,
+        )
+
+
+class ChatArchiveHubView(core.SafeView):
+    """[서버 관리자 전용] 채팅 내역 추출·아카이브(삭제된 채널 포함)·자동백업·감사로그 역추출 허브"""
+    _v2_hero_cta = ("btn_export_live",)
+    _v2_overflow_menus = (
+        {
+            "row": 3,
+            "groups": (
+                ("⚙️ 아카이브 제어", ("btn_toggle_archive", "btn_toggle_del_backup", "btn_archive_settings")),
+                ("⚠️ 데이터 관리", ("btn_purge_archive",)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "btn_toggle_archive": "앞으로의 채팅 메시지 SQLite 아카이브 저장을 켜거나 끕니다.",
+        "btn_toggle_del_backup": "채널 삭제 시 감사로그 자동 대화록(.txt) 첨부를 켜거나 끕니다.",
+        "btn_archive_settings": "보존 일수, 최대 저장 건수, 봇 포함 여부를 변경합니다.",
+        "btn_purge_archive": "이 서버의 모든 아카이브 메시지를 영구 삭제합니다.",
+    }
+
+    def __init__(
+        self,
+        guild: Optional[discord.Guild] = None,
+        cfg: Optional[dict] = None,
+        archived_channels: Optional[list[dict]] = None,
+        stats: Optional[dict] = None,
+        selected_channel_id: Optional[int] = None,
+        logger_cog: Optional["LoggerCog"] = None,
+    ):
+        super().__init__(timeout=600)
+        self.guild = guild
+        self.guild_id = int(getattr(guild, "id", 0) or 0)
+        self.cfg = chat_archive_core.normalize_archive_config(cfg)
+        self.archived_channels = list(archived_channels or [])
+        self.stats = dict(stats or {"total_messages": 0, "total_channels": 0, "deleted_channels": 0})
+        self.selected_channel_id = int(selected_channel_id) if selected_channel_id else None
+        self.logger_cog = logger_cog
+        self._rebuild_items()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if not _is_strict_server_admin(interaction):
+            await core.safe_send_response(
+                interaction,
+                content="❌ 이 패널은 **서버 관리자(Administrator)** 만 조작할 수 있습니다.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    def _rebuild_items(self) -> None:
+        self.clear_items()
+        # Row 0: 아카이브된 채널(삭제된 채널 포함) 선택 드롭다운
+        opts: list[discord.SelectOption] = []
+        for ch in self.archived_channels[:25]:
+            cid = int(ch["channel_id"])
+            tag = "🗑️ [삭제됨]" if ch.get("is_deleted") else "💬"
+            label = f"{tag} #{ch.get('channel_name') or cid}"[:100]
+            desc = f"ID: {cid} · 저장 {int(ch.get('message_count') or 0):,}건"[:100]
+            opts.append(discord.SelectOption(
+                label=label,
+                value=str(cid),
+                description=desc,
+                default=(self.selected_channel_id == cid),
+            ))
+        if not opts:
+            opts.append(discord.SelectOption(label="아직 저장된 아카이브 채널이 없습니다", value="__none__", description="아카이브를 켜면 자동 저장됩니다"))
+        sel_ch = discord.ui.Select(
+            placeholder="🗄️ 아카이브 채널 선택 (삭제된 채널 포함)",
+            options=opts,
+            disabled=(not self.archived_channels),
+            row=0,
+            custom_id="norosi:ChatArchiveHubView:arch_ch_select",
+        )
+        sel_ch.callback = self._on_select_archived_channel
+        self.add_item(sel_ch)
+
+        # Row 1: 아카이브 저장 제외 채널 선택기
+        excl_sel = discord.ui.ChannelSelect(
+            placeholder="🚫 아카이브 제외 채널 선택 (여러 개 가능)",
+            min_values=0,
+            max_values=25,
+            row=1,
+            custom_id="norosi:ChatArchiveHubView:excl_select",
+        )
+        excl_sel.callback = self._on_select_excluded_channels
+        self.add_item(excl_sel)
+
+        # Row 2: 핵심 추출 액션 4종 (모바일 385px 이내 컴팩트 라벨)
+        btn_live = discord.ui.Button(label="실시간", emoji="💬", style=discord.ButtonStyle.primary, row=2, custom_id="norosi:ChatArchiveHubView:btn_export_live")
+        btn_live.callback = self._on_export_live
+        self.add_item(btn_live)
+        self.btn_export_live = btn_live
+
+        btn_arch = discord.ui.Button(label="아카이브", emoji="🗄️", style=discord.ButtonStyle.success, row=2, custom_id="norosi:ChatArchiveHubView:btn_export_archive")
+        btn_arch.callback = self._on_export_archive
+        self.add_item(btn_arch)
+
+        btn_audit = discord.ui.Button(label="역추출", emoji="🔎", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ChatArchiveHubView:btn_export_audit")
+        btn_audit.callback = self._on_export_audit
+        self.add_item(btn_audit)
+
+        btn_ref = discord.ui.Button(label="갱신", emoji="🔄", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ChatArchiveHubView:btn_refresh")
+        btn_ref.callback = self._on_refresh
+        self.add_item(btn_ref)
+
+        # Row 3: 설정 / 관리 (Overflow Menu 그룹화)
+        is_on = bool(self.cfg.get("enabled"))
+        btn_tog = discord.ui.Button(
+            label="끔" if is_on else "켬",
+            emoji="🔴" if is_on else "🟢",
+            style=discord.ButtonStyle.danger if is_on else discord.ButtonStyle.success,
+            row=3,
+            custom_id="norosi:ChatArchiveHubView:btn_toggle_archive",
+        )
+        btn_tog.callback = self._on_toggle_archive
+        self.add_item(btn_tog)
+        self.btn_toggle_archive = btn_tog
+
+        bk_on = bool(self.cfg.get("auto_backup_on_channel_delete", True))
+        btn_bk = discord.ui.Button(
+            label="백업ON" if bk_on else "백업OFF",
+            emoji="🗑️",
+            style=discord.ButtonStyle.success if bk_on else discord.ButtonStyle.secondary,
+            row=3,
+            custom_id="norosi:ChatArchiveHubView:btn_toggle_del_backup",
+        )
+        btn_bk.callback = self._on_toggle_del_backup
+        self.add_item(btn_bk)
+        self.btn_toggle_del_backup = btn_bk
+
+        btn_set = discord.ui.Button(label="설정", emoji="⚙️", style=discord.ButtonStyle.secondary, row=3, custom_id="norosi:ChatArchiveHubView:btn_archive_settings")
+        btn_set.callback = self._on_open_settings
+        self.add_item(btn_set)
+        self.btn_archive_settings = btn_set
+
+        btn_purge = discord.ui.Button(label="비우기", emoji="🧹", style=discord.ButtonStyle.danger, row=3, custom_id="norosi:ChatArchiveHubView:btn_purge_archive")
+        btn_purge.callback = self._on_purge
+        self.add_item(btn_purge)
+        self.btn_purge_archive = btn_purge
+
+    def build_embed(self) -> discord.Embed:
+        g_name = getattr(self.guild, "name", "서버") if self.guild else "서버"
+        on_txt = "🟢 **활성 (ON)**" if self.cfg.get("enabled") else "🔴 **비활성 (OFF · 기본값)**"
+        bk_txt = "🟢 **켜짐**" if self.cfg.get("auto_backup_on_channel_delete", True) else "⚪ **꺼짐**"
+        bot_txt = "포함" if self.cfg.get("include_bots") else "제외"
+        excl_ids = self.cfg.get("excluded_channel_ids") or []
+        excl_str = ", ".join(f"<#{cid}>" for cid in excl_ids[:10]) + (f" 외 {len(excl_ids) - 10}개" if len(excl_ids) > 10 else "") if excl_ids else "없음"
+        sel_str = f"`{self.selected_channel_id}`" if self.selected_channel_id else "미선택 (현재 채널 또는 모달 입력)"
+        return discord.Embed(
+            title=f"🗃️ {g_name} 채팅 내역 아카이브 & 추출 센터",
+            description=(
+                "🔒 **서버 관리자(Administrator) 전용** · 모든 파일은 관리자 본인에게만 비공개(`ephemeral`) 전송됩니다.\n\n"
+                f"• **실시간 아카이브 저장:** {on_txt}\n"
+                f"• **채널 삭제 시 자동 대화록 백업:** {bk_txt}\n"
+                f"• **보존 정책:** 최근 **`{self.cfg['retention_days']}일`** · 상한 **`{self.cfg['max_messages_per_guild']:,}건`** · 봇 메시지 `{bot_txt}`\n"
+                f"• **제외 채널:** {excl_str}\n"
+                f"• **저장 현황:** 메시지 **`{self.stats.get('total_messages', 0):,}건`** · 채널 `{self.stats.get('total_channels', 0)}`개 *(삭제된 채널 `{self.stats.get('deleted_channels', 0)}`개)*\n"
+                f"• **선택된 아카이브 채널:** {sel_str}\n\n"
+                "💡 **4가지 기능 안내:**\n"
+                "1️⃣ **실시간 추출:** 살아 있는 채널의 과거 대화를 `.txt/.json`으로 내보냅니다.\n"
+                "2️⃣ **아카이브 추출:** 저장된 **삭제된 채널** 포함 이전 대화를 ID로 추출합니다.\n"
+                "3️⃣ **삭제 자동백업:** 채널 삭제 시 아카이브·캐시 대화를 감사로그에 자동 첨부합니다.\n"
+                "4️⃣ **감사로그 역추출:** 이미 감사로그 채널에 남은 삭제·수정 기록을 모아 추출합니다."
+            ),
+            color=discord.Color.from_rgb(0, 204, 221),
+            timestamp=datetime.datetime.now(core.KST),
+        )
+
+    async def _refresh_state(self, guild_id: int) -> None:
+        data = await asyncio.to_thread(core.get_cached_data_ro)
+        self.cfg = chat_archive_core.get_archive_config(data, guild_id)
+        self.archived_channels = await asyncio.to_thread(chat_archive_core.list_archived_channels, guild_id, limit=25)
+        self.stats = await asyncio.to_thread(chat_archive_core.get_guild_archive_stats, guild_id)
+        self._rebuild_items()
+
+    async def _on_select_archived_channel(self, interaction: discord.Interaction):
+        val = interaction.data.get("values", [None])[0] if isinstance(interaction.data, dict) else None
+        if val and str(val).isdigit():
+            self.selected_channel_id = int(val)
+        self._rebuild_items()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    async def _on_select_excluded_channels(self, interaction: discord.Interaction):
+        raw_vals = (interaction.data.get("values", []) if isinstance(interaction.data, dict) else []) or []
+        excl_ids = [int(v) for v in raw_vals if str(v).isdigit()]
+        gid = interaction.guild.id
+
+        def _save():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                cfg = chat_archive_core.set_archive_config(d, gid, excluded_channel_ids=excl_ids)
+                core.save_data(d)
+                return cfg
+
+        self.cfg = await asyncio.to_thread(_save)
+        self._rebuild_items()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    async def _on_export_live(self, interaction: discord.Interaction):
+        await core.safe_send_modal(
+            interaction,
+            ChatHistoryExportModal(mode="live", default_channel_id=self.selected_channel_id or getattr(interaction.channel, "id", None), logger_cog=self.logger_cog),
+        )
+
+    async def _on_export_archive(self, interaction: discord.Interaction):
+        await core.safe_send_modal(
+            interaction,
+            ChatHistoryExportModal(mode="archive", default_channel_id=self.selected_channel_id, logger_cog=self.logger_cog),
+        )
+
+    async def _on_export_audit(self, interaction: discord.Interaction):
+        await core.safe_send_modal(
+            interaction,
+            ChatHistoryAuditExtractModal(default_channel_id=self.selected_channel_id),
+        )
+
+    async def _on_refresh(self, interaction: discord.Interaction):
+        await self._refresh_state(interaction.guild.id)
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    async def _on_toggle_archive(self, interaction: discord.Interaction):
+        gid = interaction.guild.id
+        target_on = not bool(self.cfg.get("enabled"))
+
+        def _save():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                cfg = chat_archive_core.set_archive_config(d, gid, enabled=target_on)
+                core.save_data(d)
+                return cfg
+
+        self.cfg = await asyncio.to_thread(_save)
+        self._rebuild_items()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    async def _on_toggle_del_backup(self, interaction: discord.Interaction):
+        gid = interaction.guild.id
+        target_bk = not bool(self.cfg.get("auto_backup_on_channel_delete", True))
+
+        def _save():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                cfg = chat_archive_core.set_archive_config(d, gid, auto_backup_on_channel_delete=target_bk)
+                core.save_data(d)
+                return cfg
+
+        self.cfg = await asyncio.to_thread(_save)
+        self._rebuild_items()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
+    async def _on_open_settings(self, interaction: discord.Interaction):
+        await core.safe_send_modal(interaction, ChatArchiveConfigModal(parent_view=self))
+
+    async def _on_purge(self, interaction: discord.Interaction):
+        confirm_view = ChatArchivePurgeConfirmView(guild_id=interaction.guild.id, parent_view=self)
+        emb = discord.Embed(
+            title="⚠️ 서버 채팅 아카이브 전체 삭제 확인",
+            description=(
+                f"이 서버에 저장된 **`{self.stats.get('total_messages', 0):,}건`** 의 채팅 아카이브를 영구 삭제합니다.\n"
+                "삭제된 기록은 복구할 수 없습니다. 진행하시겠습니까?"
+            ),
+            color=discord.Color.red(),
+        )
+        await core.safe_send_response(interaction, embed=emb, view=confirm_view, ephemeral=True)
 
 
 async def setup(bot):

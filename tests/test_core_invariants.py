@@ -11264,6 +11264,276 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_chat_archive_export_deleted_channel_audit_extract_and_admin_only(self):
+        import asyncio
+        import datetime
+        import io
+        import json
+        import os
+        import tempfile
+        import time
+        import types
+        from unittest.mock import AsyncMock, patch
+        import discord
+        import core
+        import chat_archive_core
+        import cogs.logger as logger_cog
+
+        async def _run():
+            tmp_dir = tempfile.TemporaryDirectory()
+            orig_db = chat_archive_core.CHAT_ARCHIVE_DB_PATH
+            orig_data_file = core.DATA_FILE
+            orig_counts = dict(chat_archive_core._insert_counts)
+            try:
+                tmp_db = os.path.join(tmp_dir.name, "test_archive.sqlite3")
+                tmp_data = os.path.join(tmp_dir.name, "test_ddays_data.json")
+                chat_archive_core.CHAT_ARCHIVE_DB_PATH = tmp_db
+                core.DATA_FILE = tmp_data
+                chat_archive_core._insert_counts.clear()
+                chat_archive_core.init_db()
+
+                gid = 77001
+                cid_live = 88001
+                cid_del = 88002
+                cid_excl = 88003
+                cid_log = 88009
+
+                # 1) Strict server-admin gating (DM / non-admin / manage_messages-only rejected; administrator & owner allowed)
+                fake_guild = types.SimpleNamespace(id=gid, name="아카이브테스트서버", owner_id=1001, me=None)
+                inter_dm = types.SimpleNamespace(guild=None, user=types.SimpleNamespace(id=1001, guild_permissions=types.SimpleNamespace(administrator=True)))
+                inter_member = types.SimpleNamespace(guild=fake_guild, user=types.SimpleNamespace(id=2002, guild_permissions=types.SimpleNamespace(administrator=False, manage_messages=False)))
+                inter_mod = types.SimpleNamespace(guild=fake_guild, user=types.SimpleNamespace(id=2003, guild_permissions=types.SimpleNamespace(administrator=False, manage_messages=True)))
+                inter_admin = types.SimpleNamespace(guild=fake_guild, user=types.SimpleNamespace(id=3003, guild_permissions=types.SimpleNamespace(administrator=True)))
+                inter_owner = types.SimpleNamespace(guild=fake_guild, user=types.SimpleNamespace(id=1001, guild_permissions=types.SimpleNamespace(administrator=False)))
+
+                self.assertFalse(logger_cog._is_strict_server_admin(inter_dm))
+                self.assertFalse(logger_cog._is_strict_server_admin(inter_member))
+                self.assertFalse(logger_cog._is_strict_server_admin(inter_mod))
+                self.assertTrue(logger_cog._is_strict_server_admin(inter_admin))
+                self.assertTrue(logger_cog._is_strict_server_admin(inter_owner))
+
+                # 2) Config gating & SQLite archive lifecycle
+                data = {"server_logs": {str(gid): {"enabled": True, "channel_id": cid_log}}}
+                chat_archive_core.set_archive_config(data, gid, enabled=True, excluded_channel_ids=[cid_excl], retention_days=90, max_messages_per_guild=5000)
+                core.save_data(data)
+                self.assertFalse(chat_archive_core.is_channel_archived(gid, cid_excl, None, data))
+                self.assertFalse(chat_archive_core.is_channel_archived(gid, cid_log, None, data))
+                self.assertFalse(chat_archive_core.is_channel_archived(gid, cid_live, None, data, is_bot=True))
+                self.assertTrue(chat_archive_core.is_channel_archived(gid, cid_del, None, data))
+
+                now_ts = int(time.time())
+                chat_archive_core.record_message(
+                    guild_id=gid, channel_id=cid_del, channel_name="비밀회의실", message_id=101,
+                    author_id=501, author_name="alice", author_display_name="앨리스",
+                    content="첫 번째 대화 token=secret_abc123", created_at=now_ts - 60,
+                )
+                chat_archive_core.record_message(
+                    guild_id=gid, channel_id=cid_del, channel_name="비밀회의실", message_id=102,
+                    author_id=502, author_name="bob", author_display_name="밥",
+                    content="두 번째 대화 안녕하세요", created_at=now_ts - 30,
+                )
+                chat_archive_core.mark_message_edited(102, "수정된 두 번째 대화 안녕하세요")
+                chat_archive_core.mark_messages_deleted([101])
+                chat_archive_core.mark_channel_deleted(gid, cid_del, channel_name="비밀회의실")
+
+                arch_chs = chat_archive_core.list_archived_channels(gid)
+                self.assertEqual(len(arch_chs), 1)
+                self.assertTrue(arch_chs[0]["is_deleted"])
+                self.assertEqual(arch_chs[0]["message_count"], 2)
+
+                filtered = chat_archive_core.query_archived_messages(gid, cid_del, keyword="수정된")
+                self.assertEqual(len(filtered), 1)
+                self.assertEqual(filtered[0]["message_id"], 102)
+                self.assertIsNotNone(filtered[0]["edited_at"])
+
+                all_del_msgs = chat_archive_core.query_archived_messages(gid, cid_del)
+                with patch.dict(os.environ, {"GITHUB_WEBHOOK_SECRET": "secret_abc123"}):
+                    txt_b = chat_archive_core.format_transcript_txt("테스트서버", "비밀회의실", cid_del, all_del_msgs, is_deleted_channel=True)
+                    json_b = chat_archive_core.format_transcript_json("테스트서버", "비밀회의실", cid_del, all_del_msgs, is_deleted_channel=True)
+                txt_s = txt_b.decode("utf-8")
+                self.assertIn("삭제된 채널", txt_s)
+                self.assertIn("[삭제됨]", txt_s)
+                self.assertIn("[수정됨]", txt_s)
+                self.assertNotIn("secret_abc123", txt_s)
+                parsed_j = json.loads(json_b.decode("utf-8"))
+                self.assertTrue(parsed_j["is_deleted_channel"])
+                self.assertEqual(parsed_j["message_count"], 2)
+
+                # 3) Feature #1: Live channel.history() export (ephemeral=True) + non-admin rejection
+                sent_followups = []
+
+                class _FakeFollowup:
+                    async def send(self, **kw):
+                        sent_followups.append(kw)
+                        return types.SimpleNamespace(id=9001)
+
+                class _FakeLiveCh:
+                    id = cid_live
+                    name = "일반채팅"
+
+                    def permissions_for(self, _m):
+                        return types.SimpleNamespace(view_channel=True, read_message_history=True)
+
+                    async def history(self, **_kw):
+                        yield types.SimpleNamespace(
+                            id=201,
+                            author=types.SimpleNamespace(id=501, name="alice", display_name="앨리스", bot=False),
+                            webhook_id=None,
+                            content="실시간 추출 메시지",
+                            attachments=[],
+                            stickers=[],
+                            embeds=[],
+                            components=[],
+                            reference=None,
+                            created_at=datetime.datetime.now(datetime.timezone.utc),
+                            edited_at=None,
+                        )
+
+                live_ch = _FakeLiveCh()
+                fake_guild.get_channel = lambda cid: live_ch if cid == cid_live else (fake_log_ch if cid == cid_log else None)
+                fake_guild.get_channel_or_thread = fake_guild.get_channel
+
+                deny_resp = []
+                inter_deny = types.SimpleNamespace(
+                    guild=fake_guild,
+                    user=types.SimpleNamespace(id=2002, guild_permissions=types.SimpleNamespace(administrator=False, manage_messages=True)),
+                    response=types.SimpleNamespace(is_done=lambda: False, send_message=AsyncMock(side_effect=lambda **kw: deny_resp.append(kw))),
+                    followup=_FakeFollowup(),
+                )
+                await logger_cog._export_live_channel_history(inter_deny, live_ch, limit=50)
+                self.assertEqual(len(deny_resp), 1)
+                self.assertTrue(deny_resp[0].get("ephemeral"))
+                self.assertEqual(len(sent_followups), 0)
+
+                inter_ok = types.SimpleNamespace(
+                    guild=fake_guild,
+                    user=types.SimpleNamespace(id=3003, guild_permissions=types.SimpleNamespace(administrator=True)),
+                    response=types.SimpleNamespace(is_done=lambda: True),
+                    followup=_FakeFollowup(),
+                )
+                await logger_cog._export_live_channel_history(inter_ok, live_ch, limit=50, fmt="txt")
+                self.assertEqual(len(sent_followups), 1)
+                self.assertTrue(sent_followups[-1].get("ephemeral"))
+                self.assertIn("실시간 추출 메시지", sent_followups[-1]["file"].fp.read().decode("utf-8"))
+
+                # 4) Feature #2: Archived export for a DELETED channel (SQLite + RAM cache merge)
+                fake_bot = types.SimpleNamespace(user=types.SimpleNamespace(id=999), get_guild=lambda _g: fake_guild)
+                cog = logger_cog.LoggerCog(fake_bot)
+                cog._recent_messages[103] = {
+                    "id": 103, "guild_id": gid, "channel_id": cid_del, "author_id": 503,
+                    "author_name": "charlie", "author_display_name": "찰리", "content": "RAM 캐시에만 있던 마지막 대화",
+                    "created_unix": now_ts - 5,
+                }
+                await logger_cog._export_archived_channel_history(inter_ok, cog, channel_id=cid_del, fmt="txt")
+                self.assertEqual(len(sent_followups), 2)
+                arch_out = sent_followups[-1]["file"].fp.read().decode("utf-8")
+                self.assertIn("첫 번째 대화", arch_out)
+                self.assertIn("RAM 캐시에만 있던 마지막 대화", arch_out)
+
+                # 5) Feature #3: on_guild_channel_delete attaches transcript backup file to audit log
+                ch_del_sent = []
+                fake_log_ch = types.SimpleNamespace(
+                    id=cid_log, name="감사로그", guild=fake_guild,
+                    permissions_for=lambda _m: types.SimpleNamespace(manage_webhooks=False, send_messages=True, embed_links=True, view_channel=True, read_message_history=True),
+                    webhooks=AsyncMock(return_value=[]),
+                    create_webhook=AsyncMock(),
+                    send=AsyncMock(side_effect=lambda **kw: ch_del_sent.append(kw)),
+                )
+                deleted_ch_obj = types.SimpleNamespace(
+                    id=cid_del, name="비밀회의실", guild=fake_guild, type=discord.ChannelType.text,
+                    category=None, topic="주제", slowmode_delay=0, nsfw=False, bitrate=0, user_limit=0,
+                    available_tags=[], overwrites={},
+                )
+                fake_disp = types.SimpleNamespace(send=AsyncMock(side_effect=lambda **kw: ch_del_sent.append(kw)))
+                with (
+                    patch.object(core, "get_cached_data_ro", return_value=data),
+                    patch.object(cog, "_get_log_channel", return_value=fake_disp),
+                    patch.object(cog, "_fetch_recent_audit_entry", AsyncMock(return_value=None)),
+                ):
+                    await cog.on_guild_channel_delete(deleted_ch_obj)
+                self.assertEqual(len(ch_del_sent), 1)
+                self.assertIn("file", ch_del_sent[0])
+                self.assertEqual(ch_del_sent[0]["file"].filename, f"deleted_channel_{cid_del}_transcript.txt")
+                bk_txt = ch_del_sent[0]["file"].fp.read().decode("utf-8")
+                self.assertIn("RAM 캐시에만 있던 마지막 대화", bk_txt)
+                self.assertNotIn(103, cog._recent_messages)
+
+                # 6) Feature #4: Reverse extraction from existing V1 + V2 audit log channel + bulk-delete .txt attachment
+                fake_att = types.SimpleNamespace(
+                    filename=f"deleted_messages_{cid_del}.txt",
+                    size=64,
+                    read=AsyncMock(return_value="대량삭제 백업 줄: 복원 성공".encode("utf-8")),
+                )
+
+                class _FakeAuditLogCh:
+                    id = cid_log
+                    name = "감사로그"
+
+                    def permissions_for(self, _m):
+                        return types.SimpleNamespace(view_channel=True, read_message_history=True)
+
+                    async def history(self, **_kw):
+                        yield types.SimpleNamespace(
+                            id=301,
+                            content="",
+                            embeds=[discord.Embed(title="🗑️ 메시지 삭제", description=f"📢 **채널:** <#{cid_del}>\n원본: V1 삭제 로그 내용")],
+                            components=[],
+                            attachments=[],
+                            jump_url="https://discord.com/channels/1/2/301",
+                            created_at=datetime.datetime.now(datetime.timezone.utc),
+                        )
+                        yield types.SimpleNamespace(
+                            id=302,
+                            content="",
+                            embeds=[],
+                            components=[{"type": 17, "components": [{"type": 10, "content": f"## 🗑️ 메시지 대량 삭제\n채널: <#{cid_del}> (V2 로그)"}]}],
+                            attachments=[fake_att],
+                            jump_url="https://discord.com/channels/1/2/302",
+                            created_at=datetime.datetime.now(datetime.timezone.utc),
+                        )
+
+                audit_ch_obj = _FakeAuditLogCh()
+                fake_guild.get_channel = lambda cid: audit_ch_obj if cid == cid_log else None
+                fake_guild.get_channel_or_thread = fake_guild.get_channel
+                with patch.object(core, "get_cached_data_ro", return_value=data):
+                    await logger_cog._export_audit_log_reverse_extract(inter_ok, target_channel_id=cid_del, scan_limit=100, fmt="txt")
+                self.assertEqual(len(sent_followups), 3)
+                rev_txt = sent_followups[-1]["file"].fp.read().decode("utf-8")
+                self.assertIn("V1 삭제 로그 내용", rev_txt)
+                self.assertIn("V2 로그", rev_txt)
+                self.assertIn("대량삭제 백업 줄: 복원 성공", rev_txt)
+
+                # 7) Privacy deletion hooks (user & guild)
+                u_res = core.delete_all_user_data(501)
+                self.assertTrue(any("채팅 아카이브" in s for s in u_res["removed_sections"]))
+                self.assertEqual(len(chat_archive_core.query_archived_messages(gid, cid_del, author_id=501)), 0)
+                self.assertEqual(len(chat_archive_core.query_archived_messages(gid, cid_del, author_id=502)), 1)
+
+                g_res = core.delete_all_guild_data(gid)
+                self.assertTrue(any("채팅 내역 아카이브" in s for s in g_res["removed_sections"]))
+                self.assertEqual(chat_archive_core.get_guild_archive_stats(gid)["total_messages"], 0)
+
+                # 8) New SafeModals & SafeViews V2 invariants
+                for m_cls in (logger_cog.ChatArchiveConfigModal, logger_cog.ChatHistoryExportModal, logger_cog.ChatHistoryAuditExtractModal):
+                    m = m_cls()
+                    self.assertTrue(str(m._modal_intro or "").strip())
+                    self.assertTrue(bool(m._modal_field_descriptions))
+                    for dv in m._modal_field_descriptions.values():
+                        self.assertLessEqual(len(str(dv)), 100)
+                    self.assertLessEqual(len(m.to_components()), 5)
+                hv = logger_cog.ChatArchiveHubView()
+                hv.bind_v2_payload(embeds=[hv.build_embed()])
+                self.assertTrue(core.has_v2_overflow_menu(hv.to_components()))
+                logger_cog.ChatArchivePurgeConfirmView()
+            finally:
+                chat_archive_core.CHAT_ARCHIVE_DB_PATH = orig_db
+                core.DATA_FILE = orig_data_file
+                chat_archive_core._insert_counts.clear()
+                chat_archive_core._insert_counts.update(orig_counts)
+                tmp_dir.cleanup()
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

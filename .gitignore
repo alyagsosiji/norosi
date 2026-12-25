@@ -15,6 +15,9 @@ ENV/
 ddays_data.json
 ddays_data.json.bak.*
 ddays_data.json.tmp
+chat_archive.sqlite3
+chat_archive.sqlite3-wal
+chat_archive.sqlite3-shm
 backups/
 *.log
 .DS_Store
