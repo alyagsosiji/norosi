@@ -1097,6 +1097,20 @@ class TicketPanelV2View(core.SafeLayoutView):
 
 class TicketControlView(core.SafeView):
     _v2_hero_cta = ("btn_claim",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("🛠️ 티켓 관리", ("btn_add_member", "btn_export_txt")),
+                ("⚠️ 위험 작업", ("btn_delete",)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "btn_add_member": "이 티켓 채널에 멤버를 초대합니다.",
+        "btn_export_txt": "현재까지의 대화 기록을 파일로 저장합니다.",
+        "btn_delete": "티켓 채널을 영구적으로 삭제합니다.",
+    }
     def __init__(self):
         super().__init__(timeout=None)
 
@@ -1147,7 +1161,7 @@ class TicketControlView(core.SafeView):
 
     @discord.ui.button(
         label="🗑️ 티켓 삭제",
-        style=discord.ButtonStyle.secondary,
+        style=discord.ButtonStyle.danger,
         custom_id="norosi:TicketControlView:btn_delete",
         row=1,
     )

@@ -1260,6 +1260,20 @@ class ReactionRoleStudioView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("quick_button_panel_btn",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("⚙️ 역할 관리 도구", ("check_perms_btn", "open_auto_role_btn", "open_bulk_role_btn", "refresh_btn")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "check_perms_btn": "봇의 역할 관리 권한 상태를 점검합니다.",
+        "open_auto_role_btn": "신규 멤버 자동 역할 부여를 설정합니다.",
+        "open_bulk_role_btn": "서버 전체 멤버에게 역할을 지급·제거합니다.",
+        "refresh_btn": "현재 스튜디오 상태를 새로고침합니다.",
+    }
     """서버 관리자용 반응역할 종합 메인 스튜디오 뷰"""
     def __init__(self, guild: Optional[discord.Guild] = None, author: Optional[discord.Member] = None):
         super().__init__(timeout=600)

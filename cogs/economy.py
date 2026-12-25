@@ -126,6 +126,23 @@ class ProfileCardView(core.SafeView):
     _v2_collapsible_keep_open = 1
     """통합 PNG 프로필 카드 하단 빠른 액션 뷰"""
     _v2_hero_cta = ("refresh_btn",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("🎨 프로필 꾸미기", ("titles", "oshi", "card_custom", "cycle_showcase")),
+                ("🎤 프로세카", ("sekai_prof", "pjsk_cuff")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "titles": "칭호·테마 상점을 엽니다.",
+        "oshi": "대표 오시 캐릭터를 설정합니다.",
+        "card_custom": "프로필 카드 배경을 꾸밉니다.",
+        "cycle_showcase": "대표 쇼케이스 카드를 전환합니다.",
+        "sekai_prof": "프로세카 상세 프로필을 엽니다.",
+        "pjsk_cuff": "프로세카 명함 카드를 생성합니다.",
+    }
 
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
         super().__init__(timeout=None)
@@ -1077,6 +1094,20 @@ class LotteryStudioView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_auto_1",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("🛠️ 추첨 관리·이동", ("btn_set_announce_ch", "btn_open_exchange", "btn_open_titles", "btn_refresh_lotto")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "btn_set_announce_ch": "복권 당첨 발표 채널을 이 채널로 설정합니다.",
+        "btn_open_exchange": "재화 환전소로 이동합니다.",
+        "btn_open_titles": "칭호 상점으로 이동합니다.",
+        "btn_refresh_lotto": "현재 회차 응모 현황을 새로고침합니다.",
+    }
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,

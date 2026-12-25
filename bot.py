@@ -1266,6 +1266,7 @@ class NorosiBot(commands.Bot):
                     except Exception:
                         pass
                 vs.add_view(view, message_id)
+                core.sync_v2_overflow_view_store(view, discord.Object(id=message_id), state=getattr(self, "_connection", None))
             elif vs:
                 vs.add_view(view, None)
             else:
@@ -1428,6 +1429,32 @@ class NorosiBot(commands.Bot):
 
             if interaction.response.is_done():
                 return
+
+            if (interaction.data or {}).get("component_type") == 26:
+                try:
+                    msg_obj = getattr(interaction, "message", None)
+                    mid = getattr(msg_obj, "id", None)
+                    cid = str((interaction.data or {}).get("custom_id") or "")
+                    vs = getattr(getattr(self, "_connection", None), "_view_store", None)
+                    if mid is not None and cid and vs is not None:
+                        live_view = getattr(vs, "_synced_message_views", {}).get(mid)
+                        if (
+                            live_view is not None
+                            and isinstance(live_view, core.SafeView)
+                            and not live_view.is_finished()
+                            and core.SAFE_VIEW_REGISTRY.get(live_view.__class__.__name__, live_view.__class__) is live_view.__class__
+                        ):
+                            target_item = next(
+                                (ch for ch in live_view.walk_children() if getattr(ch, "custom_id", None) == cid),
+                                None,
+                            )
+                            if target_item is not None and target_item.is_dispatchable():
+                                task = live_view._dispatch_item(target_item, interaction)
+                                if task is not None:
+                                    vs.add_task(task)
+                                return
+                except Exception:
+                    pass
 
             await self.handle_persistent_button_fallback(interaction)
 

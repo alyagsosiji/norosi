@@ -8785,8 +8785,12 @@ class TestFishingBanners(unittest.TestCase):
             for n in (nodes or []):
                 if not isinstance(n, dict):
                     continue
-                if n.get("type") == 2 and n.get("custom_id"):
+                if n.get("type") in (2, 26) and n.get("custom_id"):
                     out.append(n["custom_id"])
+                if n.get("type") == 25 and isinstance(n.get("groups"), list):
+                    for grp in n["groups"]:
+                        if isinstance(grp, dict) and isinstance(grp.get("components"), list):
+                            out.extend(_collect_btn_cids(grp["components"]))
                 if isinstance(n.get("accessory"), dict):
                     out.extend(_collect_btn_cids([n["accessory"]]))
                 if isinstance(n.get("components"), list):
@@ -10224,10 +10228,422 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_v2_collapsible_mention_resolution_and_overflow_menu_buttons(self):
+        """Verify:
+        A) Collapsible (type 24) plain-text mention resolution (출석 ~외 N줄 + <#>, <@&>, <t:>)
+        B) Overflow Menu (type 25/26) schema, Danger styles, Hero CTA protection, <=40 components,
+           <=3950 TextDisplay chars, and zero lost/duplicate custom_ids across upgraded views
+        C) sync_v2_overflow_view_store + bot.on_interaction live dispatch for component_type == 26
+        D) HTTP 400/50035 graceful fallback & cooldown without unrelated 400 tripping cooldown
+        """
+        import asyncio
+        import time
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import discord
+        import core
+        import bot as bot_mod
+        from cogs import dday, gacha, genshin, hsr, music, fishing, economy, tickets, community, roles
+
+        orig_ov_until = core._V2_OVERFLOW_DISABLED_UNTIL
+        orig_co_until = core._V2_COLLAPSIBLE_DISABLED_UNTIL
+
+        def _collect_collapsibles(nodes):
+            found = []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 24:
+                    found.append(n)
+                if isinstance(n.get("components"), list):
+                    found.extend(_collect_collapsibles(n["components"]))
+                if isinstance(n.get("items"), list):
+                    for it in n["items"]:
+                        if isinstance(it, dict):
+                            found.extend(_collect_collapsibles(it.get("components")))
+            return found
+
+        def _collect_overflow_menus(nodes):
+            found = []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 25:
+                    found.append(n)
+                if isinstance(n.get("accessory"), dict):
+                    found.extend(_collect_overflow_menus([n["accessory"]]))
+                if isinstance(n.get("components"), list):
+                    found.extend(_collect_overflow_menus(n["components"]))
+                if isinstance(n.get("items"), list):
+                    for it in n["items"]:
+                        if isinstance(it, dict):
+                            found.extend(_collect_overflow_menus(it.get("components")))
+            return found
+
+        def _collect_action_cids(nodes):
+            out = []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") in (2, 26) and n.get("custom_id"):
+                    out.append(str(n["custom_id"]))
+                if n.get("type") == 25 and isinstance(n.get("groups"), list):
+                    for g in n["groups"]:
+                        if isinstance(g, dict):
+                            out.extend(_collect_action_cids(g.get("components")))
+                if isinstance(n.get("accessory"), dict):
+                    out.extend(_collect_action_cids([n["accessory"]]))
+                if isinstance(n.get("components"), list):
+                    out.extend(_collect_action_cids(n["components"]))
+                if isinstance(n.get("items"), list):
+                    for it in n["items"]:
+                        if isinstance(it, dict):
+                            out.extend(_collect_action_cids(it.get("components")))
+            return out
+
+        def _collect_hero_accessory_cids(nodes):
+            out = []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 9 and isinstance(n.get("accessory"), dict):
+                    acc = n["accessory"]
+                    if acc.get("type") == 2 and acc.get("custom_id"):
+                        out.append(str(acc["custom_id"]))
+                if isinstance(n.get("components"), list):
+                    out.extend(_collect_hero_accessory_cids(n["components"]))
+            return out
+
+        def _total_text_display_len(nodes):
+            total = 0
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 10 and isinstance(n.get("content"), str):
+                    total += len(n["content"])
+                if isinstance(n.get("components"), list):
+                    total += _total_text_display_len(n["components"])
+                if isinstance(n.get("items"), list):
+                    for it in n["items"]:
+                        if isinstance(it, dict):
+                            total += _total_text_display_len(it.get("components"))
+            return total
+
+        async def _run():
+            try:
+                core._V2_OVERFLOW_DISABLED_UNTIL = 0.0
+                core._V2_COLLAPSIBLE_DISABLED_UNTIL = 0.0
+
+                # === A. Collapsible plain-text mention resolution ===
+                core.register_plain_mention_name(123456789012345678, "카미", kind="user")
+                core.register_plain_mention_name(987654321098765432, "출석채널", kind="channel")
+                core.register_plain_mention_name(555555555555555555, "관리자", kind="role")
+
+                s1 = core.strip_v2_collapsible_plain_text("<@123456789012345678> · 외 3줄")
+                self.assertIn("@카미", s1)
+                self.assertNotIn("<@", s1)
+
+                s2 = core.strip_v2_collapsible_plain_text("<@123456789012345678> (카미짱) · 외 1줄")
+                self.assertIn("@카미짱", s2)
+                self.assertNotIn("<@", s2)
+
+                s3 = core.strip_v2_collapsible_plain_text("<@999999999999999999> · 외 2줄")
+                self.assertNotIn("<@", s3)
+                self.assertIn("@멤버", s3)
+
+                s4 = core.strip_v2_collapsible_plain_text("채널 <#987654321098765432> / 역할 <@&555555555555555555> / 시각 <t:1700000000:f>")
+                self.assertIn("#출석채널", s4)
+                self.assertIn("@관리자", s4)
+                self.assertNotIn("<#", s4)
+                self.assertNotIn("<@&", s4)
+                self.assertNotIn("<t:", s4)
+
+                # AttendanceRankingView (guild & global) Collapsible checks
+                mem1 = types.SimpleNamespace(id=111001, display_name="알파닉", name="alpha")
+                mem2 = types.SimpleNamespace(id=111002, display_name="베타닉", name="beta")
+                fake_guild = types.SimpleNamespace(
+                    id=5050,
+                    name="출석서버",
+                    icon=None,
+                    roles=[],
+                    channels=[],
+                    text_channels=[],
+                    voice_channels=[],
+                    categories=[],
+                    members=[mem1, mem2],
+                    get_member=lambda uid: {111001: mem1, 111002: mem2}.get(int(uid)),
+                    get_channel=lambda _cid: None,
+                    get_role=lambda _rid: None,
+                )
+                fake_caller = types.SimpleNamespace(
+                    id=111001,
+                    display_name="알파닉",
+                    name="alpha",
+                    mention="<@111001>",
+                    display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png"),
+                )
+                today_s = core.get_today_str()
+                att_data = {
+                    "guild_attendance": {
+                        "5050": {
+                            "111001": {"total_days": 12, "streak": 5, "last_date": today_s, "user_name": "알파닉"},
+                            "111002": {"total_days": 8, "streak": 3, "last_date": today_s, "user_name": "베타닉"},
+                            "111003": {"total_days": 4, "streak": 1, "last_date": today_s, "user_name": "감마닉"},
+                        }
+                    },
+                    "user_profiles": {
+                        "111001": {"attendance": {"total_days": 12, "streak": 5, "last_date": today_s, "user_name": "알파닉"}},
+                        "111002": {"attendance": {"total_days": 8, "streak": 3, "last_date": today_s, "user_name": "베타닉"}},
+                        "111003": {"attendance": {"total_days": 4, "streak": 1, "last_date": today_s, "user_name": "감마닉"}},
+                    },
+                }
+                def _render_v2(view, emb):
+                    view.bind_v2_payload(embeds=[emb])
+                    return view.to_components()
+
+                att_inter = types.SimpleNamespace(guild=fake_guild, guild_id=5050, user=fake_caller)
+                for scope in ("guild", "global"):
+                    rv = dday.AttendanceRankingView(att_inter, att_data, initial_scope=scope)
+                    emb = rv.build_embed()
+                    v2p = _render_v2(rv, emb)
+                    colls = _collect_collapsibles(v2p)
+                    self.assertTrue(colls, f"AttendanceRankingView ({scope}) should emit Collapsible nodes")
+                    first_item = colls[0]["items"][0]
+                    self.assertTrue(first_item.get("expanded"), f"AttendanceRankingView ({scope}) first item must be expanded")
+                    for cnode in colls:
+                        for it in cnode.get("items") or []:
+                            lbl = str(it.get("label") or "")
+                            desc = str(it.get("description") or "")
+                            self.assertNotIn("<@111", lbl, f"Raw user mention leaked in Collapsible label: {lbl}")
+                            self.assertNotIn("<@111", desc, f"Raw user mention leaked in Collapsible desc: {desc}")
+
+                # === B. Overflow Menu (type 25/26) & Hero CTA integrity across upgraded views ===
+                fake_bot = types.SimpleNamespace(user=types.SimpleNamespace(id=7070))
+                sample_card = {
+                    "id": 9001,
+                    "char_id": 21,
+                    "char_name": "하츠네 미쿠",
+                    "unit": "VIRTUAL SINGER",
+                    "effective_unit": "VIRTUAL SINGER",
+                    "rarity_type": "rarity_4",
+                    "star_num": 4,
+                    "prefix": "테스트",
+                    "assetbundleName": "res021_test",
+                }
+
+                # View factory + expected Danger custom_id suffixes inside Overflow Menu + expected Hero CTA suffix
+                upgraded_specs = [
+                    (dday.AttendanceQuickActionView(fake_bot, fake_caller), set(), None),
+                    (dday.PersonalNotifySettingsView(fake_caller), set(), "dnd_cycle"),
+                    (gacha.GachaPullAgainView(fake_caller, guild_id=5050), set(), "pull_ten_more"),
+                    (gacha.ProsekaProfileView(sample_card, target_user=fake_caller, guild_id=5050), set(), "custom_profile_btn"),
+                    (gacha.SelectListGachaView(fake_caller, guild_id=5050), set(), "pull_btn"),
+                    (genshin.GenshinPullAgainView(fake_caller), set(), "pull_10"),
+                    (hsr.HSRWarpAgainView(fake_caller), set(), "warp_10"),
+                    (music.VoicePlayerControlView(None), set(), None),
+                    (music.VoiceQueueView(None), {"remove_selected_btn"}, "play_selected_btn"),
+                    (fishing.FishingCastView(fake_caller, guild_id=5050), set(), None),
+                    (fishing.FishingTournamentView(fake_caller, guild_id=5050), {"btn_settle"}, "btn_go_fish"),
+                    (economy.ProfileCardView(fake_caller, guild_id=5050), set(), "refresh"),
+                    (economy.LotteryStudioView(fake_caller, guild_id=5050), set(), "btn_auto_1"),
+                    (tickets.TicketControlView(), {"btn_delete"}, "btn_claim"),
+                    (community.TempVoiceSetupView(fake_caller.id, guild=fake_guild), {"clear_generators_btn"}, "toggle_btn"),
+                    (community.WelcomeConfigView(fake_caller.id, guild=fake_guild), {"clear_role_btn"}, "edit_modal_btn"),
+                    (roles.ReactionRoleStudioView(guild=fake_guild, author=fake_caller), set(), "quick_button_panel_btn"),
+                ]
+
+                sample_embed = discord.Embed(title="🌟 V2 테스트 패널", description="버튼 업그레이드 검증용 본문입니다.")
+                sample_embed.add_field(name="📊 항목 1", value="값 1\n값 2\n값 3\n값 4", inline=False)
+                sample_embed.add_field(name="📋 항목 2", value="세부 정보 A\n세부 정보 B", inline=False)
+
+                for view, danger_suffixes, hero_suffix in upgraded_specs:
+                    vname = view.__class__.__name__
+                    expected_btn_cids = [
+                        str(ch.custom_id)
+                        for ch in view.walk_children()
+                        if isinstance(ch, discord.ui.Button) and getattr(ch, "custom_id", None)
+                    ]
+                    v2p = _render_v2(view, sample_embed)
+                    self.assertTrue(core.has_v2_overflow_menu(v2p), f"{vname} must emit Overflow Menu (type 25)")
+
+                    ov_menus = _collect_overflow_menus(v2p)
+                    self.assertTrue(ov_menus, f"{vname} missing type 25 node")
+                    ov_item_cids = set()
+                    for mnode in ov_menus:
+                        groups = mnode.get("groups") or []
+                        self.assertGreaterEqual(len(groups), 1, f"{vname} overflow groups < 1")
+                        self.assertLessEqual(len(groups), 8, f"{vname} overflow groups > 8")
+                        total_items = 0
+                        for grp in groups:
+                            for mi in grp.get("components") or []:
+                                self.assertEqual(mi.get("type"), 26, f"{vname} menu item must be type 26")
+                                self.assertIn(mi.get("style"), (1, 2, 3), f"{vname} invalid menu item style")
+                                lbl = str(mi.get("label") or "")
+                                self.assertTrue(1 <= len(lbl) <= 80, f"{vname} invalid menu item label length")
+                                if "description" in mi:
+                                    self.assertLessEqual(len(str(mi["description"])), 100, f"{vname} description > 100")
+                                if mi.get("style") in (1, 2):
+                                    cid = str(mi.get("custom_id") or "")
+                                    self.assertTrue(cid, f"{vname} style 1/2 missing custom_id")
+                                    ov_item_cids.add(cid)
+                                    sfx = cid.rsplit(":", 1)[-1]
+                                    if sfx in danger_suffixes:
+                                        self.assertEqual(mi.get("style"), 2, f"{vname}.{sfx} must be Danger (style 2)")
+                                total_items += 1
+                        self.assertGreaterEqual(total_items, 2, f"{vname} overflow total_items < 2")
+                        self.assertLessEqual(total_items, 8, f"{vname} overflow total_items > 8")
+
+                    # Component & text limits
+                    self.assertLessEqual(core._count_v2_components(v2p), 40, f"{vname} exceeds 40 components")
+                    self.assertLessEqual(_total_text_display_len(v2p), 3950, f"{vname} exceeds 3950 text chars")
+
+                    # Zero lost / duplicate custom_ids
+                    actual_cids = _collect_action_cids(v2p)
+                    self.assertEqual(len(actual_cids), len(set(actual_cids)), f"{vname} has duplicate custom_ids: {actual_cids}")
+                    self.assertEqual(set(expected_btn_cids), set(actual_cids), f"{vname} lost/mismatched custom_ids")
+
+                    # Hero CTA must never be swallowed into Overflow Menu and must sit as Section accessory
+                    if hero_suffix:
+                        hero_cids = _collect_hero_accessory_cids(v2p)
+                        self.assertTrue(
+                            any(c == hero_suffix or c.endswith(f":{hero_suffix}") for c in hero_cids),
+                            f"{vname} Hero CTA '{hero_suffix}' not promoted to Section accessory (got {hero_cids})",
+                        )
+                        self.assertFalse(
+                            any(c == hero_suffix or c.endswith(f":{hero_suffix}") for c in ov_item_cids),
+                            f"{vname} Hero CTA '{hero_suffix}' must not be swallowed into Overflow Menu",
+                        )
+
+                    # flatten_v2_action_rows exposes overflowed items
+                    flat_cids = {
+                        str(getattr(comp, "custom_id", ""))
+                        for r in core.flatten_v2_action_rows(types.SimpleNamespace(components=v2p))
+                        for comp in (getattr(r, "children", None) or [])
+                        if getattr(comp, "custom_id", None)
+                    }
+                    self.assertTrue(ov_item_cids.issubset(flat_cids), f"{vname} flatten_v2_action_rows missing overflow items")
+
+                # === C. sync_v2_overflow_view_store + bot.on_interaction live dispatch ===
+                import collections
+                t_view = tickets.TicketControlView()
+                mid = 888777666
+                fake_vs = types.SimpleNamespace(
+                    _views={},
+                    _synced_message_views={},
+                    add_task=lambda t: None,
+                )
+                fake_state = types.SimpleNamespace(_view_store=fake_vs)
+                core.sync_v2_overflow_view_store(t_view, discord.Object(id=mid), state=fake_state)
+                self.assertIn((26, "norosi:TicketControlView:btn_add_member"), fake_vs._views[mid])
+                self.assertIs(fake_vs._views[mid][(26, "norosi:TicketControlView:btn_add_member")], t_view.btn_add_member)
+
+                fake_vs._synced_message_views[mid] = t_view
+                dispatched_calls = []
+
+                def _fake_dispatch(item, inter):
+                    dispatched_calls.append((item, inter))
+                    return None
+
+                t_view._dispatch_item = _fake_dispatch
+                dummy_bot = object.__new__(bot_mod.NorosiBot)
+                dummy_bot._connection = fake_state
+                dummy_bot._handled_interaction_ids = collections.OrderedDict()
+                dummy_bot._hot_reload_in_progress = False
+                dummy_bot.handle_persistent_button_fallback = AsyncMock()
+                inter_26 = types.SimpleNamespace(
+                    id=999001,
+                    type=discord.InteractionType.component,
+                    data={"component_type": 26, "custom_id": "norosi:TicketControlView:btn_export_txt"},
+                    message=types.SimpleNamespace(id=mid),
+                    user=fake_caller,
+                    response=types.SimpleNamespace(is_done=lambda: False),
+                )
+                # C1: Native ViewStore path detects (26, cid) so on_interaction avoids double-dispatch
+                self.assertTrue(dummy_bot.is_component_handled_by_view_store(inter_26))
+                await bot_mod.NorosiBot.on_interaction(dummy_bot, inter_26)
+                self.assertEqual(len(dispatched_calls), 0)
+                dummy_bot.handle_persistent_button_fallback.assert_not_awaited()
+
+                # C2: Belt-and-suspenders live dispatch path when only _synced_message_views holds the view
+                fake_vs._views.clear()
+                inter_26_live = types.SimpleNamespace(
+                    id=999002,
+                    type=discord.InteractionType.component,
+                    data={"component_type": 26, "custom_id": "norosi:TicketControlView:btn_export_txt"},
+                    message=types.SimpleNamespace(id=mid),
+                    user=fake_caller,
+                    response=types.SimpleNamespace(is_done=lambda: False),
+                )
+                await bot_mod.NorosiBot.on_interaction(dummy_bot, inter_26_live)
+                self.assertEqual(len(dispatched_calls), 1)
+                self.assertIs(dispatched_calls[0][0], t_view.btn_export_txt)
+                dummy_bot.handle_persistent_button_fallback.assert_not_awaited()
+
+                # === D. HTTP 400/50035 graceful fallback & cooldown ===
+                class _Fake400(discord.HTTPException):
+                    def __init__(self, msg):
+                        Exception.__init__(self, msg)
+                        self.status = 400
+                        self.code = 50035
+                        self.text = msg
+
+                # D1: send_v2 retries with flattened type:2 buttons when Discord rejects type 25
+                ov_view = tickets.TicketControlView()
+                expected_cids_ov = {str(ch.custom_id) for ch in ov_view.walk_children() if isinstance(ch, discord.ui.Button)}
+                send_payloads = []
+
+                async def _fake_send(**kw):
+                    send_payloads.append(kw["view"].to_components())
+                    if len(send_payloads) == 1:
+                        raise _Fake400("Invalid Form Body: components.0: unknown component type 25")
+                    return types.SimpleNamespace(id=12345)
+
+                fake_ch = types.SimpleNamespace(send=_fake_send)
+                with patch.object(core, "sync_v2_overflow_view_store"):
+                    await core.send_v2(fake_ch, embed=sample_embed, view=ov_view)
+                self.assertEqual(len(send_payloads), 2)
+                self.assertTrue(core.has_v2_overflow_menu(send_payloads[0]))
+                self.assertFalse(core.has_v2_overflow_menu(send_payloads[1]))
+                self.assertEqual(expected_cids_ov, set(_collect_action_cids(send_payloads[1])))
+                self.assertGreater(core._V2_OVERFLOW_DISABLED_UNTIL, time.monotonic())
+
+                # D2: safe_edit_response retries with flattened type:2 buttons on overflow rejection
+                core._V2_OVERFLOW_DISABLED_UNTIL = 0.0
+                edit_view = tickets.TicketControlView()
+                edit_payloads = []
+
+                async def _fake_edit(**kw):
+                    edit_payloads.append(kw["view"].to_components())
+                    if len(edit_payloads) == 1:
+                        raise _Fake400("Invalid Form Body: overflow menu component type 25 invalid")
+                    return types.SimpleNamespace(id=54321)
+
+                edit_inter = types.SimpleNamespace(
+                    message=types.SimpleNamespace(id=54321, flags=types.SimpleNamespace(ephemeral=False)),
+                    response=types.SimpleNamespace(is_done=lambda: False, edit_message=_fake_edit),
+                    _state=None,
+                )
+                with patch.object(core, "sync_v2_overflow_view_store"):
+                    await core.safe_edit_response(edit_inter, embed=sample_embed, view=edit_view)
+                self.assertEqual(len(edit_payloads), 2)
+                self.assertTrue(core.has_v2_overflow_menu(edit_payloads[0]))
+                self.assertFalse(core.has_v2_overflow_menu(edit_payloads[1]))
+                self.assertEqual(expected_cids_ov, set(_collect_action_cids(edit_payloads[1])))
+                self.assertGreater(core._V2_OVERFLOW_DISABLED_UNTIL, time.monotonic())
+
+                # D3: Unrelated HTTP 400 (attachment missing) must NOT trip either global cooldown
+                core._V2_OVERFLOW_DISABLED_UNTIL = 0.0
+                core._V2_COLLAPSIBLE_DISABLED_UNTIL = 0.0
+                unrelated_err = _Fake400("Invalid Form Body: attachment missing")
+                core._record_v2_collapsible_api_rejection(unrelated_err)
+                self.assertEqual(core._V2_OVERFLOW_DISABLED_UNTIL, 0.0)
+                self.assertEqual(core._V2_COLLAPSIBLE_DISABLED_UNTIL, 0.0)
+            finally:
+                core._V2_OVERFLOW_DISABLED_UNTIL = orig_ov_until
+                core._V2_COLLAPSIBLE_DISABLED_UNTIL = orig_co_until
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()
-
-
-
-

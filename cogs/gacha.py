@@ -828,6 +828,7 @@ class DuplicateConvertConfirmView(core.SafeView):
     """2장 이상 중복 보유한 카드(잠금 제외)를 여러 개 직접 선택하거나 일괄 선택하여 크리스탈로 변환하는 뷰"""
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
+    _v2_hero_cta = ("convert_selected_btn",)
     def __init__(
         self,
         guild_id: int = 0,
@@ -1567,6 +1568,37 @@ async def return_to_proseka_gacha_view(
 class GachaPullAgainView(core.SafeView):
     _v2_hero_cta = ("pull_ten_more",)
     _v2_collapsible_mode = "none"
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                (
+                    "📦 카드·성장 관리",
+                    (
+                        "open_inventory",
+                        "open_duplicate_converter",
+                        "open_pokedex",
+                        "open_character_rank",
+                        "open_master_rank",
+                    ),
+                ),
+                (
+                    "🎵 세카이 컨텐츠",
+                    ("open_sekai_live", "open_wardrobe", "open_select_list"),
+                ),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "open_inventory": "보유 중인 프로세카 카드 보관함을 엽니다.",
+        "open_duplicate_converter": "중복 카드를 크리스탈로 일괄 변환합니다.",
+        "open_pokedex": "수집한 카드 도감을 확인합니다.",
+        "open_character_rank": "캐릭터 랭크 및 보상을 확인합니다.",
+        "open_master_rank": "보유 카드의 마스터 랭크를 돌파합니다.",
+        "open_sekai_live": "세카이 라이브 도전 메뉴를 엽니다.",
+        "open_wardrobe": "의상실 및 코디 메뉴를 엽니다.",
+        "open_select_list": "셀렉트 리스트 가챠 화면으로 이동합니다.",
+    }
     """가챠 결과 화면에서 배너 전환, 연출 스킵, 재뽑기, 천장 교환(200배지), 셀렉트 리스트, 캐랭 깃발, 생일 단차 등을 여는 뷰"""
 
     def __init__(
@@ -2758,6 +2790,21 @@ def _build_proseka_profile_payload(guild_id: int, target_user: discord.abc.User)
 
 class ProsekaProfileView(SimpleCardIllustToggleView):
     """프로세카 상세 프로필 전용 인터랙티브 뷰 (특훈 일러스트 토글 + 멤버 전환 + 빠른 이동)"""
+    _v2_hero_cta = ("custom_profile_btn",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("🔗 프로필 바로가기", ("png_card", "oshi", "deck", "refresh")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "png_card": "통합 PNG 프로필 카드를 생성합니다.",
+        "oshi": "대표 오시 캐릭터를 설정합니다.",
+        "deck": "5인 라이브 덱 편성 화면을 엽니다.",
+        "refresh": "프로세카 프로필 정보를 새로고침합니다.",
+    }
 
     def __init__(
         self,
@@ -2893,6 +2940,7 @@ class GachaCeilingExchangeView(core.SafeView):
     """가챠 배지 200개로 원하는 ★4 / 🎀생일 카드를 확정 교환하는 천장 교환소 뷰"""
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
+    _v2_hero_cta = ("exchange_btn",)
 
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, parent_gacha_view=None):
         super().__init__(timeout=300)
@@ -3274,6 +3322,21 @@ class SelectListGachaView(core.SafeView):
     """봇주가 지급한 특수 티켓 1장으로 원하는 ★4 카드 10장을 직접 골라 확정 10연차를 돌리는 셀렉트 리스트 가챠 뷰"""
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
+    _v2_hero_cta = ("pull_btn",)
+    _v2_overflow_menus = (
+        {
+            "groups": (
+                ("🛠️ 선택 도구", ("unowned_btn", "auto_fill_btn", "clear_btn", "skip_btn")),
+            ),
+            "row": 0,
+        },
+    )
+    _v2_overflow_descriptions = {
+        "unowned_btn": "아직 보유하지 않은 ★4 카드만 필터링합니다",
+        "auto_fill_btn": "빈 슬롯을 미보유 ★4 위주로 자동 채웁니다",
+        "clear_btn": "선택한 10장 목록을 모두 비웁니다",
+        "skip_btn": "뽑기 연출 스킵 여부를 전환합니다",
+    }
 
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, skip_anim: bool | None = None, parent_gacha_view=None):
         super().__init__(timeout=600)
@@ -5292,6 +5355,7 @@ class InteractiveCardTradeStudioView(core.SafeView):
 
 class CardIllustToggleView(core.SafeView):
     """보유 카드 일러스트 감상 — ★3·★4 기본 특훈 전(Normal) 표시 및 특훈 전·후 버튼 전환, 잠금(🔒) 토글, 마스터 랭크 바로가기 뷰"""
+    _v2_hero_cta = ("lock_toggle_btn",)
     def __init__(
         self,
         card: dict | None = None,

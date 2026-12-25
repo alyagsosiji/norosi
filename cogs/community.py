@@ -2682,6 +2682,20 @@ class TempVoiceSetupView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("toggle_btn",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("⚙️ 방 관리", ("edit_template_btn", "cleanup_empty_btn")),
+                ("⚠️ 초기화", ("clear_generators_btn",)),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "edit_template_btn": "생성되는 임시방의 이름과 정원을 설정합니다.",
+        "cleanup_empty_btn": "비어 있는 임시 음성방을 정리합니다.",
+        "clear_generators_btn": "등록된 자동생성 채널 목록을 초기화합니다.",
+    }
     """서버 관리자 전용 임시 음성방 생성기(Join-to-Create) 설정 대시보드"""
 
     def __init__(self, author_id: int = 0, guild: Optional[discord.Guild] = None, cfg: Optional[dict] = None):
@@ -3903,6 +3917,20 @@ class WelcomeConfigView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("edit_modal_btn",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("🔍 미리보기·관리", ("preview_test_btn", "preview_goodbye_btn", "sync_channel_btn", "clear_role_btn")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "preview_test_btn": "현재 설정된 환영 배너를 미리 봅니다.",
+        "preview_goodbye_btn": "현재 설정된 작별 배너를 미리 봅니다.",
+        "sync_channel_btn": "환영·작별 채널을 하나로 통일합니다.",
+        "clear_role_btn": "자동 부여 역할을 해제합니다.",
+    }
     """서버 관리자 전용 웰컴/작별 이미지 배너 카드 및 자동 역할 설정 뷰"""
 
     def __init__(self, author_id: int = 0, guild: Optional[discord.Guild] = None, cfg: Optional[dict] = None):

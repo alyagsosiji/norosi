@@ -2749,6 +2749,21 @@ class VoiceQuickPlayModal(core.SafeModal, title="➕ 즉석 곡 재생 / 대기�
 class VoiceQueueView(core.SafeView):
     """현재 음성채널 재생 대기열 전체 조회·우선 예약·곡 제거·중복 정리·플리 저장 인터랙티브 매니저"""
     _v2_hero_cta = ("play_selected_btn",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("🛠️ 대기열 관리", ("shuffle_btn", "dedup_btn", "move_next_btn", "save_pl_btn", "remove_selected_btn")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "shuffle_btn": "대기열 곡 순서를 무작위로 섞습니다.",
+        "dedup_btn": "대기열에 중복 등록된 곡을 정리합니다.",
+        "move_next_btn": "선택한 곡을 바로 다음 순서로 예약합니다.",
+        "save_pl_btn": "현재 대기열을 플레이리스트로 저장합니다.",
+        "remove_selected_btn": "선택한 곡을 대기열에서 제거합니다.",
+    }
 
     def __init__(self, player: Optional[GuildVoicePlaylistPlayer] = None, page: int = 0):
         super().__init__(timeout=300)
@@ -3009,6 +3024,32 @@ class VoicePlayerControlView(core.SafeView):
     - Row 3: [-15%] [+15%] [배속] [음향] [취침]
     - Row 4: [헤드셋] [재연결] [24/7] [새로고침]
     """
+    _v2_overflow_menus = (
+        {
+            "row": 1,
+            "groups": (
+                (
+                    "🛠️ 세션·저장 관리",
+                    (
+                        "grab_current_track_btn",
+                        "sleep_timer_btn",
+                        "toggle_deaf_btn",
+                        "refresh_audio_btn",
+                        "toggle_247_btn",
+                        "refresh_panel_btn",
+                    ),
+                ),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "grab_current_track_btn": "현재 재생 중인 곡을 내 플레이리스트에 담습니다.",
+        "sleep_timer_btn": "일정 시간 후 자동으로 재생을 종료합니다.",
+        "toggle_deaf_btn": "봇의 헤드셋(듣기) 상태를 전환합니다.",
+        "refresh_audio_btn": "음성 연결 및 오디오 스트림을 재연결합니다.",
+        "toggle_247_btn": "24시간 음성채널 상주 모드를 전환합니다.",
+        "refresh_panel_btn": "리모컨 패널 상태를 새로고침합니다.",
+    }
     def __init__(self, player: Optional[GuildVoicePlaylistPlayer] = None):
         super().__init__(timeout=None)
         self.player = player

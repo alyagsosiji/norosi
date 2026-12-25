@@ -391,6 +391,21 @@ class FishingBaitSelect(discord.ui.Select):
 
 class FishingCastView(core.SafeView):
     """무결점 낚시 출조 & 입질 타이밍 미니게임 뷰"""
+    _v2_overflow_menus = (
+        {
+            "row": 4,
+            "groups": (
+                ("🎣 낚시터 메뉴", ("btn_open_shop", "btn_open_bag", "btn_open_pokedex", "btn_open_quest", "btn_open_rank")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "btn_open_shop": "낚싯대·미끼·장비 상점을 엽니다.",
+        "btn_open_bag": "보유 중인 어획물 가방을 확인합니다.",
+        "btn_open_pokedex": "수집한 어종 도감을 엽니다.",
+        "btn_open_quest": "오늘의 낚시 의뢰를 확인합니다.",
+        "btn_open_rank": "낚시 랭킹을 조회합니다.",
+    }
 
     def _get_v2_hero_cta_targets(self) -> tuple[str, ...]:
         pull_btn = getattr(self, "btn_pull", None)
@@ -4026,6 +4041,19 @@ class FishingTournamentStartModal(core.SafeModal, title="🏆 커스텀 낚시 �
 
 class FishingTournamentView(core.SafeView):
     _v2_hero_cta = ("btn_go_fish",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("⚙️ 대회 관리", ("btn_start_modal", "btn_settle", "btn_refresh")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "btn_start_modal": "새로운 낚시 대회를 개최합니다.",
+        "btn_settle": "진행 중인 대회를 종료하고 시상합니다.",
+        "btn_refresh": "대회 순위 보드를 새로고침합니다.",
+    }
     """주말 자동 낚시 대회 & 커스텀 토너먼트 & 계절 제철 어종 보드"""
 
     def __init__(

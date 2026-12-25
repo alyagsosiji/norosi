@@ -519,6 +519,20 @@ async def return_to_genshin_gacha_view(
 
 class GenshinPullAgainView(core.SafeView):
     _v2_hero_cta = ("norosi:GenshinPullAgainView:pull_10",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("🧭 원신 바로가기", ("inv", "shop", "party", "dex")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "inv": "보유 중인 캐릭터·무기 보관함을 엽니다.",
+        "shop": "스타라이트·페이몬 상점을 엽니다.",
+        "party": "출전 파티 편성을 관리합니다.",
+        "dex": "캐릭터·무기 도감을 확인합니다.",
+    }
     def __init__(
         self,
         user: discord.User | None = None,

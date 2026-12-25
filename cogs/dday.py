@@ -414,6 +414,22 @@ class AttendanceCalendarView(core.SafeView):
 class AttendanceQuickActionView(core.SafeView):
     """출석체크 결과 하단에서 바로 월간 캘린더, 일일 루틴, 출석 랭킹, 오늘목표, 카드도감, /설정으로 이동하는 버튼 뷰"""
     _v2_hero_cta = ("open_calendar",)
+    _v2_overflow_menus = (
+        {
+            "groups": (
+                ("📅 오늘·생활", ("open_todo_grass", "open_my_farm")),
+                ("🎮 컨텐츠·설정", ("open_pokedex", "open_weekly_lottery", "open_quick_menu")),
+            ),
+            "row": 0,
+        },
+    )
+    _v2_overflow_descriptions = {
+        "open_todo_grass": "오늘 목표 체크리스트와 은하수 잔디 기록",
+        "open_my_farm": "개인 농장 수확·파종 관리",
+        "open_pokedex": "보유 카드 도감과 수집률 확인",
+        "open_weekly_lottery": "주간 복권 응모 및 당첨 확인",
+        "open_quick_menu": "봇 전체 설정·바로가기 메뉴(/설정)",
+    }
     def __init__(self, bot_instance, user: discord.User):
         super().__init__(timeout=600)
         self.bot_instance = bot_instance
@@ -1273,6 +1289,19 @@ class NotifyDndTimeModal(core.SafeModal, title="🌙 방해금지(DND) 시간 �
 
 class PersonalNotifySettingsView(core.SafeView):
     """출석 · 농장 · 주간추첨 · 생일(당일/D-1) · 일정 · 배너 구독 · 방해금지 통합 개인 알림 설정 뷰"""
+    _v2_hero_cta = ("dnd_cycle",)
+    _v2_overflow_menus = (
+        {
+            "groups": (
+                ("⚙️ 알림 도구", ("dnd_modal", "refresh")),
+            ),
+            "row": 1,
+        },
+    )
+    _v2_overflow_descriptions = {
+        "dnd_modal": "방해금지 시작/종료 시각(KST)을 직접 설정합니다",
+        "refresh": "현재 개인 알림 설정을 다시 불러옵니다",
+    }
 
     def __init__(
         self,
@@ -1467,6 +1496,7 @@ class AttendanceRankingView(core.SafeView):
     """현재 서버 독립 출석 랭킹 & 전체 서버 통합 출석 랭킹 실시간 전환 및 페이징 뷰"""
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
+    _v2_collapsible_expand_first = True
     def __init__(self, interaction: discord.Interaction, data: dict, initial_scope: str = "guild", initial_sort: str = "total"):
         super().__init__(timeout=600)
         self.guild = interaction.guild
@@ -1511,6 +1541,14 @@ class AttendanceRankingView(core.SafeView):
         today_str = core.get_today_str()
         yesterday_str = core.get_yesterday_str()
         raw_list = []
+
+        def _live_name(uid_s: str, fallback: str) -> str:
+            if self.guild and uid_s.isdigit() and hasattr(self.guild, "get_member"):
+                mem = self.guild.get_member(int(uid_s))
+                if mem is not None and getattr(mem, "display_name", None):
+                    return str(mem.display_name)
+            return fallback
+
         if self.scope == "guild" and self.guild:
             g_map = core.safe_get_dict(self.data, "guild_attendance", str(self.guild.id))
             for uid_str, info in g_map.items():
@@ -1525,6 +1563,7 @@ class AttendanceRankingView(core.SafeView):
                     prof = core.safe_get_dict(self.data, "user_profiles", uid_str)
                     oshi_val = prof.get("oshi")
                     u_name = info.get("user_name") or core.as_dict(prof.get("attendance")).get("user_name") or f"User({uid_str[:4]})"
+                    core.register_plain_mention_name(uid_str, _live_name(uid_str, u_name), "user")
                     raw_list.append({
                         "uid": uid_str,
                         "name": u_name,
@@ -1544,9 +1583,11 @@ class AttendanceRankingView(core.SafeView):
                 eff_streak = att.get("streak", 0) if last_d in (today_str, yesterday_str) else 0
                 max_s = max(att.get("max_streak", 0), eff_streak)
                 if total_d > 0:
+                    u_name = att.get("user_name") or f"User({uid_str[:4]})"
+                    core.register_plain_mention_name(uid_str, _live_name(uid_str, u_name), "user")
                     raw_list.append({
                         "uid": uid_str,
-                        "name": att.get("user_name") or f"User({uid_str[:4]})",
+                        "name": u_name,
                         "total": total_d,
                         "streak": eff_streak,
                         "max_streak": max_s,
@@ -2163,6 +2204,7 @@ class DDayCategoryPickView(core.SafeView):
 
 
 class DDayChannelSetupView(core.SafeView):
+    _v2_hero_cta = ("add_dday",)
     """
     서버 D-Day 전광판 음성채널 생성·이동, 기본 카테고리, 오전 9시 알림 채널을
     드롭다운으로 한 번에 설정하는 올인원 관리자 제어판
@@ -5569,6 +5611,8 @@ def _format_countdown_entry_line(idx: int, entry: dict) -> str:
         badge = f"🎈 `D-{rem_days}` (<t:{target_ts}:R>)"
     memo = str(entry.get("memo") or "").strip()
     memo_part = f" — 💬 *\"{memo}\"*" if memo else ""
+    if entry.get("user_id") and entry.get("user_name"):
+        core.register_plain_mention_name(entry["user_id"], entry["user_name"], "user")
     return (
         f"**{idx}.** 🎂 **`{int(entry['month']):02d}월 {int(entry['day']):02d}일`** — "
         f"<@{entry['user_id']}> (`{entry.get('user_name', '멤버')}`) · {badge}{memo_part}"

@@ -496,6 +496,20 @@ async def return_to_hsr_warp_view(
 
 class HSRWarpAgainView(core.SafeView):
     _v2_hero_cta = ("norosi:HSRWarpAgainView:warp_10",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("🧭 스타레일 바로가기", ("inv", "party", "dex", "shop")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "inv": "보유 중인 캐릭터·광추 보관함을 엽니다.",
+        "party": "출전 파티 편성을 관리합니다.",
+        "dex": "캐릭터·광추 도감을 확인합니다.",
+        "shop": "스타라이트·헤르타 상점을 엽니다.",
+    }
     def __init__(
         self,
         user: discord.User | None = None,

@@ -1120,6 +1120,68 @@ def _is_v2_collapsible_enabled() -> bool:
     return True
 
 
+def _view_has_v2_overflow_menu(view: Any) -> bool:
+    """View가 현재 Overflow Menu(type 25) 컴포넌트를 출력하는지 검사합니다."""
+    if view is None or view is discord.utils.MISSING:
+        return False
+    if getattr(view, "_v2_overflow_disabled", False):
+        return False
+    raw_c = getattr(view, "_raw_components", None)
+    if isinstance(raw_c, list):
+        return has_v2_overflow_menu(raw_c)
+    if not getattr(view, "_v2_overflow_menus", ()):
+        return False
+    if hasattr(view, "to_components") and callable(view.to_components):
+        try:
+            return has_v2_overflow_menu(view.to_components())
+        except Exception:
+            return False
+    return False
+
+
+def _is_v2_overflow_rejection_error(err: Any) -> bool:
+    """HTTP 400/50035 에러가 실제로 Overflow Menu(type 25/26) 미지원/거부 때문인지 정밀 판별합니다."""
+    if err is None:
+        return False
+    status = getattr(err, "status", None)
+    code = getattr(err, "code", None)
+    if status != 400 and code != 50035:
+        return False
+    err_txt = str(err).lower()
+    if "overflow" in err_txt or "menu_action" in err_txt or "menu action" in err_txt:
+        return True
+    if ("25" in err_txt or "26" in err_txt) and ("component" in err_txt or "type" in err_txt or "invalid" in err_txt):
+        return True
+    if "not a valid component" in err_txt or "unknown component" in err_txt:
+        return True
+    if ".type" in err_txt and "value must be one of" in err_txt:
+        return True
+    return False
+
+
+def sync_v2_overflow_view_store(view: Any, target_msg: Any = None, state: Any = None) -> None:
+    """Overflow Menu(type 25)로 승격된 버튼의 Menu Action Item 클릭(component_type=26)이 ViewStore로 네이티브 라우팅되도록 (26, custom_id) 엔트리를 동기화합니다."""
+    if view is None or not isinstance(view, SafeView) or not getattr(view, "_v2_overflow_menus", ()):
+        return
+    try:
+        mid = getattr(target_msg, "id", None) or getattr(getattr(view, "message", None), "id", None)
+        if mid is None:
+            return
+        st = state or getattr(target_msg, "_state", None) or getattr(getattr(view, "message", None), "_state", None)
+        vs = getattr(st, "_view_store", None) if st is not None else None
+        if vs is None:
+            return
+        views_map = getattr(vs, "_views", None)
+        if not isinstance(views_map, dict):
+            return
+        bucket = views_map.setdefault(mid, {})
+        for child in view.walk_children():
+            if isinstance(child, discord.ui.Button) and getattr(child, "custom_id", None) and child.is_dispatchable():
+                bucket[(26, str(child.custom_id))] = child
+    except Exception:
+        pass
+
+
 def _is_v2_collapsible_rejection_error(err: Any) -> bool:
     """HTTP 400/50035 에러가 실제로 Collapsible(type 24) 미지원/거부 때문인지 정밀 판별합니다."""
     if err is None:
@@ -1141,15 +1203,19 @@ def _is_v2_collapsible_rejection_error(err: Any) -> bool:
 
 
 def _record_v2_collapsible_api_rejection(err: Any) -> None:
-    """평탄화 재시도가 성공하고 원본 에러가 명확히 type 24 거부인 경우에만 일시 쿨다운(5분)을 기록합니다."""
-    global _V2_COLLAPSIBLE_DISABLED_UNTIL
+    """평탄화 재시도가 성공하고 원본 에러가 명확히 type 24 / type 25·26 거부인 경우에만 일시 쿨다운(5분)을 기록합니다."""
+    global _V2_COLLAPSIBLE_DISABLED_UNTIL, _V2_OVERFLOW_DISABLED_UNTIL
     if _is_v2_collapsible_rejection_error(err):
         _V2_COLLAPSIBLE_DISABLED_UNTIL = time.monotonic() + 300.0
+    if _is_v2_overflow_rejection_error(err):
+        _V2_OVERFLOW_DISABLED_UNTIL = time.monotonic() + 300.0
 
 
 def _fallback_flatten_view_collapsible(view: Any, err: Any = None) -> bool:
-    """Discord API가 400/50035 오류를 반환할 때 해당 View의 Collapsible(type 24)을 H3 레이아웃으로 평탄화합니다."""
-    if not _view_has_v2_collapsible(view):
+    """Discord API가 400/50035 오류를 반환할 때 해당 View의 Collapsible(type 24) / Overflow Menu(type 25)를 안전하게 평탄화합니다."""
+    has_coll = _view_has_v2_collapsible(view)
+    has_ov = _view_has_v2_overflow_menu(view)
+    if not has_coll and not has_ov:
         return False
     if err is not None:
         status = getattr(err, "status", None)
@@ -1158,10 +1224,23 @@ def _fallback_flatten_view_collapsible(view: Any, err: Any = None) -> bool:
             return False
     raw_c = getattr(view, "_raw_components", None)
     if isinstance(raw_c, list):
-        view._raw_components = _compact_v2_components(flatten_v2_collapsibles(raw_c), max_total=40)
+        updated = raw_c
+        if has_coll:
+            updated = flatten_v2_collapsibles(updated)
+        if has_ov:
+            updated = flatten_v2_overflow_menus(updated)
+        view._raw_components = _compact_v2_components(updated, max_total=40)
         return True
     try:
-        view._v2_collapsible_disabled = True
+        if has_ov and _is_v2_overflow_rejection_error(err):
+            view._v2_overflow_disabled = True
+        if has_coll and _is_v2_collapsible_rejection_error(err):
+            view._v2_collapsible_disabled = True
+        if not (getattr(view, "_v2_overflow_disabled", False) or getattr(view, "_v2_collapsible_disabled", False)):
+            if has_ov:
+                view._v2_overflow_disabled = True
+            if has_coll:
+                view._v2_collapsible_disabled = True
         return True
     except Exception:
         return False
@@ -1219,6 +1298,8 @@ async def send_v2(
             out_view.message = sent
         elif getattr(sent, "resource", None) is not None and isinstance(sent.resource, discord.Message):
             out_view.message = sent.resource
+    if out_view is not None and sent is not None:
+        sync_v2_overflow_view_store(out_view, sent)
     return sent
 
 
@@ -1260,14 +1341,18 @@ async def edit_v2(
         return None
 
     try:
-        return await _dispatch()
+        res = await _dispatch()
     except discord.HTTPException as e:
         if _fallback_flatten_view_collapsible(v2_kw.get("view"), e):
             _rewind_v2_file_buffers(v2_kw)
             res = await _dispatch()
             _record_v2_collapsible_api_rejection(e)
-            return res
-        raise
+        else:
+            raise
+    out_v = v2_kw.get("view")
+    if out_v is not None and out_v is not discord.utils.MISSING:
+        sync_v2_overflow_view_store(out_v, res if res is not None else existing_msg)
+    return res
 
 
 async def safe_send_response(
@@ -1313,6 +1398,8 @@ async def safe_send_response(
                 out_view.message = sent
             elif getattr(sent, "resource", None) is not None and isinstance(sent.resource, discord.Message):
                 out_view.message = sent.resource
+        if out_view is not None and sent is not None:
+            sync_v2_overflow_view_store(out_view, sent, state=getattr(interaction, "_state", None))
         return sent
 
     if getattr(interaction, "_norosi_expired_10062", False):
@@ -1495,6 +1582,7 @@ async def safe_edit_response(
                 if vs is not None:
                     mid = getattr(target_msg, "id", None) or getattr(msg, "id", None)
                     vs.add_view(out_view, mid)
+                sync_v2_overflow_view_store(out_view, target_msg, state=getattr(interaction, "_state", None))
             except Exception:
                 pass
         elif out_view is None:
@@ -1641,7 +1729,10 @@ _SAFE_VIEW_ALIASES: dict[str, str] = {
 def estimate_mobile_button_px(btn_or_comp: Any) -> float:
     """디스코드 모바일(Android) 실측 폰트·패딩 기준으로 버튼 1개의 가로 폭(px)을 추정합니다."""
     if isinstance(btn_or_comp, dict):
-        if btn_or_comp.get("type", 2) != 2:
+        c_type = btn_or_comp.get("type", 2)
+        if c_type == 25:
+            return 44.0
+        if c_type != 2:
             return 0.0
         lbl = str(btn_or_comp.get("label") or "")
         em = btn_or_comp.get("emoji")
@@ -1677,9 +1768,9 @@ def estimate_mobile_button_px(btn_or_comp: Any) -> float:
 
 
 def estimate_mobile_row_px(row_dict: dict) -> float:
-    """ActionRow 딕셔너리 1줄의 모바일 예상 가로 폭(px)을 반환합니다 (버튼 전용 줄만 합산)."""
+    """ActionRow 딕셔너리 1줄의 모바일 예상 가로 폭(px)을 반환합니다 (버튼/더보기 메뉴 전용 줄만 합산)."""
     cs = row_dict.get("components") or []
-    if not cs or any(c.get("type") != 2 for c in cs):
+    if not cs or any(c.get("type") not in (2, 25) for c in cs):
         return 0.0
     return sum(estimate_mobile_button_px(c) for c in cs) + 9.0 * max(0, len(cs) - 1)
 
@@ -1877,6 +1968,7 @@ class SafeView(discord.ui.View):
         file_filenames: Optional[Sequence[str]] = None,
     ) -> None:
         self._v2_collapsible_disabled = False
+        self._v2_overflow_disabled = False
         self._v2_payload = {
             "embeds": [e for e in (embeds or []) if isinstance(e, discord.Embed)],
             "content": content,
@@ -1895,6 +1987,9 @@ class SafeView(discord.ui.View):
     _v2_collapsible_mode: str = "auto"
     _v2_collapsible_keep_open: int = 1
     _v2_collapsible_expand_first: bool = False
+    # Discord Components V2 신형 더보기 메뉴(Overflow Menu, type 25/26) 설정
+    _v2_overflow_menus: tuple[dict, ...] = ()
+    _v2_overflow_descriptions: dict[str, str] = {}
 
     def _get_v2_hero_cta_targets(self) -> Sequence[str]:
         return getattr(self, "_v2_hero_cta", ()) or ()
@@ -1927,6 +2022,36 @@ class SafeView(discord.ui.View):
                 keywords.append(s)
         return cids, keywords
 
+    def _resolve_v2_overflow_specs(self) -> list[dict]:
+        """_v2_overflow_menus의 버튼 속성명을 실제 custom_id / 라벨 매처로 해석합니다."""
+        raw_specs = getattr(self, "_v2_overflow_menus", ()) or ()
+        resolved: list[dict] = []
+        for spec in raw_specs:
+            if not isinstance(spec, dict):
+                continue
+            new_groups: list[tuple[str, list[str]]] = []
+            for grp_lbl, targets in (spec.get("groups") or ()):
+                t_list: list[str] = []
+                for t in (targets or ()):
+                    if not t:
+                        continue
+                    s = str(t)
+                    attr_obj = getattr(self, s, None)
+                    if attr_obj is not None and isinstance(attr_obj, discord.ui.Button):
+                        cid = getattr(attr_obj, "custom_id", None)
+                        lbl = getattr(attr_obj, "label", None)
+                        if cid:
+                            t_list.append(str(cid))
+                        elif lbl:
+                            t_list.append(str(lbl))
+                    else:
+                        t_list.append(s)
+                if t_list:
+                    new_groups.append((str(grp_lbl or ""), t_list))
+            if new_groups:
+                resolved.append({"groups": new_groups, "row": spec.get("row")})
+        return resolved
+
     def to_components(self):
         for child in list(getattr(self, "children", [])):
             self._sanitize_ui_item(child)
@@ -1935,6 +2060,31 @@ class SafeView(discord.ui.View):
         v2p = getattr(self, "_v2_payload", None)
         if not v2p:
             return action_rows
+        hero_cids, hero_kws = self._resolve_v2_hero_cta_matchers()
+        if (
+            _is_v2_overflow_enabled()
+            and not getattr(self, "_v2_overflow_disabled", False)
+            and getattr(self, "_v2_overflow_menus", ())
+        ):
+            ov_specs = self._resolve_v2_overflow_specs()
+            if ov_specs:
+                protected_cids = set(hero_cids)
+                for row in action_rows:
+                    for comp in (row.get("components") or []):
+                        if isinstance(comp, dict) and comp.get("type") == 2:
+                            cid = str(comp.get("custom_id") or "")
+                            lbl = str(comp.get("label") or "")
+                            if cid and any(cid == hc or cid.endswith(f":{hc}") for hc in hero_cids):
+                                protected_cids.add(cid)
+                            elif lbl and any(kw in lbl for kw in hero_kws):
+                                if cid:
+                                    protected_cids.add(cid)
+                action_rows = apply_v2_overflow_menus(
+                    action_rows,
+                    ov_specs,
+                    descriptions=getattr(self, "_v2_overflow_descriptions", None) or None,
+                    protected_cids=protected_cids,
+                )
         c_mode = "none" if getattr(self, "_v2_collapsible_disabled", False) else str(getattr(self, "_v2_collapsible_mode", "auto") or "auto")
         c_keep = int(getattr(self, "_v2_collapsible_keep_open", 1))
         c_exp_first = bool(getattr(self, "_v2_collapsible_expand_first", False))
@@ -1946,7 +2096,6 @@ class SafeView(discord.ui.View):
                 if c_mode == "none" or not _is_v2_collapsible_enabled():
                     custom = flatten_v2_collapsibles(custom)
                 return _compact_v2_components(custom, max_total=40)
-        hero_cids, hero_kws = self._resolve_v2_hero_cta_matchers()
         if hero_cids or hero_kws:
             return build_v2_components_with_hero_cta(
                 v2p["embeds"],
@@ -1975,6 +2124,13 @@ class SafeView(discord.ui.View):
         if self.message is None and getattr(interaction, "message", None) is not None:
             self.message = interaction.message
         uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
+        u_obj = getattr(interaction, "user", None)
+        if uid and u_obj is not None:
+            register_plain_mention_name(uid, getattr(u_obj, "display_name", None) or getattr(u_obj, "name", None), "user")
+        ch_obj = getattr(interaction, "channel", None)
+        ch_id = getattr(ch_obj, "id", 0) or 0
+        if ch_id and getattr(ch_obj, "name", None):
+            register_plain_mention_name(ch_id, ch_obj.name, "channel")
         gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)
         client = getattr(interaction, "client", None)
         blacklisted = is_user_blacklisted(uid) or (bool(gid) and is_guild_blacklisted(gid))
@@ -2161,6 +2317,13 @@ class SafeLayoutView(discord.ui.LayoutView):
         if self.message is None and getattr(interaction, "message", None) is not None:
             self.message = interaction.message
         uid = getattr(getattr(interaction, "user", None), "id", 0) or 0
+        u_obj = getattr(interaction, "user", None)
+        if uid and u_obj is not None:
+            register_plain_mention_name(uid, getattr(u_obj, "display_name", None) or getattr(u_obj, "name", None), "user")
+        ch_obj = getattr(interaction, "channel", None)
+        ch_id = getattr(ch_obj, "id", 0) or 0
+        if ch_id and getattr(ch_obj, "name", None):
+            register_plain_mention_name(ch_id, ch_obj.name, "channel")
         gid = getattr(interaction, "guild_id", 0) or (interaction.guild.id if getattr(interaction, "guild", None) else 0)
         client = getattr(interaction, "client", None)
         blacklisted = is_user_blacklisted(uid) or (bool(gid) and is_guild_blacklisted(gid))
@@ -2374,8 +2537,18 @@ def extract_message_text(msg: Any) -> str:
 
 _V2_COLLAPSIBLE_API_ENABLED: bool = True
 _V2_COLLAPSIBLE_DISABLED_UNTIL: float = 0.0
+_V2_OVERFLOW_API_ENABLED: bool = True
+_V2_OVERFLOW_DISABLED_UNTIL: float = 0.0
+_PLAIN_MENTION_NAME_CACHE: OrderedDict[str, str] = OrderedDict()
+_MAX_PLAIN_MENTION_CACHE_SIZE: int = 2000
+
 _RE_COLLAPSIBLE_MD_LINK = re.compile(r"\[([^\]]+)\]\(https?://[^)]+\)")
 _RE_COLLAPSIBLE_CUSTOM_EMOJI = re.compile(r"<a?:[A-Za-z0-9_]+:\d+>")
+_RE_COLLAPSIBLE_USER_MENTION_WITH_NAME = re.compile(r"<@!?(\d+)>\s*\(\s*`?([^)`\n]{1,40}?)`?\s*\)")
+_RE_COLLAPSIBLE_USER_MENTION = re.compile(r"<@!?(\d+)>")
+_RE_COLLAPSIBLE_CHANNEL_MENTION = re.compile(r"<#(\d+)>")
+_RE_COLLAPSIBLE_ROLE_MENTION = re.compile(r"<@&(\d+)>")
+_RE_COLLAPSIBLE_TIMESTAMP = re.compile(r"<t:(\d+)(?::([tTdDfFR]))?>")
 _RE_COLLAPSIBLE_MD_SYNTAX = re.compile(r"(?:\*\*|__|~~|`+|\|\|)")
 _RE_COLLAPSIBLE_HEADING = re.compile(r"^\s*(?:-#|#{1,6}|>+)\s*")
 _RE_COLLAPSIBLE_MULTI_SPACE = re.compile(r"\s+")
@@ -2384,13 +2557,142 @@ _RE_DESC_BOLD_SECTION_HDR = re.compile(
     r"^\s*(?!•|-\s|\*\s|└|├|│|>\s)(?P<prefix>(?:[^\w\s*`•\-└├│>]{1,4}\s*)?)\*\*(?P<title>[^*\n]{2,92})\*\*[:：]?\s*$"
 )
 _RE_DESC_DIVIDER_LINE = re.compile(r"^\s*[━─═—\-_]{4,}\s*$")
+_LEADING_UNICODE_EMOJI_SPLIT_RE = re.compile(
+    r"^([\U0001F300-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF][\uFE0F\uFE0E\u20E3\u200D\U0001F300-\U0001FAFF]*)\s+(.+)$"
+)
+
+
+def register_plain_mention_name(entity_id: Any, name: Any, kind: str = "user") -> None:
+    """Collapsible 요약 등 순수 텍스트 영역에서 <@ID>/<#ID>/<@&ID>를 사람이 읽을 수 있는 이름으로 치환하기 위한 캐시에 등록합니다."""
+    if not entity_id or not name:
+        return
+    clean_id = str(entity_id).strip()
+    clean_name = str(name).strip().lstrip("@#").strip()
+    if not clean_id or not clean_name:
+        return
+    prefix = (str(kind or "user")[:1] or "u").lower()
+    if prefix not in ("u", "c", "r"):
+        prefix = "u"
+    key = f"{prefix}:{clean_id}"
+    is_placeholder = clean_name.startswith("User(") and clean_name.endswith(")")
+    existing = _PLAIN_MENTION_NAME_CACHE.get(key)
+    if existing and is_placeholder:
+        return
+    _PLAIN_MENTION_NAME_CACHE[key] = clean_name[:40]
+    _PLAIN_MENTION_NAME_CACHE.move_to_end(key)
+    while len(_PLAIN_MENTION_NAME_CACHE) > _MAX_PLAIN_MENTION_CACHE_SIZE:
+        _PLAIN_MENTION_NAME_CACHE.popitem(last=False)
+
+
+def _resolve_plain_mention_user_name(uid_str: str) -> str:
+    """메모리 캐시 및 읽기 전용 데이터 스냅샷에서 유저 ID의 표시 닉네임을 조회합니다 (디스크 I/O 없음)."""
+    if not uid_str:
+        return ""
+    cached = _PLAIN_MENTION_NAME_CACHE.get(f"u:{uid_str}")
+    if cached and not (cached.startswith("User(") and cached.endswith(")")):
+        _PLAIN_MENTION_NAME_CACHE.move_to_end(f"u:{uid_str}")
+        return cached
+    fallback_name = cached or ""
+    try:
+        data = get_cached_data_ro()
+        if isinstance(data, dict):
+            candidates: list[str] = []
+            # 1) user_profiles
+            prof = as_dict(as_dict(data.get("user_profiles")).get(uid_str))
+            if prof:
+                att = as_dict(prof.get("attendance"))
+                for v in (att.get("user_name"), prof.get("display_name"), prof.get("name")):
+                    if isinstance(v, str) and v.strip():
+                        candidates.append(v.strip())
+            # 2) users
+            usr = as_dict(as_dict(data.get("users")).get(uid_str))
+            if usr:
+                for v in (usr.get("display_name"), usr.get("user_name"), usr.get("name")):
+                    if isinstance(v, str) and v.strip():
+                        candidates.append(v.strip())
+            # 3) guild_attendance
+            g_att_root = as_dict(data.get("guild_attendance"))
+            for g_map in g_att_root.values():
+                info = as_dict(as_dict(g_map).get(uid_str))
+                v = info.get("user_name")
+                if isinstance(v, str) and v.strip():
+                    candidates.append(v.strip())
+            # 4) server_birthdays / birthdays
+            for b_root_key in ("server_birthdays", "birthdays"):
+                b_root = data.get(b_root_key)
+                if isinstance(b_root, dict):
+                    vals = b_root.values()
+                    for b_val in vals:
+                        entries = b_val if isinstance(b_val, list) else (list(b_val.values()) if isinstance(b_val, dict) else [b_val])
+                        for ent in entries:
+                            if isinstance(ent, dict) and str(ent.get("user_id") or "") == uid_str:
+                                v = ent.get("user_name")
+                                if isinstance(v, str) and v.strip():
+                                    candidates.append(v.strip())
+            # 5) gacha_users / fishing_users
+            for bucket_key in ("gacha_users", "fishing_users"):
+                b_map = as_dict(data.get(bucket_key))
+                for g_map in b_map.values():
+                    u_rec = as_dict(as_dict(g_map).get(uid_str))
+                    v = u_rec.get("user_name")
+                    if isinstance(v, str) and v.strip():
+                        candidates.append(v.strip())
+
+            for cand in candidates:
+                if not (cand.startswith("User(") and cand.endswith(")")):
+                    register_plain_mention_name(uid_str, cand, "user")
+                    return cand[:40]
+            if not fallback_name and candidates:
+                fallback_name = candidates[0][:40]
+    except Exception:
+        pass
+    return fallback_name
 
 
 def strip_v2_collapsible_plain_text(text: Any, max_len: int = 100, *, strip_trailing_colon: bool = False) -> str:
-    """Discord Collapsible(type 24) label/description용 마크다운·커스텀 이모지 제거 순수 텍스트 정규화(최대 100자)."""
+    """Discord Collapsible(type 24) label/description용 마크다운·커스텀 이모지·멘션·타임스탬프 순수 텍스트 정규화(최대 100자)."""
     s = str(text or "").replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").strip()
     if not s:
         return ""
+
+    def _replace_user_with_name(m: re.Match) -> str:
+        uid_s, uname = m.group(1), m.group(2).strip()
+        if uname:
+            register_plain_mention_name(uid_s, uname, "user")
+            return f"@{uname}"
+        resolved = _resolve_plain_mention_user_name(uid_s)
+        return f"@{resolved}" if resolved else "@멤버"
+
+    def _replace_user(m: re.Match) -> str:
+        resolved = _resolve_plain_mention_user_name(m.group(1))
+        return f"@{resolved}" if resolved else "@멤버"
+
+    def _replace_channel(m: re.Match) -> str:
+        cname = _PLAIN_MENTION_NAME_CACHE.get(f"c:{m.group(1)}", "")
+        return f"#{cname}" if cname else "#채널"
+
+    def _replace_role(m: re.Match) -> str:
+        rname = _PLAIN_MENTION_NAME_CACHE.get(f"r:{m.group(1)}", "")
+        return f"@{rname}" if rname else "@역할"
+
+    def _replace_ts(m: re.Match) -> str:
+        try:
+            ts_int = int(m.group(1))
+            fmt = m.group(2) or "f"
+            dt = datetime.datetime.fromtimestamp(ts_int, tz=KST)
+            if fmt in ("t", "T"):
+                return dt.strftime("%H:%M")
+            if fmt in ("d", "D"):
+                return dt.strftime("%Y-%m-%d")
+            return dt.strftime("%m/%d %H:%M")
+        except Exception:
+            return ""
+
+    s = _RE_COLLAPSIBLE_USER_MENTION_WITH_NAME.sub(_replace_user_with_name, s)
+    s = _RE_COLLAPSIBLE_USER_MENTION.sub(_replace_user, s)
+    s = _RE_COLLAPSIBLE_CHANNEL_MENTION.sub(_replace_channel, s)
+    s = _RE_COLLAPSIBLE_ROLE_MENTION.sub(_replace_role, s)
+    s = _RE_COLLAPSIBLE_TIMESTAMP.sub(_replace_ts, s)
     s = _RE_COLLAPSIBLE_MD_LINK.sub(r"\1", s)
     s = _RE_COLLAPSIBLE_CUSTOM_EMOJI.sub("", s)
     lines = [_RE_COLLAPSIBLE_HEADING.sub("", ln).strip() for ln in s.splitlines()]
@@ -2402,6 +2704,302 @@ def strip_v2_collapsible_plain_text(text: Any, max_len: int = 100, *, strip_trai
     if len(s) > max_len:
         s = s[: max(1, max_len - 1)].rstrip() + "…"
     return s
+
+
+def _is_v2_overflow_enabled() -> bool:
+    """현재 Discord API Overflow Menu(type 25/26) 전송이 활성화되어 있는지 반환합니다(일시 쿨다운 포함)."""
+    if not _V2_OVERFLOW_API_ENABLED:
+        return False
+    if _V2_OVERFLOW_DISABLED_UNTIL > 0.0 and time.monotonic() < _V2_OVERFLOW_DISABLED_UNTIL:
+        return False
+    return True
+
+
+def _button_dict_to_menu_action_item(btn: dict, descriptions: Optional[dict[str, str]] = None) -> Optional[dict]:
+    """Button(type 2) 딕셔너리를 Discord Overflow Menu용 Menu Action Item(type 26)으로 변환합니다."""
+    if not isinstance(btn, dict) or btn.get("type") != 2:
+        return None
+    raw_style = int(btn.get("style", 1) or 1)
+    url = btn.get("url")
+    cid = str(btn.get("custom_id") or "").strip()
+    is_link = (raw_style == 5) or bool(url)
+    if is_link:
+        if not url or not str(url).startswith(("http://", "https://")):
+            return None
+        mi_style = 3
+    else:
+        if not cid:
+            return None
+        mi_style = 2 if raw_style == 4 else 1
+
+    raw_lbl = str(btn.get("label") or "").strip()
+    emoji_obj = btn.get("emoji")
+    if not emoji_obj and raw_lbl:
+        m_em = _LEADING_UNICODE_EMOJI_SPLIT_RE.match(raw_lbl)
+        if m_em:
+            emoji_obj = {"name": m_em.group(1)}
+            lbl_text = m_em.group(2).strip()
+        else:
+            lbl_text = raw_lbl
+    else:
+        lbl_text = raw_lbl
+    lbl_text = (lbl_text or raw_lbl or "메뉴")[:80]
+
+    item: dict[str, Any] = {
+        "type": 26,
+        "style": mi_style,
+        "label": lbl_text,
+    }
+    if is_link:
+        item["url"] = str(url)[:512]
+    else:
+        item["custom_id"] = cid[:100]
+    if isinstance(emoji_obj, dict) and (emoji_obj.get("name") or emoji_obj.get("id")):
+        item["emoji"] = dict(emoji_obj)
+    if btn.get("disabled"):
+        item["disabled"] = True
+
+    if descriptions:
+        cid_suffix = cid.rsplit(":", 1)[-1] if cid else ""
+        desc_raw = (
+            descriptions.get(cid)
+            or (descriptions.get(cid_suffix) if cid_suffix else None)
+            or descriptions.get(raw_lbl)
+            or descriptions.get(lbl_text)
+        )
+        if desc_raw:
+            desc_clean = strip_v2_collapsible_plain_text(desc_raw, max_len=100)
+            if desc_clean:
+                item["description"] = desc_clean
+    return item
+
+
+def build_v2_overflow_menu(
+    groups_spec: Sequence[tuple[str, Sequence[dict]]],
+    *,
+    descriptions: Optional[dict[str, str]] = None,
+) -> Optional[dict]:
+    """Discord API Components V2 Overflow Menu(type 25) 딕셔너리를 생성합니다 (1~8 그룹, 전체 2~8 항목)."""
+    valid_groups: list[dict] = []
+    seen_cids: set[str] = set()
+    total_items = 0
+    for raw_grp_lbl, btns in (groups_spec or []):
+        if len(valid_groups) >= 8 or total_items >= 8:
+            break
+        grp_items: list[dict] = []
+        for btn in (btns or []):
+            if total_items >= 8:
+                break
+            mi = _button_dict_to_menu_action_item(btn, descriptions=descriptions)
+            if not mi:
+                continue
+            cid = mi.get("custom_id")
+            if cid:
+                if cid in seen_cids:
+                    continue
+                seen_cids.add(cid)
+            grp_items.append(mi)
+            total_items += 1
+        if grp_items:
+            grp_obj: dict[str, Any] = {"components": grp_items}
+            grp_lbl = strip_v2_collapsible_plain_text(raw_grp_lbl, max_len=80)
+            if grp_lbl:
+                grp_obj["label"] = grp_lbl
+            valid_groups.append(grp_obj)
+    if total_items < 2 or not valid_groups:
+        return None
+    return {"type": 25, "groups": valid_groups}
+
+
+def _match_button_dict(btn: dict, target: str) -> bool:
+    if not isinstance(btn, dict) or btn.get("type") != 2 or not target:
+        return False
+    cid = str(btn.get("custom_id") or "")
+    lbl = str(btn.get("label") or "")
+    if cid and (cid == target or cid.endswith(f":{target}")):
+        return True
+    if lbl and target == lbl:
+        return True
+    return False
+
+
+def apply_v2_overflow_menus(
+    action_rows: list[dict],
+    menu_specs: Sequence[dict],
+    *,
+    descriptions: Optional[dict[str, str]] = None,
+    protected_cids: Optional[set[str]] = None,
+) -> list[dict]:
+    """ActionRow의 보조 버튼들을 Overflow Menu(type 25)로 묶어 깔끔한 ⋯ 메뉴로 업그레이드합니다 (버튼 유실 0 보장)."""
+    if not action_rows or not menu_specs:
+        return action_rows
+    protected = set(protected_cids or ())
+    work_rows: list[dict] = [
+        {"type": r.get("type", 1), "components": [dict(c) for c in (r.get("components") or [])]}
+        for r in action_rows
+        if isinstance(r, dict)
+    ]
+
+    for spec in menu_specs:
+        if not isinstance(spec, dict):
+            continue
+        raw_groups = spec.get("groups") or ()
+        if not raw_groups:
+            continue
+        preferred_row = spec.get("row")
+        matched_coords: set[tuple[int, int]] = set()
+        resolved_groups: list[tuple[str, list[dict]]] = []
+
+        for grp_lbl, targets in raw_groups:
+            grp_btns: list[dict] = []
+            for tgt in (targets or ()):
+                t_str = str(tgt or "").strip()
+                if not t_str:
+                    continue
+                found_pos: Optional[tuple[int, int]] = None
+                for r_i, row in enumerate(work_rows):
+                    for c_i, comp in enumerate(row["components"]):
+                        if (r_i, c_i) in matched_coords:
+                            continue
+                        if not isinstance(comp, dict) or comp.get("type") != 2:
+                            continue
+                        cid = str(comp.get("custom_id") or "")
+                        if cid and cid in protected:
+                            continue
+                        if _match_button_dict(comp, t_str):
+                            found_pos = (r_i, c_i)
+                            break
+                    if found_pos is not None:
+                        break
+                if found_pos is not None:
+                    matched_coords.add(found_pos)
+                    grp_btns.append(dict(work_rows[found_pos[0]]["components"][found_pos[1]]))
+            if grp_btns:
+                resolved_groups.append((str(grp_lbl or ""), grp_btns))
+
+        menu_node = build_v2_overflow_menu(resolved_groups, descriptions=descriptions)
+        if menu_node is None:
+            continue
+
+        # 매칭된 실제 항목 좌표만 정확히 제거 (8개 한도 초과 버튼은 원본 ActionRow에 그대로 유지!)
+        used_cids = {
+            mi.get("custom_id")
+            for g in menu_node["groups"]
+            for mi in g["components"]
+            if mi.get("custom_id")
+        }
+        used_urls = {
+            mi.get("url")
+            for g in menu_node["groups"]
+            for mi in g["components"]
+            if mi.get("url")
+        }
+        next_rows: list[dict] = []
+        for r_i, row in enumerate(work_rows):
+            kept: list[dict] = []
+            for c_i, comp in enumerate(row["components"]):
+                if (r_i, c_i) in matched_coords:
+                    cid = comp.get("custom_id")
+                    u = comp.get("url")
+                    if (cid and cid in used_cids) or (u and u in used_urls):
+                        continue
+                kept.append(comp)
+            if kept:
+                next_rows.append({"type": row.get("type", 1), "components": kept})
+
+        # Overflow Menu 배치 대상 버튼 ActionRow 탐색 (type 2/25 전용, 5슬롯 미만)
+        inserted = False
+        candidate_indices: list[int] = []
+        if isinstance(preferred_row, int) and 0 <= preferred_row < len(next_rows):
+            candidate_indices.append(preferred_row)
+        for idx_r in range(len(next_rows)):
+            if idx_r not in candidate_indices:
+                candidate_indices.append(idx_r)
+        for idx_r in candidate_indices:
+            cs = next_rows[idx_r]["components"]
+            if len(cs) < 5 and all(c.get("type") in (2, 25) for c in cs):
+                cs.append(menu_node)
+                inserted = True
+                break
+        if not inserted and len(next_rows) < 5:
+            next_rows.append({"type": 1, "components": [menu_node]})
+            inserted = True
+        if inserted:
+            work_rows = next_rows
+
+    return work_rows
+
+
+def has_v2_overflow_menu(nodes: Any) -> bool:
+    """V2 컴포넌트 트리 안에 Overflow Menu(type 25) 노드가 존재하는지 재귀 검사합니다."""
+    if nodes is None:
+        return False
+    if isinstance(nodes, (list, tuple)):
+        return any(has_v2_overflow_menu(n) for n in nodes)
+    if not isinstance(nodes, dict):
+        return False
+    if nodes.get("type") == 25:
+        return True
+    if isinstance(nodes.get("components"), list) and has_v2_overflow_menu(nodes["components"]):
+        return True
+    if isinstance(nodes.get("accessory"), dict) and has_v2_overflow_menu(nodes["accessory"]):
+        return True
+    if nodes.get("type") == 24 and isinstance(nodes.get("items"), list):
+        for it in nodes["items"]:
+            if isinstance(it, dict) and has_v2_overflow_menu(it.get("components")):
+                return True
+    return False
+
+
+def flatten_v2_overflow_menus(nodes: Any) -> list[dict]:
+    """Overflow Menu(type 25) 노드를 일반 Button(type 2) ActionRow 시퀀스로 안전하게 평탄화합니다."""
+    out: list[dict] = []
+    for n in (nodes or []):
+        if not isinstance(n, dict):
+            continue
+        ntype = n.get("type")
+        if ntype == 1 and isinstance(n.get("components"), list):
+            kept_btns: list[dict] = []
+            extra_btns: list[dict] = []
+            for ch in n["components"]:
+                if isinstance(ch, dict) and ch.get("type") == 25:
+                    for grp in (ch.get("groups") or []):
+                        if isinstance(grp, dict):
+                            for mi in (grp.get("components") or []):
+                                if isinstance(mi, dict) and mi.get("type") == 26:
+                                    extra_btns.append(_menu_action_item_to_button_dict(mi))
+                else:
+                    kept_btns.append(dict(ch))
+            if kept_btns:
+                out.append({"type": 1, "components": kept_btns[:5]})
+                extra_btns = kept_btns[5:] + extra_btns
+            for i in range(0, len(extra_btns), 5):
+                out.append({"type": 1, "components": extra_btns[i : i + 5]})
+        elif ntype == 17 and isinstance(n.get("components"), list):
+            cp = dict(n)
+            cp["components"] = flatten_v2_overflow_menus(n["components"])
+            out.append(cp)
+        else:
+            out.append(dict(n))
+    return out
+
+
+def _menu_action_item_to_button_dict(mi: dict) -> dict:
+    raw_style = int(mi.get("style", 1) or 1)
+    btn: dict[str, Any] = {
+        "type": 2,
+        "style": 5 if raw_style == 3 else (4 if raw_style == 2 else 2),
+        "label": str(mi.get("label") or "버튼")[:80],
+    }
+    if raw_style == 3 and mi.get("url"):
+        btn["url"] = str(mi["url"])
+    elif mi.get("custom_id"):
+        btn["custom_id"] = str(mi["custom_id"])[:100]
+    if mi.get("emoji"):
+        btn["emoji"] = dict(mi["emoji"])
+    if mi.get("disabled"):
+        btn["disabled"] = True
+    return btn
 
 
 def _split_v2_description_sections(desc: str) -> tuple[str, list[tuple[str, str]]]:
@@ -2583,6 +3181,11 @@ def _count_v2_components(nodes: Any) -> int:
         for it in nodes["items"]:
             if isinstance(it, dict):
                 total += _count_v2_components(it.get("components"))
+        return total
+    if nodes.get("type") == 25 and isinstance(nodes.get("groups"), list):
+        for grp in nodes["groups"]:
+            if isinstance(grp, dict):
+                total += _count_v2_components(grp.get("components"))
         return total
     if isinstance(nodes.get("accessory"), dict):
         total += _count_v2_components(nodes["accessory"])
@@ -3927,8 +4530,27 @@ def flatten_v2_action_rows(msg: Any) -> list[Any]:
         if isinstance(node, dict):
             ntype = node.get("type")
             if ntype == 1:
-                children = [_dict_comp_to_ns(c) for c in (node.get("components") or [])]
+                children: list[Any] = []
+                for c in (node.get("components") or []):
+                    if isinstance(c, dict) and c.get("type") == 25:
+                        for grp in (c.get("groups") or []):
+                            if isinstance(grp, dict):
+                                for mi in (grp.get("components") or []):
+                                    if isinstance(mi, dict):
+                                        children.append(_dict_comp_to_ns(mi))
+                    else:
+                        children.append(_dict_comp_to_ns(c))
                 rows.append(types.SimpleNamespace(children=children))
+                return
+            if ntype == 25 and isinstance(node.get("groups"), list):
+                mi_children: list[Any] = []
+                for grp in node["groups"]:
+                    if isinstance(grp, dict):
+                        for mi in (grp.get("components") or []):
+                            if isinstance(mi, dict):
+                                mi_children.append(_dict_comp_to_ns(mi))
+                if mi_children:
+                    rows.append(types.SimpleNamespace(children=mi_children))
                 return
             if ntype == 24 and isinstance(node.get("items"), list):
                 for it in node["items"]:
@@ -3938,10 +4560,16 @@ def flatten_v2_action_rows(msg: Any) -> list[Any]:
             acc = node.get("accessory")
             if isinstance(acc, dict) and acc.get("type") == 2:
                 rows.append(types.SimpleNamespace(children=[_dict_comp_to_ns(acc)]))
+            elif isinstance(acc, dict) and acc.get("type") == 25:
+                _walk(acc)
             for c in (node.get("components") or []):
                 _walk(c)
             return
 
+        raw_d = getattr(node, "_raw_data", None)
+        if isinstance(raw_d, dict) and raw_d.get("type") == 25:
+            _walk(raw_d)
+            return
         ctype = getattr(node, "type", None)
         if ctype == discord.ComponentType.action_row or isinstance(node, discord.ui.ActionRow):
             kids = getattr(node, "children", None) or getattr(node, "components", None) or []
