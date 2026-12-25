@@ -184,6 +184,7 @@ class MusicRecommendView(core.SafeView):
 
 class MusicLibraryPaginationView(core.SafeView):
     """음악 보관함 페이징 + 음성방 바로 재생 + 곡 삭제 + 랜덤 셔플 버튼 (개인 및 파트너 공유 보관함 겸용)"""
+    _v2_hero_cta = ("play_voice_btn",)
     def __init__(self, title_str: str = "❤️ 음악 보관함", music_list: list | None = None, items_per_page: int = 5, owner_id: int = 0):
         super().__init__(timeout=600)
         self.title_str = title_str
@@ -664,6 +665,13 @@ class MusicScheduleHubView(core.SafeView):
 # 💿 커스텀 음악 플레이리스트 (유튜브 / 스포티파이 / 사운드클라우드 선택 & 공유 시스템)
 # ==========================================
 class PlaylistCreateEditModal(core.SafeModal):
+    _modal_intro = '새 플레이리스트를 생성하거나 기존 플레이리스트 정보를 수정합니다.'
+    _modal_field_descriptions = {
+        'pl_name': '플레이리스트 이름을 입력하세요.',
+        'pl_platform': '주 사용 플랫폼을 입력하세요. (예: YouTube, Spotify)',
+        'pl_emoji': '목록에 표시할 대표 이모지입니다. (선택)',
+        'pl_desc': '플레이리스트에 대한 간단한 설명입니다. (선택)',
+    }
     def __init__(self, studio_view: "PlaylistStudioView", is_edit: bool = False, parent_message: Optional[discord.Message] = None):
         super().__init__(title="✏️ 플레이리스트 정보 수정" if is_edit else "📁 새 음악 플레이리스트 만들기")
         self.studio_view = studio_view
@@ -783,6 +791,14 @@ def _playlist_track_insert_index(position: str, track_count: int) -> int | None:
 
 
 class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새 곡 추가"):
+    _modal_intro = '플레이리스트에 새 곡의 제목/URL·아티스트·플랫폼·위치를 입력해 추가합니다.'
+    _modal_field_descriptions = {
+        'track_input': '추가할 곡 제목 또는 YouTube/Spotify URL을 입력하세요.',
+        'artist_input': '아티스트 또는 가수명을 입력하세요. (선택)',
+        'platform_input': '플랫폼명입니다. 비우면 자동 감지합니다. (선택)',
+        'memo_input': '곡과 함께 기록할 짧은 메모입니다. (선택)',
+        'position_input': '삽입할 순번 숫자입니다. 비우면 맨 뒤에 추가됩니다.',
+    }
     def __init__(self, studio_view: "PlaylistStudioView", parent_message: Optional[discord.Message] = None):
         super().__init__()
         self.studio_view = studio_view
@@ -966,6 +982,12 @@ class PlaylistAddTrackModal(core.SafeModal, title="➕ 플레이리스트에 새
 
 
 class PlaylistImportUrlModal(core.SafeModal, title="🔗 플리 링크로 통째로 가져오기"):
+    _modal_intro = '외부 플레이리스트 링크에서 트랙 목록을 한꺼번에 가져옵니다.'
+    _modal_field_descriptions = {
+        'url_input': 'YouTube/Spotify 등 플레이리스트 URL을 붙여넣으세요.',
+        'custom_name': '가져올 플레이리스트 이름입니다. (선택)',
+        'mode_input': '새로 만들기·병합 등 가져오기 방식을 입력하세요. (선택)',
+    }
     def __init__(self, studio_view: "PlaylistStudioView", parent_message: Optional[discord.Message] = None, default_mode: str = "1"):
         super().__init__()
         self.studio_view = studio_view
@@ -1635,7 +1657,7 @@ class GuildVoicePlaylistPlayer:
                 await self.stop_and_disconnect()
                 if ch:
                     try:
-                        await ch.send(f"🌙 **취침 예약 타이머(`{minutes}분`)** 가 완료되어 음성채널 자동재생을 마치고 퇴장했습니다.")
+                        await core.send_v2(ch, content=f"🌙 **취침 예약 타이머(`{minutes}분`)** 가 완료되어 음성채널 자동재생을 마치고 퇴장했습니다.")
                     except Exception:
                         pass
             except asyncio.CancelledError:
@@ -2298,8 +2320,9 @@ class GuildVoicePlaylistPlayer:
             bad_label = f"{bad_title} — {bad_artist}" if bad_artist and bad_artist != "아티스트 미지정" else bad_title
             if self.text_channel and self._should_notify_error():
                 try:
-                    await self.text_channel.send(
-                        f"⚠️ **#{self.current_index + 1}. `{bad_label}`** 스트리밍 링크를 불러오지 못해 다음 곡으로 자동 전환합니다. *(사유: {err or '오디오 스트림 없음'})*"
+                    await core.send_v2(
+                        self.text_channel,
+                        content=f"⚠️ **#{self.current_index + 1}. `{bad_label}`** 스트리밍 링크를 불러오지 못해 다음 곡으로 자동 전환합니다. *(사유: {err or '오디오 스트림 없음'})*"
                     )
                 except Exception:
                     pass
@@ -2318,8 +2341,9 @@ class GuildVoicePlaylistPlayer:
                 if self.text_channel and self._should_notify_error():
                     try:
                         extra = " *(24/7 상주 모드: 잠시 후 자동으로 재시도합니다)*" if self.stay_247 else ""
-                        await self.text_channel.send(
-                            f"⚠️ 연속 `{retry_count + 1}곡`의 오디오 스트림을 불러오지 못해 자동 전환을 잠시 중단했습니다.{extra}"
+                        await core.send_v2(
+                            self.text_channel,
+                            content=f"⚠️ 연속 `{retry_count + 1}곡`의 오디오 스트림을 불러오지 못해 자동 전환을 잠시 중단했습니다.{extra}"
                         )
                     except Exception:
                         pass
@@ -2501,7 +2525,7 @@ class GuildVoicePlaylistPlayer:
                     await self.stop_and_disconnect()
                     if ch:
                         try:
-                            await ch.send("🔇 음성채널에 듣고 계신 멤버가 없어 플레이리스트 자동재생을 마치고 퇴장했습니다.")
+                            await core.send_v2(ch, content="🔇 음성채널에 듣고 계신 멤버가 없어 플레이리스트 자동재생을 마치고 퇴장했습니다.")
                         except Exception:
                             pass
                     return
@@ -2522,8 +2546,9 @@ class GuildVoicePlaylistPlayer:
                 await self.refresh_control_panel()
                 if self.text_channel:
                     try:
-                        await self.text_channel.send(
-                            f"✅ **`{self.playlist_emoji} {self.playlist_name}`** 플레이리스트 (`{len(self.tracks)}곡`) 마지막 순번까지 모두 재생 완료했습니다!"
+                        await core.send_v2(
+                            self.text_channel,
+                            content=f"✅ **`{self.playlist_emoji} {self.playlist_name}`** 플레이리스트 (`{len(self.tracks)}곡`) 마지막 순번까지 모두 재생 완료했습니다!"
                         )
                     except Exception:
                         pass
@@ -2635,6 +2660,11 @@ class GuildVoicePlaylistPlayer:
 
 class VoiceQuickPlayModal(core.SafeModal, title="➕ 즉석 곡 재생 / 대기열 추가"):
     """별도 플레이리스트 편집 없이 곡 제목이나 링크로 음성방에 즉시 재생하거나 대기열에 예약하는 모달"""
+    _modal_intro = '곡 제목이나 URL을 입력해 음성 채널에서 즉시 재생하거나 대기열에 넣습니다.'
+    _modal_field_descriptions = {
+        'query_input': '재생할 곡 검색어 또는 YouTube/URL을 입력하세요.',
+        'mode_input': '즉시 재생(now) 또는 대기열 추가(queue) 방식을 선택하세요.',
+    }
     def __init__(self, player: Optional[GuildVoicePlaylistPlayer] = None):
         super().__init__()
         self.player = player
@@ -3036,6 +3066,7 @@ class VoicePlayerControlView(core.SafeView):
     - Row 3: [-15%] [+15%] [배속] [음향] [취침]
     - Row 4: [헤드셋] [재연결] [24/7] [새로고침]
     """
+    _v2_overflow_in_header_section = True
     _v2_overflow_menus = (
         {
             "row": 1,
@@ -3652,20 +3683,22 @@ async def start_voice_playlist_from_context(
 ):
     """접두사(Prefix) 명령어에서 음성채널 자동재생을 시작하는 공통 헬퍼"""
     if not ctx.guild or not isinstance(ctx.author, discord.Member):
-        await ctx.send("❌ 음성채널 자동재생은 서버 채널에서만 사용할 수 있습니다.")
+        await core.send_v2(ctx, content="❌ 음성채널 자동재생은 서버 채널에서만 사용할 수 있습니다.")
         return
 
     voice_state = ctx.author.voice
     if not voice_state or not voice_state.channel:
-        await ctx.send(
-            "🔊 먼저 **디스코드 음성채널**에 입장하신 뒤 명령어를 입력해 주세요!\n*(유저님이 계신 음성채널로 봇이 찾아가서 1번 곡부터 순번대로 자동 재생합니다)*"
+        await core.send_v2(
+            ctx,
+            content="🔊 먼저 **디스코드 음성채널**에 입장하신 뒤 명령어를 입력해 주세요!\n*(유저님이 계신 음성채널로 봇이 찾아가서 1번 곡부터 순번대로 자동 재생합니다)*"
         )
         return
 
     tracks = playlist_data.get("tracks", [])
     if not tracks:
-        await ctx.send(
-            "⚠️ 플레이리스트에 수록된 곡이 없습니다! 먼저 곡을 담은 뒤 자동재생을 실행해 주세요."
+        await core.send_v2(
+            ctx,
+            content="⚠️ 플레이리스트에 수록된 곡이 없습니다! 먼저 곡을 담은 뒤 자동재생을 실행해 주세요."
         )
         return
 
@@ -3678,7 +3711,7 @@ async def start_voice_playlist_from_context(
         start_index=start_index
     )
     if not ok:
-        await ctx.send(f"❌ **음성채널 재생 실패:** {msg}")
+        await core.send_v2(ctx, content=f"❌ **음성채널 재생 실패:** {msg}")
         return
 
     ctrl_view = VoicePlayerControlView(player)
@@ -6307,7 +6340,7 @@ class MusicCog(commands.Cog):
                             await player.stop_and_disconnect()
                             if ch:
                                 try:
-                                    await ch.send("🔇 음성채널에 모든 멤버가 퇴장하여 플레이리스트 자동재생을 마치고 대기 모드로 전환했습니다.")
+                                    await core.send_v2(ch, content="🔇 음성채널에 모든 멤버가 퇴장하여 플레이리스트 자동재생을 마치고 대기 모드로 전환했습니다.")
                                 except Exception:
                                     pass
                         else:

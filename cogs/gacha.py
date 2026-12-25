@@ -2520,6 +2520,25 @@ class SimpleCardIllustToggleView(core.SafeView):
                     break
 
         if self.current_mode == "dual":
+            b_n, fn_n = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, self.card, "normal")
+            b_t, fn_t = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, self.card, "after_training")
+            if b_n and fn_n and b_t and fn_t:
+                safe_n = f"card_toggle_dual_n_{fn_n}"
+                safe_t = f"card_toggle_dual_t_{fn_t}"
+                await core.safe_edit_response(
+                    interaction,
+                    embed=cloned,
+                    attachments=[
+                        discord.File(io.BytesIO(b_n), filename=safe_n),
+                        discord.File(io.BytesIO(b_t), filename=safe_t),
+                    ],
+                    media_items=[
+                        {"url": f"attachment://{safe_n}", "description": "🌸 특훈 전 (Normal)"},
+                        {"url": f"attachment://{safe_t}", "description": "✨ 특훈 후 (After Training)"},
+                    ],
+                    view=self,
+                )
+                return
             img_bytes, fn = await asyncio.to_thread(core.build_dual_proseka_card_image_bytes, self.card)
         else:
             img_bytes, fn = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, self.card, self.current_mode)
@@ -4887,6 +4906,7 @@ class DestinyRerollView(core.SafeView):
 
 class GachaRankingView(core.SafeView):
     """종합 가챠 랭킹 + 최고 비틱 명예의 전당 & 최근 픽업 ★4 로그를 전환하는 2탭 뷰"""
+    _v2_hero_cta = ("tab_overall",)
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
 
@@ -5600,6 +5620,27 @@ class CardIllustToggleView(core.SafeView):
         else:
             self.current_mode = "normal"
         self.update_buttons()
+        if self.has_awakening and self.current_mode == "dual":
+            b_n, fn_n = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, self.card, "normal")
+            b_t, fn_t = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, self.card, "after_training")
+            if b_n and fn_n and b_t and fn_t:
+                safe_n = f"inv_dual_n_{fn_n}"
+                safe_t = f"inv_dual_t_{fn_t}"
+                primary_embed = self.build_embed()
+                await core.safe_edit_response(
+                    interaction,
+                    embeds=[primary_embed],
+                    attachments=[
+                        discord.File(io.BytesIO(b_n), filename=safe_n),
+                        discord.File(io.BytesIO(b_t), filename=safe_t),
+                    ],
+                    media_items=[
+                        {"url": f"attachment://{safe_n}", "description": "🌸 특훈 전 (Normal)"},
+                        {"url": f"attachment://{safe_t}", "description": "✨ 특훈 후 (After Training)"},
+                    ],
+                    view=self,
+                )
+                return
         embeds, files = await self.build_embeds_and_files()
         await core.safe_edit_response(interaction, embeds=embeds, attachments=files, view=self)
 
@@ -5797,6 +5838,7 @@ class CardIllustToggleView(core.SafeView):
 
 class CharacterCostumeWardrobeView(core.SafeView):
     """캐릭터별 3D 의상 착용 및 다른 캐릭터 의상 제작/구매(300 💎) 뷰"""
+    _v2_hero_cta = ("btn_stage_toggle",)
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, initial_char_id: int = 1, parent_gacha_view=None):
@@ -7144,6 +7186,7 @@ class MyInventoryView(core.SafeView):
 
 
 class CardPokedexView(core.SafeView):
+    _v2_hero_cta = ("tab_char_btn",)
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     """
@@ -7741,6 +7784,7 @@ class EventForecastSelect(discord.ui.Select):
 
 class EventForecastView(core.SafeView):
     """프로세카 한섭 이벤트 미래시 달력 (월별 아스키 그리드 + 상세 타임라인 카드 + 일섭 비교)"""
+    _v2_hero_cta = ("all_list",)
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.User | None = None, year: int | None = None, month: int | None = None, selected_event_id: int | None = None):
@@ -7815,7 +7859,12 @@ class EventForecastView(core.SafeView):
         next_btn.callback = self.on_next_month
         self.add_item(next_btn)
 
-        all_list_btn = discord.ui.Button(label="📜 전체 미래시 목록", style=discord.ButtonStyle.success, row=1)
+        all_list_btn = discord.ui.Button(
+            label="📜 전체 미래시 목록",
+            style=discord.ButtonStyle.success,
+            custom_id="norosi:EventForecastView:all_list",
+            row=1,
+        )
         all_list_btn.callback = self.on_show_all_list
         self.add_item(all_list_btn)
 
@@ -8974,6 +9023,7 @@ class GachaCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    @core.user_installable_command
     @app_commands.command(name="프로세카뽑기", description="프로세카 한섭 뽑기 (일반·페스·생일 / 리세마라 연습 / 일일 운명 다시 뽑기 / 생일 무료 단차)")
     @app_commands.describe(
         횟수="1회 뽑기(단차) 또는 10회 뽑기(10연차 - ★3 이상 확정)를 선택하세요.",
@@ -9262,6 +9312,7 @@ class GachaCog(commands.Cog):
         )
         await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
+    @core.user_installable_command
     @app_commands.command(name="카드도감", description="캐릭터별 수집률(%)과 아직 획득하지 못한 미보유 카드를 별도 탭으로 확인하는 전체 카드 도감을 엽니다.")
     @app_commands.describe(
         유저="(선택) 다른 유저의 카드 도감 수집률과 미획득 카드를 확인합니다.",
@@ -9482,6 +9533,7 @@ class GachaCog(commands.Cog):
             embed.set_image(url=core.get_proseka_card_image_url(gifted_c, "normal"))
             await core.send_v2(interaction.followup, **send_kw)
 
+    @core.user_installable_command
     @app_commands.command(name="이벤트", description="프로세카 한국 서버(KR) 또는 일본 서버(JP)의 실시간 이벤트 및 가챠 배너 정보를 확인합니다.")
     @app_commands.describe(서버="조회할 프로세카 서버를 선택하세요 (기본: 한국 서버)")
     @app_commands.choices(서버=[
@@ -9542,6 +9594,7 @@ class GachaCog(commands.Cog):
         else:
             await core.send_v2(interaction.followup, embed=embed, view=action_view, wait=True)
 
+    @core.user_installable_command
     @app_commands.command(name="미래시", description="프로세카 한국 서버의 다가오는 이벤트 미래시 일정을 월별 달력과 상세 타임라인 카드로 확인합니다.")
     @app_commands.describe(
         년도="(선택) 조회할 년도 (기본: 현재 년도)",

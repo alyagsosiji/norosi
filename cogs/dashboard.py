@@ -199,6 +199,14 @@ def detect_user_perm_tier_sync(user: Optional[discord.abc.User], guild: Optional
 # 📝 대시보드 전용 보조 모달 & 선택 뷰
 # ==========================================
 class DashboardDDayAddModal(core.SafeModal, title="📅 새 D-Day 일정 & 전광판 채널 등록"):
+    _modal_intro = '새 D-Day 일정을 등록하고 필요 시 자동 갱신 전광판 채널을 함께 생성합니다.'
+    _modal_field_descriptions = {
+        'd_name': '표시할 D-Day 일정 이름을 입력하세요.',
+        'd_date': '목표 날짜를 YYYY-MM-DD 형식으로 입력하세요.',
+        'd_emoji': '일정 앞에 표시할 이모지입니다. (선택)',
+        'd_options': '음력·매년 반복·D+1 등 추가 옵션을 입력하세요. (선택)',
+        'd_make_channel': '체크하면 실시간 전광판 음성 채널을 자동으로 생성합니다.',
+    }
     def __init__(self, dashboard_view: "MasterDashboardView"):
         super().__init__()
         self.dashboard_view = dashboard_view
@@ -402,6 +410,12 @@ class DashboardPomodoroModal(core.SafeModal, title="⏳ 뽀모도로 집중모�
 
 
 class DashboardHardcoreStudyModal(core.SafeModal, title="🔥 하드코어 스터디 타이머 시작"):
+    _modal_intro = '목표와 시간을 정해 하드코어 집중 스터디 타이머를 즉시 시작합니다.'
+    _modal_field_descriptions = {
+        'study_goal': '이번 집중 스터디에서 달성할 목표를 입력하세요.',
+        'target_min': '총 집중할 목표 시간(분)을 숫자로 입력하세요.',
+        'voice_opts': '음성 채널 마이크 음소거 등 집중 옵션을 선택하세요.',
+    }
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
@@ -455,6 +469,10 @@ class DashboardHardcoreStudyModal(core.SafeModal, title="🔥 하드코어 스�
 
 
 class DashboardInactiveAuditModal(core.SafeModal, title="👻 비활성(잠수) 유저 스캔"):
+    _modal_intro = '일정 기간 활동이 없는 비활성(잠수) 멤버를 스캔할 기준 기간을 선택합니다.'
+    _modal_field_descriptions = {
+        'days_radio': '마지막 활동 이후 경과 일수 기준을 선택하세요.',
+    }
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
@@ -485,6 +503,14 @@ class DashboardInactiveAuditModal(core.SafeModal, title="👻 비활성(잠수) 
 
 
 class DashboardMessagePurgeModal(core.SafeModal, title="🧹 채널 메시지 조건부 일괄 청소"):
+    _modal_intro = '개수·유형·대상 유저·키워드 조건에 맞는 메시지를 일괄 삭제합니다.'
+    _modal_field_descriptions = {
+        'count_input': '검사 및 삭제할 최대 메시지 개수를 숫자로 입력하세요.',
+        'filter_radio': '삭제할 메시지 필터 유형을 선택하세요.',
+        'user_select': '특정 유저의 메시지만 삭제할 때 선택하세요. (선택)',
+        'keyword_input': '특정 단어가 포함된 메시지만 삭제할 때 입력하세요. (선택)',
+        'protect_pinned': '체크 시 고정된 중요 메시지는 삭제하지 않고 보호합니다.',
+    }
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
@@ -610,6 +636,13 @@ class DashboardSekaiSearchModal(core.SafeModal, title="🔍 내 보유 프로세
 
 
 class DashboardTicketCustomPanelModal(core.SafeModal, title="🎫 커스텀 1:1 문의 티켓 패널 생성"):
+    _modal_intro = '원하는 채널에 커스텀 제목·설명·버튼명의 1:1 문의 티켓 패널을 설치합니다.'
+    _modal_field_descriptions = {
+        'channel_select': '티켓 열기 패널을 설치할 텍스트 채널을 선택하세요.',
+        'panel_title': '패널 상단에 크게 표시할 제목을 입력하세요.',
+        'panel_desc': '문의 안내 및 주의사항 본문을 입력하세요.',
+        'button_label': '티켓 열기 버튼 이름을 입력하세요. 비우면 기본값이 사용됩니다.',
+    }
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
@@ -663,6 +696,11 @@ class DashboardTicketCustomPanelModal(core.SafeModal, title="🎫 커스텀 1:1 
 
 
 class DashboardTicketMemberModal(core.SafeModal, title="👥 현재 티켓 채널에 멤버 추가/제거"):
+    _modal_intro = '현재 비공개 티켓 채널에 서버 멤버를 초대하거나 제외합니다.'
+    _modal_field_descriptions = {
+        'member_select': '초대 또는 제외할 서버 멤버를 선택하세요.',
+        'action_radio': '선택한 멤버를 추가할지 제외할지 선택하세요.',
+    }
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
@@ -710,6 +748,13 @@ class DashboardTicketMemberModal(core.SafeModal, title="👥 현재 티켓 채�
 
 
 class DashboardMorningMusicPrefsModal(core.SafeModal, title="🌅 오전 7시 모닝 음악 추천 상세 설정"):
+    _modal_intro = '매일 오전 7시 모닝 추천 음악의 플랫폼·장르·아티스트 취향을 설정합니다.'
+    _modal_field_descriptions = {
+        'platform_select': '추천 음악을 가져올 기본 스트리밍 플랫폼을 선택하세요.',
+        'genre_input': '선호하는 음악 장르나 분위기를 입력하세요. (선택)',
+        'artist_input': '선호하는 아티스트명을 입력하세요. (선택)',
+        'playlist_url': '참고할 개인 플레이리스트 URL을 입력하세요. (선택)',
+    }
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
@@ -862,6 +907,13 @@ class DashboardHSRProfileModal(core.SafeModal, title="✏️ 스타레일 개척
 
 
 class DashboardSekaiOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 프로세카 수동 픽업 배너 설정"):
+    _modal_intro = '[봇주 전용] 프로세카 수동 픽업 배너 모드와 대상 캐릭터를 설정합니다.'
+    _modal_field_descriptions = {
+        'mode_select': '수동 픽업 운영 모드를 선택하세요.',
+        'unit_input': '대상 유닛명을 입력하세요. (선택)',
+        'chars_input': '픽업에 포함할 캐릭터 이름을 쉼표로 구분해 입력하세요.',
+        'include_limited': '한정 카드 포함 여부를 선택하세요.',
+    }
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
@@ -966,6 +1018,7 @@ class DashboardSekaiOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 
 
 
 class DashboardGenshinOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 원신 글로벌 픽업 상세 설정"):
+    _modal_intro = '[봇주 전용] 원신 글로벌 기원 픽업 제목과 라인업을 직접 설정합니다.'
     _modal_field_descriptions = {
         "preset_or_title": "배너 제목 또는 프리셋 키워드를 입력하세요.",
         "five_stars": "쉼표(,)로 구분해 5성 픽업 캐릭터 이름을 입력하세요.",
@@ -1083,6 +1136,7 @@ class DashboardGenshinOwnerPickupModal(core.SafeModal, title="🎛️ [봇주인
 
 
 class DashboardHSROwnerPickupModal(core.SafeModal, title="🎛️ [봇주인] 스타레일 글로벌 픽업 상세 설정"):
+    _modal_intro = '[봇주 전용] 스타레일 글로벌 워프 픽업 제목과 라인업을 직접 설정합니다.'
     _modal_field_descriptions = {
         "preset_or_title": "도약 배너 제목 또는 프리셋 키워드를 입력하세요.",
         "five_stars": "쉼표(,)로 구분해 5성 픽업 캐릭터 이름을 입력하세요.",
@@ -1393,6 +1447,11 @@ class CrystalTransferUserSelectView(core.SafeView):
 
 
 class CardEnhanceQuickModal(core.SafeModal, title="🔨 보유 프로세카 카드 빠른 강화"):
+    _modal_intro = '보유 중인 프로세카 카드를 이름 또는 ID로 검색해 빠르게 강화합니다.'
+    _modal_field_descriptions = {
+        'card_query': '강화할 카드 이름·캐릭터명 또는 숫자 ID를 입력하세요.',
+        'step_radio': '적용할 강화 단계 방식을 선택하세요.',
+    }
     def __init__(self, bot: commands.Bot):
         super().__init__()
         self.bot = bot
@@ -1624,6 +1683,7 @@ class CardGiftQuickModal(core.SafeModal, title="🎁 파트너에게 보유 카�
 
 
 class SekaiDeckCustomModal(core.SafeModal, title="✏️ 프로세카 5인 유닛 덱 직접 편성"):
+    _modal_intro = '프로세카 5인 유닛 덱의 각 슬롯에 배치할 카드를 직접 지정합니다.'
     _modal_field_descriptions = {
         "slot1": "1번 리더 슬롯에 배치할 캐릭터명 또는 카드명",
         "slot2": "2번 슬롯에 배치할 캐릭터명 또는 카드명",
@@ -1754,6 +1814,12 @@ class SekaiDeckManageView(core.SafeView):
 
 
 class BotBannerModal(core.SafeModal, title="🖼️ [봇주 전용] 봇 프로필 배너 변경/초기화"):
+    _modal_intro = '[봇주 전용] 봇 프로필 배너를 파일 업로드·URL로 변경하거나 초기화합니다.'
+    _modal_field_descriptions = {
+        'banner_file': 'PNG/JPG/GIF/WEBP 배너 이미지를 직접 업로드합니다. (선택)',
+        'banner_url': '직접 업로드 대신 사용할 외부 이미지 URL입니다. (선택)',
+        'reset_banner': '체크 시 현재 설정된 봇 배너를 제거합니다.',
+    }
     def __init__(self):
         super().__init__()
         self.banner_file = discord.ui.FileUpload(
@@ -9264,6 +9330,12 @@ class FishingDuelTargetSelectView(core.SafeView):
 
 class OwnerBlacklistModal(core.SafeModal):
     """봇 주인 전용 유저/서버 블랙리스트 추가·해제 입력 모달"""
+    _modal_intro = '[봇주 전용] 대상 유저 또는 서버의 블랙리스트 차단을 등록합니다.'
+    _modal_field_descriptions = {
+        'reason_input': '블랙리스트 차단 사유를 입력하세요.',
+        'user_select': '차단할 유저를 목록에서 선택합니다. (선택)',
+        'target_id_input': '유저 또는 서버 숫자 ID를 직접 입력하세요. (선택)',
+    }
 
     def __init__(self, parent_view: "OwnerBlacklistManageView", target_kind: str, block: bool):
         kind_lbl = "유저" if target_kind == "user" else "서버"

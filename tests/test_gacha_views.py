@@ -348,9 +348,16 @@ class TestGachaDomainViews(unittest.TestCase):
                 sv_re_inter.edit_original_response = AsyncMock(side_effect=lambda **kw: sv_re_edits.append(kw))
                 await sv_re._switch_mode(sv_re_inter, "dual")
                 self.assertTrue(sv_re_edits)
-                re_emb = sv_re_edits[-1]["view"]._v2_payload["embeds"][0]
+                re_view = sv_re_edits[-1]["view"]
+                re_emb = re_view._v2_payload["embeds"][0]
                 self.assertIn("🖼️ [특훈 전·후]", re_emb.title)
-                self.assertIn("card_toggle_dual_", re_emb.image.url)
+                re_media = re_view._v2_payload.get("media_items") or []
+                if re_media:
+                    self.assertEqual(len(re_media), 2)
+                    self.assertIn("card_toggle_dual_n_", re_media[0]["url"])
+                    self.assertIn("card_toggle_dual_t_", re_media[1]["url"])
+                else:
+                    self.assertIn("card_toggle_dual_", re_emb.image.url)
 
                 # 2) ProsekaProfileView V2 toggle (inherits SimpleCardIllustToggleView)
                 prof_v = proseka_cog.ProsekaProfileView(c4, target_user=user, guild_id=guild.id)

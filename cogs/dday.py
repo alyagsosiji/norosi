@@ -1131,6 +1131,11 @@ class TodoTrackerView(core.SafeView):
 
 
 class RecurringTodoAddModal(core.SafeModal, title="🔁 반복 할 일 루틴 등록"):
+    _modal_intro = '매일 또는 지정 요일에 자동으로 반복 생성될 할 일 루틴을 등록합니다.'
+    _modal_field_descriptions = {
+        'task_input': '반복할 할 일 내용을 짧고 명확하게 입력하세요.',
+        'schedule_radio': '루틴을 반복할 주기 옵션을 선택하세요.',
+    }
     def __init__(self, manage_view: "RecurringTodoManageView"):
         super().__init__()
         self.manage_view = manage_view
@@ -1520,6 +1525,7 @@ class PersonalNotifySettingsView(core.SafeView):
 # ==========================================
 class AttendanceRankingView(core.SafeView):
     """현재 서버 독립 출석 랭킹 & 전체 서버 통합 출석 랭킹 실시간 전환 및 페이징 뷰"""
+    _v2_hero_cta = ("guild_scope_btn",)
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_collapsible_expand_first = True
@@ -1775,6 +1781,14 @@ def _has_dday_manage_perm(interaction: discord.Interaction) -> bool:
 # D-Day 은하수 잔디 막대 그래프 대시보드 (/디데이목록) Modal & View
 # ==========================================
 class DDayQuickAddModal(core.SafeModal, title="📅 새 D-Day & 전광판 채널 등록"):
+    _modal_intro = '새 D-Day 일정을 빠르게 등록하고 필요 시 전광판 채널을 생성합니다.'
+    _modal_field_descriptions = {
+        'd_name': '표시할 D-Day 일정 이름을 입력하세요.',
+        'd_date': '목표 날짜를 YYYY-MM-DD 형식으로 입력하세요.',
+        'd_emoji': '일정 앞에 표시할 이모지입니다. (선택)',
+        'd_options': '반복·음력·D+1 등 추가 옵션을 입력하세요. (선택)',
+        'd_make_channel': '체크하면 실시간 전광판 음성 채널을 생성합니다.',
+    }
     def __init__(self, parent_view):
         super().__init__()
         self.board_view = parent_view
@@ -2889,6 +2903,13 @@ class DDayListBoardView(core.SafeView):
 # 비밀 디데이 & 파트너 인터랙티브 모달/허브 뷰
 # ==========================================
 class SecretDDayAddModal(core.SafeModal, title="🔒 비밀 디데이 & 타임캡슐 등록"):
+    _modal_intro = '본인만 볼 수 있는 비밀 디데이 또는 미래 타임캡슐을 등록합니다.'
+    _modal_field_descriptions = {
+        's_name': '비밀 디데이 또는 타임캡슐 제목을 입력하세요.',
+        's_date': '목표/개봉 날짜를 YYYY-MM-DD 형식으로 입력하세요.',
+        's_memo': '나중에 함께 확인할 비밀 메모를 입력하세요. (선택)',
+        's_plus_one': '기념일을 1일째부터 셀 경우 옵션을 선택하세요.',
+    }
     def __init__(self, hub_view, existing_name: str | None = None, existing_info: dict | None = None):
         super().__init__(title="✏️ 비밀 디데이 & 타임캡슐 수정" if existing_name else "🔒 비밀 디데이 & 타임캡슐 등록")
         self.hub_view = hub_view
@@ -3097,6 +3118,12 @@ class SecretDDayHubView(core.SafeView):
 
 
 class PartnerDDayAddModal(core.SafeModal, title="💖 파트너 공동 D-Day 추가"):
+    _modal_intro = '연결된 파트너와 함께 공유할 공동 기념일 D-Day를 추가합니다.'
+    _modal_field_descriptions = {
+        'p_name': '파트너와 공유할 기념일 이름을 입력하세요.',
+        'p_date': '기념일 날짜를 YYYY-MM-DD 형식으로 입력하세요.',
+        'p_plus_one': '당일을 1일째로 계산할지 여부를 선택하세요.',
+    }
     def __init__(self, hub_view):
         super().__init__()
         self.hub_view = hub_view
@@ -3416,6 +3443,14 @@ def _filter_guild_ddays(ddays: dict, guild: discord.Guild | None) -> dict:
 
 class DDayEditModal(core.SafeModal, title="✏️ D-Day 일정 수정"):
     """기존 D-Day 일정의 이름·목표일·시작일·이모지·반복/+1 옵션을 수정하고 연결된 전광판 채널을 즉시 동기화하는 모달"""
+    _modal_intro = '기존 D-Day 일정의 이름·목표일·시작일·이모지·옵션을 수정합니다.'
+    _modal_field_descriptions = {
+        'd_name': '변경할 일정 이름을 입력하세요.',
+        'd_date': '변경할 목표 날짜(YYYY-MM-DD)를 입력하세요.',
+        'd_start_date': '진행률 계산용 시작 날짜(YYYY-MM-DD)입니다. (선택)',
+        'd_emoji': '일정에 표시할 이모지를 입력하세요. (선택)',
+        'd_options': '반복·음력·D+1 등 추가 옵션을 입력하세요. (선택)',
+    }
 
     def __init__(
         self,
@@ -4880,7 +4915,7 @@ class DDayCog(commands.Cog):
                                 )
                                 await core.send_v2(interaction.channel, content=break_msg, embed=m_embed, view=m_view)
                             else:
-                                await interaction.channel.send(content=break_msg)
+                                await core.send_v2(interaction.channel, content=break_msg)
                         except Exception:
                             pass
 
@@ -5168,7 +5203,7 @@ class DDayCog(commands.Cog):
                                 )
                                 await core.send_v2(interaction.channel, content=break_content, embed=m_embed, view=m_view)
                             else:
-                                await interaction.channel.send(content=break_content)
+                                await core.send_v2(interaction.channel, content=break_content)
                         except Exception:
                             pass
 
@@ -5502,6 +5537,11 @@ class DDayCog(commands.Cog):
 # 생일 등록 모달 & 전광판 뷰 (/생일등록)
 # ==========================================
 class BirthdayRegisterModal(core.SafeModal, title="🎂 이 서버 내 생일 등록/수정"):
+    _modal_intro = '현재 서버의 생일 전광판과 자동 축하 알림에 표시될 생일을 등록합니다.'
+    _modal_field_descriptions = {
+        'mm_dd_input': '생일을 MM-DD 형식으로 입력하세요. (예: 08-31)',
+        'memo_input': '생일 카드에 함께 표시할 한 줄 메모입니다. (선택)',
+    }
     def __init__(
         self,
         board_view: "BirthdayBoardView | None" = None,
@@ -6657,6 +6697,12 @@ async def refresh_posted_birthday_boards(bot, guild_id: int | None = None) -> in
 # 개인 스마트 알리미 모달 & 허브 뷰 (/알림예약)
 # ==========================================
 class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
+    _modal_intro = '지정한 시간 또는 경과 후 개인/채널 알림을 보내는 스마트 알림을 예약합니다.'
+    _modal_field_descriptions = {
+        'time_input': '예: 10분후, 2시간후, 내일 09:00, 2026-12-31 23:50',
+        'content_input': '예약 시간에 받아볼 알림 문구를 입력하세요.',
+        'mode_radio': 'DM 또는 현재 채널 등 알림 수신 방식을 선택하세요.',
+    }
     def __init__(self, hub_view: "ReminderHubView"):
         super().__init__()
         self.hub_view = hub_view

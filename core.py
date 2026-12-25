@@ -766,12 +766,184 @@ async def safe_defer(interaction: discord.Interaction, ephemeral: bool = False, 
     return True
 
 
+# Discord 2026 API 최신 기본값 상수
+DISCORD_DEFAULT_UPLOAD_LIMIT_BYTES = 20 * 1024 * 1024  # 20 MiB (2026 기본 업로드 한도 상향 반영)
+DISCORD_CHANNEL_OBFUSCATED_FLAG = 1 << 17  # CHANNEL_OBFUSCATED ("___hidden___")
+
+# Discord Components V2 Modal Color Picker(type 28) 제어 플래그 & 일시 쿨다운
+_V2_COLOR_PICKER_API_ENABLED = True
+_V2_COLOR_PICKER_DISABLED_UNTIL = 0.0
+
+
+def _is_v2_color_picker_enabled() -> bool:
+    if not _V2_COLOR_PICKER_API_ENABLED:
+        return False
+    if _V2_COLOR_PICKER_DISABLED_UNTIL > 0.0 and time.monotonic() < _V2_COLOR_PICKER_DISABLED_UNTIL:
+        return False
+    return True
+
+
+def _is_v2_color_picker_rejection_error(err: Any) -> bool:
+    if err is None:
+        return False
+    status = getattr(err, "status", None)
+    code = getattr(err, "code", None)
+    if status != 400 and code != 50035:
+        return False
+    txt = str(err).lower()
+    if "color_picker" in txt or "color picker" in txt:
+        return True
+    if "28" in txt and ("component" in txt or "type" in txt or "invalid" in txt):
+        return True
+    if "not a valid component" in txt or "unknown component" in txt:
+        return True
+    return False
+
+
+def is_obfuscated_channel(ch: Any) -> bool:
+    """Discord Channel Obfuscation(VIEW_CHANNEL 미보유 비공개 채널 난독화) 대상 여부를 판별합니다."""
+    if ch is None:
+        return False
+    if getattr(ch, "name", None) == "___hidden___":
+        return True
+    flags_obj = getattr(ch, "flags", None)
+    flag_val = getattr(flags_obj, "value", flags_obj)
+    if isinstance(flag_val, int) and (flag_val & DISCORD_CHANNEL_OBFUSCATED_FLAG):
+        return True
+    return False
+
+
+def format_channel_display_name(ch: Any, *, fallback: str = "비공개 채널") -> str:
+    """난독화된 비공개 채널('___hidden___')은 안전한 한국어 표기로 마스킹합니다."""
+    if ch is None:
+        return fallback
+    if is_obfuscated_channel(ch):
+        return f"🔒 {fallback}"
+    nm = getattr(ch, "name", None)
+    if nm and str(nm).strip():
+        return str(nm).strip()
+    return fallback
+
+
+def user_installable_command(cmd: Any) -> Any:
+    """개인/DM/타 서버에서도 동작 가능한 User-Installable 슬래시 명령 컨텍스트를 부여합니다."""
+    try:
+        from discord import app_commands as _ac
+        cmd = _ac.allowed_installs(guilds=True, users=True)(cmd)
+        cmd = _ac.allowed_contexts(guilds=True, dms=True, private_channels=True)(cmd)
+    except Exception:
+        pass
+    return cmd
+
+
+def _parse_hex_color_str(raw: Any) -> Optional[str]:
+    if raw is None:
+        return None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return f"#{raw & 0xFFFFFF:06X}"
+    s = str(raw).strip().lstrip("#")
+    if len(s) == 3 and all(c in "0123456789abcdefABCDEF" for c in s):
+        s = "".join(c * 2 for c in s)
+    if len(s) == 6 and all(c in "0123456789abcdefABCDEF" for c in s):
+        return f"#{s.upper()}"
+    return None
+
+
+def parse_color_picker_hex(interaction: Any, custom_id: str, fallback_text: str = "") -> Optional[str]:
+    """Modal 제출 페이로드의 Color Picker(type 28) RGB 정수값(0 포함)을 '#RRGGBB'로 파싱합니다."""
+    data = getattr(interaction, "data", None) if interaction is not None else None
+    raw_comps = data.get("components") if isinstance(data, dict) else None
+    target_cid = str(custom_id or "").strip()
+
+    def _walk(nodes: Any) -> Optional[int]:
+        if not isinstance(nodes, list):
+            return None
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            ntype = node.get("type")
+            if ntype == 28 and (not target_cid or str(node.get("custom_id") or "") == target_cid):
+                val = node.get("value")
+                if isinstance(val, int) and not isinstance(val, bool):
+                    return val
+            if ntype == 18 and isinstance(node.get("component"), dict):
+                found = _walk([node["component"]])
+                if found is not None:
+                    return found
+            if isinstance(node.get("components"), list):
+                found = _walk(node["components"])
+                if found is not None:
+                    return found
+        return None
+
+    rgb_int = _walk(raw_comps)
+    if rgb_int is not None:
+        return f"#{rgb_int & 0xFFFFFF:06X}"
+    return _parse_hex_color_str(fallback_text)
+
+
+async def send_webhook_v2(
+    webhook: Any,
+    *,
+    content: Any = None,
+    embed: Any = None,
+    embeds: Any = None,
+    file: Any = None,
+    files: Any = None,
+    view: Any = None,
+    silent: bool = False,
+    **wh_kwargs: Any,
+) -> Any:
+    """웹훅 메시지를 Discord Components V2(IS_COMPONENTS_V2)로 전송하고, HTTP 400/50035 시 V1으로 안전 폴백합니다."""
+    v2_kw = build_v2_send_kwargs(
+        content=content,
+        embed=embed,
+        embeds=embeds,
+        view=view,
+        file=file,
+        files=files,
+        silent=silent if silent else discord.utils.MISSING,
+        **wh_kwargs,
+    )
+    out_view = v2_kw.get("view")
+    try:
+        return await webhook.send(**v2_kw)
+    except discord.HTTPException as e:
+        status = getattr(e, "status", None)
+        code = getattr(e, "code", None)
+        if status != 400 and code != 50035:
+            raise
+        if _fallback_flatten_view_collapsible(out_view, e):
+            _rewind_v2_file_buffers(v2_kw)
+            try:
+                sent = await webhook.send(**v2_kw)
+                _record_v2_collapsible_api_rejection(e)
+                return sent
+            except discord.HTTPException:
+                pass
+        # V2 자체가 웹훅에서 거부될 경우 V1으로 무손실 폴백
+        v1_kw = build_v2_send_kwargs(
+            content=content,
+            embed=embed,
+            embeds=embeds,
+            view=view if isinstance(view, SafeView) else None,
+            file=file,
+            files=files,
+            silent=silent if silent else discord.utils.MISSING,
+            legacy_v1=True,
+            **wh_kwargs,
+        )
+        _rewind_v2_file_buffers(v1_kw)
+        return await webhook.send(**v1_kw)
+
+
 async def safe_send_modal(interaction: discord.Interaction, modal: discord.ui.Modal) -> bool:
     """
     모달 전송 시 디스코드 3초 토큰 만료(10062) 및 중복 응답(40060/InteractionResponded) 예외를
-    안전하게 방어하는 공통 헬퍼.
+    안전하게 방어하고, Color Picker(type 28) 미지원 HTTP 400/50035 시 TextInput으로 자동 폴백하는 공통 헬퍼.
     반환값: 모달이 정상 전송되었으면 True, 만료/중복 응답으로 무시되었으면 False.
     """
+    global _V2_COLOR_PICKER_DISABLED_UNTIL
     if not interaction:
         return False
     if getattr(interaction, "_norosi_expired_10062", False):
@@ -798,6 +970,23 @@ async def safe_send_modal(interaction: discord.Interaction, modal: discord.ui.Mo
                 pass
             print(f"ℹ️ [만료 인터랙션 모달 무시(10062)] {modal_name}: 디스코드 3초 응답 제한이 초과되었습니다.", flush=True)
             return False
+        if (
+            (getattr(e, "status", None) == 400 or err_code == 50035)
+            and bool(getattr(modal, "_modal_color_pickers", None))
+            and not getattr(modal, "_v2_color_picker_disabled", False)
+        ):
+            try:
+                modal._v2_color_picker_disabled = True
+                await resp.send_modal(modal)
+                if _is_v2_color_picker_rejection_error(e):
+                    _V2_COLOR_PICKER_DISABLED_UNTIL = time.monotonic() + 300.0
+                return True
+            except (discord.InteractionResponded, discord.HTTPException) as retry_err:
+                if isinstance(retry_err, discord.InteractionResponded) or getattr(retry_err, "code", None) == 40060:
+                    return False
+                if getattr(retry_err, "code", None) == 10062:
+                    return False
+                raise
         raise
 
 
@@ -863,6 +1052,9 @@ def build_v2_send_kwargs(
     mention_author: Any = discord.utils.MISSING,
     silent: Any = discord.utils.MISSING,
     suppress_embeds: Any = discord.utils.MISSING,
+    media_items: Optional[Sequence[dict]] = None,
+    spoiler: bool = False,
+    thumbnail_size: Optional[int] = None,
     legacy_v1: bool = False,
     **extra: Any,
 ) -> dict[str, Any]:
@@ -918,18 +1110,28 @@ def build_v2_send_kwargs(
     file_names = _extract_filenames_from_files(file=file, files=files)
     is_v2_out = False
 
-    if isinstance(view, SafeView) and (emb_list or safe_content is not None or file_names):
-        view.bind_v2_payload(embeds=emb_list, content=safe_content, file_filenames=file_names)
+    if isinstance(view, SafeView) and (emb_list or safe_content is not None or file_names or media_items):
+        view.bind_v2_payload(
+            embeds=emb_list,
+            content=safe_content,
+            file_filenames=file_names,
+            media_items=media_items,
+            spoiler=spoiler,
+            thumbnail_size=thumbnail_size,
+        )
         kwargs["view"] = view
         is_v2_out = True
     elif is_layout_view(view):
         kwargs["view"] = view
         is_v2_out = True
-    elif view is None and emb_list:
+    elif view is None and (emb_list or media_items or spoiler):
         raw_comps = build_v2_components_from_payload(
             emb_list,
             content=safe_content,
             file_filenames=file_names,
+            media_items=media_items,
+            spoiler=spoiler,
+            thumbnail_size=thumbnail_size,
         )
         kwargs["view"] = _V2EmbedCardView(raw_comps)
         is_v2_out = True
@@ -955,6 +1157,9 @@ def build_v2_edit_kwargs(
     attachments: Any = discord.utils.MISSING,
     existing_msg: Any = None,
     synced_view: Any = None,
+    media_items: Optional[Sequence[dict]] = None,
+    spoiler: bool = False,
+    thumbnail_size: Optional[int] = None,
     legacy_v1: bool = False,
     **extra: Any,
 ) -> dict[str, Any]:
@@ -1012,9 +1217,9 @@ def build_v2_edit_kwargs(
             kwargs.pop("embed", None)
             kwargs.pop("embeds", None)
 
-    if view is not _MISSING and isinstance(view, SafeView) and (has_embed_arg or has_text_arg or is_existing_v2 or bool(getattr(view, "_v2_payload", None))):
+    if view is not _MISSING and isinstance(view, SafeView) and (has_embed_arg or has_text_arg or is_existing_v2 or bool(getattr(view, "_v2_payload", None)) or bool(media_items)):
         revive_view_if_stopped(view)
-        if has_embed_arg or has_text_arg or not getattr(view, "_v2_payload", None):
+        if has_embed_arg or has_text_arg or not getattr(view, "_v2_payload", None) or media_items is not None or spoiler or thumbnail_size is not None:
             if not has_embed_arg and not has_text_arg and not getattr(view, "_v2_payload", None) and is_existing_v2 and existing_msg is not None:
                 compat_emb = reconstruct_compat_embed_from_v2(existing_msg)
                 preserved_filenames = (
@@ -1026,9 +1231,19 @@ def build_v2_edit_kwargs(
                     embeds=[compat_emb] if compat_emb is not None else [],
                     content=None,
                     file_filenames=preserved_filenames,
+                    media_items=media_items,
+                    spoiler=spoiler,
+                    thumbnail_size=thumbnail_size,
                 )
             else:
-                view.bind_v2_payload(embeds=emb_list, content=text_content, file_filenames=att_filenames)
+                view.bind_v2_payload(
+                    embeds=emb_list,
+                    content=text_content,
+                    file_filenames=att_filenames,
+                    media_items=media_items,
+                    spoiler=spoiler,
+                    thumbnail_size=thumbnail_size,
+                )
         kwargs["view"] = view
         _apply_v1_clear()
         return kwargs
@@ -1039,26 +1254,39 @@ def build_v2_edit_kwargs(
         _apply_v1_clear()
         return kwargs
 
-    if view is _MISSING and (has_embed_arg or (is_existing_v2 and has_text_arg)):
+    if view is _MISSING and (has_embed_arg or (is_existing_v2 and has_text_arg) or bool(media_items)):
         if isinstance(synced_view, SafeView):
             revive_view_if_stopped(synced_view)
-            synced_view.bind_v2_payload(embeds=emb_list, content=text_content, file_filenames=att_filenames)
+            synced_view.bind_v2_payload(
+                embeds=emb_list,
+                content=text_content,
+                file_filenames=att_filenames,
+                media_items=media_items,
+                spoiler=spoiler,
+                thumbnail_size=thumbnail_size,
+            )
             kwargs["view"] = synced_view
         else:
             raw_comps = build_v2_components_from_payload(
                 emb_list,
                 content=text_content,
                 file_filenames=att_filenames,
+                media_items=media_items,
+                spoiler=spoiler,
+                thumbnail_size=thumbnail_size,
             )
             kwargs["view"] = _V2EmbedCardView(raw_comps)
         _apply_v1_clear()
         return kwargs
 
-    if view is None and (has_embed_arg or (is_existing_v2 and has_text_arg)):
+    if view is None and (has_embed_arg or (is_existing_v2 and has_text_arg) or bool(media_items)):
         raw_comps = build_v2_components_from_payload(
             emb_list,
             content=text_content,
             file_filenames=att_filenames,
+            media_items=media_items,
+            spoiler=spoiler,
+            thumbnail_size=thumbnail_size,
         )
         kwargs["view"] = _V2EmbedCardView(raw_comps)
         _apply_v1_clear()
@@ -1374,6 +1602,9 @@ async def safe_send_response(
     allowed_mentions=None,
     *,
     embeds=None,
+    media_items: Optional[Sequence[dict]] = None,
+    spoiler: bool = False,
+    thumbnail_size: Optional[int] = None,
     legacy_v1: bool = False,
 ):
     """
@@ -1392,6 +1623,9 @@ async def safe_send_response(
         files=files,
         allowed_mentions=allowed_mentions,
         ephemeral=ephemeral,
+        media_items=media_items,
+        spoiler=spoiler,
+        thumbnail_size=thumbnail_size,
         legacy_v1=legacy_v1,
     )
     out_view = kwargs.get("view")
@@ -1520,6 +1754,9 @@ async def safe_edit_response(
     raise_on_error: bool = False,
     *,
     embeds=discord.utils.MISSING,
+    media_items: Optional[Sequence[dict]] = None,
+    spoiler: bool = False,
+    thumbnail_size: Optional[int] = None,
     legacy_v1: bool = False,
 ):
     """
@@ -1547,6 +1784,9 @@ async def safe_edit_response(
         attachments=attachments,
         existing_msg=msg,
         synced_view=synced_view,
+        media_items=media_items,
+        spoiler=spoiler,
+        thumbnail_size=thumbnail_size,
         legacy_v1=legacy_v1,
     )
     out_view = kwargs.get("view", _MISSING)
@@ -1974,6 +2214,9 @@ class SafeView(discord.ui.View):
         embeds: Optional[Sequence[discord.Embed]] = None,
         content: Optional[str] = None,
         file_filenames: Optional[Sequence[str]] = None,
+        media_items: Optional[Sequence[dict]] = None,
+        spoiler: bool = False,
+        thumbnail_size: Optional[int] = None,
     ) -> None:
         self._v2_collapsible_disabled = False
         self._v2_overflow_disabled = False
@@ -1981,6 +2224,9 @@ class SafeView(discord.ui.View):
             "embeds": [e for e in (embeds or []) if isinstance(e, discord.Embed)],
             "content": content,
             "file_filenames": [str(f) for f in (file_filenames or []) if f],
+            "media_items": [dict(m) for m in (media_items or []) if isinstance(m, dict)],
+            "spoiler": bool(spoiler or getattr(self, "_v2_spoiler", False)),
+            "thumbnail_size": thumbnail_size if thumbnail_size is not None else getattr(self, "_v2_thumbnail_size", None),
         }
 
     def clear_v2_payload(self) -> None:
@@ -1999,6 +2245,10 @@ class SafeView(discord.ui.View):
     _v2_overflow_mode: str = "auto"
     _v2_overflow_menus: tuple[dict, ...] = ()
     _v2_overflow_descriptions: dict[str, str] = {}
+    _v2_overflow_in_header_section: bool = False
+    # Discord Components V2 Container 스포일러 / Thumbnail 크기 (0=Large Responsive, 1=Medium, 2=Small)
+    _v2_spoiler: bool = False
+    _v2_thumbnail_size: Optional[int] = None
 
     def _get_v2_hero_cta_targets(self) -> Sequence[str]:
         return getattr(self, "_v2_hero_cta", ()) or ()
@@ -2099,6 +2349,10 @@ class SafeView(discord.ui.View):
         c_mode = "none" if getattr(self, "_v2_collapsible_disabled", False) else str(getattr(self, "_v2_collapsible_mode", "auto") or "auto")
         c_keep = int(getattr(self, "_v2_collapsible_keep_open", 1))
         c_exp_first = bool(getattr(self, "_v2_collapsible_expand_first", False))
+        p_media = v2p.get("media_items") or None
+        p_spoiler = bool(v2p.get("spoiler", False))
+        p_thumb_size = v2p.get("thumbnail_size")
+        p_ov_header = bool(getattr(self, "_v2_overflow_in_header_section", False))
         if hasattr(self, "_build_v2_custom_components"):
             custom = self._build_v2_custom_components(
                 v2p["embeds"], v2p["content"], v2p["file_filenames"], action_rows
@@ -2118,6 +2372,10 @@ class SafeView(discord.ui.View):
                 collapsible_mode=c_mode,
                 collapsible_keep_open=c_keep,
                 collapsible_expand_first=c_exp_first,
+                media_items=p_media,
+                spoiler=p_spoiler,
+                thumbnail_size=p_thumb_size,
+                overflow_in_header_section=p_ov_header,
             )
         return build_v2_components_from_payload(
             v2p["embeds"],
@@ -2127,6 +2385,10 @@ class SafeView(discord.ui.View):
             collapsible_mode=c_mode,
             collapsible_keep_open=c_keep,
             collapsible_expand_first=c_exp_first,
+            media_items=p_media,
+            spoiler=p_spoiler,
+            thumbnail_size=p_thumb_size,
+            overflow_in_header_section=p_ov_header,
         )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -2598,6 +2860,8 @@ def register_plain_mention_name(entity_id: Any, name: Any, kind: str = "user") -
     prefix = (str(kind or "user")[:1] or "u").lower()
     if prefix not in ("u", "c", "r"):
         prefix = "u"
+    if prefix == "c" and clean_name == "___hidden___":
+        return
     key = f"{prefix}:{clean_id}"
     is_placeholder = clean_name.startswith("User(") and clean_name.endswith(")")
     existing = _PLAIN_MENTION_NAME_CACHE.get(key)
@@ -3227,6 +3491,18 @@ def flatten_v2_overflow_menus(nodes: Any) -> list[dict]:
                 extra_btns = kept_btns[5:] + extra_btns
             for i in range(0, len(extra_btns), 5):
                 out.append({"type": 1, "components": extra_btns[i : i + 5]})
+        elif ntype == 9 and isinstance(n.get("accessory"), dict) and n["accessory"].get("type") == 25:
+            for ch in (n.get("components") or []):
+                if isinstance(ch, dict):
+                    out.append(dict(ch))
+            extra_btns = []
+            for grp in (n["accessory"].get("groups") or []):
+                if isinstance(grp, dict):
+                    for mi in (grp.get("components") or []):
+                        if isinstance(mi, dict) and mi.get("type") == 26:
+                            extra_btns.append(_menu_action_item_to_button_dict(mi))
+            for i in range(0, len(extra_btns), 5):
+                out.append({"type": 1, "components": extra_btns[i : i + 5]})
         elif ntype == 17 and isinstance(n.get("components"), list):
             cp = dict(n)
             cp["components"] = flatten_v2_overflow_menus(n["components"])
@@ -3705,6 +3981,10 @@ def build_v2_components_from_payload(
     collapsible_mode: str = "auto",
     collapsible_keep_open: int = 1,
     collapsible_expand_first: bool = False,
+    media_items: Optional[Sequence[dict]] = None,
+    spoiler: bool = False,
+    thumbnail_size: Optional[int] = None,
+    overflow_in_header_section: bool = False,
 ) -> list[dict]:
     """임의의 Embed 리스트·본문·첨부파일·ActionRow 딕셔너리를 Discord Components V2 컨테이너 트리로 변환합니다."""
     remaining_budget = 3900
@@ -3835,7 +4115,13 @@ def build_v2_components_from_payload(
                     c_items.append({
                         "type": 9,
                         "components": [{"type": 10, "content": sec_md}],
-                        "accessory": {"type": 11, "spoiler": False, "media": {"url": t_url}, "description": None},
+                        "accessory": {
+                            "type": 11,
+                            "spoiler": False,
+                            "media": {"url": t_url},
+                            "description": None,
+                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2) else {}),
+                        },
                     })
                 if body_md:
                     c_items.append({"type": 14, "divider": False, "spacing": 1})
@@ -3846,7 +4132,13 @@ def build_v2_components_from_payload(
                     c_items.append({
                         "type": 9,
                         "components": [{"type": 10, "content": header_md}],
-                        "accessory": {"type": 11, "spoiler": False, "media": {"url": t_url}, "description": None},
+                        "accessory": {
+                            "type": 11,
+                            "spoiler": False,
+                            "media": {"url": t_url},
+                            "description": None,
+                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2) else {}),
+                        },
                     })
                 else:
                     media_urls.append(t_url)
@@ -3989,6 +4281,24 @@ def build_v2_components_from_payload(
                             added_sep = True
                         c_items.append({"type": 10, "content": fc})
 
+        gallery_entries: list[dict] = []
+        if is_last and media_items:
+            for m_it in media_items:
+                if not isinstance(m_it, dict):
+                    continue
+                m_url = str(m_it.get("url") or "").strip()
+                if not _is_valid_v2_media_url(m_url):
+                    continue
+                _track_url(m_url)
+                g_obj: dict[str, Any] = {
+                    "media": {"url": m_url},
+                    "spoiler": bool(m_it.get("spoiler", False)),
+                }
+                m_desc = str(m_it.get("description") or "").strip()
+                if m_desc:
+                    g_obj["description"] = m_desc[:1024]
+                gallery_entries.append(g_obj)
+
         img_url = getattr(getattr(emb, "image", None), "url", None)
         if _is_valid_v2_media_url(img_url):
             i_url = str(img_url).strip()
@@ -4009,7 +4319,14 @@ def build_v2_components_from_payload(
                     c_items.append({"type": 13, "file": {"url": att_url}, "spoiler": False})
                     referenced_attachments.add(fn)
 
-        if media_urls:
+        if gallery_entries:
+            seen_g = {g["media"]["url"] for g in gallery_entries}
+            for u in media_urls:
+                if u not in seen_g and len(gallery_entries) < 10:
+                    gallery_entries.append({"media": {"url": u}, "spoiler": False})
+                    seen_g.add(u)
+            c_items.append({"type": 12, "items": gallery_entries[:10]})
+        elif media_urls:
             c_items.append({
                 "type": 12,
                 "items": [{"media": {"url": u}, "spoiler": False} for u in media_urls[:10]],
@@ -4033,7 +4350,7 @@ def build_v2_components_from_payload(
         containers.append({
             "type": 17,
             "accent_color": c_color,
-            "spoiler": False,
+            "spoiler": bool(spoiler),
             "components": c_items,
         })
 
@@ -4044,6 +4361,20 @@ def build_v2_components_from_payload(
             c_clipped = _clip(clean_content, 2000)
             if c_clipped:
                 c_items.append({"type": 10, "content": c_clipped})
+        gallery_entries = []
+        if media_items:
+            for m_it in media_items:
+                if not isinstance(m_it, dict):
+                    continue
+                m_url = str(m_it.get("url") or "").strip()
+                if not _is_valid_v2_media_url(m_url):
+                    continue
+                _track_url(m_url)
+                g_obj = {"media": {"url": m_url}, "spoiler": bool(m_it.get("spoiler", False))}
+                m_desc = str(m_it.get("description") or "").strip()
+                if m_desc:
+                    g_obj["description"] = m_desc[:1024]
+                gallery_entries.append(g_obj)
         for fn in clean_files:
             if fn in referenced_attachments:
                 continue
@@ -4053,7 +4384,14 @@ def build_v2_components_from_payload(
             else:
                 c_items.append({"type": 13, "file": {"url": att_url}, "spoiler": False})
             referenced_attachments.add(fn)
-        if media_urls:
+        if gallery_entries:
+            seen_g = {g["media"]["url"] for g in gallery_entries}
+            for u in media_urls:
+                if u not in seen_g and len(gallery_entries) < 10:
+                    gallery_entries.append({"media": {"url": u}, "spoiler": False})
+                    seen_g.add(u)
+            c_items.append({"type": 12, "items": gallery_entries[:10]})
+        elif media_urls:
             c_items.append({
                 "type": 12,
                 "items": [{"media": {"url": u}, "spoiler": False} for u in media_urls[:10]],
@@ -4067,10 +4405,35 @@ def build_v2_components_from_payload(
         result = [{
             "type": 17,
             "accent_color": _normalize_color_int(accent_color),
-            "spoiler": False,
+            "spoiler": bool(spoiler),
             "components": c_items,
         }]
     else:
+        if overflow_in_header_section and action_rows and containers[0].get("components"):
+            c0_kids = containers[0]["components"]
+            if c0_kids[0].get("type") == 10:
+                ov_coords: list[tuple[int, int]] = []
+                for r_i, row in enumerate(action_rows):
+                    for c_i, comp in enumerate(row.get("components") or []):
+                        if isinstance(comp, dict) and comp.get("type") == 25:
+                            ov_coords.append((r_i, c_i))
+                if len(ov_coords) == 1:
+                    or_i, oc_i = ov_coords[0]
+                    ov_node = dict(action_rows[or_i]["components"][oc_i])
+                    c0_kids[0] = {
+                        "type": 9,
+                        "components": [c0_kids[0]],
+                        "accessory": ov_node,
+                    }
+                    rem_ars: list[dict] = []
+                    for r_i, row in enumerate(action_rows):
+                        kept = [
+                            comp for c_i, comp in enumerate(row.get("components") or [])
+                            if not (r_i == or_i and c_i == oc_i)
+                        ]
+                        if kept:
+                            rem_ars.append({"type": 1, "components": kept})
+                    action_rows = rem_ars
         if len(containers) == 1 and action_rows:
             containers[0]["components"].append({"type": 14, "divider": True, "spacing": 1})
             containers[0]["components"].extend(action_rows[:5])
@@ -4095,6 +4458,10 @@ def build_v2_components_with_hero_cta(
     collapsible_mode: str = "auto",
     collapsible_keep_open: int = 1,
     collapsible_expand_first: bool = False,
+    media_items: Optional[Sequence[dict]] = None,
+    spoiler: bool = False,
+    thumbnail_size: Optional[int] = None,
+    overflow_in_header_section: bool = False,
 ) -> list[dict]:
     """핵심 CTA 버튼 1개를 컨테이너 상단 Section(type 9)의 Button Accessory(type 2)로 승격합니다.
 
@@ -4143,6 +4510,10 @@ def build_v2_components_with_hero_cta(
             collapsible_mode=collapsible_mode,
             collapsible_keep_open=collapsible_keep_open,
             collapsible_expand_first=collapsible_expand_first,
+            media_items=media_items,
+            spoiler=spoiler,
+            thumbnail_size=thumbnail_size,
+            overflow_in_header_section=overflow_in_header_section,
         )
 
     # 후보 버튼을 제외한 나머지 ActionRow 구성
@@ -4164,6 +4535,10 @@ def build_v2_components_with_hero_cta(
         collapsible_mode=collapsible_mode,
         collapsible_keep_open=collapsible_keep_open,
         collapsible_expand_first=collapsible_expand_first,
+        media_items=media_items,
+        spoiler=spoiler,
+        thumbnail_size=thumbnail_size,
+        overflow_in_header_section=False,
     )
 
     c0 = next((n for n in base if isinstance(n, dict) and n.get("type") == 17), None)
@@ -4177,6 +4552,10 @@ def build_v2_components_with_hero_cta(
             collapsible_mode=collapsible_mode,
             collapsible_keep_open=collapsible_keep_open,
             collapsible_expand_first=collapsible_expand_first,
+            media_items=media_items,
+            spoiler=spoiler,
+            thumbnail_size=thumbnail_size,
+            overflow_in_header_section=overflow_in_header_section,
         )
 
     kids = c0["components"]
@@ -4230,6 +4609,10 @@ def build_v2_components_with_hero_cta(
             collapsible_mode=collapsible_mode,
             collapsible_keep_open=collapsible_keep_open,
             collapsible_expand_first=collapsible_expand_first,
+            media_items=media_items,
+            spoiler=spoiler,
+            thumbnail_size=thumbnail_size,
+            overflow_in_header_section=overflow_in_header_section,
         )
 
     return _compact_v2_components(base, max_total=40)
@@ -5049,16 +5432,24 @@ def _auto_restore_view_state(inst: SafeView, interaction: discord.Interaction) -
 
 
 class SafeModal(discord.ui.Modal):
-    """'애플리케이션 응답 없음' 먹통 방지 · 점검 모드 가드 · 신형 Label(type 18) 및 TextDisplay 안내 헤더 자동 업그레이드 Modal 래퍼"""
+    """'애플리케이션 응답 없음' 먹통 방지 · 점검 모드 가드 · 신형 Label(type 18) / TextDisplay / Color Picker(type 28) 자동 업그레이드 Modal 래퍼"""
 
     _modal_intro: Optional[str] = None
     _modal_field_descriptions: dict[str, str] = {}
+    _modal_color_pickers: dict[str, dict] = {}
+
+    def extract_color_picker_hex(self, interaction: discord.Interaction, field_item: Any) -> Optional[str]:
+        cid = str(getattr(field_item, "custom_id", "") or "")
+        fallback_txt = str(getattr(field_item, "value", "") or "")
+        return parse_color_picker_hex(interaction, cid, fallback_text=fallback_txt)
 
     def to_components(self) -> list[dict[str, Any]]:
         raw_comps = super().to_components()
         desc_map = getattr(self, "_modal_field_descriptions", None) or {}
+        cp_map = getattr(self, "_modal_color_pickers", None) or {}
+        cp_enabled = bool(cp_map) and _is_v2_color_picker_enabled() and not getattr(self, "_v2_color_picker_disabled", False)
         cid_to_attr: dict[str, str] = {}
-        if desc_map:
+        if desc_map or cp_map:
             for owner_dict in (getattr(self.__class__, "__dict__", {}), getattr(self, "__dict__", {})):
                 for attr_k, attr_v in owner_dict.items():
                     attr_cid = getattr(attr_v, "custom_id", None)
@@ -5080,7 +5471,26 @@ class SafeModal(discord.ui.Modal):
                 cid = str(inner.get("custom_id") or "")
                 attr_name = cid_to_attr.get(cid, "")
                 inner["label"] = None
-                lbl_node: dict[str, Any] = {"type": 18, "label": lbl_text, "component": inner}
+                cp_cfg = (cp_map.get(attr_name) or cp_map.get(cid)) if cp_enabled else None
+                if isinstance(cp_cfg, dict):
+                    cp_node: dict[str, Any] = {
+                        "type": 28,
+                        "custom_id": cid[:100],
+                        "required": bool(cp_cfg.get("required", inner.get("required", False))),
+                    }
+                    raw_def = cp_cfg.get("default")
+                    if raw_def is None and inner.get("value"):
+                        parsed_hex = _parse_hex_color_str(inner.get("value"))
+                        if parsed_hex:
+                            raw_def = int(parsed_hex[1:], 16)
+                    if isinstance(raw_def, str):
+                        parsed_hex = _parse_hex_color_str(raw_def)
+                        raw_def = int(parsed_hex[1:], 16) if parsed_hex else None
+                    if isinstance(raw_def, int) and not isinstance(raw_def, bool):
+                        cp_node["default"] = int(raw_def) & 0xFFFFFF
+                    lbl_node: dict[str, Any] = {"type": 18, "label": lbl_text, "component": cp_node}
+                else:
+                    lbl_node = {"type": 18, "label": lbl_text, "component": inner}
                 help_desc = (
                     desc_map.get(cid)
                     or (desc_map.get(attr_name) if attr_name else None)
@@ -5089,6 +5499,41 @@ class SafeModal(discord.ui.Modal):
                 )
                 if help_desc and str(help_desc).strip():
                     lbl_node["description"] = str(help_desc).strip()[:100]
+                upgraded.append(lbl_node)
+            elif isinstance(comp, dict) and comp.get("type") == 18:
+                lbl_node = dict(comp)
+                inner_raw = lbl_node.get("component")
+                if isinstance(inner_raw, dict):
+                    inner = dict(inner_raw)
+                    cid = str(inner.get("custom_id") or "")
+                    attr_name = cid_to_attr.get(cid, "")
+                    raw_lbl = str(lbl_node.get("label") or "").strip()
+                    cp_cfg = (cp_map.get(attr_name) or cp_map.get(cid)) if (cp_enabled and inner.get("type") == 4) else None
+                    if isinstance(cp_cfg, dict):
+                        cp_node: dict[str, Any] = {
+                            "type": 28,
+                            "custom_id": cid[:100],
+                            "required": bool(cp_cfg.get("required", inner.get("required", False))),
+                        }
+                        raw_def = cp_cfg.get("default")
+                        if raw_def is None and inner.get("value"):
+                            parsed_hex = _parse_hex_color_str(inner.get("value"))
+                            if parsed_hex:
+                                raw_def = int(parsed_hex[1:], 16)
+                        if isinstance(raw_def, str):
+                            parsed_hex = _parse_hex_color_str(raw_def)
+                            raw_def = int(parsed_hex[1:], 16) if parsed_hex else None
+                        if isinstance(raw_def, int) and not isinstance(raw_def, bool):
+                            cp_node["default"] = int(raw_def) & 0xFFFFFF
+                        lbl_node["component"] = cp_node
+                    if not str(lbl_node.get("description") or "").strip():
+                        help_desc = (
+                            desc_map.get(cid)
+                            or (desc_map.get(attr_name) if attr_name else None)
+                            or desc_map.get(raw_lbl)
+                        )
+                        if help_desc and str(help_desc).strip():
+                            lbl_node["description"] = str(help_desc).strip()[:100]
                 upgraded.append(lbl_node)
             else:
                 upgraded.append(comp)

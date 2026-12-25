@@ -687,14 +687,14 @@ class NorosiBot(commands.Bot):
             if gid and core.is_guild_blacklisted(gid):
                 return False
             if getattr(self, "_hot_reload_in_progress", False):
-                await ctx.send(
-                    "🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 시도해 주세요!",
+                await core.send_v2(ctx,
+                    content="🚧 **현재 봇 실시간 코드 업데이트를 반영하는 중입니다.**\n-# 약 5초 후 다시 시도해 주세요!",
                     delete_after=8,
                 )
                 return False
             maint = core.get_maintenance_mode()
             if maint.get("enabled"):
-                await ctx.send(core.build_maintenance_block_message(maint), delete_after=10)
+                await core.send_v2(ctx, content=core.build_maintenance_block_message(maint), delete_after=10)
                 return False
         except Exception:
             pass
@@ -2163,8 +2163,8 @@ class NorosiBot(commands.Bot):
                         target_alert = await self.resolve_channel(guild_alert_id) if guild_alert_id else (alert_channel if ch_guild_id is None else None)
                         if target_alert:
                             try:
-                                await target_alert.send(
-                                    f"🚨 **권한 오류:** 봇에게 `{channel.name}` 채널의 **'채널 관리'** 권한이 없습니다."
+                                await core.send_v2(target_alert,
+                                    content=f"🚨 **권한 오류:** 봇에게 `{channel.name}` 채널의 **'채널 관리'** 권한이 없습니다."
                                 )
                             except Exception:
                                 pass
@@ -2576,7 +2576,7 @@ class NorosiBot(commands.Bot):
             track_info, error = await core.get_recommended_music(prefs)
             if error or not track_info:
                 try:
-                    await channel.send(f"🎧 **오늘의 음악 추천 실패:** {error}")
+                    await core.send_v2(channel, content=f"🎧 **오늘의 음악 추천 실패:** {error}")
                 except Exception:
                     pass
                 continue
@@ -3816,7 +3816,7 @@ async def set_terminal_log_channel_slash(
 # ==========================================
 # 🖼️ 봇주 전용 봇 프로필 배너 변경 명령어 (/설정 연동)
 # ==========================================
-MAX_BOT_BANNER_BYTES = 10 * 1024 * 1024  # 10MB
+MAX_BOT_BANNER_BYTES = core.DISCORD_DEFAULT_UPLOAD_LIMIT_BYTES  # 20 MiB
 
 
 def _is_valid_banner_image_bytes(raw_bytes: bytes, content_type: str = "", filename: str = "") -> bool:
@@ -3858,16 +3858,16 @@ async def _download_banner_bytes_from_url(url: str) -> bytes:
                     if resp.status != 200:
                         raise ValueError(f"이미지 다운로드 실패 (HTTP {resp.status})")
                     if resp.content_length and resp.content_length > MAX_BOT_BANNER_BYTES:
-                        raise ValueError("이미지 용량이 10MB를 초과합니다.")
+                        raise ValueError("이미지 용량이 20MB를 초과합니다.")
                     raw_bytes = await resp.content.read(MAX_BOT_BANNER_BYTES + 1)
             else:
                 if resp.status != 200:
                     raise ValueError(f"이미지 다운로드 실패 (HTTP {resp.status})")
                 if resp.content_length and resp.content_length > MAX_BOT_BANNER_BYTES:
-                    raise ValueError("이미지 용량이 10MB를 초과합니다.")
+                    raise ValueError("이미지 용량이 20MB를 초과합니다.")
                 raw_bytes = await resp.content.read(MAX_BOT_BANNER_BYTES + 1)
             if len(raw_bytes) > MAX_BOT_BANNER_BYTES:
-                raise ValueError("이미지 용량이 10MB를 초과합니다.")
+                raise ValueError("이미지 용량이 20MB를 초과합니다.")
             ct = resp.headers.get("Content-Type", "")
             if not _is_valid_banner_image_bytes(raw_bytes, content_type=ct, filename=clean_url.split("?")[0]):
                 raise ValueError("지원되는 이미지 형식(PNG, JPG, GIF, WEBP)이 아닙니다.")
@@ -3933,7 +3933,7 @@ async def set_bot_banner_slash(
 
         if 이미지 is not None:
             if 이미지.size and 이미지.size > MAX_BOT_BANNER_BYTES:
-                await interaction.followup.send("❌ 이미지 용량은 최대 `10MB` 이하만 업로드할 수 있습니다.", ephemeral=True)
+                await interaction.followup.send("❌ 이미지 용량은 최대 `20MB` 이하만 업로드할 수 있습니다.", ephemeral=True)
                 return
             img_bytes = await 이미지.read()
             if not _is_valid_banner_image_bytes(img_bytes, content_type=이미지.content_type or "", filename=이미지.filename or ""):
@@ -3977,6 +3977,7 @@ async def set_bot_banner_slash(
 # 봇 슬래시 명령어 동기화 컨트롤 뷰 (대화형 버튼 UI)
 # ==========================================
 class SyncControlView(core.SafeView):
+    _v2_hero_cta = ("instant_sync_btn",)
     def __init__(self, author: Optional[discord.User] = None, guild: Optional[discord.Guild] = None):
         super().__init__(timeout=180)
         self.author = author
@@ -4663,6 +4664,7 @@ def _resolve_version_entries_sync(force_refresh: bool = False) -> tuple[list[dic
 
 
 class OwnerVersionChangelogView(core.SafeView):
+    _v2_hero_cta = ("cmp",)
     _v2_collapsible_mode = "accordion"
     """봇 주인 전용 !버전 — GitHub 커밋 기준 버전별 추가/수정/보안 변경사항 열람 뷰"""
 
@@ -4820,7 +4822,7 @@ class OwnerVersionChangelogView(core.SafeView):
 async def version_changelog_command(ctx: commands.Context, target_commit: Optional[str] = None):
     """[봇 주인 전용] version_info.py 및 GitHub 커밋 기준으로 각 버전에 무엇이 추가·수정되었는지 확인합니다."""
     if not await bot.is_bot_owner_user(ctx.author):
-        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
     entries, head_sha, repo_url = await asyncio.to_thread(_resolve_version_entries_sync)
     init_idx = 0
@@ -5611,6 +5613,13 @@ class OwnerMaintenanceModal(core.SafeModal, title="🚧 점검 모드 활성화 
 
 
 class OwnerCurrencyAdjustModal(core.SafeModal, title="💎 유저 재화 지급 · 차감 (봇주인 전용)"):
+    _modal_intro = '대상 유저를 선택하거나 ID를 입력해 크리스탈·골드를 지급하거나 차감합니다.'
+    _modal_field_descriptions = {
+        'user_select': '재화를 조정할 유저를 목록에서 선택합니다. (선택)',
+        'user_id_input': '직접 입력할 경우 유저의 숫자 ID를 입력하세요.',
+        'crystals_input': '지급(+) 또는 차감(-)할 크리스탈 수량을 입력하세요.',
+        'gold_input': '지급(+) 또는 차감(-)할 골드 수량을 입력하세요.',
+    }
     def __init__(self):
         super().__init__()
         self.user_select = discord.ui.UserSelect(
@@ -5691,6 +5700,12 @@ class OwnerCurrencyAdjustModal(core.SafeModal, title="💎 유저 재화 지급 
 
 
 class OwnerGuildManageModal(core.SafeModal, title="🏰 서버/유저 차단 및 서버 퇴장 관리"):
+    _modal_intro = '서버 또는 유저의 블랙리스트 차단·해제 및 봇 강제 퇴장을 처리합니다.'
+    _modal_field_descriptions = {
+        'action_select': '실행할 관리 작업 유형을 선택하세요.',
+        'target_id_input': '대상 서버 또는 유저의 숫자 ID를 입력하세요.',
+        'reason_input': '기록할 사유를 간단히 입력하세요. (선택)',
+    }
     def __init__(self):
         super().__init__()
         self.action_select = discord.ui.Select(
@@ -5807,6 +5822,7 @@ class OwnerSnapshotRestoreSelect(discord.ui.Select):
 
 
 class OwnerSnapshotManageView(core.SafeView):
+    _v2_hero_cta = ("btn_download_selected",)
     def __init__(self, snapshots: Optional[list[dict]] = None):
         super().__init__(timeout=600)
         snaps = snapshots if snapshots is not None else core.list_db_snapshots()
@@ -6417,8 +6433,8 @@ class OwnerPrefixHelpView(core.SafeView):
 async def owner_prefix_help_command(ctx: commands.Context, *, query: str = ""):
     """[봇 주인 전용] !로 사용할 수 있는 모든 봇 주인 전용 명령어의 사용 방식·옵션·예시 및 빠른 실행 패널을 엽니다."""
     if not await bot.is_bot_owner_user(ctx.author):
-        await ctx.send(
-            "❌ `!도움말`은 **👑 봇 주인(소유자)** 전용 명령어 매뉴얼입니다. 일반 이용자 도움말은 **`/도움말`** 슬래시 명령어를 이용해 주세요!",
+        await core.send_v2(ctx,
+            content="❌ `!도움말`은 **👑 봇 주인(소유자)** 전용 명령어 매뉴얼입니다. 일반 이용자 도움말은 **`/도움말`** 슬래시 명령어를 이용해 주세요!",
             delete_after=6,
         )
         return
@@ -6432,7 +6448,7 @@ async def owner_prefix_help_command(ctx: commands.Context, *, query: str = ""):
 async def owner_ops_report_command(ctx: commands.Context):
     """[봇 주인 전용] 최근 7일 인기 기능 TOP 10, 활성 유저, 오류 로그 및 원클릭 통합 운영 콘솔"""
     if not await bot.is_bot_owner_user(ctx.author):
-        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
     data = await asyncio.to_thread(core.load_data)
     report = core.build_owner_ops_report(data, bot_guilds=list(bot.guilds))
@@ -6444,7 +6460,7 @@ async def owner_ops_report_command(ctx: commands.Context):
 async def owner_maintenance_command(ctx: commands.Context, mode: str = "", eta: str = "잠시 후", *, reason: str = "시스템 점검 및 업데이트"):
     """[봇 주인 전용] !점검 [켜기|끄기] [예상시간] [사유] — 글로벌 점검 모드 토글"""
     if not await bot.is_bot_owner_user(ctx.author):
-        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
     m_low = (mode or "").strip().lower()
     cur = core.get_maintenance_mode()
@@ -6456,49 +6472,49 @@ async def owner_maintenance_command(ctx: commands.Context, mode: str = "", eta: 
         enable = not bool(cur.get("enabled"))
     info = await asyncio.to_thread(core.set_maintenance_mode, enable, reason, eta)
     if info.get("enabled"):
-        await ctx.send(
-            f"🚧 **글로벌 점검 모드가 활성화되었습니다!**\n"
+        await core.send_v2(ctx,
+            content=f"🚧 **글로벌 점검 모드가 활성화되었습니다!**\n"
             f"• **사유:** `{info['reason']}`  ·  **예상 완료:** `{info['eta']}`\n"
             "-# 점검 중에는 봇 주인을 제외한 일반 유저의 슬래시 명령어 및 버튼 조작이 일시 차단됩니다."
         )
     else:
-        await ctx.send("🟢 **글로벌 점검 모드가 해제되었습니다!** 모든 서버에서 정상적으로 봇을 이용할 수 있습니다.")
+        await core.send_v2(ctx, content="🟢 **글로벌 점검 모드가 해제되었습니다!** 모든 서버에서 정상적으로 봇을 이용할 수 있습니다.")
 
 
 @bot.command(name="백업", aliases=["스냅샷"])
 async def owner_backup_snapshot_command(ctx: commands.Context, action: str = "생성", filename: str = ""):
     """[봇 주인 전용] !백업 [생성|목록|복원 <파일명>] — 일별 압축 DB 스냅샷 관리"""
     if not await bot.is_bot_owner_user(ctx.author):
-        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
     act = (action or "생성").strip().lower()
     if act in ("목록", "리스트", "list"):
         snaps = await asyncio.to_thread(core.list_db_snapshots)
         if not snaps:
-            await ctx.send("ℹ️ 아직 생성된 DB 스냅샷이 없습니다. `!백업 생성`으로 즉시 백업할 수 있습니다.")
+            await core.send_v2(ctx, content="ℹ️ 아직 생성된 DB 스냅샷이 없습니다. `!백업 생성`으로 즉시 백업할 수 있습니다.")
             return
         lines = [f"`{i}.` **`{s['filename']}`** (`{s['size_kb']}KB` · `{s['mtime_kst']}`)" for i, s in enumerate(snaps[:10], 1)]
-        await ctx.send("📦 **보관 중인 DB 압축 스냅샷 목록 (최신순)**\n" + "\n".join(lines), view=OwnerSnapshotManageView(snaps))
+        await core.send_v2(ctx, content="📦 **보관 중인 DB 압축 스냅샷 목록 (최신순)**\n" + "\n".join(lines), view=OwnerSnapshotManageView(snaps))
         return
     if act in ("복원", "restore"):
         if not filename:
-            await ctx.send("❌ 복원할 스냅샷 파일명을 입력해 주세요. (예: `!백업 복원 ddays_2026-12-03_auto.json.gz`)")
+            await core.send_v2(ctx, content="❌ 복원할 스냅샷 파일명을 입력해 주세요. (예: `!백업 복원 ddays_2026-12-03_auto.json.gz`)")
             return
         res = await asyncio.to_thread(core.restore_db_from_snapshot, filename)
         if not res.get("ok"):
-            await ctx.send(f"❌ 스냅샷 복원 실패: `{res.get('error')}`")
+            await core.send_v2(ctx, content=f"❌ 스냅샷 복원 실패: `{res.get('error')}`")
             return
-        await ctx.send(
-            f"✅ **`{res['filename']}`** 스냅샷으로부터 DB 복원을 완료했습니다! (유저 프로필 `{res['user_count']:,}명`)"
+        await core.send_v2(ctx,
+            content=f"✅ **`{res['filename']}`** 스냅샷으로부터 DB 복원을 완료했습니다! (유저 프로필 `{res['user_count']:,}명`)"
         )
         return
     res = await asyncio.to_thread(core.create_daily_db_snapshot, "manual")
     if not res.get("ok"):
-        await ctx.send(f"❌ 스냅샷 생성 실패: `{res.get('error')}`")
+        await core.send_v2(ctx, content=f"❌ 스냅샷 생성 실패: `{res.get('error')}`")
         return
     f_obj = discord.File(res["path"], filename=res["filename"]) if os.path.isfile(res["path"]) else None
-    await ctx.send(
-        f"📦 **DB 압축 스냅샷 생성 완료:** **`{res['filename']}`** (`{res['size_kb']}KB` · 총 `{res['total_snapshots']}개` 보관 중)",
+    await core.send_v2(ctx,
+        content=f"📦 **DB 압축 스냅샷 생성 완료:** **`{res['filename']}`** (`{res['size_kb']}KB` · 총 `{res['total_snapshots']}개` 보관 중)",
         file=f_obj,
     )
 
@@ -6507,7 +6523,7 @@ async def owner_backup_snapshot_command(ctx: commands.Context, action: str = "�
 async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
     """[봇 주인 전용] 미공지 통합 또는 버전별 업데이트 공지를 발송하거나 `!업뎃공지 수정`으로 편집합니다."""
     if not await bot.is_bot_owner_user(ctx.author):
-        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
 
     scope_key = f"guild:{ctx.guild.id}" if ctx.guild else f"dm:{ctx.channel.id}"
@@ -6530,7 +6546,7 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
         if sub_low in ("목록", "list"):
             ch_map = await asyncio.to_thread(_get_all_update_notice_channels_sync)
             if not ch_map:
-                await ctx.send("ℹ️ 아직 지정된 서버별 업데이트 공지 채널이 없습니다.", delete_after=10)
+                await core.send_v2(ctx, content="ℹ️ 아직 지정된 서버별 업데이트 공지 채널이 없습니다.", delete_after=10)
                 return
             lines = []
             for gk, cid in ch_map.items():
@@ -6541,11 +6557,11 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
                 await ctx.send(chunk)
             return
         if not ctx.guild:
-            await ctx.send("❌ 서버 채널에서만 공지 채널을 지정하거나 해제할 수 있습니다.", delete_after=8)
+            await core.send_v2(ctx, content="❌ 서버 채널에서만 공지 채널을 지정하거나 해제할 수 있습니다.", delete_after=8)
             return
         if sub_low in ("해제", "삭제", "끄기", "off", "clear"):
             await asyncio.to_thread(_set_update_notice_channel_sync, ctx.guild.id, None)
-            await ctx.send(f"🗑️ **{ctx.guild.name}** 서버의 자동 업데이트 공지 채널 지정을 해제했습니다.", delete_after=8)
+            await core.send_v2(ctx, content=f"🗑️ **{ctx.guild.name}** 서버의 자동 업데이트 공지 채널 지정을 해제했습니다.", delete_after=8)
             return
         target_ch = None
         if ctx.message.channel_mentions:
@@ -6555,18 +6571,18 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
         elif sub.isdigit():
             target_ch = ctx.guild.get_channel_or_thread(int(sub))
         else:
-            await ctx.send("❌ 올바른 채널 멘션(`#채널명`), 채널 ID, `목록`, 또는 `해제`를 입력해 주세요.", delete_after=10)
+            await core.send_v2(ctx, content="❌ 올바른 채널 멘션(`#채널명`), 채널 ID, `목록`, 또는 `해제`를 입력해 주세요.", delete_after=10)
             return
         if target_ch is None or getattr(target_ch, "guild", None) != ctx.guild or not isinstance(target_ch, (discord.TextChannel, discord.Thread)):
-            await ctx.send("❌ 현재 서버의 텍스트 채널 또는 스레드만 업데이트 공지 채널로 지정할 수 있습니다.", delete_after=10)
+            await core.send_v2(ctx, content="❌ 현재 서버의 텍스트 채널 또는 스레드만 업데이트 공지 채널로 지정할 수 있습니다.", delete_after=10)
             return
         me = ctx.guild.me
         if me and not target_ch.permissions_for(me).send_messages:
-            await ctx.send(f"❌ 봇에 {target_ch.mention} 채널의 **메시지 보내기** 권한이 없어 지정할 수 없습니다.", delete_after=10)
+            await core.send_v2(ctx, content=f"❌ 봇에 {target_ch.mention} 채널의 **메시지 보내기** 권한이 없어 지정할 수 없습니다.", delete_after=10)
             return
         await asyncio.to_thread(_set_update_notice_channel_sync, ctx.guild.id, target_ch.id)
-        await ctx.send(
-            f"✅ **{ctx.guild.name}** 서버의 업데이트 공지 채널을 {target_ch.mention} 으로 지정했습니다!\n"
+        await core.send_v2(ctx,
+            content=f"✅ **{ctx.guild.name}** 서버의 업데이트 공지 채널을 {target_ch.mention} 으로 지정했습니다!\n"
             "-# 앞으로 `!업뎃공지 일괄` 또는 `!업뎃공지 수정`의 `[🌐 지정 서버 일괄 발송]`으로 한 번에 공지할 수 있습니다.",
             delete_after=12,
         )
@@ -6576,7 +6592,7 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
     if re.match(r"^(?:일괄|전체발송|broadcast)$", raw_arg, re.IGNORECASE):
         ch_map = await asyncio.to_thread(_get_all_update_notice_channels_sync)
         if not ch_map:
-            await ctx.send("ℹ️ 지정된 공지 채널이 없습니다. 먼저 각 서버에서 `!업뎃공지 채널 #채널명`으로 지정해 주세요.", delete_after=10)
+            await core.send_v2(ctx, content="ℹ️ 지정된 공지 채널이 없습니다. 먼저 각 서버에서 `!업뎃공지 채널 #채널명`으로 지정해 주세요.", delete_after=10)
             return
         custom_merged = await asyncio.to_thread(_get_version_custom_notice_sync, "__merged__", latest_sha)
         sent_ok, sent_fail, fail_details = await _broadcast_update_notice_to_registered_guilds(
@@ -6586,7 +6602,7 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
             update_checkpoint=True,
         )
         detail_txt = ("\n" + "\n".join(f"-# • {d}" for d in fail_details[:5])) if fail_details else ""
-        await ctx.send(f"📢 **지정 서버 일괄 공지 발송 완료!** (성공 `{sent_ok}곳` · 실패 `{sent_fail}곳`){detail_txt}", delete_after=15)
+        await core.send_v2(ctx, content=f"📢 **지정 서버 일괄 공지 발송 완료!** (성공 `{sent_ok}곳` · 실패 `{sent_fail}곳`){detail_txt}", delete_after=15)
         return
 
     # 1) !업뎃공지 초기화 [커밋해시]
@@ -6597,10 +6613,10 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
             ent = _find_version_entry_by_sha(entries, ver_tok)
             target_k = str(ent.get("commit") or ver_tok).strip()[:7].lower() if ent else ver_tok[:7].lower()
             await asyncio.to_thread(_clear_version_custom_notice_sync, target_k)
-            await ctx.send(f"🔄 버전 `{target_k}` 커스텀 공지를 기본 문구로 초기화했습니다.", delete_after=8)
+            await core.send_v2(ctx, content=f"🔄 버전 `{target_k}` 커스텀 공지를 기본 문구로 초기화했습니다.", delete_after=8)
         else:
             await asyncio.to_thread(_clear_version_custom_notice_sync, "__merged__")
-            await ctx.send("🔄 기본 통합 공지 커스텀 내용을 초기화했습니다.", delete_after=8)
+            await core.send_v2(ctx, content="🔄 기본 통합 공지 커스텀 내용을 초기화했습니다.", delete_after=8)
         return
 
     # 2) !업뎃공지 수정 [커밋해시] [직접 입력할 내용]
@@ -6625,8 +6641,8 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
             await asyncio.to_thread(_save_version_custom_notice_sync, selected_key, inline_text, latest_sha)
             label_txt = f"버전 `{selected_key}`" if selected_key != "__merged__" else "통합"
             cmd_hint = f"!업뎃공지 {selected_key}" if selected_key != "__merged__" else "!업뎃공지"
-            await ctx.send(
-                f"✅ {label_txt} 커스텀 업데이트 공지 내용이 저장되었습니다!\n"
+            await core.send_v2(ctx,
+                content=f"✅ {label_txt} 커스텀 업데이트 공지 내용이 저장되었습니다!\n"
                 f"-# `{cmd_hint}` 입력 시 수정한 내용으로 출력되며, `!업뎃공지 초기화`로 되돌릴 수 있습니다.",
                 delete_after=10,
             )
@@ -6661,7 +6677,7 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
             custom_version_keys=custom_keys,
             channel_label=ch_lbl,
         )
-        await ctx.send(view.build_preview_content(), view=view)
+        await core.send_v2(ctx, content=view.build_preview_content(), view=view)
         return
 
     # 3) 특정 버전 직접 발송: !업뎃공지 <커밋해시>
@@ -6679,8 +6695,8 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
                 except Exception:
                     pass
             return
-        await ctx.send(
-            "❌ 사용법: `!업뎃공지` (미공지 통합) · `!업뎃공지 <커밋해시>` (특정 버전) · `!업뎃공지 3` (최근 3개) · `!업뎃공지 수정 [커밋해시]` · `!업뎃공지 초기화 [커밋해시]`",
+        await core.send_v2(ctx,
+            content="❌ 사용법: `!업뎃공지` (미공지 통합) · `!업뎃공지 <커밋해시>` (특정 버전) · `!업뎃공지 3` (최근 3개) · `!업뎃공지 수정 [커밋해시]` · `!업뎃공지 초기화 [커밋해시]`",
             delete_after=10,
         )
         return
@@ -6720,7 +6736,7 @@ async def update_notice_command(ctx: commands.Context, *, arg: str = ""):
 async def current_version_command(ctx: commands.Context):
     """[봇 주인 전용] 현재 봇에 반영되어 실행 중인 Git 커밋과 GitHub 최신 커밋 목록을 비교합니다."""
     if not await bot.is_bot_owner_user(ctx.author):
-        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
     embed, info = await build_git_version_embed_and_info()
     view = OwnerVersionUpdateView(has_pending=(info.get("behind_cnt", 0) > 0))
@@ -6731,11 +6747,11 @@ async def current_version_command(ctx: commands.Context):
 async def apply_github_updates_command(ctx: commands.Context, *args):
     """[봇 주인 전용] GitHub 원격 저장소에 쌓인 커밋을 가져와 봇에 일괄 반영합니다."""
     if not await bot.is_bot_owner_user(ctx.author):
-        await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
         return
     arg_str = " ".join(args).strip().lower()
     force_restart = any(k in arg_str for k in ("재시작", "restart", "리부트", "reboot"))
-    status_msg = await ctx.send("⏳ **GitHub 원격 저장소(`origin`)에서 누적된 업데이트를 확인하고 반영하는 중...**")
+    status_msg = await core.send_v2(ctx, content="⏳ **GitHub 원격 저장소(`origin`)에서 누적된 업데이트를 확인하고 반영하는 중...**")
     embed, need_restart = await execute_github_update(force_restart=force_restart)
     view = OwnerVersionUpdateView(has_pending=False)
     if need_restart:
@@ -6755,13 +6771,13 @@ async def apply_github_updates_command(ctx: commands.Context, *args):
 @bot.command(name="sync")
 async def sync_guild_command(ctx: commands.Context, *args):
     if not await bot.is_bot_owner_user(ctx.author):
-        await ctx.send("❌ 이 명령어는 **봇주**(Bot Owner)만 사용할 수 있습니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어는 **봇주**(Bot Owner)만 사용할 수 있습니다.", delete_after=5)
         return
 
     mode = " ".join(args).strip().lower() if args else ""
     g_name = ctx.guild.name if ctx.guild else "개인 DM"
 
-    status_msg = await ctx.send(f"⏳ **[{g_name}]** 슬래시 명령어 동기화 처리 중...")
+    status_msg = await core.send_v2(ctx, content=f"⏳ **[{g_name}]** 슬래시 명령어 동기화 처리 중...")
 
     if any(k in mode for k in ("리로드", "reload", "새로고침", "refresh")):
         ext_keys = [e for e in bot.extensions.keys() if e != "cogs.dashboard"]
@@ -6925,11 +6941,11 @@ async def bind_owner_console_cmd(ctx: commands.Context, channel: Optional[discor
     if not await bot.is_bot_owner_user(ctx.author):
         return
     if not ctx.guild:
-        await ctx.send("❌ 서버 텍스트 채널에서만 원격 콘솔을 연동할 수 있습니다.", allowed_mentions=discord.AllowedMentions.none())
+        await core.send_v2(ctx, content="❌ 서버 텍스트 채널에서만 원격 콘솔을 연동할 수 있습니다.", allowed_mentions=discord.AllowedMentions.none())
         return
     target = channel or ctx.channel
     if not isinstance(target, discord.TextChannel):
-        await ctx.send("❌ 텍스트 채널에서만 지정할 수 있습니다.", allowed_mentions=discord.AllowedMentions.none())
+        await core.send_v2(ctx, content="❌ 텍스트 채널에서만 지정할 수 있습니다.", allowed_mentions=discord.AllowedMentions.none())
         return
     g_key = str(ctx.guild.id)
     ch_id = int(target.id)
@@ -6942,8 +6958,8 @@ async def bind_owner_console_cmd(ctx: commands.Context, channel: Optional[discor
             core.save_data(d)
 
     await asyncio.to_thread(_bind)
-    await ctx.send(
-        f"💬 **봇 주인 원격 콘솔 채널 연동 완료:** <#{ch_id}>에서 `!` 없이 `도움`, `상태`, `로그`, `유저`, `배너`, `db`, `git status` 등을 바로 입력할 수 있습니다! (`#` 시작 메모는 무시)",
+    await core.send_v2(ctx,
+        content=f"💬 **봇 주인 원격 콘솔 채널 연동 완료:** <#{ch_id}>에서 `!` 없이 `도움`, `상태`, `로그`, `유저`, `배너`, `db`, `git status` 등을 바로 입력할 수 있습니다! (`#` 시작 메모는 무시)",
         allowed_mentions=discord.AllowedMentions.none(),
     )
 
@@ -6968,7 +6984,7 @@ async def unbind_owner_console_cmd(ctx: commands.Context):
 
     existed = await asyncio.to_thread(_unbind)
     msg = "🔕 현재 서버의 봇 주인 원격 콘솔 채널 연동을 해제했습니다." if existed else "ℹ️ 현재 서버에 연동된 원격 콘솔 채널이 없습니다."
-    await ctx.send(msg, allowed_mentions=discord.AllowedMentions.none())
+    await core.send_v2(ctx, content=msg, allowed_mentions=discord.AllowedMentions.none())
 
 
 @bot.command(name="후원자등록")
@@ -6978,8 +6994,8 @@ async def grant_supporter_cmd(ctx: commands.Context, user_id: int):
     target_u = bot.get_user(user_id)
     target_name = getattr(target_u, "display_name", "") if target_u else ""
     await asyncio.to_thread(core.set_user_supporter_status, user_id, target_name, True)
-    await ctx.send(
-        f"💖 **`{user_id}`** 유저에게 **`💖 [봉화 후원자]`** 전용 칭호 및 **`💖 봉화 후원자`** 프로필 배지(로즈골드 테마)를 부여하고 자동 장착했습니다!"
+    await core.send_v2(ctx,
+        content=f"💖 **`{user_id}`** 유저에게 **`💖 [봉화 후원자]`** 전용 칭호 및 **`💖 봉화 후원자`** 프로필 배지(로즈골드 테마)를 부여하고 자동 장착했습니다!"
     )
 
 
@@ -6990,7 +7006,7 @@ async def revoke_supporter_cmd(ctx: commands.Context, user_id: int):
     target_u = bot.get_user(user_id)
     target_name = getattr(target_u, "display_name", "") if target_u else ""
     await asyncio.to_thread(core.set_user_supporter_status, user_id, target_name, False)
-    await ctx.send(f"ℹ️ **`{user_id}`** 유저의 후원자 치장 칭호 및 배지를 해제했습니다.")
+    await core.send_v2(ctx, content=f"ℹ️ **`{user_id}`** 유저의 후원자 치장 칭호 및 배지를 해제했습니다.")
 
 
 @bot.command(name="차단유저")
@@ -6998,7 +7014,7 @@ async def blacklist_user_cmd(ctx: commands.Context, user_id: int, *, reason: str
     if not await bot.is_bot_owner_user(ctx.author):
         return
     await asyncio.to_thread(core.set_user_blacklist, user_id, True, reason)
-    await ctx.send(f"🚫 유저 **`{user_id}`** 계정을 블랙리스트에 등록했습니다. (사유: `{reason}`)")
+    await core.send_v2(ctx, content=f"🚫 유저 **`{user_id}`** 계정을 블랙리스트에 등록했습니다. (사유: `{reason}`)")
 
 
 @bot.command(name="차단해제유저")
@@ -7006,7 +7022,7 @@ async def unblacklist_user_cmd(ctx: commands.Context, user_id: int):
     if not await bot.is_bot_owner_user(ctx.author):
         return
     await asyncio.to_thread(core.set_user_blacklist, user_id, False)
-    await ctx.send(f"✅ 유저 **`{user_id}`** 계정의 블랙리스트 차단을 해제했습니다.")
+    await core.send_v2(ctx, content=f"✅ 유저 **`{user_id}`** 계정의 블랙리스트 차단을 해제했습니다.")
 
 
 @bot.command(name="차단서버")
@@ -7020,7 +7036,7 @@ async def blacklist_guild_cmd(ctx: commands.Context, guild_id: int, *, reason: s
             await target_g.leave()
         except Exception:
             pass
-    await ctx.send(f"🚫 서버 **`{guild_id}`** 를 블랙리스트에 등록하고 퇴장 처리했습니다. (사유: `{reason}`)")
+    await core.send_v2(ctx, content=f"🚫 서버 **`{guild_id}`** 를 블랙리스트에 등록하고 퇴장 처리했습니다. (사유: `{reason}`)")
 
 
 @bot.command(name="차단해제서버")
@@ -7028,7 +7044,7 @@ async def unblacklist_guild_cmd(ctx: commands.Context, guild_id: int):
     if not await bot.is_bot_owner_user(ctx.author):
         return
     await asyncio.to_thread(core.set_guild_blacklist, guild_id, False)
-    await ctx.send(f"✅ 서버 **`{guild_id}`** 의 블랙리스트 차단을 해제했습니다.")
+    await core.send_v2(ctx, content=f"✅ 서버 **`{guild_id}`** 의 블랙리스트 차단을 해제했습니다.")
 
 
 # ==========================================
@@ -7039,24 +7055,24 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError):
     if isinstance(error, commands.CommandNotFound):
         return
     if isinstance(error, commands.MissingPermissions):
-        await ctx.send("❌ 이 명령어를 실행할 관리자 권한이 부족합니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어를 실행할 관리자 권한이 부족합니다.", delete_after=5)
         return
     if isinstance(error, commands.NotOwner):
-        await ctx.send("❌ 이 명령어는 봇 소유자 전용입니다.", delete_after=5)
+        await core.send_v2(ctx, content="❌ 이 명령어는 봇 소유자 전용입니다.", delete_after=5)
         return
     if isinstance(error, commands.CheckFailure):
         return
     if isinstance(error, commands.CommandOnCooldown):
-        await ctx.send(f"⏳ **쿨다운 중:** {error.retry_after:.1f}초 후에 다시 시도해 주세요.", delete_after=6)
+        await core.send_v2(ctx, content=f"⏳ **쿨다운 중:** {error.retry_after:.1f}초 후에 다시 시도해 주세요.", delete_after=6)
         return
     if isinstance(error, (commands.BadArgument, commands.MissingRequiredArgument)):
-        await ctx.send("❌ 입력 형식이 올바르지 않습니다. 명령어 인자를 다시 확인해 주세요.", delete_after=7)
+        await core.send_v2(ctx, content="❌ 입력 형식이 올바르지 않습니다. 명령어 인자를 다시 확인해 주세요.", delete_after=7)
         return
     cmd_label = f"!{ctx.command.name}" if ctx.command else "!알수없음"
     core.record_runtime_error(cmd_label, error)
     print(f"⚠️ [일반 명령어 오류] {cmd_label}: {error}", flush=True)
     try:
-        await ctx.send("⚠️ 명령어 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.", delete_after=10)
+        await core.send_v2(ctx, content="⚠️ 명령어 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.", delete_after=10)
     except Exception:
         pass
 

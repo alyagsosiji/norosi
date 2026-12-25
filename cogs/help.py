@@ -2426,6 +2426,7 @@ class HelpCog(commands.Cog):
                 break
         return choices[:25]
 
+    @core.user_installable_command
     @app_commands.command(
         name="도움말",
         description="📖 norosi 기능 및 /설정 카테고리·권한별 도움말",

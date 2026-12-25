@@ -342,6 +342,7 @@ class ReactionRolePanelV2View(core.SafeLayoutView):
         else:
             items.append(discord.ui.TextDisplay(header_md))
 
+        self._collapsible_role_legend: Optional[tuple[str, str]] = None
         if show_role_list and r_list:
             role_lines = []
             for r_entry in r_list[:25]:
@@ -351,8 +352,11 @@ class ReactionRolePanelV2View(core.SafeLayoutView):
                 if rid:
                     role_lines.append(f"{em} <@&{rid}>{desc}")
             if role_lines:
+                legend_text = "\n".join(role_lines)[:1500]
+                if len(r_list) > 6:
+                    self._collapsible_role_legend = (f"🎭 역할 목록 안내 ({len(r_list)}개)", legend_text)
                 items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-                items.append(discord.ui.TextDisplay("\n".join(role_lines)[:1500]))
+                items.append(discord.ui.TextDisplay(legend_text))
 
         mode_txt = "단일 선택 (1개만 보유)" if mode == "unique" else "자유 다중 선택"
         footer_parts = [p for p in (guild_name, f"모드: {mode_txt}") if p]
@@ -386,11 +390,40 @@ class ReactionRolePanelV2View(core.SafeLayoutView):
         super().__init__(timeout=None)
         self.add_item(discord.ui.Container(*items, accent_color=0x5865F2))
 
+    def to_components(self) -> list[dict]:
+        comps = super().to_components()
+        col_info = getattr(self, "_collapsible_role_legend", None)
+        if not col_info or not core._is_v2_collapsible_enabled() or getattr(self, "_v2_collapsible_disabled", False):
+            return comps
+        summary_txt, legend_txt = col_info
+        for node in comps:
+            if isinstance(node, dict) and node.get("type") == 17 and isinstance(node.get("components"), list):
+                new_kids = []
+                for kid in node["components"]:
+                    if isinstance(kid, dict) and kid.get("type") == 10 and kid.get("content") == legend_txt:
+                        new_kids.append({
+                            "type": 24,
+                            "summary": summary_txt,
+                            "expanded": False,
+                            "components": [kid],
+                        })
+                    else:
+                        new_kids.append(kid)
+                node["components"] = new_kids
+                break
+        return comps
+
 
 # ==========================================
 # 🎛️ 관리자용 대화형 스튜디오 UI & 모달들
 # ==========================================
 class ReactionRolePanelModal(core.SafeModal, title="➕ 새 반응역할 패널 생성"):
+    _modal_intro = '서버 멤버가 직접 역할을 선택할 수 있는 반응역할 패널을 생성합니다.'
+    _modal_field_descriptions = {
+        'p_title': '반응역할 패널 상단 제목을 입력하세요.',
+        'p_desc': '역할 선택 안내 문구를 입력하세요.',
+        'p_mode': '단일 선택(unique) 또는 다중 선택(multiple) 모드를 고르세요.',
+    }
     def __init__(self, studio_view: "ReactionRoleStudioView"):
         super().__init__()
         self.studio_view = studio_view
@@ -429,6 +462,14 @@ class ReactionRolePanelModal(core.SafeModal, title="➕ 새 반응역할 패널 
 
 
 class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지 매핑 추가"):
+    _modal_intro = '반응역할 패널에 추가할 역할과 버튼 이름·이모지·색상을 설정합니다.'
+    _modal_field_descriptions = {
+        'm_role': '클릭 시 지급/회수할 서버 역할을 선택하세요.',
+        'm_btn_label': '버튼에 표시할 텍스트입니다. 비우면 역할 이름을 사용합니다.',
+        'm_emoji': '버튼 및 리액션에 사용할 이모지입니다. (선택)',
+        'm_style': '버튼 색상 스타일을 선택하세요.',
+        'm_desc': '패널 목록에 함께 표시할 짧은 역할 설명입니다. (선택)',
+    }
     def __init__(self, builder_view: "ReactionRoleBuilderView"):
         super().__init__()
         self.builder_view = builder_view
@@ -556,6 +597,14 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
 
 
 class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패널 생성"):
+    _modal_intro = '역할 하나를 즉시 지급할 수 있는 간편 버튼 패널을 한 번에 생성합니다.'
+    _modal_field_descriptions = {
+        'm_title': '간편 역할 패널 제목을 입력하세요.',
+        'm_desc': '패널 본문 안내 문구를 입력하세요.',
+        'm_role': '버튼 클릭 시 부여할 서버 역할을 선택하세요.',
+        'm_btn_label': '버튼 표시 이름입니다. 비우면 역할 이름을 사용합니다.',
+        'm_emoji': '버튼에 표시할 이모지입니다. (선택)',
+    }
     def __init__(self, target_channel: Optional[discord.TextChannel] = None):
         super().__init__()
         self.target_channel = target_channel
@@ -880,6 +929,13 @@ class ReactionRoleBuilderView(core.SafeView):
 
 
 class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에 반응역할 연결"):
+    _modal_intro = '이미 전송된 메시지에 이모지 반응역할 매핑을 연결합니다.'
+    _modal_field_descriptions = {
+        'msg_link_or_id': '대상 메시지 링크 또는 숫자 메시지 ID를 입력하세요.',
+        'role_select': '이모지 반응 시 지급할 서버 역할을 선택하세요.',
+        'r_emoji': '메시지에 달아둘 이모지를 입력하세요.',
+        'r_desc': '관리 목록용 역할 메모입니다. (선택)',
+    }
     def __init__(self, studio_view: "ReactionRoleStudioView"):
         super().__init__()
         self.studio_view = studio_view

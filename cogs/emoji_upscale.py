@@ -1839,7 +1839,7 @@ async def handle_emote_index_http_request(_request: web.Request) -> web.Response
     return web.Response(text=EMOTE_CDN_INDEX_HTML, content_type="text/html", charset="utf-8")
 
 
-MAX_CDN_DOWNLOAD_BYTES = 8 * 1024 * 1024  # 8MB
+MAX_CDN_DOWNLOAD_BYTES = core.DISCORD_DEFAULT_UPLOAD_LIMIT_BYTES  # 20 MiB
 _CDN_SHARED_SESSION: Optional[aiohttp.ClientSession] = None
 _CDN_SEMAPHORES: dict[int, asyncio.Semaphore] = {}
 

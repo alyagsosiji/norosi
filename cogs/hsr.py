@@ -883,6 +883,7 @@ class HSRInventorySearchModal(core.SafeModal, title="🔍 스타레일 보관함
 
 
 class HSRInventoryView(core.SafeView):
+    _v2_hero_cta = ("search",)
     def __init__(
         self,
         guild_id: int = 0,
@@ -1467,6 +1468,7 @@ class HSRPokedexSearchModal(core.SafeModal, title="🔍 스타레일 도감 이�
 
 
 class HSRPokedexView(core.SafeView):
+    _v2_hero_cta = ("search",)
     def __init__(
         self,
         guild_id: int = 0,

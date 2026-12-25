@@ -491,7 +491,7 @@ _TICKET_CATEGORIES: List[tuple[str, str]] = [
 ]
 _TICKET_CATEGORY_LABEL_MAP: Dict[str, str] = dict(_TICKET_CATEGORIES)
 _TICKET_IMAGE_EXTS: tuple[str, ...] = (".png", ".jpg", ".jpeg", ".webp", ".gif")
-_TICKET_MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+_TICKET_MAX_UPLOAD_BYTES = core.DISCORD_DEFAULT_UPLOAD_LIMIT_BYTES
 
 
 async def _handle_open_ticket_click(interaction: discord.Interaction) -> None:
@@ -671,6 +671,13 @@ async def _handle_ticket_delete(interaction: discord.Interaction) -> None:
 
 
 class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 작성"):
+    _modal_intro = '운영진과 1:1로 대화할 비공개 문의 티켓의 유형과 내용을 작성합니다.'
+    _modal_field_descriptions = {
+        'category_select': '문의 성격에 맞는 카테고리를 선택하세요.',
+        'subject': '문의 내용을 한눈에 알 수 있는 제목을 입력하세요.',
+        'details': '구체적인 상황과 요청 사항을 자세히 작성해 주세요.',
+        'attachments_upload': '스크린샷 등 증빙 파일을 첨부할 수 있습니다. (선택)',
+    }
     def __init__(self):
         super().__init__()
         self.category_select = discord.ui.Select(
@@ -879,6 +886,10 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
 
 
 class TicketMemberModal(core.SafeModal, title="👥 티켓에 멤버 초대"):
+    _modal_intro = '현재 비공개 티켓 채널에 초대할 서버 멤버를 선택합니다.'
+    _modal_field_descriptions = {
+        'member_select': '초대할 서버 멤버를 최대 5명까지 선택하세요.',
+    }
     def __init__(self):
         super().__init__()
         self.member_select = discord.ui.UserSelect(
@@ -958,6 +969,10 @@ class TicketMemberModal(core.SafeModal, title="👥 티켓에 멤버 초대"):
 
 
 class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 이름 설정"):
+    _modal_intro = '티켓 패널에 표시될 열기 버튼 이름을 원하는 문구로 변경합니다.'
+    _modal_field_descriptions = {
+        'button_label': '최대 80자까지 입력하세요. 비우면 기본 이름으로 복원됩니다.',
+    }
     def __init__(
         self,
         guild_id: int = 0,
@@ -1083,13 +1098,20 @@ class TicketPanelV2View(core.SafeLayoutView):
                 discord.ui.TextDisplay(header_md),
                 accessory=discord.ui.Thumbnail(thumbnail_url),
             ))
+            container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+            container_items.append(discord.ui.TextDisplay(
+                f"-# 🎫 {guild_name or '서버'} · 1인당 동시 오픈 최대 {max_per_user}개"
+            ))
+            container_items.append(discord.ui.ActionRow(self.btn_open_ticket))
         else:
-            container_items.append(discord.ui.TextDisplay(header_md))
-        container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-        container_items.append(discord.ui.TextDisplay(
-            f"-# 🎫 {guild_name or '서버'} · 1인당 동시 오픈 최대 {max_per_user}개"
-        ))
-        container_items.append(discord.ui.ActionRow(self.btn_open_ticket))
+            container_items.append(discord.ui.Section(
+                discord.ui.TextDisplay(header_md),
+                accessory=self.btn_open_ticket,
+            ))
+            container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+            container_items.append(discord.ui.TextDisplay(
+                f"-# 🎫 {guild_name or '서버'} · 1인당 동시 오픈 최대 {max_per_user}개"
+            ))
 
         super().__init__(timeout=None)
         self.add_item(discord.ui.Container(*container_items, accent_color=0x5865F2))
@@ -1171,6 +1193,7 @@ class TicketControlView(core.SafeView):
 
 class TicketWelcomeV2View(core.SafeLayoutView):
     """Discord Components V2 티켓 접수 환영 카드 & 제어판"""
+    _v2_overflow_in_header_section = True
     _v2_overflow_menus = (
         {
             'row': 0,
@@ -1327,7 +1350,7 @@ class TicketCloseSummaryV2View(core.SafeLayoutView):
         )
         btn_delete = discord.ui.Button(
             label="🗑️ 티켓 삭제",
-            style=discord.ButtonStyle.secondary,
+            style=discord.ButtonStyle.danger,
             custom_id="norosi:TicketControlView:btn_delete",
         )
 

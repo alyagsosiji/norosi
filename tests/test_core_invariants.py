@@ -1240,7 +1240,7 @@ class TestCoreInvariants(unittest.TestCase):
                 )
 
                 async def _fake_ctx_send(msg="", **kw):
-                    sent_notices.append(str(msg))
+                    sent_notices.append(str(msg or kw.get("content") or ""))
 
                 owner_ctx = SimpleNamespace(author=SimpleNamespace(id=999999), guild=SimpleNamespace(id=100), send=_fake_ctx_send)
                 user_ctx = SimpleNamespace(author=SimpleNamespace(id=123456), guild=SimpleNamespace(id=100), send=_fake_ctx_send)
@@ -3231,7 +3231,23 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 self.assertEqual(first_kw["username"], "무로시")
                 self.assertTrue(first_kw["wait"])
                 self.assertIsInstance(first_kw["allowed_mentions"], discord.AllowedMentions)
-                self.assertIsInstance(first_kw["embed"], discord.Embed)
+                self.assertNotIn("embed", first_kw)
+                self.assertTrue(core.is_layout_view(first_kw["view"]))
+
+                # 2-a) HTTP 400 rejection on V2 webhook send falls back cleanly to V1 embed delivery
+                resp_400 = types.SimpleNamespace(status=400, reason="Bad Request")
+                wh_fb = types.SimpleNamespace(
+                    id=5998,
+                    name="무로시",
+                    token="tok-fb",
+                    avatar=None,
+                    user=bot_with_av.user,
+                    send=AsyncMock(side_effect=[discord.HTTPException(resp_400, "components v2 unsupported"), types.SimpleNamespace(id=7998)]),
+                )
+                await core.send_webhook_v2(wh_fb, embed=discord.Embed(title="V1 폴백 로그"), username="무로시", wait=True)
+                self.assertEqual(wh_fb.send.await_count, 2)
+                self.assertTrue(core.is_layout_view(wh_fb.send.call_args_list[0].kwargs["view"]))
+                self.assertIsInstance(wh_fb.send.call_args_list[1].kwargs["embed"], discord.Embed)
 
                 # 2-b) When avatar upload is unavailable (no read & wh.avatar is None), pass cleaned .png avatar_url
                 no_read_asset = types.SimpleNamespace(
@@ -3309,11 +3325,28 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 self.assertIsNone(res2)
                 self.assertEqual(disp_np.last_delivery_mode, "blocked_permission")
                 self.assertEqual(ch_np.send.await_count, 1)
-                notice_emb = ch_np.send.call_args.kwargs["embed"]
-                self.assertEqual(notice_emb.title, "⚠️ 감사 로그 웹훅 권한 안내")
-                self.assertIn("무로시", notice_emb.description)
-                self.assertIn("Manage Webhooks", notice_emb.description)
-                self.assertNotIn("절대봇으로보내면안됨", notice_emb.title)
+                def _v2_kw_text(kw):
+                    def _walk(nodes):
+                        out = []
+                        for n in nodes or []:
+                            if isinstance(n, dict):
+                                if n.get("type") == 10:
+                                    out.append(str(n.get("content") or ""))
+                                out.extend(_walk(n.get("components")))
+                                if isinstance(n.get("accessory"), dict):
+                                    out.extend(_walk([n["accessory"]]))
+                        return out
+                    if "embed" in kw and kw["embed"] is not None:
+                        return f"{kw['embed'].title or ''}\n{kw['embed'].description or ''}"
+                    return "\n".join(_walk(kw["view"].to_components()))
+
+                notice_kw = ch_np.send.call_args.kwargs
+                self.assertTrue(core.is_layout_view(notice_kw["view"]))
+                notice_txt = _v2_kw_text(notice_kw)
+                self.assertIn("⚠️ 감사 로그 웹훅 권한 안내", notice_txt)
+                self.assertIn("무로시", notice_txt)
+                self.assertIn("Manage Webhooks", notice_txt)
+                self.assertNotIn("절대봇으로보내면안됨", notice_txt)
 
                 # emit_perm_notice=False sends 0 messages to channel
                 guild_silent, ch_silent, _, _ = _make_guild_and_channel(9105, manage_webhooks=False)
@@ -3361,7 +3394,8 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
                 await disp_err.send(embed=discord.Embed(title="예외 로그2"))
                 self.assertEqual(disp_err.last_delivery_mode, "webhook_failed")
                 self.assertEqual(ch_err.send.await_count, 1)
-                self.assertEqual(ch_err.send.call_args.kwargs["embed"].title, "⚠️ 감사 로그 웹훅 권한 안내")
+                self.assertTrue(core.is_layout_view(ch_err.send.call_args.kwargs["view"]))
+                self.assertIn("⚠️ 감사 로그 웹훅 권한 안내", _v2_kw_text(ch_err.send.call_args.kwargs))
 
                 # 7) Cache eviction listeners on LoggerCog
                 cog = logger_cog.LoggerCog(bot_with_av)
@@ -6374,11 +6408,24 @@ class TestFishingBanners(unittest.TestCase):
 
                 self.assertEqual(log_wh.send.await_count, 1)
                 self.assertEqual(log_ch.send.await_count, 0)
-                emb_1 = log_wh.send.call_args.kwargs["embed"]
-                self.assertIn("RealMod", emb_1.description)
-                self.assertIn(str(real_mod.id), emb_1.description)
-                self.assertIn("회의 중 소음", emb_1.description)
-                self.assertNotIn("WrongMod", emb_1.description)
+                def _fv_text(kw):
+                    def _walk(nodes):
+                        out = []
+                        for n in nodes or []:
+                            if isinstance(n, dict):
+                                if n.get("type") == 10:
+                                    out.append(str(n.get("content") or ""))
+                                out.extend(_walk(n.get("components")))
+                        return out
+                    if "embed" in kw and kw["embed"] is not None:
+                        return f"{kw['embed'].title or ''}\n{kw['embed'].description or ''}"
+                    return "\n".join(_walk(kw["view"].to_components()))
+
+                txt_1 = _fv_text(log_wh.send.call_args.kwargs)
+                self.assertIn("RealMod", txt_1)
+                self.assertIn(str(real_mod.id), txt_1)
+                self.assertIn("회의 중 소음", txt_1)
+                self.assertNotIn("WrongMod", txt_1)
                 log_wh.send.reset_mock()
 
                 # 2. Repeated toggle with REST retaining old Mod A entry -> consumed ID prevents stale attribution
@@ -6422,7 +6469,7 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, mute=False),
                     _make_voice_state(vc1, mute=True),
                 )
-                self.assertIn("ModA", log_wh.send.call_args.kwargs["embed"].description)
+                self.assertIn("ModA", _fv_text(log_wh.send.call_args.kwargs))
                 log_wh.send.reset_mock()
 
                 audit_rest_entries.insert(0, entry_mod_a_off)
@@ -6446,7 +6493,7 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, mute=True),
                 )
                 await task_b
-                emb_b = log_wh.send.call_args.kwargs["embed"]
+                emb_b_txt = _fv_text(log_wh.send.call_args.kwargs); emb_b = types.SimpleNamespace(title=emb_b_txt, description=emb_b_txt)
                 self.assertIn("ModB", emb_b.description)
                 self.assertNotIn("ModA", emb_b.description)
                 log_wh.send.reset_mock()
@@ -6472,11 +6519,11 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc2, deaf=True),
                 )
                 self.assertEqual(log_wh.send.await_count, 2)
-                titles = [c.kwargs["embed"].title for c in log_wh.send.call_args_list]
-                descs = [c.kwargs["embed"].description for c in log_wh.send.call_args_list]
-                self.assertIn("🔄 음성 채널 이동", titles)
-                self.assertIn("🔇 음성 채널 서버 강제 음소거 조치", titles)
-                vmod_desc = descs[titles.index("🔇 음성 채널 서버 강제 음소거 조치")]
+                titles = [_fv_text(c.kwargs) for c in log_wh.send.call_args_list]
+                descs = [_fv_text(c.kwargs) for c in log_wh.send.call_args_list]
+                self.assertTrue(any("🔄 음성 채널 이동" in t for t in titles))
+                self.assertTrue(any("🔇 음성 채널 서버 강제 음소거 조치" in t for t in titles))
+                vmod_desc = next(d for d in descs if "🔇 음성 채널 서버 강제 음소거 조치" in d)
                 self.assertIn("<@7777>", vmod_desc)
                 self.assertIn("7777", vmod_desc)
                 self.assertIn("강제 헤드셋 음소거", vmod_desc)
@@ -6502,7 +6549,7 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, suppress=False),
                     _make_voice_state(vc1, suppress=True),
                 )
-                sup_admin_desc = log_wh.send.call_args.kwargs["embed"].description
+                sup_admin_desc = _fv_text(log_wh.send.call_args.kwargs)
                 self.assertIn("조치 관리자:", sup_admin_desc)
                 self.assertIn("StageAdmin", sup_admin_desc)
                 log_wh.send.reset_mock()
@@ -6526,7 +6573,7 @@ class TestFishingBanners(unittest.TestCase):
                     _make_voice_state(vc1, suppress=False),
                     _make_voice_state(vc1, suppress=True),
                 )
-                sup_self_desc = log_wh.send.call_args.kwargs["embed"].description
+                sup_self_desc = _fv_text(log_wh.send.call_args.kwargs)
                 self.assertNotIn("조치 관리자:", sup_self_desc)
                 log_wh.send.reset_mock()
 
@@ -6540,7 +6587,7 @@ class TestFishingBanners(unittest.TestCase):
                 )
                 elapsed = time.monotonic() - t0
                 self.assertLess(elapsed, 0.25)
-                no_perm_desc = log_wh.send.call_args.kwargs["embed"].description
+                no_perm_desc = _fv_text(log_wh.send.call_args.kwargs)
                 self.assertIn("'감사 로그 보기' 권한 필요", no_perm_desc)
                 guild_perms.view_audit_log = True
                 log_wh.send.reset_mock()
@@ -6559,7 +6606,7 @@ class TestFishingBanners(unittest.TestCase):
                 )
                 await cog.on_audit_log_entry_create(disc_entry)
                 self.assertEqual(log_wh.send.await_count, 1)
-                disc_desc = log_wh.send.call_args.kwargs["embed"].description
+                disc_desc = _fv_text(log_wh.send.call_args.kwargs)
                 self.assertIn("<@8888>", disc_desc)
                 self.assertNotIn("시스템 / 오토모드", disc_desc)
                 self.assertNotIn("`None`", disc_desc)
@@ -6602,7 +6649,7 @@ class TestFishingBanners(unittest.TestCase):
                     display_avatar=target_user.display_avatar,
                 )
                 await cog.on_member_update(m_before, m_after)
-                nick_desc = log_wh.send.call_args.kwargs["embed"].description
+                nick_desc = _fv_text(log_wh.send.call_args.kwargs)
                 self.assertNotIn("RealMod", nick_desc)
                 self.assertEqual(log_ch.send.await_count, 0)
 
@@ -10966,6 +11013,252 @@ class TestFishingBanners(unittest.TestCase):
             finally:
                 core.SAFE_VIEW_REGISTRY.pop("_AdHocAutoView", None)
                 core.SAFE_VIEW_REGISTRY.pop("_AdHocOptOutView", None)
+                core._V2_OVERFLOW_DISABLED_UNTIL = orig_ov_until
+                core._V2_COLLAPSIBLE_DISABLED_UNTIL = orig_co_until
+
+        asyncio.run(_run())
+
+    def test_v2_complete_modernization_webhooks_modals_color_picker_media_obfuscation_and_user_install(self):
+        import ast
+        import asyncio
+        import types
+        from pathlib import Path
+        from unittest.mock import AsyncMock
+        import discord
+        import core
+
+        async def _run():
+            import bot as bot_mod
+            import cogs.community as comm_cog
+            import cogs.economy as eco_cog
+            import cogs.emoji_upscale as up_cog
+            import cogs.fishing as fish_cog
+            import cogs.gacha as gacha_cog
+            import cogs.help as help_cog
+            import cogs.logger as logger_cog
+            import cogs.roles as roles_cog
+            import cogs.stats as stats_cog
+            import cogs.tickets as tickets_cog
+
+            orig_cp_until = core._V2_COLOR_PICKER_DISABLED_UNTIL
+            orig_ov_until = core._V2_OVERFLOW_DISABLED_UNTIL
+            orig_co_until = core._V2_COLLAPSIBLE_DISABLED_UNTIL
+            try:
+                core._V2_COLOR_PICKER_DISABLED_UNTIL = 0.0
+                core._V2_OVERFLOW_DISABLED_UNTIL = 0.0
+                core._V2_COLLAPSIBLE_DISABLED_UNTIL = 0.0
+
+                # 1) Sticky webhook V2 + silent=True & use_embed=False plain-text contract
+                sent_wh_calls = []
+
+                async def _cap_send(**kw):
+                    sent_wh_calls.append(kw)
+                    return types.SimpleNamespace(id=99000 + len(sent_wh_calls))
+
+                fake_wh = types.SimpleNamespace(
+                    id=881,
+                    name="무로시",
+                    token="tok-s",
+                    avatar=None,
+                    user=types.SimpleNamespace(id=777),
+                    send=AsyncMock(side_effect=_cap_send),
+                )
+                perms = types.SimpleNamespace(manage_webhooks=True, send_messages=True, embed_links=True, view_channel=True)
+                guild = types.SimpleNamespace(id=123, name="테스트서버", me=types.SimpleNamespace(id=777, display_avatar=None, avatar=None))
+                ch = types.SimpleNamespace(id=456, name="공지", guild=guild, permissions_for=lambda _m: perms, webhooks=AsyncMock(return_value=[fake_wh]), create_webhook=AsyncMock(return_value=fake_wh))
+                guild.get_channel = lambda cid: ch if cid == 456 else None
+                fake_bot = types.SimpleNamespace(user=guild.me)
+                comm_cog._STICKY_WEBHOOK_CACHE.clear()
+                try:
+                    await comm_cog._send_sticky_via_webhook(ch, {"title": "고정", "content": "본문", "use_embed": True}, guild=guild, bot=fake_bot)
+                    self.assertTrue(sent_wh_calls[-1].get("silent"))
+                    self.assertTrue(core.is_layout_view(sent_wh_calls[-1].get("view")))
+                    await comm_cog._send_sticky_via_webhook(ch, {"title": "텍스트", "content": "본문", "use_embed": False}, guild=guild, bot=fake_bot)
+                    self.assertTrue(sent_wh_calls[-1].get("silent"))
+                    self.assertIn("텍스트", sent_wh_calls[-1].get("content", ""))
+                finally:
+                    comm_cog._STICKY_WEBHOOK_CACHE.clear()
+
+                # 2) 100% SafeModal sweep across repo (intro + field descriptions <= 100 chars)
+                modal_files = ["bot.py"] + sorted(str(p) for p in Path("cogs").glob("*.py"))
+                modal_count = 0
+                for fp in modal_files:
+                    tree = ast.parse(Path(fp).read_text(encoding="utf-8"), fp)
+                    for node in tree.body:
+                        if not isinstance(node, ast.ClassDef):
+                            continue
+                        is_sm = any(
+                            (isinstance(b, ast.Attribute) and b.attr == "SafeModal")
+                            or (isinstance(b, ast.Name) and b.id == "SafeModal")
+                            for b in node.bases
+                        )
+                        if not is_sm:
+                            continue
+                        modal_count += 1
+                        attrs = {
+                            t.id: stmt.value
+                            for stmt in node.body
+                            if isinstance(stmt, ast.Assign)
+                            for t in stmt.targets
+                            if isinstance(t, ast.Name)
+                        }
+                        self.assertIn("_modal_intro", attrs, f"{fp}:{node.name} missing _modal_intro")
+                        self.assertIn("_modal_field_descriptions", attrs, f"{fp}:{node.name} missing _modal_field_descriptions")
+                        intro_val = ast.literal_eval(attrs["_modal_intro"])
+                        self.assertTrue(isinstance(intro_val, str) and intro_val.strip(), f"{fp}:{node.name} empty _modal_intro")
+                        desc_val = ast.literal_eval(attrs["_modal_field_descriptions"])
+                        self.assertTrue(isinstance(desc_val, dict) and desc_val, f"{fp}:{node.name} empty _modal_field_descriptions")
+                        for dk, dv in desc_val.items():
+                            self.assertLessEqual(len(str(dv)), 100, f"{fp}:{node.name}.{dk} description > 100 chars")
+                self.assertGreaterEqual(modal_count, 93)
+
+                # 3) Color Picker (type 28), #000000 (0) parsing, and HTTP 400 TextInput fallback
+                dummy_custom_view = types.SimpleNamespace(cur_hex="#38BDF8")
+                cp_modal = eco_cog.ProfileCustomHexModal(dummy_custom_view)
+                cp_comps = cp_modal.to_components()
+                self.assertLessEqual(len(cp_comps), 5)
+                self.assertTrue(
+                    any(
+                        c.get("type") == 18 and isinstance(c.get("component"), dict) and c["component"].get("type") == 28
+                        for c in cp_comps
+                    ),
+                    "ProfileCustomHexModal must emit Color Picker type 28 inside Label",
+                )
+                dummy_w_view = types.SimpleNamespace(cfg={})
+                wb_modal = comm_cog.WelcomeBannerCardModal(dummy_w_view)
+                wb_comps = wb_modal.to_components()
+                self.assertEqual(len(wb_comps), 5)
+                self.assertTrue(
+                    any(
+                        c.get("type") == 18 and isinstance(c.get("component"), dict) and c["component"].get("type") == 28
+                        for c in wb_comps
+                    ),
+                    "WelcomeBannerCardModal must emit Color Picker type 28",
+                )
+                # #000000 rgb int 0 must parse correctly (not falsy-dropped)
+                cid_hex = cp_modal.hex_input.custom_id
+                fake_inter_black = types.SimpleNamespace(
+                    data={"components": [{"type": 18, "component": {"type": 28, "custom_id": cid_hex, "value": 0}}]}
+                )
+                self.assertEqual(core.parse_color_picker_hex(fake_inter_black, cid_hex), "#000000")
+                # HTTP 400 rejection falls back to TextInput
+                resp_400 = types.SimpleNamespace(status=400, reason="Bad Request")
+                seen_modal_types = []
+
+                async def _mock_send_modal(m):
+                    seen_modal_types.append(
+                        any(
+                            c.get("type") == 18 and isinstance(c.get("component"), dict) and c["component"].get("type") == 28
+                            for c in m.to_components()
+                        )
+                    )
+                    if len(seen_modal_types) == 1:
+                        raise discord.HTTPException(resp_400, "component type 28 color picker invalid")
+
+                fake_modal_inter = types.SimpleNamespace(
+                    response=types.SimpleNamespace(is_done=lambda: False, send_modal=AsyncMock(side_effect=_mock_send_modal)),
+                    user=types.SimpleNamespace(id=1),
+                )
+                ok_sent = await core.safe_send_modal(fake_modal_inter, eco_cog.ProfileCustomHexModal(dummy_custom_view))
+                self.assertTrue(ok_sent)
+                self.assertEqual(seen_modal_types, [True, False])
+
+                # 4) MediaGallery description/spoiler, Container.spoiler, Thumbnail.size, header Section Overflow Menu + flatten
+                emb_m = discord.Embed(title="미디어 테스트", description="설명")
+                emb_m.set_thumbnail(url="https://example.com/t.png")
+                v2_media = core.build_v2_components_from_payload(
+                    [emb_m],
+                    media_items=[
+                        {"url": "attachment://a.png", "description": "🌸 특훈 전", "spoiler": True},
+                        {"url": "attachment://b.png", "description": "✨ 특훈 후"},
+                    ],
+                    spoiler=True,
+                    thumbnail_size=2,
+                )
+                c0 = v2_media[0]
+                self.assertTrue(c0["spoiler"])
+                sec0 = c0["components"][0]
+                self.assertEqual(sec0["accessory"]["size"], 2)
+                mg = next(n for n in c0["components"] if n.get("type") == 12)
+                self.assertEqual(mg["items"][0]["description"], "🌸 특훈 전")
+                self.assertTrue(mg["items"][0]["spoiler"])
+                self.assertEqual(mg["items"][1]["description"], "✨ 특훈 후")
+
+                # Header Section Overflow Menu (type 25) + flatten
+                ov_sample = [{
+                    "type": 17,
+                    "components": [
+                        {
+                            "type": 9,
+                            "components": [{"type": 10, "content": "# 제목"}],
+                            "accessory": {
+                                "type": 25,
+                                "groups": [{"components": [{"type": 26, "label": "메뉴1", "custom_id": "m1"}]}],
+                            },
+                        }
+                    ],
+                }]
+                flattened = core.flatten_v2_overflow_menus(ov_sample)
+                flat_kids = flattened[0]["components"]
+                self.assertFalse(any(k.get("type") == 9 and k.get("accessory", {}).get("type") == 25 for k in flat_kids))
+                self.assertTrue(any(k.get("type") == 1 and any(b.get("custom_id") == "m1" for b in k.get("components", [])) for k in flat_kids))
+
+                # 5) CHANNEL_OBFUSCATED (1 << 17 / "___hidden___") masking & non-caching
+                obf_ch = types.SimpleNamespace(name="___hidden___", flags=types.SimpleNamespace(value=core.DISCORD_CHANNEL_OBFUSCATED_FLAG))
+                self.assertTrue(core.is_obfuscated_channel(obf_ch))
+                self.assertEqual(core.format_channel_display_name(obf_ch), "🔒 비공개 채널")
+                core.register_plain_mention_name("channel", 987654321, "___hidden___")
+                self.assertNotIn(987654321, getattr(core, "_PLAIN_CHANNEL_NAMES", {}))
+
+                # 6) 4 polished SafeLayoutViews
+                tp_no_thumb = tickets_cog.TicketPanelV2View(title="문의", description="안내", button_label="열기", thumbnail_url=None)
+                tp_c0 = tp_no_thumb.to_components()[0]
+                self.assertEqual(tp_c0["components"][0]["type"], 9)
+                self.assertEqual(tp_c0["components"][0]["accessory"]["type"], 2)
+                self.assertFalse(any(k.get("type") == 1 for k in tp_c0["components"]))
+
+                tc_sum = tickets_cog.TicketCloseSummaryV2View(close_embed=discord.Embed(title="종료", description="완료"))
+                tc_btns = [b for k in tc_sum.to_components()[0]["components"] if k.get("type") == 1 for b in k["components"]]
+                del_btn = next(b for b in tc_btns if "삭제" in b.get("label", ""))
+                self.assertEqual(del_btn["style"], discord.ButtonStyle.danger.value)
+
+                rr_roles = [{"role_id": 100 + i, "role_name": f"역할{i}", "emoji": "🎭"} for i in range(7)]
+                rr_v = roles_cog.ReactionRolePanelV2View(rr_roles, title="많은 역할")
+                self.assertTrue(any(k.get("type") == 24 for k in rr_v.to_components()[0]["components"]))
+                rr_v._v2_collapsible_disabled = True
+                self.assertFalse(any(k.get("type") == 24 for k in rr_v.to_components()[0]["components"]))
+
+                ann_v = logger_cog.AnnouncementV2View(
+                    "공지", "내용", banner_url="https://example.com/b.png", banner_description="배너 설명", spoiler=True
+                )
+                ann_c0 = ann_v.to_components()[0]
+                self.assertTrue(ann_c0["spoiler"])
+                ann_mg = next(k for k in ann_c0["components"] if k.get("type") == 12)
+                self.assertEqual(ann_mg["items"][0]["description"], "배너 설명")
+
+                # 7) 20 MiB upload constants & @core.user_installable_command contexts
+                self.assertEqual(core.DISCORD_DEFAULT_UPLOAD_LIMIT_BYTES, 20 * 1024 * 1024)
+                self.assertEqual(bot_mod.MAX_BOT_BANNER_BYTES, 20 * 1024 * 1024)
+                self.assertEqual(up_cog.MAX_CDN_DOWNLOAD_BYTES, 20 * 1024 * 1024)
+                self.assertEqual(tickets_cog._TICKET_MAX_UPLOAD_BYTES, 20 * 1024 * 1024)
+
+                for cmd_obj in (
+                    help_cog.HelpCog.help_cmd,
+                    eco_cog.ProfileCardStandaloneCog.profile_card_slash,
+                    gacha_cog.GachaCog.proseka_pull_cmd,
+                    gacha_cog.GachaCog.card_pokedex_cmd,
+                    gacha_cog.GachaCog.event_forecast_cmd,
+                    gacha_cog.GachaCog.proseka_event_cmd,
+                    stats_cog.StatsCog.sponsor_cmd,
+                    stats_cog.StatsCog.invite_cmd,
+                    stats_cog.StatsCog.terms_privacy_cmd,
+                    stats_cog.StatsCog.accurate_weather_cmd,
+                    fish_cog.FishingStandaloneCog.slash_fishing_ranking_standalone,
+                ):
+                    self.assertTrue(cmd_obj.allowed_installs.user, f"{cmd_obj.name} should allow user install")
+                    self.assertTrue(cmd_obj.allowed_contexts.dm_channel, f"{cmd_obj.name} should allow DM context")
+            finally:
+                core._V2_COLOR_PICKER_DISABLED_UNTIL = orig_cp_until
                 core._V2_OVERFLOW_DISABLED_UNTIL = orig_ov_until
                 core._V2_COLLAPSIBLE_DISABLED_UNTIL = orig_co_until
 

@@ -1113,6 +1113,7 @@ class NumberBaseballView(core.SafeView):
 
 class LiarGameView(core.SafeView):
     """3~10명 파티용 라이어 게임 (에페메럴 역할/제시어 확인 + 라이어 공개)"""
+    _v2_hero_cta = ("btn_join",)
 
     def __init__(self, host: discord.abc.User):
         super().__init__(timeout=600)
@@ -1197,10 +1198,27 @@ class LiarGameView(core.SafeView):
         if interaction.user.id not in self.players:
             return await core.safe_send_response(interaction, "❌ 이번 라운드 참가자만 역할을 확인할 수 있습니다.", ephemeral=True)
         if interaction.user.id == self.liar_id:
-            msg = f"🎭 **당신은 라이어(LIAR)입니다!**\n• 주제: **`{self.category}`**\n• 제시어를 모르는 척 자연스럽게 대화에 섞여 보세요!"
+            role_embed = discord.Embed(
+                title="🎭 비밀 역할 확인 (눌러서 공개)",
+                description=(
+                    f"**당신은 라이어(LIAR)입니다!**\n"
+                    f"• 주제: **`{self.category}`**\n"
+                    f"• 제시어를 모르는 척 자연스럽게 대화에 섞여 보세요!"
+                ),
+                color=discord.Color.red(),
+            )
         else:
-            msg = f"🕵️ **당신은 시민입니다!**\n• 주제: **`{self.category}`**\n• 제시어: **`{self.word}`**\n• 라이어가 눈치채지 못하게 설명하며 라이어를 찾아내세요!"
-        await core.safe_send_response(interaction, msg, ephemeral=True)
+            role_embed = discord.Embed(
+                title="🕵️ 비밀 역할 확인 (눌러서 공개)",
+                description=(
+                    f"**당신은 시민입니다!**\n"
+                    f"• 주제: **`{self.category}`**\n"
+                    f"• 제시어: **`{self.word}`**\n"
+                    f"• 라이어가 눈치채지 못하게 설명하며 라이어를 찾아내세요!"
+                ),
+                color=discord.Color.teal(),
+            )
+        await core.safe_send_response(interaction, embed=role_embed, ephemeral=True, spoiler=True)
 
     @discord.ui.button(label="🎭 공개", style=discord.ButtonStyle.danger, row=0)
     async def btn_reveal(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1328,6 +1346,7 @@ class BingoGameView(core.SafeView):
 
 
 class MiniBattleHubView(core.SafeView):
+    _v2_hero_cta = ("btn_dice_free",)
     def __init__(self, user: Optional[discord.abc.User] = None):
         super().__init__(timeout=300)
         self.user = user

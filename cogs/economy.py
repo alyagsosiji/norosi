@@ -545,6 +545,9 @@ class ProfileCustomHexModal(core.SafeModal, title="🎨 프로필 카드 배경 
     _modal_field_descriptions = {
         "hex_input": "#을 포함한 6자리 색상 코드를 입력하세요. (예: #FF6B9D, #38BDF8)",
     }
+    _modal_color_pickers = {
+        "hex_input": {"required": False},
+    }
     hex_input = discord.ui.TextInput(
         label="6자리 HEX 색상 코드 (비우면 자동 색상)",
         placeholder="예: #FF7EB6 또는 38BDF8",
@@ -560,7 +563,7 @@ class ProfileCustomHexModal(core.SafeModal, title="🎨 프로필 카드 배경 
 
     async def on_submit(self, interaction: discord.Interaction):
         await core.safe_defer(interaction, ephemeral=True)
-        raw = str(self.hex_input.value or "").strip()
+        raw = self.extract_color_picker_hex(interaction, self.hex_input) or str(self.hex_input.value or "").strip()
         ok, msg = await asyncio.to_thread(
             economy_core.set_profile_card_custom,
             interaction.user.id,
@@ -1398,6 +1401,7 @@ class ProfileCardStandaloneCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    @core.user_installable_command
     @app_commands.command(name="프로필카드", description="🪪 프로세카·원신·스타레일·낚시·생활·칭호·배지 프로필 카드를 생성합니다.")
     @app_commands.describe(유저="조회할 서버 멤버 (미입력 시 본인)")
     async def profile_card_slash(self, interaction: discord.Interaction, 유저: Optional[discord.Member] = None):

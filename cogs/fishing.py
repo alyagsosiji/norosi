@@ -391,6 +391,7 @@ class FishingBaitSelect(discord.ui.Select):
 
 class FishingCastView(core.SafeView):
     """무결점 낚시 출조 & 입질 타이밍 미니게임 뷰"""
+    _v2_overflow_in_header_section = True
     _v2_overflow_menus = (
         {
             "row": 4,
@@ -2489,6 +2490,7 @@ class FishingPokedexSortSelect(discord.ui.Select):
 
 
 class FishingPokedexView(core.SafeView):
+    _v2_hero_cta = ("btn_search",)
     def __init__(
         self,
         user: discord.abc.User,
@@ -4050,6 +4052,13 @@ class FishingPokedexMilestoneView(core.SafeView):
 # 8. 주말 낚시 대회 & 계절 한정 어종 토너먼트 View (#8)
 # ==========================================
 class FishingTournamentStartModal(core.SafeModal, title="🏆 커스텀 낚시 대회 개최 설정"):
+    _modal_intro = '경기 방식·서식지·진행 시간을 정해 커스텀 낚시 대회를 개최합니다.'
+    _modal_field_descriptions = {
+        'mode_radio': '최대 크기·총 중량 등 순위 집계 방식을 선택하세요.',
+        'habitat_select': '대회가 열릴 낚시 서식지를 선택하세요.',
+        'duration_select': '낚시 대회 진행 시간을 선택하세요.',
+        'title_input': '대회 안내 카드에 표시할 제목입니다. (선택)',
+    }
     def __init__(self, parent_view: Optional["FishingTournamentView"] = None, guild_id: int = 0):
         super().__init__()
         self.parent_view = parent_view
@@ -5872,6 +5881,7 @@ class FishingStandaloneCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    @core.user_installable_command
     @app_commands.command(name="낚시랭킹", description="🏆 전 서버 통합 물고기 최대 크기(cm)·무게(kg)·도감 순위 보드 및 랭커 상세 정보 조회")
     @app_commands.describe(
         기준="정렬 기준 (최대 길이 / 최대 무게 / 도감)",

@@ -1026,6 +1026,7 @@ class OtherLifeCollectionView(core.SafeView):
 # 3-B. 현재 생애 전체 일대기 & 전환점 View
 # ==========================================
 class OtherLifeChronicleView(core.SafeView):
+    _v2_hero_cta = ("back",)
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     def __init__(
@@ -1295,6 +1296,7 @@ class OtherLifeRankingView(core.SafeView):
 # 5. 메인 인터랙티브 플레이 View
 # ==========================================
 class OtherLifeGameView(core.SafeView):
+    _v2_overflow_in_header_section = True
     _v2_overflow_menus = (
         {
             'groups': (

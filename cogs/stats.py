@@ -666,7 +666,7 @@ def build_server_stats_embed(
         for vc in active_voice_chs[:3]:
             vh = sum(1 for m in vc.members if not getattr(m, "bot", False))
             vb = sum(1 for m in vc.members if getattr(m, "bot", False))
-            vc_ch_parts.append(f"`#{vc.name}` (👤{vh} · 🤖{vb})" if vb > 0 else f"`#{vc.name}` (👤{vh}명)")
+            vc_nm = core.format_channel_display_name(vc); vc_ch_parts.append(f"`#{vc_nm}` (👤{vh} · 🤖{vb})" if vb > 0 else f"`#{vc_nm}` (👤{vh}명)")
         vc_ch_names = ", ".join(vc_ch_parts)
     else:
         vc_active_str = "🔇 현재 음성 채널 통화 멤버 없음 (`👤 0명` · `🤖 0개`)"
@@ -724,7 +724,7 @@ def build_server_stats_embed(
         ):
             excluded_channel_msgs_cnt += c_cnt
         else:
-            ch_name = f"#{ch_obj.name}" if getattr(ch_obj, "name", None) else c.get("name", "#채널")
+            ch_name = f"#{core.format_channel_display_name(ch_obj)}" if getattr(ch_obj, "name", None) else c.get("name", "#채널")
             included_channel_entries.append({"name": ch_name, "count": c_cnt})
 
     try:
@@ -767,7 +767,7 @@ def build_server_stats_embed(
     else:
         display_channels = []
         for ch in included_text_chs[:3]:
-            display_channels.append({"name": f"#{ch.name}", "count": 0, "percent": 0.0})
+            display_channels.append({"name": f"#{core.format_channel_display_name(ch)}", "count": 0, "percent": 0.0})
         if not display_channels:
             display_channels.append({"name": "#채널없음", "count": 0, "percent": 0.0})
 
@@ -2033,6 +2033,14 @@ GAME_EMOJIS = {
 
 
 class RecruitEditModal(core.SafeModal, title="✏️ 파티 모집 정보 수정"):
+    _modal_intro = '진행 중인 파티/팀원 모집 카드의 내용을 수정합니다.'
+    _modal_field_descriptions = {
+        'game_input': '모집할 게임 또는 활동명을 입력하세요.',
+        'capacity_select': '목표 모집 인원수를 선택하세요.',
+        'goal_input': '목표 콘텐츠 또는 티어 조건을 입력하세요. (선택)',
+        'departure_input': '출발 예정 시간을 입력하세요. (선택)',
+        'memo_input': '참가자에게 전할 추가 안내 문구입니다. (선택)',
+    }
     def __init__(self, lobby_view: "RecruitLobbyView"):
         super().__init__()
         self.lobby_view = lobby_view
@@ -2504,6 +2512,14 @@ _RECRUIT_VOICE_LABELS: dict[str, str] = {
 
 
 class RecruitModal(core.SafeModal, title="🎮 파티 / 팀원 모집 작성"):
+    _modal_intro = '새 파티/팀원 모집 카드를 작성해 현재 채널에 게시합니다.'
+    _modal_field_descriptions = {
+        'game_input': '모집할 게임 또는 활동명을 입력하세요.',
+        'capacity_select': '목표 모집 인원수를 선택하세요.',
+        'goal_input': '목표 콘텐츠 또는 조건을 입력하세요. (선택)',
+        'voice_radio': '음성 채팅 사용 여부를 선택하세요.',
+        'memo_input': '참가자에게 전할 추가 메모입니다. (선택)',
+    }
     def __init__(self):
         super().__init__()
         self.game_input = discord.ui.TextInput(
@@ -2660,6 +2676,11 @@ def build_sponsor_hall_of_fame_embed(bot_user: Optional[discord.abc.User] = None
 
 
 class SupporterHallOfFameModal(core.SafeModal, title="✍️ 명예 서포터 전당 메시지 & 공개 설정"):
+    _modal_intro = '후원자 명예의 전당에 표시할 한마디 메시지와 공개 여부를 설정합니다.'
+    _modal_field_descriptions = {
+        'public_checkbox': '체크 시 명예의 전당에 닉네임과 메시지를 공개합니다.',
+        'msg_input': '전당에 남길 감사/응원 메시지를 입력하세요. (선택)',
+    }
     def __init__(self, sponsor_view: "SponsorView", cur_status: dict):
         super().__init__()
         self.sponsor_view = sponsor_view
@@ -2853,6 +2874,7 @@ async def _is_stats_bot_owner(bot, user: Optional[discord.abc.User]) -> bool:
 
 
 class SupporterCustomModal(core.SafeModal, title="💖 [봇주인] 후원자 칭호·배지·만료일 설정"):
+    _modal_intro = '[봇주 전용] 후원자의 전용 칭호·배지·이모지·메모를 커스텀 설정합니다.'
     _modal_field_descriptions = {
         "target_id_input": "후원 혜택을 부여할 대상 이용자의 Discord 유저 ID입니다.",
         "custom_title_input": "프로필과 명예의 전당에 표시할 전용 칭호입니다.",
@@ -4328,7 +4350,7 @@ class StatsCog(commands.Cog):
             bucket["bot_count"] += 1
         else:
             ch_id = str(message.channel.id)
-            ch_name = f"#{message.channel.name}" if hasattr(message.channel, "name") else "#채널"
+            ch_name = f"#{core.format_channel_display_name(message.channel)}" if hasattr(message.channel, "name") else "#채널"
             hour_str = str(now_kst.hour)
             bucket["count"] += 1
             ch_entry = bucket["channels"].get(ch_id)
@@ -5052,7 +5074,7 @@ class StatsCog(commands.Cog):
     async def prefix_bot_status(self, ctx: commands.Context, mode_arg: Optional[str] = None):
         """[봇 주인 전용] !봇상태 [상세|요약] — 호스트 시스템 리소스·접속 서버 목록·최근 로그 상태를 진단합니다."""
         if not await self.bot.is_bot_owner_user(ctx.author):
-            await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+            await core.send_v2(ctx, content="❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
             return
         norm = (mode_arg or "").strip().lower()
         selected_mode = "summary" if norm in ("요약", "간단", "간략", "summary", "short", "compact", "s") else "detailed"
@@ -5060,6 +5082,7 @@ class StatsCog(commands.Cog):
         view = BotStatusRefreshView(self, ctx.author.id, mode=selected_mode)
         await core.send_v2(ctx, embed=embed, view=view)
 
+    @core.user_installable_command
     @app_commands.command(name="후원", description="💖 팀 봉화 (소유주 : 아시) 후원 안내 및 후원자 전용 치장 혜택·법적 고지를 확인합니다.")
     async def sponsor_cmd(self, interaction: discord.Interaction):
         embed = build_sponsor_embed(self.bot.user)
@@ -5152,7 +5175,7 @@ class StatsCog(commands.Cog):
     ):
         """👑 [봇 주인 전용] 후원자 등급 및 칭호·배지 대시보드 패널을 엽니다."""
         if not await _is_stats_bot_owner(self.bot, ctx.author):
-            await ctx.send("❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
+            await core.send_v2(ctx, content="❌ 이 명령어는 **👑 봇 주인(소유자)** 만 사용할 수 있습니다.", delete_after=5)
             return
         target_uid = int(target.id) if target else None
         notice_msg = ""
@@ -5186,12 +5209,14 @@ class StatsCog(commands.Cog):
         embed = await asyncio.to_thread(view.build_embed, notice_msg)
         await core.send_v2(ctx, embed=embed, view=view)
 
+    @core.user_installable_command
     @app_commands.command(name="초대", description="🤖 norosi 봇 초대 링크와 서포트 서버 안내를 확인합니다.")
     async def invite_cmd(self, interaction: discord.Interaction):
         embed = build_invite_embed(self.bot.user)
         view = InviteHubView(self.bot.user)
         await core.safe_send_response(interaction, embed=embed, view=view, ephemeral=False)
 
+    @core.user_installable_command
     @app_commands.command(name="약관", description="📜 서비스 이용약관·개인정보 처리방침·저작권·운영 정책을 확인합니다.")
     async def terms_privacy_cmd(self, interaction: discord.Interaction):
         view = TermsPrivacyView(tab="tos")
@@ -5250,6 +5275,7 @@ class StatsCog(commands.Cog):
     # ==========================================
     # 카테고리 4 - 2: /날씨 (실시간 기상 & 미세먼지 & 시간별 강수 예보)
     # ==========================================
+    @core.user_installable_command
     @app_commands.command(name="날씨", description="지역별 실시간 기온, 체감온도, 미세먼지, 시간별 강수확률을 조회합니다.")
     @app_commands.describe(지역="조회할 지역 이름 (예: 서울, 강남, 부산, 제주, 도쿄)")
     async def accurate_weather_cmd(
@@ -5497,7 +5523,7 @@ class StatsCog(commands.Cog):
                     continue
                 ch_info = {
                     "id": ch.id,
-                    "name": ch.name,
+                    "name": core.format_channel_display_name(ch),
                     "type": str(ch.type),
                     "position": ch.position,
                     "category": ch.category.name if ch.category else None,
@@ -5998,6 +6024,11 @@ class WordChainGameView(core.SafeView):
 
 
 class WordChainCustomSetupModal(core.SafeModal, title="⚙️ 끝말잇기 맞춤 설정 (유저대결 / 시작단어)"):
+    _modal_intro = '끝말잇기 대결 상대 유저와 첫 시작 단어를 직접 지정합니다.'
+    _modal_field_descriptions = {
+        'opp_select': '대결할 상대 멤버를 선택하세요. 비우면 AI/자유 대결입니다.',
+        'word_input': '게임을 시작할 첫 단어를 입력하세요. (선택)',
+    }
     def __init__(self, game_view: Optional[WordChainGameView] = None):
         super().__init__()
         self.game_view = game_view
@@ -6184,6 +6215,10 @@ class RussianRouletteView(core.SafeView):
 
 
 class RouletteCustomSetupModal(core.SafeModal, title="🔫 러시안룰렛 탄환 수 설정"):
+    _modal_intro = '러시안룰렛 실탄 수를 선택해 긴장감 있는 게임을 시작합니다.'
+    _modal_field_descriptions = {
+        'bullets_radio': '약실(6칸)에 장전할 탄환 개수를 선택하세요.',
+    }
     def __init__(self, parent_view: Optional[RussianRouletteView] = None):
         super().__init__()
         self.parent_view = parent_view
@@ -6631,6 +6666,14 @@ class SuggestionResultV2View(core.SafeLayoutView):
 
 
 class SuggestionSubmitModal(core.SafeModal):
+    _modal_intro = '건의사항이나 버그 제보를 작성해 개발팀에 안전하게 전달합니다.'
+    _modal_field_descriptions = {
+        'sugg_title': '건의 또는 버그 제보의 핵심 제목을 입력하세요.',
+        'sugg_email': '답변이 필요한 경우 연락처를 입력하세요. (선택)',
+        'sugg_content': '재현 방법이나 개선 아이디어를 자세히 작성해 주세요.',
+        'sugg_file_upload': '스크린샷이나 로그 파일을 첨부할 수 있습니다. (선택)',
+        'sugg_media_url': '참고 이미지 또는 영상 URL을 입력할 수 있습니다. (선택)',
+    }
     def __init__(
         self,
         bot,
@@ -6783,6 +6826,7 @@ class SuggestionSubmitModal(core.SafeModal):
 
 
 class SuggestionTypeSelectView(core.SafeView):
+    _v2_hero_cta = ("public_btn",)
     def __init__(
         self,
         bot=None,

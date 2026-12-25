@@ -297,10 +297,10 @@ class ServerLogCategoryFocusSelect(discord.ui.Select):
             cat_ch = ch_map.get(key)
             if cat_ch:
                 ch_obj = parent_view.guild.get_channel(cat_ch) if parent_view.guild else None
-                ch_tag = f"전용 #{ch_obj.name}" if ch_obj else f"전용 ID:{cat_ch}"
+                ch_tag = f"전용 #{core.format_channel_display_name(ch_obj)}" if ch_obj else f"전용 ID:{cat_ch}"
             elif base_ch:
                 ch_obj = parent_view.guild.get_channel(base_ch) if parent_view.guild else None
-                ch_tag = f"기본 #{ch_obj.name}" if ch_obj else "기본 채널 공유"
+                ch_tag = f"기본 #{core.format_channel_display_name(ch_obj)}" if ch_obj else "기본 채널 공유"
             else:
                 ch_tag = "채널 미지정"
 
@@ -609,6 +609,10 @@ class ServerLogSubEventSelect(discord.ui.Select):
 
 
 class ServerLogConfigModal(core.SafeModal, title="⚙️ 서버 7대 카테고리 감사 로그 설정"):
+    _modal_intro = '서버 감사 로그로 감지하고 기록할 7대 카테고리 이벤트를 선택합니다.'
+    _modal_field_descriptions = {
+        'events_group': '활성화할 감사 로그 카테고리를 체크하세요.',
+    }
     def __init__(self, parent_view, guild_cfg: dict):
         super().__init__()
         self.parent_view = parent_view
@@ -760,7 +764,7 @@ class ServerLogHubView(core.SafeView):
             return "*(미지정)*"
         ch_obj = self.guild.get_channel(ch_id) if self.guild else None
         if ch_obj:
-            return f"{ch_obj.mention} (`#{ch_obj.name}`)"
+            return f"{ch_obj.mention} (`#{core.format_channel_display_name(ch_obj)}`)"
         return f"<#{ch_id}> (`ID: {ch_id}`)"
 
     def rebuild_components(self):
@@ -1160,7 +1164,7 @@ class ServerLogHubView(core.SafeView):
             description=(
                 f"👮 **실행 관리자:** {interaction.user.mention} (`{interaction.user.display_name}` / **ID: `{interaction.user.id}`**)\n"
                 f"📂 **테스트 카테고리:** **{cat_label}** ({cat_desc})\n"
-                f"📡 **수신 채널:** {target_ch.mention} (`#{target_ch.name}`)"
+                f"📡 **수신 채널:** {target_ch.mention} (`#{core.format_channel_display_name(target_ch)}`)"
             ),
             color=discord.Color.from_rgb(0, 204, 221),
             timestamp=datetime.datetime.now(core.KST),
@@ -2214,7 +2218,7 @@ async def _fetch_bot_avatar_bytes(bot: Any = None, guild: discord.Guild | None =
         return None
     try:
         raw = await asyncio.wait_for(read_fn(), timeout=5.0)
-        if isinstance(raw, (bytes, bytearray)) and 0 < len(raw) <= 8 * 1024 * 1024:
+        if isinstance(raw, (bytes, bytearray)) and 0 < len(raw) <= 10 * 1024 * 1024:
             data = bytes(raw)
             if cache_key:
                 if len(_LOG_WEBHOOK_AVATAR_BYTES_CACHE) >= 10:
@@ -2464,17 +2468,13 @@ class _ServerLogChannelDispatcher:
             )
             if not has_native_avatar and wh_avatar:
                 wh_kwargs["avatar_url"] = wh_avatar
-            if content is not None:
-                wh_kwargs["content"] = content
-            if embed is not None:
-                wh_kwargs["embed"] = embed
             if thread_obj is not None:
                 wh_kwargs["thread"] = thread_obj
             wh_kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
             wh_kwargs.setdefault("wait", True)
 
             try:
-                sent = await wh.send(**wh_kwargs)
+                sent = await core.send_webhook_v2(wh, content=content, embed=embed, **wh_kwargs)
                 self.last_delivery_mode = "webhook"
                 _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(self._ch, "id", None))
                 _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
@@ -2494,7 +2494,7 @@ class _ServerLogChannelDispatcher:
                     elif wh_avatar:
                         wh_kwargs["avatar_url"] = wh_avatar
                     try:
-                        sent = await fresh_wh.send(**wh_kwargs)
+                        sent = await core.send_webhook_v2(fresh_wh, content=content, embed=embed, **wh_kwargs)
                         self.last_delivery_mode = "webhook"
                         _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(self._ch, "id", None))
                         _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
@@ -2522,7 +2522,7 @@ class _ServerLogChannelDispatcher:
                     timestamp=datetime.datetime.now(core.KST),
                 )
                 try:
-                    await self._ch.send(embed=notice_embed)
+                    await core.send_v2(self._ch, embed=notice_embed)
                 except Exception:
                     pass
         return None
@@ -3298,7 +3298,7 @@ class LoggerCog(commands.Cog):
         embed = discord.Embed(
             title="🚀 [👑 봇 주인 전용] GitHub 알림 채널 설정 완료",
             description=(
-                f"• 📢 **수신 채널:** {target_ch.mention} (`#{target_ch.name}`)\n"
+                f"• 📢 **수신 채널:** {target_ch.mention} (`#{core.format_channel_display_name(target_ch)}`)\n"
                 f"• 👥 **멘션 역할:** {역할멘션.mention if 역할멘션 else '지정 안함'}\n"
                 f"• 🌐 **연동 서버:** 총 `{total_linked}개` 채널\n\n"
                 f"### 📋 GitHub Webhook 설정\n"
@@ -3372,7 +3372,7 @@ class LoggerCog(commands.Cog):
                     title="🔊 음성 채널 입장",
                     description=(
                         f"{user_info}\n"
-                        f"📢 **입장 채널:** {after.channel.mention} (`#{after.channel.name}` · 현재 `{ch_cnt}명`)"
+                        f"📢 **입장 채널:** {after.channel.mention} (`#{core.format_channel_display_name(after.channel)}` · 현재 `{ch_cnt}명`)"
                     ),
                     color=discord.Color.green(),
                     timestamp=now_kst,
@@ -3396,7 +3396,7 @@ class LoggerCog(commands.Cog):
                     title="🔇 음성 채널 퇴장",
                     description=(
                         f"{user_info}\n"
-                        f"📢 **퇴장 채널:** {before.channel.mention} (`#{before.channel.name}`)"
+                        f"📢 **퇴장 채널:** {before.channel.mention} (`#{core.format_channel_display_name(before.channel)}`)"
                         f"{dur_line}"
                     ),
                     color=discord.Color.red(),
@@ -3416,8 +3416,8 @@ class LoggerCog(commands.Cog):
                     title="🔄 음성 채널 이동",
                     description=(
                         f"{user_info}\n"
-                        f"🔴 **이전 채널:** {before.channel.mention} (`#{before.channel.name}`)\n"
-                        f"🟢 **이동 채널:** {after.channel.mention} (`#{after.channel.name}`)"
+                        f"🔴 **이전 채널:** {before.channel.mention} (`#{core.format_channel_display_name(before.channel)}`)\n"
+                        f"🟢 **이동 채널:** {after.channel.mention} (`#{core.format_channel_display_name(after.channel)}`)"
                     ),
                     color=discord.Color.blue(),
                     timestamp=now_kst,
@@ -3471,7 +3471,7 @@ class LoggerCog(commands.Cog):
                             title="📺 음성 채널 미디어/발언 상태 변경",
                             description=(
                                 f"{user_info}\n"
-                                f"📢 **음성 채널:** {after.channel.mention} (`#{after.channel.name}`)"
+                                f"📢 **음성 채널:** {after.channel.mention} (`#{core.format_channel_display_name(after.channel)}`)"
                                 f"{sup_mod_line}\n"
                                 + "\n".join(stream_changes)
                             ),
@@ -3524,7 +3524,7 @@ class LoggerCog(commands.Cog):
                         title="🔇 음성 채널 서버 강제 음소거 조치",
                         description=(
                             f"{user_info}\n"
-                            f"📢 **음성 채널:** {after.channel.mention} (`#{after.channel.name}`)"
+                            f"📢 **음성 채널:** {after.channel.mention} (`#{core.format_channel_display_name(after.channel)}`)"
                             f"{mod_line}\n"
                             + "\n".join(mod_voice_changes)
                         ),
@@ -4891,7 +4891,7 @@ class LoggerCog(commands.Cog):
         embed = discord.Embed(
             title="➕ 채널 생성",
             description=(
-                f"📢 **생성된 채널:** {channel.mention} (`#{channel.name}` / **ID: `{channel.id}`**)\n"
+                f"📢 **생성된 채널:** {channel.mention} (`#{core.format_channel_display_name(channel)}` / **ID: `{channel.id}`**)\n"
                 f"🏷️ **채널 유형:** `{ch_type_kr}`"
                 f"{cat_line}"
                 f"{topic_line}"
@@ -4972,7 +4972,7 @@ class LoggerCog(commands.Cog):
         embed = discord.Embed(
             title="➖ 채널 삭제",
             description=(
-                f"📢 **삭제된 채널:** `#{channel.name}` (**ID: `{channel.id}`**)\n"
+                f"📢 **삭제된 채널:** `#{core.format_channel_display_name(channel)}` (**ID: `{channel.id}`**)\n"
                 f"🏷️ **채널 유형:** `{ch_type_kr}`"
                 f"{cat_line}"
                 f"{mod_line}"
@@ -4999,7 +4999,7 @@ class LoggerCog(commands.Cog):
 
         changes = []
         if before.name != after.name:
-            changes.append(f"• **채널 이름:** `#{before.name}` ➡️ `#{after.name}`")
+            changes.append(f"• **채널 이름:** `#{core.format_channel_display_name(before)}` ➡️ `#{core.format_channel_display_name(after)}`")
         if hasattr(before, "topic") and hasattr(after, "topic") and before.topic != after.topic:
             b_top = f"`{before.topic[:120]}`" if before.topic else "(없음)"
             a_top = f"`{after.topic[:120]}`" if after.topic else "(없음)"
@@ -5908,6 +5908,13 @@ def build_announcement_embed(
 
 
 class AnnouncementEditModal(core.SafeModal):
+    _modal_intro = '발송할 공지사항의 제목·본문·배너 이미지를 수정합니다.'
+    _modal_field_descriptions = {
+        'title_input': '공지 카드 상단 제목을 입력하세요.',
+        'content_input': '공지 본문 내용을 입력하세요. (마크다운 지원)',
+        'banner_upload': '배너 이미지를 파일로 직접 업로드할 수 있습니다. (선택)',
+        'banner_input': '외부 배너 이미지 URL을 입력할 수 있습니다. (선택)',
+    }
     def __init__(self, parent_view: "AnnouncementPreviewView", current_title: str, current_content: str, current_banner: str = None):
         super().__init__(title="✏️ 공지사항 수정")
         self.parent_view = parent_view
@@ -5978,7 +5985,9 @@ class AnnouncementV2View(core.SafeLayoutView):
         guild_icon_url: Optional[str] = None,
         author_name: str = "",
         banner_url: Optional[str] = None,
+        banner_description: Optional[str] = None,
         mention_content: Optional[str] = None,
+        spoiler: bool = False,
     ):
         items: list[discord.ui.Item] = []
         if mention_content:
@@ -5994,13 +6003,14 @@ class AnnouncementV2View(core.SafeLayoutView):
         items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
         items.append(discord.ui.TextDisplay(str(content or "-")[:3200]))
         if isinstance(banner_url, str) and banner_url.startswith(("http://", "https://", "attachment://")):
-            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(banner_url)))
+            g_desc = str(banner_description).strip()[:1024] if banner_description and str(banner_description).strip() else None
+            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(banner_url, description=g_desc)))
         footer_parts = [p for p in (f"작성: {author_name}" if author_name else "", guild_name) if p]
         if footer_parts:
             items.append(discord.ui.TextDisplay(f"-# {' · '.join(footer_parts)}"))
 
         super().__init__(timeout=None)
-        self.add_item(discord.ui.Container(*items, accent_color=accent_color))
+        self.add_item(discord.ui.Container(*items, accent_color=accent_color, spoiler=bool(spoiler)))
 
 
 class AnnouncementPreviewView(core.SafeView):
@@ -6196,7 +6206,7 @@ class AnnouncementPreviewView(core.SafeView):
             for ch in raw_channels[:25]:
                 is_selected = bool(self.target_channel and ch.id == self.target_channel.id)
                 ch_options.append(discord.SelectOption(
-                    label=f"#{ch.name}"[:100],
+                    label=f"#{core.format_channel_display_name(ch)}"[:100],
                     value=str(ch.id),
                     description="[현재 선택된 채널]" if is_selected else None,
                     default=is_selected

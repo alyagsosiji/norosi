@@ -254,7 +254,7 @@ async def _fetch_sticky_bot_avatar_bytes(bot: Any = None, guild: discord.Guild |
         return None
     try:
         raw = await asyncio.wait_for(read_fn(), timeout=5.0)
-        if isinstance(raw, (bytes, bytearray)) and 0 < len(raw) <= 8 * 1024 * 1024:
+        if isinstance(raw, (bytes, bytearray)) and 0 < len(raw) <= 10 * 1024 * 1024:
             data = bytes(raw)
             if cache_key:
                 if len(_STICKY_WEBHOOK_AVATAR_BYTES_CACHE) >= 10:
@@ -399,7 +399,8 @@ async def _send_sticky_via_webhook(
     )
     if wh is not None:
         wh_avatar = _clean_sticky_webhook_avatar_url(_resolve_sticky_bot_avatar_asset(bot=bot, guild=g))
-        wh_kwargs: dict[str, Any] = dict(_build_sticky_payload(cfg))
+        use_embed = bool(cfg.get("use_embed", True))
+        wh_kwargs: dict[str, Any] = {}
         wh_kwargs["username"] = STICKY_WEBHOOK_NAME
         has_native_avatar = (
             getattr(wh, "avatar", None) is not None
@@ -412,8 +413,18 @@ async def _send_sticky_via_webhook(
         wh_kwargs["allowed_mentions"] = discord.AllowedMentions.none()
         wh_kwargs["wait"] = True
 
+        async def _send_once(target_wh: Any, kw: dict[str, Any]) -> Any:
+            if use_embed:
+                return await core.send_webhook_v2(
+                    target_wh,
+                    embed=_build_sticky_embed(cfg),
+                    silent=True,
+                    **kw,
+                )
+            return await target_wh.send(content=_build_sticky_text(cfg), silent=True, **kw)
+
         try:
-            sent = await wh.send(**wh_kwargs)
+            sent = await _send_once(wh, wh_kwargs)
             _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(channel, "id", None))
             _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
             return sent, "webhook"
@@ -431,7 +442,7 @@ async def _send_sticky_via_webhook(
                 elif wh_avatar:
                     wh_kwargs["avatar_url"] = wh_avatar
                 try:
-                    sent = await fresh_wh.send(**wh_kwargs)
+                    sent = await _send_once(fresh_wh, wh_kwargs)
                     _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(channel, "id", None))
                     _STICKY_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
                     return sent, "webhook"
@@ -513,6 +524,15 @@ async def _edit_sticky_message(
         wh = await _get_or_create_sticky_webhook(base_channel, g, bot=bot, bot_user_id=bot_uid)
         if wh is not None and callable(getattr(wh, "edit_message", None)):
             thread_kw = {"thread": thread_obj} if thread_obj is not None else {}
+            if bool(cfg.get("use_embed", True)):
+                try:
+                    v2_payload = core.build_v2_edit_kwargs(embed=_build_sticky_embed(cfg), content=None)
+                    await wh.edit_message(int(message_id), **v2_payload, **thread_kw)
+                    return True
+                except discord.HTTPException:
+                    pass
+                except Exception:
+                    pass
             try:
                 await wh.edit_message(int(message_id), **payload, **thread_kw)
                 return True
@@ -601,6 +621,14 @@ def _build_relay_completed_embed(completed: dict) -> discord.Embed:
 # 1. 📌 고정 메시지 설정 모달 (#8)
 # ==========================================
 class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설정"):
+    _modal_intro = '채팅이 올라와도 채널 맨 아래에 항상 유지될 자동 고정 메시지를 설정합니다.'
+    _modal_field_descriptions = {
+        'title_input': '고정 메시지 상단에 표시할 제목입니다. 비우면 본문만 표시됩니다.',
+        'content_input': '채널 하단에 반복 게시할 안내 본문 내용을 입력하세요.',
+        'interval_input': '재게시 주기 메시지 수입니다. (1 = 매 메시지마다)',
+        'delay_input': '마지막 채팅 후 대기 시간(초)입니다. (0 = 즉시 갱신)',
+        'embed_checkbox': '체크 시 V2 카드 형식으로, 해제 시 일반 텍스트로 전송합니다.',
+    }
     def __init__(
         self,
         channel: discord.abc.GuildChannel,
@@ -3227,8 +3255,9 @@ class EventRSVPView(core.SafeView):
 
             if promoted_uid and interaction.channel:
                 try:
-                    await interaction.channel.send(
-                        f"🎉 <@{promoted_uid}>님이 **`{ev_copy['title']}`** 이벤트 대기열에서 **✅ 참가 확정**으로 자동 승격되었습니다!"
+                    await core.send_v2(
+                        interaction.channel,
+                        content=f"🎉 <@{promoted_uid}>님이 **`{ev_copy['title']}`** 이벤트 대기열에서 **✅ 참가 확정**으로 자동 승격되었습니다!"
                     )
                 except Exception:
                     pass
@@ -3292,7 +3321,8 @@ class EventRSVPView(core.SafeView):
             return
         await core.safe_defer(interaction, ephemeral=True)
         mentions = " ".join(f"<@{u}>" for u in going[:30])
-        await interaction.channel.send(
+        await core.send_v2(
+            interaction.channel,
             content=f"📣 **[{ev_copy.get('title', '이벤트')}] 참가 확정 멤버 호출!** ({interaction.user.mention})\n{mentions}",
             allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
         )
@@ -3883,12 +3913,16 @@ class WelcomeTemplateModal(core.SafeModal, title="✏️ 임베드 제목(비움
 
 
 class WelcomeBannerCardModal(core.SafeModal, title="🎨 카드 안 환영·작별 멘트 및 배너 색상 설정"):
+    _modal_intro = '환영·작별 이미지 배너의 문구와 강조 색상을 꾸밀 수 있습니다.'
     _modal_field_descriptions = {
         "welcome_sub_input": "환영 이미지 배너 내부 하단에 그려질 보조 문구입니다.",
         "goodbye_sub_input": "작별 이미지 배너 내부 하단에 그려질 보조 문구입니다.",
         "welcome_badge_input": "환영 배너 상단 배지에 표시할 짧은 라벨입니다.",
         "goodbye_badge_input": "작별 배너 상단 배지에 표시할 짧은 라벨입니다.",
         "color_input": "예: #5865F2 형식의 HEX 색상 코드를 입력하세요.",
+    }
+    _modal_color_pickers = {
+        "color_input": {"required": True, "default": "#5865F2"},
     }
     welcome_sub_input = discord.ui.TextInput(
         label="카드 안 환영 멘트 ({username} {server} {count})",
@@ -3940,7 +3974,8 @@ class WelcomeBannerCardModal(core.SafeModal, title="🎨 카드 안 환영·작�
         g_sub = (self.goodbye_sub_input.value or "").strip() or community_core.DEFAULT_GOODBYE_SUBTITLE
         w_badge = (self.welcome_badge_input.value or "").strip() or community_core.DEFAULT_WELCOME_BADGE
         g_badge = (self.goodbye_badge_input.value or "").strip() or community_core.DEFAULT_GOODBYE_BADGE
-        col_hex = community_core._normalize_hex_color(self.color_input.value or "#5865F2")
+        picked_hex = self.extract_color_picker_hex(interaction, self.color_input)
+        col_hex = community_core._normalize_hex_color(picked_hex or self.color_input.value or "#5865F2")
 
         def _save():
             with core._DATA_LOCK:

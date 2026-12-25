@@ -1509,6 +1509,7 @@ class GenshinPokedexSearchModal(core.SafeModal, title="🔍 원신 도감 이름
 
 
 class GenshinPokedexView(core.SafeView):
+    _v2_hero_cta = ("search",)
     def __init__(
         self,
         guild_id: int = 0,
