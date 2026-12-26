@@ -11503,17 +11503,110 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertIn("V2 로그", rev_txt)
                 self.assertIn("대량삭제 백업 줄: 복원 성공", rev_txt)
 
-                # 7) Privacy deletion hooks (user & guild)
+                # 7) Deleted channel discovery parser (V1 + V2, ignores live channels) & 4-source merge + selectable dropdown + autocomplete
+                cid_del_v2 = 88004
+                cid_del_discord = 88005
+                fake_guild.channels = [live_ch, audit_ch_obj]
+                fake_guild.threads = []
+                fake_guild.me = types.SimpleNamespace(guild_permissions=types.SimpleNamespace(view_audit_log=True))
+
+                async def _fake_audit_logs(**_kw):
+                    yield types.SimpleNamespace(
+                        target=types.SimpleNamespace(id=cid_del_discord, name="구음성방"),
+                        before=types.SimpleNamespace(name="구음성방"),
+                        created_at=datetime.datetime.now(datetime.timezone.utc),
+                    )
+                    yield types.SimpleNamespace(
+                        target=types.SimpleNamespace(id=cid_live, name="일반채팅"),
+                        before=types.SimpleNamespace(name="일반채팅"),
+                        created_at=datetime.datetime.now(datetime.timezone.utc),
+                    )
+
+                fake_guild.audit_logs = _fake_audit_logs
+                parsed_del = chat_archive_core.parse_deleted_channels_from_audit_messages(
+                    [
+                        types.SimpleNamespace(
+                            id=401, content="",
+                            embeds=[discord.Embed(title="➖ 채널 삭제", description=f"📢 **삭제된 채널:** `#옛자유방` (**ID: `{cid_del_v2}`**)")],
+                            components=[], created_at=datetime.datetime.now(datetime.timezone.utc),
+                        ),
+                        types.SimpleNamespace(
+                            id=402, content="", embeds=[],
+                            components=[{"type": 17, "components": [{"type": 10, "content": f"채널 <#{cid_live}> (`#일반채팅`) 및 <#{cid_del}> (`#비밀회의실`)"}]}],
+                            created_at=datetime.datetime.now(datetime.timezone.utc),
+                        ),
+                    ],
+                    existing_channel_ids={cid_live, cid_log},
+                )
+                parsed_ids = {int(c["channel_id"]) for c in parsed_del}
+                self.assertIn(cid_del_v2, parsed_ids)
+                self.assertIn(cid_del, parsed_ids)
+                self.assertNotIn(cid_live, parsed_ids)
+
+                logger_cog._DELETED_CHANNELS_SCAN_CACHE.clear()
+                cog._recent_messages[104] = {
+                    "id": 104, "guild_id": gid, "channel_id": cid_del_v2, "author_id": 504,
+                    "author_name": "dana", "author_display_name": "다나", "content": "캐시 메시지",
+                    "created_unix": now_ts - 10,
+                }
+                with patch.object(core, "get_cached_data_ro", return_value=data):
+                    discovered = await logger_cog._discover_deleted_channels(fake_guild, cog, force_refresh=True, limit=25)
+                disc_map = {int(c["channel_id"]): c for c in discovered}
+                self.assertIn(cid_del, disc_map)
+                self.assertIn(cid_del_discord, disc_map)
+                self.assertIn(cid_del_v2, disc_map)
+                self.assertNotIn(cid_live, disc_map)
+                self.assertIn("archive", disc_map[cid_del]["sources"])
+                self.assertIn("discord_audit", disc_map[cid_del_discord]["sources"])
+                self.assertIn("ram_cache", disc_map[cid_del_v2]["sources"])
+
+                # Autocomplete: admin gets choices, non-admin gets []
+                ac_admin = await cog.chat_history_deleted_channel_autocomplete(inter_admin, "비밀")
+                self.assertTrue(any(c.value == str(cid_del) for c in ac_admin))
+                ac_member = await cog.chat_history_deleted_channel_autocomplete(inter_member, "")
+                self.assertEqual(ac_member, [])
+
+                # 8) chat_only pure chat export (excludes bots, attachment-only, headers, IDs, [삭제됨]/[수정됨] tags)
+                chat_archive_core.record_message(
+                    guild_id=gid, channel_id=cid_del, channel_name="비밀회의실", message_id=105,
+                    author_id=900, author_name="bot", author_display_name="봇계정", is_bot=True,
+                    content="봇 안내 메시지입니다", created_at=now_ts - 20,
+                )
+                chat_archive_core.record_message(
+                    guild_id=gid, channel_id=cid_del, channel_name="비밀회의실", message_id=106,
+                    author_id=502, author_name="bob", author_display_name="밥", is_bot=False,
+                    content="   ", attachments=["img.png (https://example.com/img.png)"], created_at=now_ts - 15,
+                )
+                with patch.dict(os.environ, {"GITHUB_WEBHOOK_SECRET": "secret_abc123"}):
+                    co_bytes, co_cnt = chat_archive_core.format_chat_only_txt(chat_archive_core.query_archived_messages(gid, cid_del))
+                co_txt = co_bytes.decode("utf-8")
+                self.assertEqual(co_cnt, 2)
+                self.assertIn("앨리스: 첫 번째 대화", co_txt)
+                self.assertIn("밥: 수정된 두 번째 대화 안녕하세요", co_txt)
+                self.assertNotIn("secret_abc123", co_txt)
+                self.assertNotIn("봇 안내 메시지입니다", co_txt)
+                self.assertNotIn("===", co_txt)
+                self.assertNotIn("ID:", co_txt)
+                self.assertNotIn("[삭제됨]", co_txt)
+                self.assertNotIn("[수정됨]", co_txt)
+
+                await logger_cog._export_archived_channel_history(inter_ok, cog, channel_id=cid_del, fmt="chat_only")
+                self.assertTrue(sent_followups[-1]["file"].filename.endswith("_only.txt"))
+                co_export_txt = sent_followups[-1]["file"].fp.read().decode("utf-8")
+                self.assertIn("앨리스: 첫 번째 대화", co_export_txt)
+                self.assertNotIn("봇 안내 메시지입니다", co_export_txt)
+
+                # 9) Privacy deletion hooks (user & guild)
                 u_res = core.delete_all_user_data(501)
                 self.assertTrue(any("채팅 아카이브" in s for s in u_res["removed_sections"]))
                 self.assertEqual(len(chat_archive_core.query_archived_messages(gid, cid_del, author_id=501)), 0)
-                self.assertEqual(len(chat_archive_core.query_archived_messages(gid, cid_del, author_id=502)), 1)
+                self.assertEqual(len(chat_archive_core.query_archived_messages(gid, cid_del, author_id=502)), 2)
 
                 g_res = core.delete_all_guild_data(gid)
                 self.assertTrue(any("채팅 내역 아카이브" in s for s in g_res["removed_sections"]))
                 self.assertEqual(chat_archive_core.get_guild_archive_stats(gid)["total_messages"], 0)
 
-                # 8) New SafeModals & SafeViews V2 invariants
+                # 10) New SafeModals & SafeViews V2 invariants (including del_ch_select & modal name prefill)
                 for m_cls in (logger_cog.ChatArchiveConfigModal, logger_cog.ChatHistoryExportModal, logger_cog.ChatHistoryAuditExtractModal):
                     m = m_cls()
                     self.assertTrue(str(m._modal_intro or "").strip())
@@ -11521,10 +11614,26 @@ class TestFishingBanners(unittest.TestCase):
                     for dv in m._modal_field_descriptions.values():
                         self.assertLessEqual(len(str(dv)), 100)
                     self.assertLessEqual(len(m.to_components()), 5)
-                hv = logger_cog.ChatArchiveHubView()
+                exp_modal = logger_cog.ChatHistoryExportModal()
+                self.assertIn("chat_only", [o.value for o in exp_modal.format_radio.options])
+                audit_modal_prefill = logger_cog.ChatHistoryAuditExtractModal(default_channel_id=cid_del, default_channel_name="비밀회의실")
+                self.assertEqual(audit_modal_prefill.target_channel_id.default, str(cid_del))
+                self.assertEqual(audit_modal_prefill.target_channel_name.default, "비밀회의실")
+
+                hv = logger_cog.ChatArchiveHubView(
+                    guild=fake_guild,
+                    deleted_channels=discovered,
+                    selected_channel_id=cid_del,
+                    selected_channel_name="비밀회의실",
+                    selected_channel_is_deleted=True,
+                )
+                del_select = next(it for it in hv.children if getattr(it, "custom_id", "") == "norosi:ChatArchiveHubView:del_ch_select")
+                self.assertFalse(del_select.disabled)
+                self.assertTrue(any(opt.value == str(cid_del) for opt in del_select.options))
                 hv.bind_v2_payload(embeds=[hv.build_embed()])
                 self.assertTrue(core.has_v2_overflow_menu(hv.to_components()))
                 logger_cog.ChatArchivePurgeConfirmView()
+                logger_cog._DELETED_CHANNELS_SCAN_CACHE.clear()
             finally:
                 chat_archive_core.CHAT_ARCHIVE_DB_PATH = orig_db
                 core.DATA_FILE = orig_data_file

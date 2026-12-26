@@ -972,3 +972,93 @@ def format_audit_extract_json(
         "entries": entries,
     }
     return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+_DELETED_CH_LOG_RE = re.compile(
+    r"삭제된\s*채널[:：]?(?:\*\*)?\s*(?:\*\*)?`?#?([^\s`()*]+)`?(?:\*\*)?\s*(?:\([^)]*ID[:：]?(?:\*\*)?\s*`?(\d{5,22})`?|[^\n]{0,20}ID[:：]?(?:\*\*)?\s*`?(\d{5,22})`?)",
+    re.IGNORECASE,
+)
+_CH_MENTION_WITH_NAME_RE = re.compile(
+    r"<#(\d{5,22})>(?:\s*\(`?#([^\s`()]+)`?\))?"
+)
+
+
+def parse_deleted_channels_from_audit_messages(
+    log_messages: Iterable[Any],
+    existing_channel_ids: Optional[set[int]] = None,
+) -> list[dict[str, Any]]:
+    """기존 감사로그 메시지(V1 Embed 및 V2 TextDisplay)에서 삭제된 채널 목록(ID·이름·시각)을 추출합니다."""
+    live_ids = {int(x) for x in (existing_channel_ids or set()) if x}
+    found: dict[int, dict[str, Any]] = {}
+
+    def _upsert(cid: int, name: str, ts: Optional[int]) -> None:
+        if cid <= 0 or cid in live_ids:
+            return
+        clean_nm = (name or "").strip().lstrip("#").strip("`")
+        if clean_nm == "___hidden___":
+            clean_nm = ""
+        prev = found.get(cid)
+        if prev is None:
+            found[cid] = {
+                "channel_id": cid,
+                "channel_name": clean_nm[:100] or f"channel-{cid}",
+                "is_deleted": True,
+                "deleted_at": ts,
+                "message_count": 0,
+                "sources": ["audit_log_channel"],
+            }
+        else:
+            if clean_nm and prev["channel_name"].startswith("channel-"):
+                prev["channel_name"] = clean_nm[:100]
+            if ts and (prev["deleted_at"] is None or ts > prev["deleted_at"]):
+                prev["deleted_at"] = ts
+
+    for msg in log_messages:
+        text = extract_text_from_discord_message(msg)
+        if not text:
+            continue
+        created_at = getattr(msg, "created_at", None)
+        ts = int(created_at.timestamp()) if created_at and hasattr(created_at, "timestamp") else None
+
+        for m in _DELETED_CH_LOG_RE.finditer(text):
+            nm = m.group(1) or ""
+            cid_s = m.group(2) or m.group(3) or ""
+            if cid_s.isdigit():
+                _upsert(int(cid_s), nm, ts)
+
+        for m in _CH_MENTION_WITH_NAME_RE.finditer(text):
+            cid_s = m.group(1) or ""
+            nm = m.group(2) or ""
+            if cid_s.isdigit():
+                _upsert(int(cid_s), nm, ts)
+
+    results = list(found.values())
+    results.sort(key=lambda c: (int(c.get("deleted_at") or 0), int(c["channel_id"])), reverse=True)
+    return results
+
+
+def format_chat_only_txt(
+    messages: list[dict[str, Any]],
+    *,
+    include_bots: bool = False,
+) -> tuple[bytes, int]:
+    """헤더·채널 ID·태그·첨부/임베드 전용 메시지를 제외하고 순수 채팅 텍스트만 추출합니다."""
+    lines: list[str] = []
+    kept = 0
+    for m in messages:
+        if not include_bots and m.get("is_bot"):
+            continue
+        body = str(m.get("content") or "").strip()
+        if not body:
+            continue
+        ts_str = _fmt_kst(m.get("created_at"))
+        disp = m.get("author_display_name") or m.get("author_name") or "알 수 없음"
+        body_lines = body.splitlines()
+        lines.append(f"[{ts_str}] {disp}: {body_lines[0]}")
+        for sub_line in body_lines[1:]:
+            lines.append(f"  {sub_line}")
+        kept += 1
+    if not lines:
+        return b"", 0
+    text = core.redact_secrets("\n".join(lines)) + "\n"
+    return _truncate_utf8(text.encode("utf-8")), kept

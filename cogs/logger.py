@@ -3117,7 +3117,7 @@ class LoggerCog(commands.Cog):
         모드="실행할 작업 (관리 허브 / 실시간 추출 / 아카이브 추출 / 기존 감사로그 역추출)",
         채널="추출 대상 채널 (살아 있는 채널용)",
         삭제된채널id="삭제된 채널의 숫자 ID (아카이브·감사로그 역추출용)",
-        형식="내보내기 파일 형식 (TXT / JSON)",
+        형식="내보내기 파일 형식 (전체 대화록 TXT / 채팅기록만 TXT / JSON)",
         개수="추출 또는 스캔할 최대 메시지 수 (기본 500)",
         기간일수="최근 N일 이내 메시지만 필터링 (선택)",
         유저="특정 유저의 메시지만 필터링 (선택)",
@@ -3132,6 +3132,7 @@ class LoggerCog(commands.Cog):
         ],
         형식=[
             app_commands.Choice(name="📄 텍스트 대화록 (.txt)", value="txt"),
+            app_commands.Choice(name="💬 채팅기록만 (.txt · 순수 대화만)", value="chat_only"),
             app_commands.Choice(name="🧾 구조화 데이터 (.json)", value="json"),
         ],
     )
@@ -3214,6 +3215,34 @@ class LoggerCog(commands.Cog):
                 fmt=fmt_val,
             )
             return
+
+    @chat_history_cmd.autocomplete("삭제된채널id")
+    async def chat_history_deleted_channel_autocomplete(
+        self,
+        interaction: discord.Interaction,
+        current: str,
+    ) -> list[app_commands.Choice[str]]:
+        if not _is_strict_server_admin(interaction) or not interaction.guild:
+            return []
+        del_list = await _discover_deleted_channels(interaction.guild, self, limit=25)
+        q = (current or "").strip().lower()
+        choices: list[app_commands.Choice[str]] = []
+        for ch in del_list:
+            cid = int(ch["channel_id"])
+            nm = str(ch.get("channel_name") or f"channel-{cid}")
+            if q and q not in nm.lower() and q not in str(cid):
+                continue
+            msg_cnt = int(ch.get("message_count") or 0)
+            info = f"아카이브 {msg_cnt:,}건" if msg_cnt > 0 else "감사로그 역추출"
+            choices.append(
+                app_commands.Choice(
+                    name=f"🗑️ #{nm} ({info}) · {cid}"[:100],
+                    value=str(cid),
+                )
+            )
+            if len(choices) >= 25:
+                break
+        return choices
 
     @app_commands.command(name="메시지삭제", description="[서버 관리자 전용] 채널 메시지를 조건별(유저, 봇, 미디어, 키워드)로 선택하여 일괄 삭제합니다.")
     @app_commands.describe(
@@ -5199,6 +5228,7 @@ class LoggerCog(commands.Cog):
             _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(ch_id)
         if not channel.guild:
             return
+        _DELETED_CHANNELS_SCAN_CACHE.pop(channel.guild.id, None)
         data = core.get_cached_data_ro()
         ch_display_name = core.format_channel_display_name(channel)
         if ch_id:
@@ -7012,28 +7042,45 @@ async def _export_live_channel_history(
         await core.safe_send_response(interaction, content="ℹ️ 조건에 맞는 메시지가 없습니다.", ephemeral=True)
         return
 
-    is_json = (fmt == "json")
-    raw_bytes = await asyncio.to_thread(
-        chat_archive_core.format_transcript_json if is_json else chat_archive_core.format_transcript_txt,
-        guild.name,
-        ch_name,
-        ch_id,
-        collected,
-        source_label="살아 있는 채널 실시간 조회 (channel.history)",
-        is_deleted_channel=False,
-    )
-    ext = "json" if is_json else "txt"
-    fn = core.sanitize_attachment_filename(f"chat_live_{ch_id}.{ext}")
+    if fmt == "chat_only":
+        raw_bytes, kept_cnt = await asyncio.to_thread(chat_archive_core.format_chat_only_txt, collected, include_bots=False)
+        if kept_cnt == 0:
+            await core.safe_send_response(
+                interaction,
+                content="ℹ️ 봇·첨부 전용 메시지를 제외하고 추출할 일반 채팅 텍스트가 없습니다. 전체 기록이 필요하면 `텍스트 대화록 (.txt)` 형식을 선택해 주세요.",
+                ephemeral=True,
+            )
+            return
+        fn = core.sanitize_attachment_filename(f"chat_live_{ch_id}_only.txt")
+        fmt_label = f"채팅기록만 (TXT · 순수 대화 {kept_cnt:,}건)"
+        out_cnt = kept_cnt
+        extra_note = "\n-# 🧹 봇·첨부 전용·메타데이터 제외 · 민감 시크릿 자동 마스킹 · 관리자 비공개 전송"
+    else:
+        is_json = (fmt == "json")
+        raw_bytes = await asyncio.to_thread(
+            chat_archive_core.format_transcript_json if is_json else chat_archive_core.format_transcript_txt,
+            guild.name,
+            ch_name,
+            ch_id,
+            collected,
+            source_label="살아 있는 채널 실시간 조회 (channel.history)",
+            is_deleted_channel=False,
+        )
+        ext = "json" if is_json else "txt"
+        fn = core.sanitize_attachment_filename(f"chat_live_{ch_id}.{ext}")
+        fmt_label = ext.upper()
+        out_cnt = len(collected)
+        extra_note = "\n-# 🔒 민감 시크릿 자동 마스킹 적용 · 관리자 본인에게만 비공개 전송됩니다."
     file = discord.File(io.BytesIO(raw_bytes), filename=fn)
     emb = discord.Embed(
         title="💬 실시간 채팅 내역 추출 완료",
         description=(
             f"• **대상 채널:** <#{ch_id}> (`#{ch_name}`)\n"
-            f"• **추출 건수:** **`{len(collected):,}건`** (`{len(raw_bytes) / 1024:.1f} KB`)\n"
-            f"• **형식:** `{ext.upper()}` · **조회 상한:** `{safe_limit:,}건`"
+            f"• **추출 건수:** **`{out_cnt:,}건`** (`{len(raw_bytes) / 1024:.1f} KB`)\n"
+            f"• **형식:** `{fmt_label}` · **조회 상한:** `{safe_limit:,}건`"
             + (f" · **기간:** 최근 `{days}일`" if days else "")
             + (f" · **키워드:** `{keyword}`" if keyword else "")
-            + "\n-# 🔒 민감 시크릿 자동 마스킹 적용 · 관리자 본인에게만 비공개 전송됩니다."
+            + extra_note
         ),
         color=discord.Color.from_rgb(0, 204, 221),
         timestamp=datetime.datetime.now(core.KST),
@@ -7098,30 +7145,48 @@ async def _export_archived_channel_history(
         )
         return
 
-    is_json = (fmt == "json")
-    raw_bytes = await asyncio.to_thread(
-        chat_archive_core.format_transcript_json if is_json else chat_archive_core.format_transcript_txt,
-        guild.name,
-        disp_name,
-        channel_id,
-        msgs,
-        source_label="SQLite 채팅 아카이브 + 최근 메모리 캐시",
-        is_deleted_channel=is_deleted,
-    )
-    ext = "json" if is_json else "txt"
     prefix = "deleted" if is_deleted else "archive"
-    fn = core.sanitize_attachment_filename(f"chat_{prefix}_{channel_id}.{ext}")
-    file = discord.File(io.BytesIO(raw_bytes), filename=fn)
-    del_cnt = sum(1 for m in msgs if m.get("is_deleted"))
     ch_badge = "🗑️ 삭제된 채널" if is_deleted else "💬 활성 채널"
-    emb = discord.Embed(
-        title="🗄️ 아카이브 채팅 내역 추출 완료",
-        description=(
+    if fmt == "chat_only":
+        raw_bytes, kept_cnt = await asyncio.to_thread(chat_archive_core.format_chat_only_txt, msgs, include_bots=False)
+        if kept_cnt == 0:
+            await core.safe_send_response(
+                interaction,
+                content="ℹ️ 봇·첨부 전용 메시지를 제외하고 추출할 일반 채팅 텍스트가 없습니다. 전체 기록이 필요하면 `텍스트 대화록 (.txt)` 형식을 선택해 주세요.",
+                ephemeral=True,
+            )
+            return
+        fn = core.sanitize_attachment_filename(f"chat_{prefix}_{channel_id}_only.txt")
+        desc_body = (
+            f"• **대상 채널:** `#{disp_name}` (ID: `{channel_id}`) · {ch_badge}\n"
+            f"• **추출 건수:** **`{kept_cnt:,}건`** *(순수 채팅 텍스트만)*\n"
+            f"• **파일 크기:** `{len(raw_bytes) / 1024:.1f} KB` · **형식:** `채팅기록만 (TXT · 순수 대화 {kept_cnt:,}건)`\n"
+            "-# 🧹 봇·첨부 전용·메타데이터 제외 · 민감 시크릿 자동 마스킹 · 관리자 비공개 전송"
+        )
+    else:
+        is_json = (fmt == "json")
+        raw_bytes = await asyncio.to_thread(
+            chat_archive_core.format_transcript_json if is_json else chat_archive_core.format_transcript_txt,
+            guild.name,
+            disp_name,
+            channel_id,
+            msgs,
+            source_label="SQLite 채팅 아카이브 + 최근 메모리 캐시",
+            is_deleted_channel=is_deleted,
+        )
+        ext = "json" if is_json else "txt"
+        fn = core.sanitize_attachment_filename(f"chat_{prefix}_{channel_id}.{ext}")
+        del_cnt = sum(1 for m in msgs if m.get("is_deleted"))
+        desc_body = (
             f"• **대상 채널:** `#{disp_name}` (ID: `{channel_id}`) · {ch_badge}\n"
             f"• **추출 건수:** **`{len(msgs):,}건`** (삭제 표시 메시지 `{del_cnt:,}건` 포함)\n"
             f"• **파일 크기:** `{len(raw_bytes) / 1024:.1f} KB` · **형식:** `{ext.upper()}`\n"
             "-# 🔒 민감 시크릿 자동 마스킹 적용 · 관리자 본인에게만 비공개 전송됩니다."
-        ),
+        )
+    file = discord.File(io.BytesIO(raw_bytes), filename=fn)
+    emb = discord.Embed(
+        title="🗄️ 아카이브 채팅 내역 추출 완료",
+        description=desc_body,
         color=discord.Color.green(),
         timestamp=datetime.datetime.now(core.KST),
     )
@@ -7256,15 +7321,206 @@ async def _export_audit_log_reverse_extract(
     await core.send_v2(interaction.followup, embed=emb, file=file, ephemeral=True)
 
 
+_DELETED_CHANNELS_SCAN_CACHE: dict[int, tuple[float, list[dict[str, Any]]]] = {}
+_DELETED_CHANNELS_CACHE_TTL = 60.0
+
+
+def _collect_guild_live_channel_ids(guild: discord.Guild) -> set[int]:
+    live_ids: set[int] = set()
+    for attr in ("channels", "threads"):
+        for ch_obj in getattr(guild, attr, None) or ():
+            cid = getattr(ch_obj, "id", None)
+            if isinstance(cid, int) and cid > 0:
+                live_ids.add(cid)
+    return live_ids
+
+
+def _format_deleted_channel_source_label(sources: list[str]) -> str:
+    label_map = {
+        "archive": "아카이브",
+        "ram_cache": "캐시",
+        "discord_audit": "서버감사로그",
+        "audit_log_channel": "로그채널",
+    }
+    return "·".join(label_map.get(s, s) for s in sources)
+
+
+async def _discover_deleted_channels(
+    guild: discord.Guild,
+    logger_cog: Optional["LoggerCog"] = None,
+    *,
+    force_refresh: bool = False,
+    limit: int = 25,
+) -> list[dict[str, Any]]:
+    """SQLite 아카이브·메모리 캐시·디스코드 감사로그·기존 로그채널 4곳에서 삭제된 채널 목록을 병합 수집합니다."""
+    gid = int(getattr(guild, "id", 0) or 0)
+    if not gid:
+        return []
+    now_mono = time.monotonic()
+    if not force_refresh:
+        cached = _DELETED_CHANNELS_SCAN_CACHE.get(gid)
+        if cached and (now_mono - cached[0]) < _DELETED_CHANNELS_CACHE_TTL:
+            return [dict(c) for c in cached[1][:limit]]
+
+    live_ids = _collect_guild_live_channel_ids(guild)
+    merged: dict[int, dict[str, Any]] = {}
+
+    def _merge(
+        cid: int,
+        name: str = "",
+        *,
+        deleted_at: Optional[int] = None,
+        msg_count: int = 0,
+        source: str = "",
+    ) -> None:
+        if cid <= 0 or cid in live_ids:
+            return
+        clean_nm = (name or "").strip().lstrip("#").strip("`")
+        if clean_nm == "___hidden___":
+            clean_nm = ""
+        cur = merged.get(cid)
+        if cur is None:
+            merged[cid] = {
+                "channel_id": cid,
+                "channel_name": clean_nm[:100] or f"channel-{cid}",
+                "is_deleted": True,
+                "deleted_at": int(deleted_at) if deleted_at else None,
+                "message_count": max(0, int(msg_count or 0)),
+                "sources": [source] if source else [],
+            }
+        else:
+            if clean_nm and cur["channel_name"].startswith("channel-"):
+                cur["channel_name"] = clean_nm[:100]
+            if deleted_at and (cur["deleted_at"] is None or int(deleted_at) > cur["deleted_at"]):
+                cur["deleted_at"] = int(deleted_at)
+            if msg_count > cur["message_count"]:
+                cur["message_count"] = int(msg_count)
+            if source and source not in cur["sources"]:
+                cur["sources"].append(source)
+
+    # 1) SQLite 아카이브
+    try:
+        arch_rows = await asyncio.to_thread(chat_archive_core.list_archived_channels, gid, limit=200)
+        for row in arch_rows:
+            cid = int(row["channel_id"])
+            if row.get("is_deleted") or cid not in live_ids:
+                _merge(
+                    cid,
+                    str(row.get("channel_name") or ""),
+                    deleted_at=row.get("deleted_at") or row.get("last_message_at"),
+                    msg_count=int(row.get("message_count") or 0),
+                    source="archive",
+                )
+    except Exception:
+        pass
+
+    # 2) 메모리 캐시 (_recent_messages)
+    if logger_cog is not None and isinstance(getattr(logger_cog, "_recent_messages", None), dict):
+        ram_counts: dict[int, int] = {}
+        ram_latest: dict[int, int] = {}
+        for snap in list(logger_cog._recent_messages.values()):
+            if int(snap.get("guild_id") or 0) != gid:
+                continue
+            scid = int(snap.get("channel_id") or 0)
+            if scid > 0 and scid not in live_ids:
+                ram_counts[scid] = ram_counts.get(scid, 0) + 1
+                cts = int(snap.get("created_unix") or 0)
+                if cts > ram_latest.get(scid, 0):
+                    ram_latest[scid] = cts
+        for scid, cnt in ram_counts.items():
+            prev_cnt = merged[scid]["message_count"] if scid in merged else 0
+            _merge(scid, deleted_at=ram_latest.get(scid) or None, msg_count=max(prev_cnt, cnt), source="ram_cache")
+
+    # 3) 디스코드 서버 감사로그 (channel_delete)
+    me = getattr(guild, "me", None)
+    g_perms = getattr(me, "guild_permissions", None) if me is not None else None
+    can_audit = bool(g_perms is None or getattr(g_perms, "view_audit_log", False))
+    if can_audit and callable(getattr(guild, "audit_logs", None)):
+        try:
+            async for entry in guild.audit_logs(action=discord.AuditLogAction.channel_delete, limit=50):
+                tgt = getattr(entry, "target", None)
+                tcid = int(getattr(tgt, "id", 0) or 0)
+                if not tcid or tcid in live_ids:
+                    continue
+                before_obj = getattr(entry, "before", None)
+                tnm = getattr(before_obj, "name", None) or getattr(tgt, "name", "") or ""
+                c_dt = getattr(entry, "created_at", None)
+                cts = int(c_dt.timestamp()) if c_dt and hasattr(c_dt, "timestamp") else None
+                _merge(tcid, str(tnm), deleted_at=cts, source="discord_audit")
+        except Exception:
+            pass
+
+    # 4) 기존 노로시 감사로그 채널 메시지 스캔 (최대 300건)
+    try:
+        data = await asyncio.to_thread(core.get_cached_data_ro)
+        norm_cfg = normalize_guild_log_cfg(core.safe_get_dict(data, "server_logs", str(gid)))
+        cand_log_cids: list[int] = []
+        for lcid in (
+            norm_cfg.get("channels", {}).get("channels"),
+            norm_cfg.get("channels", {}).get("messages"),
+            norm_cfg.get("channel_id"),
+        ):
+            if isinstance(lcid, int) and lcid > 0 and lcid not in cand_log_cids:
+                cand_log_cids.append(lcid)
+        if cand_log_cids:
+            per_limit = max(50, min(150, 300 // len(cand_log_cids)))
+            log_msgs: list[Any] = []
+            for lcid in cand_log_cids:
+                lch = guild.get_channel_or_thread(lcid) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(lcid)
+                if not lch or not hasattr(lch, "history"):
+                    continue
+                if me and hasattr(lch, "permissions_for"):
+                    perms = lch.permissions_for(me)
+                    if not (getattr(perms, "view_channel", True) and getattr(perms, "read_message_history", True)):
+                        continue
+                try:
+                    async for lm in lch.history(limit=per_limit):
+                        log_msgs.append(lm)
+                except Exception:
+                    continue
+            if log_msgs:
+                parsed = await asyncio.to_thread(
+                    chat_archive_core.parse_deleted_channels_from_audit_messages,
+                    log_msgs,
+                    live_ids,
+                )
+                for pc in parsed:
+                    _merge(
+                        int(pc["channel_id"]),
+                        str(pc.get("channel_name") or ""),
+                        deleted_at=pc.get("deleted_at"),
+                        source="audit_log_channel",
+                    )
+    except Exception:
+        pass
+
+    results = list(merged.values())
+    results.sort(
+        key=lambda c: (
+            1 if int(c.get("message_count") or 0) > 0 else 0,
+            int(c.get("message_count") or 0),
+            int(c.get("deleted_at") or 0),
+            int(c["channel_id"]),
+        ),
+        reverse=True,
+    )
+    if len(_DELETED_CHANNELS_SCAN_CACHE) >= 200 and gid not in _DELETED_CHANNELS_SCAN_CACHE:
+        _DELETED_CHANNELS_SCAN_CACHE.pop(next(iter(_DELETED_CHANNELS_SCAN_CACHE)), None)
+    _DELETED_CHANNELS_SCAN_CACHE[gid] = (now_mono, results)
+    return [dict(c) for c in results[:limit]]
+
+
 async def _build_chat_archive_hub_view(guild: discord.Guild, logger_cog: Optional["LoggerCog"] = None) -> "ChatArchiveHubView":
     data = await asyncio.to_thread(core.get_cached_data_ro)
     cfg = chat_archive_core.get_archive_config(data, guild.id)
-    channels = await asyncio.to_thread(chat_archive_core.list_archived_channels, guild.id, limit=25)
+    channels = await asyncio.to_thread(chat_archive_core.list_archived_channels, guild.id, limit=50)
+    deleted_channels = await _discover_deleted_channels(guild, logger_cog, limit=25)
     stats = await asyncio.to_thread(chat_archive_core.get_guild_archive_stats, guild.id)
     return ChatArchiveHubView(
         guild=guild,
         cfg=cfg,
         archived_channels=channels,
+        deleted_channels=deleted_channels,
         stats=stats,
         logger_cog=logger_cog,
     )
@@ -7388,6 +7644,7 @@ class ChatHistoryExportModal(core.SafeModal, title="📥 채팅 내역 파일 �
             required=True,
             options=[
                 discord.RadioGroupOption(label="📄 텍스트 대화록 (.txt)", value="txt", default=True),
+                discord.RadioGroupOption(label="💬 채팅기록만 (.txt · 순수 대화만)", value="chat_only"),
                 discord.RadioGroupOption(label="🧾 구조화 JSON (.json)", value="json"),
             ],
         )
@@ -7413,7 +7670,7 @@ class ChatHistoryExportModal(core.SafeModal, title="📥 채팅 내역 파일 �
         raw_days = (self.days_input.value or "").strip()
         days_val = int(raw_days) if raw_days.isdigit() and int(raw_days) > 0 else None
         kw = (self.keyword_input.value or "").strip() or None
-        fmt = "json" if self.format_radio.value == "json" else "txt"
+        fmt = self.format_radio.value if self.format_radio.value in ("txt", "chat_only", "json") else "txt"
         await core.safe_defer(interaction, ephemeral=True, thinking=True)
         if self.mode == "live":
             live_ch = interaction.guild.get_channel_or_thread(cid) if hasattr(interaction.guild, "get_channel_or_thread") else interaction.guild.get_channel(cid)
@@ -7431,8 +7688,11 @@ class ChatHistoryAuditExtractModal(core.SafeModal, title="🔎 기존 감사로�
         "format_radio": "내보낼 역추출 리포트 파일 형식을 선택하세요.",
     }
 
-    def __init__(self, default_channel_id: Optional[int] = None):
+    def __init__(self, default_channel_id: Optional[int] = None, default_channel_name: str = ""):
         super().__init__()
+        clean_def_nm = (default_channel_name or "").strip().lstrip("#")
+        if clean_def_nm.startswith("channel-"):
+            clean_def_nm = ""
         self.target_channel_id = discord.ui.TextInput(
             default=str(default_channel_id) if default_channel_id else "",
             placeholder="예: 123456789012345678",
@@ -7440,7 +7700,7 @@ class ChatHistoryAuditExtractModal(core.SafeModal, title="🔎 기존 감사로�
             max_length=24,
         )
         self.target_channel_name = discord.ui.TextInput(
-            default="",
+            default=clean_def_nm[:80],
             placeholder="예: 자유채팅 (ID 미입력 시 사용)",
             required=False,
             max_length=80,
@@ -7538,7 +7798,7 @@ class ChatArchiveHubView(core.SafeView):
     _v2_hero_cta = ("btn_export_live",)
     _v2_overflow_menus = (
         {
-            "row": 3,
+            "row": 4,
             "groups": (
                 ("⚙️ 아카이브 제어", ("btn_toggle_archive", "btn_toggle_del_backup", "btn_archive_settings")),
                 ("⚠️ 데이터 관리", ("btn_purge_archive",)),
@@ -7557,8 +7817,11 @@ class ChatArchiveHubView(core.SafeView):
         guild: Optional[discord.Guild] = None,
         cfg: Optional[dict] = None,
         archived_channels: Optional[list[dict]] = None,
+        deleted_channels: Optional[list[dict]] = None,
         stats: Optional[dict] = None,
         selected_channel_id: Optional[int] = None,
+        selected_channel_name: str = "",
+        selected_channel_is_deleted: bool = False,
         logger_cog: Optional["LoggerCog"] = None,
     ):
         super().__init__(timeout=600)
@@ -7566,8 +7829,14 @@ class ChatArchiveHubView(core.SafeView):
         self.guild_id = int(getattr(guild, "id", 0) or 0)
         self.cfg = chat_archive_core.normalize_archive_config(cfg)
         self.archived_channels = list(archived_channels or [])
+        if deleted_channels is not None:
+            self.deleted_channels = list(deleted_channels)
+        else:
+            self.deleted_channels = [c for c in self.archived_channels if c.get("is_deleted")]
         self.stats = dict(stats or {"total_messages": 0, "total_channels": 0, "deleted_channels": 0})
         self.selected_channel_id = int(selected_channel_id) if selected_channel_id else None
+        self.selected_channel_name = str(selected_channel_name or "")
+        self.selected_channel_is_deleted = bool(selected_channel_is_deleted)
         self.logger_cog = logger_cog
         self._rebuild_items()
 
@@ -7585,67 +7854,103 @@ class ChatArchiveHubView(core.SafeView):
 
     def _rebuild_items(self) -> None:
         self.clear_items()
-        # Row 0: 아카이브된 채널(삭제된 채널 포함) 선택 드롭다운
-        opts: list[discord.SelectOption] = []
-        for ch in self.archived_channels[:25]:
+        # Row 0: 삭제된 채널 전용 선택 드롭다운 (아카이브 + 캐시 + 서버 감사로그 + 기존 로그채널)
+        del_opts: list[discord.SelectOption] = []
+        for ch in self.deleted_channels[:25]:
             cid = int(ch["channel_id"])
-            tag = "🗑️ [삭제됨]" if ch.get("is_deleted") else "💬"
-            label = f"{tag} #{ch.get('channel_name') or cid}"[:100]
+            nm = str(ch.get("channel_name") or f"channel-{cid}")
+            msg_cnt = int(ch.get("message_count") or 0)
+            src_txt = _format_deleted_channel_source_label(list(ch.get("sources") or [])) or "감지됨"
+            dt_part = ""
+            if ch.get("deleted_at"):
+                try:
+                    dt_part = datetime.datetime.fromtimestamp(int(ch["deleted_at"]), tz=core.KST).strftime("%m/%d")
+                except Exception:
+                    dt_part = ""
+            parts = [f"ID: {cid}"]
+            parts.append(f"아카이브 {msg_cnt:,}건" if msg_cnt > 0 else "감사로그 역추출")
+            if dt_part:
+                parts.append(dt_part)
+            parts.append(src_txt)
+            del_opts.append(discord.SelectOption(
+                label=f"🗑️ #{nm}"[:100],
+                value=str(cid),
+                description=" · ".join(parts)[:100],
+                default=(self.selected_channel_id == cid and self.selected_channel_is_deleted),
+            ))
+        if not del_opts:
+            del_opts.append(discord.SelectOption(label="감지된 삭제된 채널이 없습니다", value="__none__", description="새로고침하거나 채널 ID로 직접 추출하세요"))
+        sel_del = discord.ui.Select(
+            placeholder=f"🗑️ 삭제된 채널 선택 ({len(self.deleted_channels)}개 감지)",
+            options=del_opts,
+            disabled=(not self.deleted_channels),
+            row=0,
+            custom_id="norosi:ChatArchiveHubView:del_ch_select",
+        )
+        sel_del.callback = self._on_select_deleted_channel
+        self.add_item(sel_del)
+
+        # Row 1: 활성(미삭제) 아카이브 채널 선택 드롭다운
+        active_arch = [c for c in self.archived_channels if not c.get("is_deleted")]
+        opts: list[discord.SelectOption] = []
+        for ch in active_arch[:25]:
+            cid = int(ch["channel_id"])
+            label = f"💬 #{ch.get('channel_name') or cid}"[:100]
             desc = f"ID: {cid} · 저장 {int(ch.get('message_count') or 0):,}건"[:100]
             opts.append(discord.SelectOption(
                 label=label,
                 value=str(cid),
                 description=desc,
-                default=(self.selected_channel_id == cid),
+                default=(self.selected_channel_id == cid and not self.selected_channel_is_deleted),
             ))
         if not opts:
-            opts.append(discord.SelectOption(label="아직 저장된 아카이브 채널이 없습니다", value="__none__", description="아카이브를 켜면 자동 저장됩니다"))
+            opts.append(discord.SelectOption(label="저장된 활성 아카이브 채널이 없습니다", value="__none__", description="아카이브를 켜면 자동 저장됩니다"))
         sel_ch = discord.ui.Select(
-            placeholder="🗄️ 아카이브 채널 선택 (삭제된 채널 포함)",
+            placeholder="💬 활성 아카이브 채널 선택",
             options=opts,
-            disabled=(not self.archived_channels),
-            row=0,
+            disabled=(not active_arch),
+            row=1,
             custom_id="norosi:ChatArchiveHubView:arch_ch_select",
         )
         sel_ch.callback = self._on_select_archived_channel
         self.add_item(sel_ch)
 
-        # Row 1: 아카이브 저장 제외 채널 선택기
+        # Row 2: 아카이브 저장 제외 채널 선택기
         excl_sel = discord.ui.ChannelSelect(
             placeholder="🚫 아카이브 제외 채널 선택 (여러 개 가능)",
             min_values=0,
             max_values=25,
-            row=1,
+            row=2,
             custom_id="norosi:ChatArchiveHubView:excl_select",
         )
         excl_sel.callback = self._on_select_excluded_channels
         self.add_item(excl_sel)
 
-        # Row 2: 핵심 추출 액션 4종 (모바일 385px 이내 컴팩트 라벨)
-        btn_live = discord.ui.Button(label="실시간", emoji="💬", style=discord.ButtonStyle.primary, row=2, custom_id="norosi:ChatArchiveHubView:btn_export_live")
+        # Row 3: 핵심 추출 액션 4종 (모바일 385px 이내 컴팩트 라벨)
+        btn_live = discord.ui.Button(label="실시간", emoji="💬", style=discord.ButtonStyle.primary, row=3, custom_id="norosi:ChatArchiveHubView:btn_export_live")
         btn_live.callback = self._on_export_live
         self.add_item(btn_live)
         self.btn_export_live = btn_live
 
-        btn_arch = discord.ui.Button(label="아카이브", emoji="🗄️", style=discord.ButtonStyle.success, row=2, custom_id="norosi:ChatArchiveHubView:btn_export_archive")
+        btn_arch = discord.ui.Button(label="아카이브", emoji="🗄️", style=discord.ButtonStyle.success, row=3, custom_id="norosi:ChatArchiveHubView:btn_export_archive")
         btn_arch.callback = self._on_export_archive
         self.add_item(btn_arch)
 
-        btn_audit = discord.ui.Button(label="역추출", emoji="🔎", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ChatArchiveHubView:btn_export_audit")
+        btn_audit = discord.ui.Button(label="역추출", emoji="🔎", style=discord.ButtonStyle.secondary, row=3, custom_id="norosi:ChatArchiveHubView:btn_export_audit")
         btn_audit.callback = self._on_export_audit
         self.add_item(btn_audit)
 
-        btn_ref = discord.ui.Button(label="갱신", emoji="🔄", style=discord.ButtonStyle.secondary, row=2, custom_id="norosi:ChatArchiveHubView:btn_refresh")
+        btn_ref = discord.ui.Button(label="갱신", emoji="🔄", style=discord.ButtonStyle.secondary, row=3, custom_id="norosi:ChatArchiveHubView:btn_refresh")
         btn_ref.callback = self._on_refresh
         self.add_item(btn_ref)
 
-        # Row 3: 설정 / 관리 (Overflow Menu 그룹화)
+        # Row 4: 설정 / 관리 (Overflow Menu 그룹화)
         is_on = bool(self.cfg.get("enabled"))
         btn_tog = discord.ui.Button(
             label="끔" if is_on else "켬",
             emoji="🔴" if is_on else "🟢",
             style=discord.ButtonStyle.danger if is_on else discord.ButtonStyle.success,
-            row=3,
+            row=4,
             custom_id="norosi:ChatArchiveHubView:btn_toggle_archive",
         )
         btn_tog.callback = self._on_toggle_archive
@@ -7657,19 +7962,19 @@ class ChatArchiveHubView(core.SafeView):
             label="백업ON" if bk_on else "백업OFF",
             emoji="🗑️",
             style=discord.ButtonStyle.success if bk_on else discord.ButtonStyle.secondary,
-            row=3,
+            row=4,
             custom_id="norosi:ChatArchiveHubView:btn_toggle_del_backup",
         )
         btn_bk.callback = self._on_toggle_del_backup
         self.add_item(btn_bk)
         self.btn_toggle_del_backup = btn_bk
 
-        btn_set = discord.ui.Button(label="설정", emoji="⚙️", style=discord.ButtonStyle.secondary, row=3, custom_id="norosi:ChatArchiveHubView:btn_archive_settings")
+        btn_set = discord.ui.Button(label="설정", emoji="⚙️", style=discord.ButtonStyle.secondary, row=4, custom_id="norosi:ChatArchiveHubView:btn_archive_settings")
         btn_set.callback = self._on_open_settings
         self.add_item(btn_set)
         self.btn_archive_settings = btn_set
 
-        btn_purge = discord.ui.Button(label="비우기", emoji="🧹", style=discord.ButtonStyle.danger, row=3, custom_id="norosi:ChatArchiveHubView:btn_purge_archive")
+        btn_purge = discord.ui.Button(label="비우기", emoji="🧹", style=discord.ButtonStyle.danger, row=4, custom_id="norosi:ChatArchiveHubView:btn_purge_archive")
         btn_purge.callback = self._on_purge
         self.add_item(btn_purge)
         self.btn_purge_archive = btn_purge
@@ -7681,7 +7986,20 @@ class ChatArchiveHubView(core.SafeView):
         bot_txt = "포함" if self.cfg.get("include_bots") else "제외"
         excl_ids = self.cfg.get("excluded_channel_ids") or []
         excl_str = ", ".join(f"<#{cid}>" for cid in excl_ids[:10]) + (f" 외 {len(excl_ids) - 10}개" if len(excl_ids) > 10 else "") if excl_ids else "없음"
-        sel_str = f"`{self.selected_channel_id}`" if self.selected_channel_id else "미선택 (현재 채널 또는 모달 입력)"
+        if self.selected_channel_id:
+            sel_tag = "🗑️" if self.selected_channel_is_deleted else "💬"
+            sel_nm = f" #{self.selected_channel_name}" if self.selected_channel_name else ""
+            sel_str = f"{sel_tag}{sel_nm} (ID: `{self.selected_channel_id}`) — 아래 `아카이브` 또는 `역추출` 클릭"
+        else:
+            sel_str = "미선택 (위 드롭다운에서 삭제된/활성 채널 선택)"
+        del_preview_lines = []
+        for dch in self.deleted_channels[:5]:
+            dcid = int(dch["channel_id"])
+            dnm = str(dch.get("channel_name") or f"channel-{dcid}")
+            dcnt = int(dch.get("message_count") or 0)
+            dinfo = f"아카이브 `{dcnt:,}건`" if dcnt > 0 else "감사로그 역추출"
+            del_preview_lines.append(f"  - 🗑️ `#{dnm}` (`{dcid}` · {dinfo})")
+        del_block = ("\n" + "\n".join(del_preview_lines)) if del_preview_lines else " 없음"
         return discord.Embed(
             title=f"🗃️ {g_name} 채팅 내역 아카이브 & 추출 센터",
             description=(
@@ -7690,11 +8008,12 @@ class ChatArchiveHubView(core.SafeView):
                 f"• **채널 삭제 시 자동 대화록 백업:** {bk_txt}\n"
                 f"• **보존 정책:** 최근 **`{self.cfg['retention_days']}일`** · 상한 **`{self.cfg['max_messages_per_guild']:,}건`** · 봇 메시지 `{bot_txt}`\n"
                 f"• **제외 채널:** {excl_str}\n"
-                f"• **저장 현황:** 메시지 **`{self.stats.get('total_messages', 0):,}건`** · 채널 `{self.stats.get('total_channels', 0)}`개 *(삭제된 채널 `{self.stats.get('deleted_channels', 0)}`개)*\n"
-                f"• **선택된 아카이브 채널:** {sel_str}\n\n"
-                "💡 **4가지 기능 안내:**\n"
-                "1️⃣ **실시간 추출:** 살아 있는 채널의 과거 대화를 `.txt/.json`으로 내보냅니다.\n"
-                "2️⃣ **아카이브 추출:** 저장된 **삭제된 채널** 포함 이전 대화를 ID로 추출합니다.\n"
+                f"• **저장 현황:** 메시지 **`{self.stats.get('total_messages', 0):,}건`** · 활성 채널 `{max(0, int(self.stats.get('total_channels', 0)) - int(self.stats.get('deleted_channels', 0)))}`개 · 삭제된 채널 **`{len(self.deleted_channels)}개`** 감지\n"
+                f"• **선택된 대상:** {sel_str}\n"
+                f"• **감지된 삭제된 채널 (최대 5개 미리보기):**{del_block}\n\n"
+                "💡 **4가지 기능 & 순수 채팅 추출 안내:**\n"
+                "1️⃣ **실시간 추출:** 살아 있는 채널 대화를 `전체 TXT` / `채팅기록만 TXT` / `JSON` 으로 내보냅니다.\n"
+                "2️⃣ **아카이브 추출:** 저장된 **삭제된 채널** 포함 이전 대화를 선택·추출합니다. (`채팅기록만` 지원)\n"
                 "3️⃣ **삭제 자동백업:** 채널 삭제 시 아카이브·캐시 대화를 감사로그에 자동 첨부합니다.\n"
                 "4️⃣ **감사로그 역추출:** 이미 감사로그 채널에 남은 삭제·수정 기록을 모아 추출합니다."
             ),
@@ -7702,17 +8021,35 @@ class ChatArchiveHubView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST),
         )
 
-    async def _refresh_state(self, guild_id: int) -> None:
+    async def _refresh_state(self, guild_id: int, guild: Optional[discord.Guild] = None) -> None:
         data = await asyncio.to_thread(core.get_cached_data_ro)
         self.cfg = chat_archive_core.get_archive_config(data, guild_id)
-        self.archived_channels = await asyncio.to_thread(chat_archive_core.list_archived_channels, guild_id, limit=25)
+        self.archived_channels = await asyncio.to_thread(chat_archive_core.list_archived_channels, guild_id, limit=50)
+        g_obj = guild or self.guild
+        if g_obj is not None:
+            self.deleted_channels = await _discover_deleted_channels(g_obj, self.logger_cog, force_refresh=True, limit=25)
         self.stats = await asyncio.to_thread(chat_archive_core.get_guild_archive_stats, guild_id)
         self._rebuild_items()
+
+    async def _on_select_deleted_channel(self, interaction: discord.Interaction):
+        val = interaction.data.get("values", [None])[0] if isinstance(interaction.data, dict) else None
+        if val and str(val).isdigit():
+            cid = int(val)
+            self.selected_channel_id = cid
+            self.selected_channel_is_deleted = True
+            matched = next((c for c in self.deleted_channels if int(c["channel_id"]) == cid), None)
+            self.selected_channel_name = str(matched.get("channel_name") or "") if matched else ""
+        self._rebuild_items()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_select_archived_channel(self, interaction: discord.Interaction):
         val = interaction.data.get("values", [None])[0] if isinstance(interaction.data, dict) else None
         if val and str(val).isdigit():
-            self.selected_channel_id = int(val)
+            cid = int(val)
+            self.selected_channel_id = cid
+            self.selected_channel_is_deleted = False
+            matched = next((c for c in self.archived_channels if int(c["channel_id"]) == cid), None)
+            self.selected_channel_name = str(matched.get("channel_name") or "") if matched else ""
         self._rebuild_items()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
@@ -7747,11 +8084,14 @@ class ChatArchiveHubView(core.SafeView):
     async def _on_export_audit(self, interaction: discord.Interaction):
         await core.safe_send_modal(
             interaction,
-            ChatHistoryAuditExtractModal(default_channel_id=self.selected_channel_id),
+            ChatHistoryAuditExtractModal(
+                default_channel_id=self.selected_channel_id,
+                default_channel_name=self.selected_channel_name,
+            ),
         )
 
     async def _on_refresh(self, interaction: discord.Interaction):
-        await self._refresh_state(interaction.guild.id)
+        await self._refresh_state(interaction.guild.id, guild=interaction.guild)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_toggle_archive(self, interaction: discord.Interaction):
