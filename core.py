@@ -2235,8 +2235,10 @@ class SafeView(discord.ui.View):
     def has_components_v2(self) -> bool:
         return bool(getattr(self, "_v2_payload", None)) or super().has_components_v2()
 
-    # 서브클래스에서 상단 Section+Button 액세서리로 승격할 핵심 CTA 버튼 (속성명 / custom_id / 라벨 키워드 우선순위 목록)
+    # 핵심 CTA 버튼 식별자 (Overflow Menu 흡수 방지 보호 대상; 기본값은 모든 버튼을 카드 하단 ActionRow에 일관되게 배치)
     _v2_hero_cta: tuple[str, ...] = ()
+    # 상단 헤더 Section 액세서리로 버튼을 올릴지 여부 (사용자 경험 개선: 기본 False -> 전체 하단 배치 통일)
+    _v2_hero_cta_in_header: bool = False
     # Discord Components V2 신형 접기(Collapsible, type 24) 설정: "auto" | "accordion" | "all" | "none"
     _v2_collapsible_mode: str = "auto"
     _v2_collapsible_keep_open: int = 1
@@ -2361,7 +2363,7 @@ class SafeView(discord.ui.View):
                 if c_mode == "none" or not _is_v2_collapsible_enabled():
                     custom = flatten_v2_collapsibles(custom)
                 return _compact_v2_components(custom, max_total=40)
-        if hero_cids or hero_kws:
+        if (hero_cids or hero_kws) and bool(getattr(self, "_v2_hero_cta_in_header", False)):
             return build_v2_components_with_hero_cta(
                 v2p["embeds"],
                 content=v2p["content"],
@@ -3199,7 +3201,7 @@ def apply_v2_auto_overflow_menu(
             if isinstance(comp, dict) and comp.get("type") == 2:
                 all_btns.append(comp)
     total_btns = len(all_btns)
-    if total_btns < 4:
+    if total_btns < 5:
         return action_rows
 
     link_btns: list[tuple[str, dict]] = []
@@ -4120,7 +4122,7 @@ def build_v2_components_from_payload(
                             "spoiler": False,
                             "media": {"url": t_url},
                             "description": None,
-                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2) else {}),
+                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2) else ({"size": 1} if (len(sec_md) >= 160 or sec_md.count("\n") >= 4) else {})),
                         },
                     })
                 if body_md:
@@ -4137,7 +4139,7 @@ def build_v2_components_from_payload(
                             "spoiler": False,
                             "media": {"url": t_url},
                             "description": None,
-                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2) else {}),
+                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2) else ({"size": 1} if (len(header_md) >= 160 or header_md.count("\n") >= 4) else {})),
                         },
                     })
                 else:
@@ -4199,15 +4201,15 @@ def build_v2_components_from_payload(
                         keep_open = 0
                     total_fld_chars = sum(len(fn) + len(fv) for fn, fv in named_pairs)
                     secondary_pairs = named_pairs[keep_open:]
-                    has_long_secondary = any(len(fv) >= 260 or fv.count("\n") >= 5 for _, fv in secondary_pairs)
+                    has_long_secondary = any(len(fv) >= 360 or fv.count("\n") >= 7 for _, fv in secondary_pairs)
                     if secondary_pairs and (
                         len(named_pairs) >= 4
-                        or (len(named_pairs) >= 3 and total_fld_chars >= 320)
-                        or (is_from_desc and len(named_pairs) >= 2 and total_fld_chars >= 280)
+                        or (len(named_pairs) >= 3 and total_fld_chars >= 520)
+                        or (is_from_desc and len(named_pairs) >= 3 and total_fld_chars >= 480)
                         or has_long_secondary
                     ):
                         should_fold = True
-                    elif len(named_pairs) == 1 and has_open_summary_above and (len(named_pairs[0][1]) >= 260 or named_pairs[0][1].count("\n") >= 5):
+                    elif len(named_pairs) == 1 and has_open_summary_above and (len(named_pairs[0][1]) >= 360 or named_pairs[0][1].count("\n") >= 7):
                         keep_open = 0
                         should_fold = True
 
@@ -4397,7 +4399,7 @@ def build_v2_components_from_payload(
                 "items": [{"media": {"url": u}, "spoiler": False} for u in media_urls[:10]],
             })
         if action_rows:
-            if c_items:
+            if c_items and c_items[-1].get("type") != 14:
                 c_items.append({"type": 14, "divider": True, "spacing": 1})
             c_items.extend(action_rows[:5])
         if not c_items:
@@ -4435,7 +4437,8 @@ def build_v2_components_from_payload(
                             rem_ars.append({"type": 1, "components": kept})
                     action_rows = rem_ars
         if len(containers) == 1 and action_rows:
-            containers[0]["components"].append({"type": 14, "divider": True, "spacing": 1})
+            if containers[0]["components"] and containers[0]["components"][-1].get("type") != 14:
+                containers[0]["components"].append({"type": 14, "divider": True, "spacing": 1})
             containers[0]["components"].extend(action_rows[:5])
             result = top_prefix + containers
         elif action_rows:

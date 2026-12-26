@@ -1098,20 +1098,13 @@ class TicketPanelV2View(core.SafeLayoutView):
                 discord.ui.TextDisplay(header_md),
                 accessory=discord.ui.Thumbnail(thumbnail_url),
             ))
-            container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-            container_items.append(discord.ui.TextDisplay(
-                f"-# 🎫 {guild_name or '서버'} · 1인당 동시 오픈 최대 {max_per_user}개"
-            ))
-            container_items.append(discord.ui.ActionRow(self.btn_open_ticket))
         else:
-            container_items.append(discord.ui.Section(
-                discord.ui.TextDisplay(header_md),
-                accessory=self.btn_open_ticket,
-            ))
-            container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-            container_items.append(discord.ui.TextDisplay(
-                f"-# 🎫 {guild_name or '서버'} · 1인당 동시 오픈 최대 {max_per_user}개"
-            ))
+            container_items.append(discord.ui.TextDisplay(header_md))
+        container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        container_items.append(discord.ui.TextDisplay(
+            f"-# 🎫 {guild_name or '서버'} · 1인당 동시 오픈 최대 {max_per_user}개"
+        ))
+        container_items.append(discord.ui.ActionRow(self.btn_open_ticket))
 
         super().__init__(timeout=None)
         self.add_item(discord.ui.Container(*container_items, accent_color=0x5865F2))
@@ -1193,7 +1186,6 @@ class TicketControlView(core.SafeView):
 
 class TicketWelcomeV2View(core.SafeLayoutView):
     """Discord Components V2 티켓 접수 환영 카드 & 제어판"""
-    _v2_overflow_in_header_section = True
     _v2_overflow_menus = (
         {
             'row': 0,

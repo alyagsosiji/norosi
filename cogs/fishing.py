@@ -391,7 +391,6 @@ class FishingBaitSelect(discord.ui.Select):
 
 class FishingCastView(core.SafeView):
     """무결점 낚시 출조 & 입질 타이밍 미니게임 뷰"""
-    _v2_overflow_in_header_section = True
     _v2_overflow_menus = (
         {
             "row": 4,

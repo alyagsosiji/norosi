@@ -6417,47 +6417,6 @@ class PostedBirthdayBoardView(core.SafeView):
     def __init__(self):
         super().__init__(timeout=None)
 
-    def _build_v2_custom_components(self, embeds, content, file_filenames, action_rows):
-        target_cid = getattr(getattr(self, "register_my_bday_btn", None), "custom_id", "") or ""
-        btn_dict = None
-        rem_rows = []
-        for row in (action_rows or []):
-            kept = []
-            for comp in (row.get("components") or []):
-                if btn_dict is None and target_cid and comp.get("custom_id") == target_cid:
-                    btn_dict = dict(comp)
-                else:
-                    kept.append(comp)
-            if kept:
-                rem_rows.append({"type": 1, "components": kept})
-        c_mode = "none" if getattr(self, "_v2_collapsible_disabled", False) else str(getattr(self, "_v2_collapsible_mode", "auto") or "auto")
-        base = core.build_v2_components_from_payload(
-            embeds,
-            content=content,
-            file_filenames=file_filenames,
-            action_row_dicts=rem_rows,
-            collapsible_mode=c_mode,
-            collapsible_keep_open=int(getattr(self, "_v2_collapsible_keep_open", 1)),
-            collapsible_expand_first=bool(getattr(self, "_v2_collapsible_expand_first", False)),
-        )
-        if btn_dict and base:
-            c0 = next((n for n in base if n.get("type") == 17), None)
-            if c0 and isinstance(c0.get("components"), list):
-                kids = c0["components"]
-                if kids and kids[0].get("type") == 10:
-                    kids[0] = {
-                        "type": 9,
-                        "components": [kids[0]],
-                        "accessory": btn_dict,
-                    }
-                else:
-                    kids.insert(0, {
-                        "type": 9,
-                        "components": [{"type": 10, "content": "## 🎂 서버 생일 게시판\n버튼을 눌러 생일을 등록하거나 관리하세요."}],
-                        "accessory": btn_dict,
-                    })
-        return base
-
     @discord.ui.button(
         label="🎂 내 생일 등록",
         style=discord.ButtonStyle.success,

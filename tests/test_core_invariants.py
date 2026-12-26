@@ -8739,20 +8739,40 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertFalse(done_kw["view"].is_dispatchable())
                 self.assertIn("완료", core.extract_message_text(types.SimpleNamespace(embeds=[], components=done_kw["view"].to_components())))
 
-                # 8) Flagship Section+Button accessory UX on RecruitLobbyView & PostedBirthdayBoardView
+                # 8) Bottom ActionRow button UX (zero top Section buttons) on RecruitLobbyView & PostedBirthdayBoardView
+                def _has_section_btn(nodes):
+                    for n in (nodes or []):
+                        if not isinstance(n, dict):
+                            continue
+                        acc = n.get("accessory")
+                        if n.get("type") == 9 and isinstance(acc, dict) and acc.get("type") in (2, 25):
+                            return True
+                        if isinstance(n.get("components"), list) and _has_section_btn(n["components"]):
+                            return True
+                    return False
+
+                def _bottom_action_row_btns(comps):
+                    return [
+                        b
+                        for k in comps[0]["components"]
+                        if isinstance(k, dict) and k.get("type") == 1
+                        for b in (k.get("components") or [])
+                        if isinstance(b, dict) and b.get("type") == 2
+                    ]
+
                 rl_v = stats_cog.RecruitLobbyView(game="프로세카", capacity=5, goal="자유")
                 rl_v.bind_v2_payload(embeds=[rl_v.build_embed()])
                 rl_comps = rl_v.to_components()
-                rl_first_kid = rl_comps[0]["components"][0]
-                self.assertEqual(rl_first_kid["type"], 9)
-                self.assertEqual(rl_first_kid["accessory"]["type"], 2)
+                self.assertFalse(_has_section_btn(rl_comps))
+                self.assertEqual(rl_comps[0]["components"][-1]["type"], 1)
+                self.assertTrue(any(b.get("custom_id") == rl_v.join_btn.custom_id for b in _bottom_action_row_btns(rl_comps)))
 
                 pb_v = dday_cog.PostedBirthdayBoardView()
                 pb_v.bind_v2_payload(embeds=[discord.Embed(title="🎂 생일 게시판", description="등록해 보세요!")])
                 pb_comps = pb_v.to_components()
-                pb_first_kid = pb_comps[0]["components"][0]
-                self.assertEqual(pb_first_kid["type"], 9)
-                self.assertEqual(pb_first_kid["accessory"]["label"], "🎂 내 생일 등록")
+                self.assertFalse(_has_section_btn(pb_comps))
+                self.assertEqual(pb_comps[0]["components"][-1]["type"], 1)
+                self.assertTrue(any(b.get("label") == "🎂 내 생일 등록" for b in _bottom_action_row_btns(pb_comps)))
 
             asyncio.run(_run())
         finally:
@@ -8848,11 +8868,24 @@ class TestFishingBanners(unittest.TestCase):
             for n in (nodes or []):
                 if not isinstance(n, dict):
                     continue
-                if n.get("type") == 9 and isinstance(n.get("accessory"), dict) and n["accessory"].get("type") == 2:
+                if n.get("type") == 9 and isinstance(n.get("accessory"), dict) and n["accessory"].get("type") in (2, 25):
                     return True
                 if isinstance(n.get("components"), list) and _has_hero_button_section(n["components"]):
                     return True
             return False
+
+        def _collect_action_row_btn_cids(nodes):
+            out = []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 1:
+                    for b in (n.get("components") or []):
+                        if isinstance(b, dict) and b.get("type") == 2 and b.get("custom_id"):
+                            out.append(b["custom_id"])
+                elif isinstance(n.get("components"), list):
+                    out.extend(_collect_action_row_btn_cids(n["components"]))
+            return out
 
         hero_view_classes = [
             comm_cog.RelayNovelView,
@@ -8886,10 +8919,10 @@ class TestFishingBanners(unittest.TestCase):
         plain_emb.add_field(name="항목", value="값")
 
         async def _check_views_and_modals():
-            promoted_count = 0
             for v_cls in hero_view_classes:
+                hero_attrs = tuple(getattr(v_cls, "_v2_hero_cta", ()) or ())
                 self.assertTrue(
-                    bool(getattr(v_cls, "_v2_hero_cta", ())),
+                    bool(hero_attrs),
                     f"{v_cls.__name__} missing _v2_hero_cta",
                 )
                 v_inst = core.reconstruct_safe_view(v_cls, sample_inter)
@@ -8900,18 +8933,26 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertLessEqual(core._count_v2_components(v2_comps), 40, f"{v_cls.__name__} exceeded 40 components")
                 v2_cids = _collect_btn_cids(v2_comps)
                 self.assertEqual(len(v2_cids), len(set(v2_cids)), f"{v_cls.__name__} duplicate custom_ids")
-                self.assertEqual(set(v2_cids), set(raw_cids), f"{v_cls.__name__} button mismatch after hero promotion")
-                if _has_hero_button_section(v2_comps):
-                    promoted_count += 1
-            self.assertEqual(promoted_count, len(hero_view_classes))
+                self.assertEqual(set(v2_cids), set(raw_cids), f"{v_cls.__name__} button mismatch")
+                self.assertFalse(_has_hero_button_section(v2_comps), f"{v_cls.__name__} must not place buttons/overflow in top Section")
+                row_cids = set(_collect_action_row_btn_cids(v2_comps))
+                resolved_hero_cids = {
+                    str(getattr(getattr(v_inst, h, None), "custom_id", "") or "")
+                    for h in hero_attrs
+                } - {""}
+                hero_matched = [
+                    c for c in row_cids
+                    if c in resolved_hero_cids or any(c == h or c.endswith(f":{h}") for h in hero_attrs)
+                ]
+                self.assertTrue(hero_matched, f"{v_cls.__name__} Hero CTA {hero_attrs} ({resolved_hero_cids}) missing from bottom ActionRow (got {row_cids})")
 
-            # Thumbnail + Hero CTA coexistence: thumbnail stays on header Section while CTA moves to separated body Section
+            # Thumbnail stays on header Section (type 11) while all buttons live in bottom ActionRows (zero top buttons)
             v_thumb = help_cog.HelpCategoryView(sample_user)
             v_thumb.bind_v2_payload(embeds=[rich_emb])
             vt_comps = v_thumb.to_components()
             self.assertEqual(vt_comps[0]["components"][0]["type"], 9)
             self.assertEqual(vt_comps[0]["components"][0]["accessory"]["type"], 11)
-            self.assertTrue(_has_hero_button_section(vt_comps))
+            self.assertFalse(_has_hero_button_section(vt_comps))
 
             # 3) Modal V2 _modal_intro (type 10) + _modal_field_descriptions (type 18 description) & 5-component cap
             m_help = help_cog.HelpSearchModal(v_thumb)
@@ -10549,12 +10590,22 @@ class TestFishingBanners(unittest.TestCase):
                     self.assertEqual(len(actual_cids), len(set(actual_cids)), f"{vname} has duplicate custom_ids: {actual_cids}")
                     self.assertEqual(set(expected_btn_cids), set(actual_cids), f"{vname} lost/mismatched custom_ids")
 
-                    # Hero CTA must never be swallowed into Overflow Menu and must sit as Section accessory
+                    # Zero top Section button/overflow accessories; Hero CTA must sit in bottom ActionRow (never swallowed into Overflow Menu)
+                    self.assertFalse(
+                        _collect_hero_accessory_cids(v2p),
+                        f"{vname} must not place buttons inside top Section accessory",
+                    )
                     if hero_suffix:
-                        hero_cids = _collect_hero_accessory_cids(v2p)
+                        bottom_btn_cids = [
+                            str(b.get("custom_id"))
+                            for k in v2p[0].get("components", [])
+                            if isinstance(k, dict) and k.get("type") == 1
+                            for b in (k.get("components") or [])
+                            if isinstance(b, dict) and b.get("type") == 2 and b.get("custom_id")
+                        ]
                         self.assertTrue(
-                            any(c == hero_suffix or c.endswith(f":{hero_suffix}") for c in hero_cids),
-                            f"{vname} Hero CTA '{hero_suffix}' not promoted to Section accessory (got {hero_cids})",
+                            any(c == hero_suffix or c.endswith(f":{hero_suffix}") for c in bottom_btn_cids),
+                            f"{vname} Hero CTA '{hero_suffix}' missing from bottom ActionRow (got {bottom_btn_cids})",
                         )
                         self.assertFalse(
                             any(c == hero_suffix or c.endswith(f":{hero_suffix}") for c in ov_item_cids),
@@ -10849,6 +10900,21 @@ class TestFishingBanners(unittest.TestCase):
                     self.assertEqual(set(pre_cids), set(v2_cids), f"{vname} lost/changed button custom_ids in V2")
                     self.assertEqual(set(pre_urls), set(v2_urls), f"{vname} lost/changed Link URLs in V2")
 
+                    def _has_any_top_btn_or_ov_section(nodes):
+                        for n in (nodes or []):
+                            if not isinstance(n, dict):
+                                continue
+                            acc = n.get("accessory")
+                            if n.get("type") == 9 and isinstance(acc, dict) and acc.get("type") in (2, 25):
+                                return True
+                            if isinstance(n.get("components"), list) and _has_any_top_btn_or_ov_section(n["components"]):
+                                return True
+                        return False
+
+                    self.assertFalse(
+                        _has_any_top_btn_or_ov_section(v2_comps),
+                        f"{vname} must not place buttons or Overflow Menu inside header Section",
+                    )
                     hero_cids = set(_collect_hero_cids(v2_comps))
                     ov_nodes = _collect_overflow_nodes(v2_comps)
                     if ov_nodes:
@@ -10973,8 +11039,8 @@ class TestFishingBanners(unittest.TestCase):
                         self.assertTrue(str(li.get("url") or "").startswith("https://"))
                         self.assertNotIn("custom_id", li)
 
-                # 4) Engine Auto-Overflow (apply_v2_auto_overflow_menu) + opt-out (_v2_overflow_mode = "none")
-                class _AdHocAutoView(core.SafeView):
+                # 4) Engine Auto-Overflow (apply_v2_auto_overflow_menu): <5 inline, >=5 auto-overflow + opt-out (_v2_overflow_mode = "none")
+                class _AdHocCompact4View(core.SafeView):
                     @discord.ui.button(label="실행", style=discord.ButtonStyle.success)
                     async def run_btn(self, i, b):
                         pass
@@ -10991,14 +11057,23 @@ class TestFishingBanners(unittest.TestCase):
                     async def delete_all_btn(self, i, b):
                         pass
 
+                class _AdHocAutoView(_AdHocCompact4View):
+                    @discord.ui.button(label="확인", style=discord.ButtonStyle.primary)
+                    async def confirm_btn(self, i, b):
+                        pass
+
                 class _AdHocOptOutView(_AdHocAutoView):
                     _v2_overflow_mode = "none"
+
+                compact4_v = _AdHocCompact4View()
+                compact4_v.bind_v2_payload(embeds=[sample_emb])
+                self.assertFalse(core.has_v2_overflow_menu(compact4_v.to_components()), "Compact <=4 button views must stay 1-click inline without overflow")
 
                 auto_v = _AdHocAutoView()
                 auto_pre_cids, _ = _collect_btn_and_link_refs(discord.ui.View.to_components(auto_v))
                 auto_v.bind_v2_payload(embeds=[sample_emb])
                 auto_comps = auto_v.to_components()
-                self.assertTrue(core.has_v2_overflow_menu(auto_comps), "Auto-overflow must emit type 25 for 2 primary + 2 util/danger buttons")
+                self.assertTrue(core.has_v2_overflow_menu(auto_comps), "Auto-overflow must emit type 25 for 3 primary + 2 util/danger buttons (>=5 total)")
                 auto_post_cids, _ = _collect_btn_and_link_refs(auto_comps)
                 self.assertEqual(set(auto_pre_cids), set(auto_post_cids))
 
@@ -11011,6 +11086,7 @@ class TestFishingBanners(unittest.TestCase):
                 optout_v.bind_v2_payload(embeds=[sample_emb])
                 self.assertFalse(core.has_v2_overflow_menu(optout_v.to_components()), "_v2_overflow_mode='none' must disable auto-overflow")
             finally:
+                core.SAFE_VIEW_REGISTRY.pop("_AdHocCompact4View", None)
                 core.SAFE_VIEW_REGISTRY.pop("_AdHocAutoView", None)
                 core.SAFE_VIEW_REGISTRY.pop("_AdHocOptOutView", None)
                 core._V2_OVERFLOW_DISABLED_UNTIL = orig_ov_until
@@ -11210,12 +11286,38 @@ class TestFishingBanners(unittest.TestCase):
                 core.register_plain_mention_name("channel", 987654321, "___hidden___")
                 self.assertNotIn(987654321, getattr(core, "_PLAIN_CHANNEL_NAMES", {}))
 
-                # 6) 4 polished SafeLayoutViews
+                # 6) 4 polished SafeLayoutViews (bottom ActionRow, zero top buttons) + responsive thumbnail & no double separators
                 tp_no_thumb = tickets_cog.TicketPanelV2View(title="문의", description="안내", button_label="열기", thumbnail_url=None)
                 tp_c0 = tp_no_thumb.to_components()[0]
-                self.assertEqual(tp_c0["components"][0]["type"], 9)
-                self.assertEqual(tp_c0["components"][0]["accessory"]["type"], 2)
-                self.assertFalse(any(k.get("type") == 1 for k in tp_c0["components"]))
+                self.assertEqual(tp_c0["components"][0]["type"], 10)
+                self.assertFalse(any(k.get("type") == 9 and (k.get("accessory") or {}).get("type") in (2, 25) for k in tp_c0["components"]))
+                self.assertEqual(tp_c0["components"][-1]["type"], 1)
+                self.assertTrue(any(b.get("custom_id") == tp_no_thumb.btn_open_ticket.custom_id for b in tp_c0["components"][-1]["components"]))
+
+                # Responsive medium thumbnail (size == 1) for dense header text (>= 160 chars)
+                dense_thumb_emb = discord.Embed(title="상세 안내 패널", description="가" * 180)
+                dense_thumb_emb.set_thumbnail(url="https://example.com/dense.png")
+                dense_v2 = core.build_v2_components_from_payload([dense_thumb_emb])
+                self.assertEqual(dense_v2[0]["components"][0]["type"], 9)
+                self.assertEqual(dense_v2[0]["components"][0]["accessory"]["type"], 11)
+                self.assertEqual(dense_v2[0]["components"][0]["accessory"].get("size"), 1)
+
+                # Zero consecutive double Separator (type 14) nodes
+                def _has_double_sep(nodes):
+                    prev_sep = False
+                    for n in (nodes or []):
+                        if not isinstance(n, dict):
+                            continue
+                        is_sep = (n.get("type") == 14)
+                        if is_sep and prev_sep:
+                            return True
+                        prev_sep = is_sep
+                        if isinstance(n.get("components"), list) and _has_double_sep(n["components"]):
+                            return True
+                    return False
+
+                self.assertFalse(_has_double_sep(tp_c0["components"]))
+                self.assertFalse(_has_double_sep(dense_v2[0]["components"]))
 
                 tc_sum = tickets_cog.TicketCloseSummaryV2View(close_embed=discord.Embed(title="종료", description="완료"))
                 tc_btns = [b for k in tc_sum.to_components()[0]["components"] if k.get("type") == 1 for b in k["components"]]

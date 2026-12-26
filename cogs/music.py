@@ -3066,7 +3066,6 @@ class VoicePlayerControlView(core.SafeView):
     - Row 3: [-15%] [+15%] [배속] [음향] [취침]
     - Row 4: [헤드셋] [재연결] [24/7] [새로고침]
     """
-    _v2_overflow_in_header_section = True
     _v2_overflow_menus = (
         {
             "row": 1,

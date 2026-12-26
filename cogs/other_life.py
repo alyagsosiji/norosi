@@ -1296,7 +1296,6 @@ class OtherLifeRankingView(core.SafeView):
 # 5. 메인 인터랙티브 플레이 View
 # ==========================================
 class OtherLifeGameView(core.SafeView):
-    _v2_overflow_in_header_section = True
     _v2_overflow_menus = (
         {
             'groups': (
