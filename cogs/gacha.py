@@ -805,7 +805,8 @@ async def send_gacha_pull_result(
         try:
             await core.edit_v2(intro_msg, embeds=embeds, attachments=_build_files(file_specs), view=view)
             return
-        except Exception:
+        except Exception as edit_err:
+            print(f"⚠️ [프로세카 가챠 intro_msg 편집 실패 → 재전송] {type(edit_err).__name__}: {edit_err}", flush=True)
             try:
                 await intro_msg.delete()
             except Exception:
@@ -816,7 +817,8 @@ async def send_gacha_pull_result(
             await core.send_v2(interaction.followup, embeds=embeds, files=_build_files(file_specs), view=view, wait=True)
         else:
             await core.send_v2(interaction.followup, embeds=embeds, view=view, wait=True)
-    except discord.HTTPException:
+    except discord.HTTPException as http_err:
+        print(f"⚠️ [프로세카 가챠 결과 전송 HTTP 예외 → URL 폴백] {http_err}", flush=True)
         if embeds:
             embeds[0].set_image(url=None)
         for c_emb, c, f_mode in card_embed_pairs:
@@ -2525,6 +2527,7 @@ class SimpleCardIllustToggleView(core.SafeView):
             if b_n and fn_n and b_t and fn_t:
                 safe_n = f"card_toggle_dual_n_{fn_n}"
                 safe_t = f"card_toggle_dual_t_{fn_t}"
+                cloned.set_image(url=None)
                 await core.safe_edit_response(
                     interaction,
                     embed=cloned,
@@ -5627,6 +5630,7 @@ class CardIllustToggleView(core.SafeView):
                 safe_n = f"inv_dual_n_{fn_n}"
                 safe_t = f"inv_dual_t_{fn_t}"
                 primary_embed = self.build_embed()
+                primary_embed.set_image(url=None)
                 await core.safe_edit_response(
                     interaction,
                     embeds=[primary_embed],

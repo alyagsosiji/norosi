@@ -499,6 +499,78 @@ class TestGachaDomainViews(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_proseka_dual_dangling_attachment_webhook_viewstore_and_file_rewind(self):
+        import io
+
+        async def _run():
+            user = _make_fake_user(888, "DualTester")
+            c4 = next(dict(c) for c in core.PROSEKA_KR_CARDS if c.get("rarity_type") == "rarity_4")
+            fake_png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+
+            # 1) Dual-mode dangling attachment regression
+            sv = proseka_cog.SimpleCardIllustToggleView(c4, initial_mode="after_training", target_user=user)
+            stale_emb = discord.Embed(
+                title=f"🌟 ★4 ✨ [특훈 후] [{c4['prefix']}] {c4['char_name']}",
+                description=f"도감 ID `{c4['id']}`",
+            )
+            stale_emb.set_image(url="attachment://card_toggle_after_training_res001.png")
+            sv.bind_v2_payload(embeds=[stale_emb], file_filenames=["card_toggle_after_training_res001.png"])
+
+            captured = []
+            inter = _make_fake_interaction(
+                user,
+                msg=types.SimpleNamespace(
+                    id=20201,
+                    embeds=[],
+                    content="",
+                    attachments=[],
+                    flags=discord.MessageFlags(components_v2=True),
+                    components=sv.to_components(),
+                ),
+            )
+            inter._norosi_expired_10062 = False
+            inter.response.is_done = MagicMock(return_value=True)
+            inter.edit_original_response = AsyncMock(side_effect=lambda **kw: captured.append(kw))
+
+            with patch.object(
+                core,
+                "fetch_proseka_card_image_bytes",
+                side_effect=lambda c, m="normal": (fake_png, f"{c.get('assetbundleName', 'c')}_{m}.png"),
+            ):
+                await sv._switch_mode(inter, "dual")
+
+            self.assertTrue(captured)
+            edited_view = captured[-1]["view"]
+            uploaded_names = [f.filename for f in captured[-1]["attachments"]]
+            self.assertEqual(len(uploaded_names), 2)
+            mgs = [k for k in edited_view.to_components()[0]["components"] if k.get("type") == 12]
+            urls = [it["media"]["url"] for mg in mgs for it in mg["items"]]
+            self.assertEqual(len(urls), 2)
+            self.assertTrue(all(u.startswith("attachment://") and u[len("attachment://"):] in uploaded_names for u in urls))
+            self.assertNotIn("attachment://card_toggle_after_training_res001.png", urls)
+
+            # 2) _WebhookState ViewStore overflow sync regression
+            fake_vs = types.SimpleNamespace(_views={}, _synced_message_views={})
+            parent_conn_state = types.SimpleNamespace(_view_store=fake_vs)
+            webhook_state = types.SimpleNamespace(_parent=parent_conn_state)
+            sent_msg = types.SimpleNamespace(id=30301, _state=webhook_state)
+            fake_followup = types.SimpleNamespace(send=AsyncMock(return_value=sent_msg))
+
+            gv = proseka_cog.GachaPullAgainView(user, banner_type="normal", skip_anim=True, guild_id=100, pity_info={"badges": 0})
+            await core.send_v2(fake_followup, embeds=[discord.Embed(title="결과", description="테스트")], view=gv, wait=True)
+            self.assertIs(fake_vs._synced_message_views.get(30301), gv)
+            self.assertIn((26, "norosi:GachaPullAgainView:open_inventory"), fake_vs._views.get(30301, {}))
+
+            # 3) _rewind_v2_file_buffers re-stubs discord.File.fp.close after MultipartParameters.__exit__
+            f_obj = discord.File(io.BytesIO(b"abc"), filename="x.png")
+            f_obj.close()  # simulates MultipartParameters.__exit__ restoring fp.close
+            core._rewind_v2_file_buffers({"files": [f_obj]})
+            f_obj.fp.close()  # simulates aiohttp closing fp on retry
+            self.assertFalse(f_obj.fp.closed)
+            self.assertEqual(f_obj.fp.read(), b"abc")
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

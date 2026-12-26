@@ -1307,7 +1307,7 @@ def build_v2_edit_kwargs(
 
 
 def _rewind_v2_file_buffers(kw: dict[str, Any]) -> None:
-    """재전송 전 discord.File / attachments 내부 스트림 포인터를 안전하게 0으로 되감습니다."""
+    """재전송 전 discord.File / attachments 내부 스트림 포인터를 안전하게 0으로 되감고 close 스텁을 복구합니다."""
     for key in ("file", "files", "attachments"):
         val = kw.get(key)
         if val is None or val is discord.utils.MISSING:
@@ -1318,6 +1318,8 @@ def _rewind_v2_file_buffers(kw: dict[str, Any]) -> None:
             if fp is not None and hasattr(fp, "seek"):
                 try:
                     fp.seek(0)
+                    if hasattr(f, "_closer") and not getattr(fp, "closed", False):
+                        fp.close = lambda: None
                 except Exception:
                     pass
 
@@ -1393,19 +1395,43 @@ def _is_v2_overflow_rejection_error(err: Any) -> bool:
     return False
 
 
+def _resolve_view_store(state: Any = None, target_msg: Any = None, view: Any = None) -> Any:
+    """_WebhookState / _InteractionMessageState의 _parent 체인을 최대 3단계 따라가 실제 ConnectionState._view_store를 반환합니다."""
+    candidates = (
+        state,
+        getattr(target_msg, "_state", None),
+        getattr(getattr(view, "message", None), "_state", None),
+    )
+    for st in candidates:
+        cur = st
+        for _ in range(4):
+            if cur is None:
+                break
+            vs = getattr(cur, "_view_store", None)
+            if vs is not None:
+                return vs
+            nxt = getattr(cur, "_parent", None)
+            if nxt is None or nxt is cur:
+                break
+            cur = nxt
+    return None
+
+
 def sync_v2_overflow_view_store(view: Any, target_msg: Any = None, state: Any = None) -> None:
-    """Overflow Menu(type 25)로 승격된 버튼의 Menu Action Item 클릭(component_type=26)이 ViewStore로 네이티브 라우팅되도록 (26, custom_id) 엔트리를 동기화합니다."""
+    """_synced_message_views 동기화 및 Overflow Menu(type 25) 항목의 (26, custom_id) ViewStore 라우팅을 보장합니다."""
     if view is None or not isinstance(view, (SafeView, SafeLayoutView)):
-        return
-    if not getattr(view, "_v2_overflow_menus", ()) and not _view_has_v2_overflow_menu(view):
         return
     try:
         mid = getattr(target_msg, "id", None) or getattr(getattr(view, "message", None), "id", None)
         if mid is None:
             return
-        st = state or getattr(target_msg, "_state", None) or getattr(getattr(view, "message", None), "_state", None)
-        vs = getattr(st, "_view_store", None) if st is not None else None
+        vs = _resolve_view_store(state, target_msg, view)
         if vs is None:
+            return
+        synced = getattr(vs, "_synced_message_views", None)
+        if isinstance(synced, dict):
+            synced[mid] = view
+        if not getattr(view, "_v2_overflow_menus", ()) and not _view_has_v2_overflow_menu(view):
             return
         views_map = getattr(vs, "_views", None)
         if not isinstance(views_map, dict):
@@ -1535,7 +1561,7 @@ async def send_v2(
         elif getattr(sent, "resource", None) is not None and isinstance(sent.resource, discord.Message):
             out_view.message = sent.resource
     if out_view is not None and sent is not None:
-        sync_v2_overflow_view_store(out_view, sent)
+        sync_v2_overflow_view_store(out_view, sent, state=getattr(target, "_state", None))
     return sent
 
 
@@ -1587,7 +1613,11 @@ async def edit_v2(
             raise
     out_v = v2_kw.get("view")
     if out_v is not None and out_v is not discord.utils.MISSING:
-        sync_v2_overflow_view_store(out_v, res if res is not None else existing_msg)
+        sync_v2_overflow_view_store(
+            out_v,
+            res if res is not None else existing_msg,
+            state=getattr(existing_msg, "_state", None) or getattr(target, "_state", None),
+        )
     return res
 
 
@@ -1845,6 +1875,8 @@ async def safe_edit_response(
                 if fp is not None and hasattr(fp, "seek"):
                     try:
                         fp.seek(0)
+                        if hasattr(f, "_closer") and not getattr(fp, "closed", False):
+                            fp.close = lambda: None
                     except Exception:
                         pass
 
@@ -2248,7 +2280,7 @@ class SafeView(discord.ui.View):
     _v2_overflow_menus: tuple[dict, ...] = ()
     _v2_overflow_descriptions: dict[str, str] = {}
     _v2_overflow_in_header_section: bool = False
-    # Discord Components V2 Container 스포일러 / Thumbnail 크기 (0=Large Responsive, 1=Medium, 2=Small)
+    # Discord Components V2 Container 스포일러 / Thumbnail 크기 (0=Large Responsive, 1=Large, 2=Medium Responsive, 3=Medium, 4=Small)
     _v2_spoiler: bool = False
     _v2_thumbnail_size: Optional[int] = None
 
@@ -4122,7 +4154,7 @@ def build_v2_components_from_payload(
                             "spoiler": False,
                             "media": {"url": t_url},
                             "description": None,
-                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2) else ({"size": 1} if (len(sec_md) >= 160 or sec_md.count("\n") >= 4) else {})),
+                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2, 3, 4) else ({"size": 2} if (len(sec_md) >= 160 or sec_md.count("\n") >= 4) else {})),
                         },
                     })
                 if body_md:
@@ -4139,7 +4171,7 @@ def build_v2_components_from_payload(
                             "spoiler": False,
                             "media": {"url": t_url},
                             "description": None,
-                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2) else ({"size": 1} if (len(header_md) >= 160 or header_md.count("\n") >= 4) else {})),
+                            **({"size": int(thumbnail_size)} if isinstance(thumbnail_size, int) and thumbnail_size in (0, 1, 2, 3, 4) else ({"size": 2} if (len(header_md) >= 160 or header_md.count("\n") >= 4) else {})),
                         },
                     })
                 else:
@@ -4304,9 +4336,15 @@ def build_v2_components_from_payload(
         img_url = getattr(getattr(emb, "image", None), "url", None)
         if _is_valid_v2_media_url(img_url):
             i_url = str(img_url).strip()
-            _track_url(i_url)
-            if i_url not in media_urls:
-                media_urls.append(i_url)
+            is_stale_att = (
+                i_url.startswith("attachment://")
+                and (bool(clean_files) or bool(gallery_entries))
+                and i_url[len("attachment://"):] not in clean_files
+            )
+            if not is_stale_att:
+                _track_url(i_url)
+                if i_url not in media_urls:
+                    media_urls.append(i_url)
 
         if is_last and clean_files:
             for fn in clean_files:

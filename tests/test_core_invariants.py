@@ -11294,13 +11294,13 @@ class TestFishingBanners(unittest.TestCase):
                 self.assertEqual(tp_c0["components"][-1]["type"], 1)
                 self.assertTrue(any(b.get("custom_id") == tp_no_thumb.btn_open_ticket.custom_id for b in tp_c0["components"][-1]["components"]))
 
-                # Responsive medium thumbnail (size == 1) for dense header text (>= 160 chars)
+                # Responsive medium thumbnail (size == 2, Medium Responsive) for dense header text (>= 160 chars)
                 dense_thumb_emb = discord.Embed(title="상세 안내 패널", description="가" * 180)
                 dense_thumb_emb.set_thumbnail(url="https://example.com/dense.png")
                 dense_v2 = core.build_v2_components_from_payload([dense_thumb_emb])
                 self.assertEqual(dense_v2[0]["components"][0]["type"], 9)
                 self.assertEqual(dense_v2[0]["components"][0]["accessory"]["type"], 11)
-                self.assertEqual(dense_v2[0]["components"][0]["accessory"].get("size"), 1)
+                self.assertEqual(dense_v2[0]["components"][0]["accessory"].get("size"), 2)
 
                 # Zero consecutive double Separator (type 14) nodes
                 def _has_double_sep(nodes):
