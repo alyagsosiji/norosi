@@ -892,6 +892,7 @@ async def send_webhook_v2(
     files: Any = None,
     view: Any = None,
     silent: bool = False,
+    collapsible_mode: Optional[str] = None,
     **wh_kwargs: Any,
 ) -> Any:
     """웹훅 메시지를 Discord Components V2(IS_COMPONENTS_V2)로 전송하고, HTTP 400/50035 시 V1으로 안전 폴백합니다."""
@@ -903,6 +904,7 @@ async def send_webhook_v2(
         file=file,
         files=files,
         silent=silent if silent else discord.utils.MISSING,
+        collapsible_mode=collapsible_mode,
         **wh_kwargs,
     )
     out_view = v2_kw.get("view")
@@ -1055,6 +1057,7 @@ def build_v2_send_kwargs(
     media_items: Optional[Sequence[dict]] = None,
     spoiler: bool = False,
     thumbnail_size: Optional[int] = None,
+    collapsible_mode: Optional[str] = None,
     legacy_v1: bool = False,
     **extra: Any,
 ) -> dict[str, Any]:
@@ -1129,6 +1132,7 @@ def build_v2_send_kwargs(
             emb_list,
             content=safe_content,
             file_filenames=file_names,
+            collapsible_mode=collapsible_mode or "auto",
             media_items=media_items,
             spoiler=spoiler,
             thumbnail_size=thumbnail_size,
@@ -4033,7 +4037,17 @@ def build_v2_components_from_payload(
         if not s.strip():
             return ""
         allow = min(cap, remaining_budget)
-        out = s[:allow].rstrip() if len(s) > allow else s
+        if len(s) > allow:
+            out = s[:allow].rstrip()
+            if out.count("```") % 2 == 1:
+                close_tag = "\n```"
+                if len(out) + len(close_tag) > allow:
+                    trim_to = max(0, allow - len(close_tag))
+                    out = out[:trim_to].rstrip()
+                if out and out.count("```") % 2 == 1 and len(out) + len(close_tag) <= allow:
+                    out = f"{out}{close_tag}"
+        else:
+            out = s
         if not out.strip():
             return ""
         remaining_budget -= len(out)
@@ -4053,6 +4067,7 @@ def build_v2_components_from_payload(
 
     containers: list[dict] = []
     top_prefix: list[dict] = []
+    desc_cap = 3600 if len(emb_list) == 1 else 2000
 
     if clean_content and emb_list:
         c_clipped = _clip(clean_content, 800)
@@ -4141,10 +4156,10 @@ def build_v2_components_from_payload(
                 rest_desc = "\n".join(desc_lines[1:]).strip() if len(desc_lines) > 1 else ""
                 if lead_line and len(lead_line) <= 140 and rest_desc and not lead_line.startswith("```"):
                     sec_md = _clip("\n".join(title_parts + [lead_line]), 900)
-                    body_md = _clip(rest_desc, 2000)
+                    body_md = _clip(rest_desc, desc_cap)
                 else:
                     sec_md = _clip("\n".join(title_parts), 900)
-                    body_md = _clip(render_desc, 2000)
+                    body_md = _clip(render_desc, desc_cap)
                 if sec_md:
                     c_items.append({
                         "type": 9,
@@ -4161,7 +4176,7 @@ def build_v2_components_from_payload(
                     c_items.append({"type": 14, "divider": False, "spacing": 1})
                     c_items.append({"type": 10, "content": body_md})
             else:
-                header_md = _clip("\n".join(title_parts + ([render_desc] if render_desc else [])), 2000)
+                header_md = _clip("\n".join(title_parts + ([render_desc] if render_desc else [])), desc_cap)
                 if header_md:
                     c_items.append({
                         "type": 9,
@@ -4180,7 +4195,7 @@ def build_v2_components_from_payload(
             header_parts = list(title_parts)
             if render_desc:
                 header_parts.append(render_desc)
-            header_md = _clip("\n".join(header_parts), 2000)
+            header_md = _clip("\n".join(header_parts), desc_cap)
             if header_md:
                 c_items.append({"type": 10, "content": header_md})
 

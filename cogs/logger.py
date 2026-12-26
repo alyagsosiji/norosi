@@ -1777,19 +1777,22 @@ def _format_audit_value_kr(attr: str, val: Any, guild: Any = None) -> str:
             pass
     if isinstance(val, dict):
         parts = []
-        for k, v in list(val.items())[:6]:
+        dict_items = list(val.items())
+        for k, v in dict_items[:15]:
             if v is None or v == "":
                 continue
             k_kr = ATTR_KR_MAP.get(str(k), str(k))
             v_str = _format_audit_value_kr(str(k), v, guild=guild)
             parts.append(f"{k_kr}: {v_str}")
-        return ", ".join(parts)[:160] if parts else "(세부 항목)"
+        if len(dict_items) > 15:
+            parts.append(f"외 {len(dict_items) - 15}개")
+        return ", ".join(parts)[:600] if parts else "(세부 항목)"
     if isinstance(val, (list, tuple, set)):
         items = list(val)
         if not items:
             return "(없음)"
         rendered = []
-        for item in items[:10]:
+        for item in items[:30]:
             if isinstance(item, dict):
                 lbl = item.get("label") or item.get("name") or item.get("title") or item.get("id")
                 rendered.append(str(lbl) if lbl is not None else _format_audit_value_kr("", item, guild=guild))
@@ -1797,8 +1800,8 @@ def _format_audit_value_kr(attr: str, val: Any, guild: Any = None) -> str:
                 rendered.append(str(item.name))
             else:
                 rendered.append(_format_audit_value_kr("", item, guild=guild))
-        suffix = f" 외 {len(items) - 10}개" if len(items) > 10 else ""
-        return (", ".join(rendered) + suffix)[:160]
+        suffix = f" 외 {len(items) - 30}개" if len(items) > 30 else ""
+        return (", ".join(rendered) + suffix)[:600]
 
     # discord.py Enum / EnumValue(unknown_<N>) 정리
     enum_name = getattr(val, "name", None)
@@ -1813,7 +1816,7 @@ def _format_audit_value_kr(attr: str, val: Any, guild: Any = None) -> str:
     m_unk_str = re.search(r"(?:[A-Za-z0-9_]+\.)?unknown_(\d+)$", s.strip())
     if m_unk_str:
         return f"코드 #{m_unk_str.group(1)}"
-    return s[:120]
+    return s[:600]
 
 
 def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
@@ -1862,28 +1865,28 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
             if attr == "name":
                 diff_lines.append(f"• **삭제된 이름:** `{b_val}`")
             elif attr == "topic":
-                diff_lines.append(f"• **삭제된 주제/설명:** `{str(b_val)[:120]}`")
+                diff_lines.append(f"• **삭제된 주제/설명:** `{b_val}`")
             elif attr == "description":
-                diff_lines.append(f"• **삭제된 설명:** `{str(b_val)[:120]}`")
+                diff_lines.append(f"• **삭제된 설명:** `{b_val}`")
             elif attr in ("color", "colour"):
                 b_hex = f"#{b_val.value:06x}" if hasattr(b_val, "value") and b_val.value else str(b_val)
                 diff_lines.append(f"• **삭제 전 색상:** `{b_hex}`")
             elif attr == "permissions" and isinstance(b_val, discord.Permissions):
                 p_list = [PERM_KR_MAP.get(name, name) for name, p in b_val if p]
                 if p_list:
-                    diff_lines.append(f"• **보유했던 권한:** `{', '.join(p_list[:20])}`")
+                    diff_lines.append(f"• **보유했던 권한:** `{', '.join(p_list)}`")
             elif attr in ("allow", "deny") and isinstance(b_val, discord.Permissions):
                 mode_kr = "허용" if attr == "allow" else "거부"
                 p_list = [PERM_KR_MAP.get(name, name) for name, p in b_val if p]
                 if p_list:
-                    diff_lines.append(f"• **삭제 전 권한 {mode_kr}:** `{', '.join(p_list[:20])}`")
+                    diff_lines.append(f"• **삭제 전 권한 {mode_kr}:** `{', '.join(p_list)}`")
             elif attr == "volume":
                 b_v = f"{int(float(b_val) * 100)}%" if isinstance(b_val, (int, float)) and b_val <= 1.0 else f"{b_val}"
                 diff_lines.append(f"• **삭제된 사운드 볼륨:** `{b_v}`")
             elif attr == "available_tags" and isinstance(b_val, (list, tuple)):
                 tag_names = [getattr(t, "name", str(t)) for t in b_val]
                 if tag_names:
-                    diff_lines.append(f"• **삭제된 태그({len(tag_names)}개):** `{', '.join(tag_names[:15])}`")
+                    diff_lines.append(f"• **삭제된 태그({len(tag_names)}개):** `{', '.join(tag_names)}`")
             elif attr == "trigger_metadata":
                 meta_str = _format_automod_metadata_kr(b_val)
                 if meta_str:
@@ -1901,8 +1904,8 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
             else:
                 diff_lines.append(f"• **이름:** `{val}`")
         elif attr == "topic":
-            b_top = (b_val or "(없음)")[:100]
-            a_top = (val or "(없음)")[:100]
+            b_top = b_val or "(없음)"
+            a_top = val or "(없음)"
             diff_lines.append(f"• **채널 주제:** `{b_top}` ➡️ `{a_top}`")
         elif attr in ("rate_limit_per_user", "slowmode_delay", "default_thread_rate_limit_per_user"):
             lbl = "게시글 기본 슬로우 모드" if attr == "default_thread_rate_limit_per_user" else "슬로우 모드(느린 모드)"
@@ -1934,7 +1937,7 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
             elif isinstance(val, discord.Permissions):
                 granted = [PERM_KR_MAP.get(name, name) for name, p in val if p]
                 if granted:
-                    diff_lines.append(f"• **설정된 권한:** `{', '.join(granted[:20])}`")
+                    diff_lines.append(f"• **설정된 권한:** `{', '.join(granted)}`")
             else:
                 diff_lines.append("• **역할 권한(Permissions) 변경**")
         elif attr == "verification_level":
@@ -1952,8 +1955,8 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
         elif attr == "afk_timeout":
             diff_lines.append(f"• **잠수(AFK) 시간:** `{(b_val or 0) // 60}분` ➡️ `{(val or 0) // 60}분`")
         elif attr == "description":
-            b_d = (b_val or "(없음)")[:100]
-            a_d = (val or "(없음)")[:100]
+            b_d = b_val or "(없음)"
+            a_d = val or "(없음)"
             diff_lines.append(f"• **설명:** `{b_d}` ➡️ `{a_d}`")
         elif attr == "vanity_url_code":
             diff_lines.append(f"• **커스텀 초대 코드:** `{b_val or '(없음)'}` ➡️ `{val or '(없음)'}`")
@@ -1991,7 +1994,7 @@ def format_audit_log_diff(entry: discord.AuditLogEntry) -> list[str]:
         elif attr == "available_tags":
             if isinstance(val, (list, tuple)):
                 tag_names = [getattr(t, "name", str(t)) for t in val]
-                diff_lines.append(f"• **포럼/미디어 태그({len(tag_names)}개):** `{', '.join(tag_names[:15])}`")
+                diff_lines.append(f"• **포럼/미디어 태그({len(tag_names)}개):** `{', '.join(tag_names)}`")
         elif attr == "trigger_metadata":
             meta_str = _format_automod_metadata_kr(val or b_val)
             if meta_str:
@@ -2029,17 +2032,23 @@ def _format_automod_metadata_kr(meta) -> str:
     parts = []
     kw = getattr(meta, "keyword_filter", None) or (meta.get("keyword_filter") if isinstance(meta, dict) else None)
     if kw:
-        parts.append(f"차단 키워드({len(kw)}개): `{', '.join(str(k) for k in list(kw)[:10])}`")
+        kw_list = list(kw)
+        kw_sfx = f" 외 {len(kw_list) - 50}개" if len(kw_list) > 50 else ""
+        parts.append(f"차단 키워드({len(kw_list)}개): `{', '.join(str(k) for k in kw_list[:50])}{kw_sfx}`")
     regex = getattr(meta, "regex_patterns", None) or (meta.get("regex_patterns") if isinstance(meta, dict) else None)
     if regex:
-        parts.append(f"정규식({len(regex)}개): `{', '.join(str(r) for r in list(regex)[:5])}`")
+        rx_list = list(regex)
+        rx_sfx = f" 외 {len(rx_list) - 20}개" if len(rx_list) > 20 else ""
+        parts.append(f"정규식({len(rx_list)}개): `{', '.join(str(r) for r in rx_list[:20])}{rx_sfx}`")
     allow = getattr(meta, "allow_list", None) or (meta.get("allow_list") if isinstance(meta, dict) else None)
     if allow:
-        parts.append(f"예외 단어({len(allow)}개): `{', '.join(str(a) for a in list(allow)[:10])}`")
+        al_list = list(allow)
+        al_sfx = f" 외 {len(al_list) - 50}개" if len(al_list) > 50 else ""
+        parts.append(f"예외 단어({len(al_list)}개): `{', '.join(str(a) for a in al_list[:50])}{al_sfx}`")
     m_limit = getattr(meta, "mention_total_limit", None) or (meta.get("mention_total_limit") if isinstance(meta, dict) else None)
     if m_limit:
         parts.append(f"멘션 상한: `{m_limit}회`")
-    return " / ".join(parts) if parts else f"`{str(meta)[:100]}`"
+    return " / ".join(parts) if parts else f"`{str(meta)[:500]}`"
 
 
 class GithubWebhookView(core.SafeView):
@@ -2413,6 +2422,135 @@ async def _get_or_create_log_webhook(
             return None
 
 
+def _escape_codeblock_text(text: str) -> str:
+    """로그 원문 내부의 삼중 백틱이 마크다운 코드 블록을 조기 종료하지 않도록 이스케이프합니다."""
+    return str(text or "").replace("```", "``\u200b`")
+
+
+def _split_server_log_embeds(
+    embed: discord.Embed,
+    *,
+    max_desc_chars: int = 3300,
+    max_parts: int = 6,
+) -> tuple[list[discord.Embed], Optional[bytes]]:
+    """긴 감사 로그 임베드 본문을 코드 블록 균형을 유지한 채 여러 장으로 무손실 분할합니다."""
+    full_desc = str(getattr(embed, "description", "") or "")
+    if len(full_desc) <= max_desc_chars:
+        return [embed], None
+
+    inner_limit = max(200, max_desc_chars - 120)
+    raw_lines = full_desc.splitlines(keepends=True)
+    chunks: list[str] = []
+    cur_parts: list[str] = []
+    cur_len = 0
+    active_fence: Optional[str] = None
+
+    def _update_fence(line: str, fence: Optional[str]) -> Optional[str]:
+        s = line.strip()
+        if s.startswith("```"):
+            return None if fence is not None else s
+        return fence
+
+    def _flush_chunk(close_fence: bool) -> None:
+        nonlocal cur_parts, cur_len
+        chunk_txt = "".join(cur_parts)
+        if close_fence and active_fence is not None:
+            if not chunk_txt.endswith("\n"):
+                chunk_txt += "\n"
+            chunk_txt += "```"
+        if chunk_txt.strip():
+            chunks.append(chunk_txt)
+        cur_parts = [f"{active_fence}\n"] if (close_fence and active_fence is not None) else []
+        cur_len = len(cur_parts[0]) if cur_parts else 0
+
+    for line in raw_lines:
+        if len(line) <= inner_limit:
+            if cur_len + len(line) > inner_limit and cur_parts:
+                if not (len(cur_parts) == 1 and active_fence is not None and cur_parts[0].strip() == active_fence):
+                    _flush_chunk(close_fence=True)
+            cur_parts.append(line)
+            cur_len += len(line)
+            active_fence = _update_fence(line, active_fence)
+        else:
+            rest = line
+            while rest:
+                avail = max(80, inner_limit - cur_len)
+                if len(rest) <= avail:
+                    cur_parts.append(rest)
+                    cur_len += len(rest)
+                    break
+                if cur_len > (len(active_fence) + 2 if active_fence else 0):
+                    _flush_chunk(close_fence=True)
+                    avail = max(80, inner_limit - cur_len)
+                cut = rest.rfind(" ", 0, avail)
+                if cut < avail // 2:
+                    cut = avail
+                piece = rest[:cut]
+                cur_parts.append(piece)
+                cur_len += len(piece)
+                rest = rest[cut:]
+                if rest:
+                    _flush_chunk(close_fence=True)
+
+    if cur_parts and not (len(cur_parts) == 1 and active_fence is not None and cur_parts[0].strip() == active_fence):
+        _flush_chunk(close_fence=False)
+
+    if not chunks:
+        return [embed], None
+
+    overflow_txt_bytes: Optional[bytes] = None
+    if len(chunks) > max_parts:
+        chunks = chunks[:max_parts]
+        overflow_txt_bytes = full_desc.encode("utf-8")
+        note = "\n-# ※ 내용이 매우 길어 전체 원문을 첨부 파일(audit_log_full.txt)로 함께 저장했습니다."
+        last_chunk = chunks[-1]
+        if last_chunk.count("```") % 2 == 1:
+            last_chunk = f"{last_chunk.rstrip()}\n```"
+        chunks[-1] = f"{last_chunk}{note}"
+
+    total = len(chunks)
+    if total == 1 and overflow_txt_bytes is None:
+        return [embed], None
+
+    base_title = str(getattr(embed, "title", "") or "").strip()
+    orig_author = getattr(embed, "author", None)
+    orig_thumb = getattr(getattr(embed, "thumbnail", None), "url", None)
+    orig_image = getattr(getattr(embed, "image", None), "url", None)
+    orig_footer = getattr(embed, "footer", None)
+    orig_fields = list(getattr(embed, "fields", None) or [])
+
+    out_embeds: list[discord.Embed] = []
+    for idx, ch_desc in enumerate(chunks, start=1):
+        if base_title:
+            part_title = f"{base_title} ({idx}/{total})" if idx == 1 else f"{base_title} ({idx}/{total} 계속)"
+        else:
+            part_title = f"({idx}/{total})" if idx == 1 else f"({idx}/{total} 계속)"
+        part = discord.Embed(
+            title=part_title[:256],
+            description=ch_desc,
+            color=embed.color,
+            timestamp=embed.timestamp,
+        )
+        if idx == 1:
+            if orig_author and getattr(orig_author, "name", None):
+                part.set_author(
+                    name=orig_author.name,
+                    url=getattr(orig_author, "url", None),
+                    icon_url=getattr(orig_author, "icon_url", None),
+                )
+            if orig_thumb:
+                part.set_thumbnail(url=orig_thumb)
+        if idx == total:
+            for fld in orig_fields:
+                part.add_field(name=fld.name, value=fld.value, inline=fld.inline)
+            if orig_image:
+                part.set_image(url=orig_image)
+            if orig_footer and getattr(orig_footer, "text", None):
+                part.set_footer(text=orig_footer.text, icon_url=getattr(orig_footer, "icon_url", None))
+        out_embeds.append(part)
+    return out_embeds, overflow_txt_bytes
+
+
 def format_standard_server_log_embed(
     embed: discord.Embed,
     guild: discord.Guild | None = None,
@@ -2487,36 +2625,79 @@ class _ServerLogChannelDispatcher:
             wh_kwargs.setdefault("allowed_mentions", discord.AllowedMentions.none())
             wh_kwargs.setdefault("wait", True)
 
-            try:
-                sent = await core.send_webhook_v2(wh, content=content, embed=embed, **wh_kwargs)
-                self.last_delivery_mode = "webhook"
-                _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(self._ch, "id", None))
-                _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
-                return sent
-            except discord.NotFound:
-                _LOG_WEBHOOK_CACHE.pop(getattr(base_channel, "id", 0), None)
-                _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.discard(getattr(wh, "id", None))
-                _reset_send_files(wh_kwargs)
-                fresh_wh = await _get_or_create_log_webhook(base_channel, self.guild, bot=self.bot, bot_user_id=bot_uid)
-                if fresh_wh is not None:
-                    fresh_has_native = (
-                        getattr(fresh_wh, "avatar", None) is not None
-                        or getattr(fresh_wh, "id", None) in _LOG_WEBHOOK_HAS_UPLOADED_AVATAR
+            embed_parts, overflow_txt_bytes = _split_server_log_embeds(embed) if embed is not None else ([None], None)
+            base_file = wh_kwargs.pop("file", None)
+            base_files = list(wh_kwargs.pop("files", None) or [])
+            total_parts = len(embed_parts)
+            active_wh = wh
+            last_sent = None
+            all_sent_ok = True
+
+            for p_idx, part_emb in enumerate(embed_parts):
+                is_last_part = (p_idx == total_parts - 1)
+                part_kw = dict(wh_kwargs)
+                if is_last_part:
+                    if overflow_txt_bytes is not None:
+                        ov_file = discord.File(io.BytesIO(overflow_txt_bytes), filename="audit_log_full.txt")
+                        combined_files = ([base_file] if base_file is not None else []) + list(base_files) + [ov_file]
+                        part_kw["files"] = combined_files
+                    elif base_files:
+                        part_kw["files"] = ([base_file] if base_file is not None else []) + list(base_files)
+                    elif base_file is not None:
+                        part_kw["file"] = base_file
+                part_content = content if p_idx == 0 else None
+
+                try:
+                    last_sent = await core.send_webhook_v2(
+                        active_wh,
+                        content=part_content,
+                        embed=part_emb,
+                        collapsible_mode="none",
+                        **part_kw,
                     )
-                    if fresh_has_native:
-                        wh_kwargs.pop("avatar_url", None)
-                    elif wh_avatar:
-                        wh_kwargs["avatar_url"] = wh_avatar
-                    try:
-                        sent = await core.send_webhook_v2(fresh_wh, content=content, embed=embed, **wh_kwargs)
-                        self.last_delivery_mode = "webhook"
-                        _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(self._ch, "id", None))
-                        _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
-                        return sent
-                    except Exception as retry_err:
-                        print(f"⚠️ [감사로그 웹훅 재전송 실패] {type(retry_err).__name__}: {retry_err}", flush=True)
-            except Exception as we:
-                print(f"⚠️ [감사로그 웹훅 전송 실패] {type(we).__name__}: {we}", flush=True)
+                    self.last_delivery_mode = "webhook"
+                    _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(self._ch, "id", None))
+                    _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
+                except discord.NotFound:
+                    _LOG_WEBHOOK_CACHE.pop(getattr(base_channel, "id", 0), None)
+                    _LOG_WEBHOOK_HAS_UPLOADED_AVATAR.discard(getattr(active_wh, "id", None))
+                    _reset_send_files(part_kw)
+                    fresh_wh = await _get_or_create_log_webhook(base_channel, self.guild, bot=self.bot, bot_user_id=bot_uid)
+                    if fresh_wh is not None:
+                        active_wh = fresh_wh
+                        fresh_has_native = (
+                            getattr(fresh_wh, "avatar", None) is not None
+                            or getattr(fresh_wh, "id", None) in _LOG_WEBHOOK_HAS_UPLOADED_AVATAR
+                        )
+                        if fresh_has_native:
+                            wh_kwargs.pop("avatar_url", None)
+                            part_kw.pop("avatar_url", None)
+                        elif wh_avatar:
+                            wh_kwargs["avatar_url"] = wh_avatar
+                            part_kw["avatar_url"] = wh_avatar
+                        try:
+                            last_sent = await core.send_webhook_v2(
+                                active_wh,
+                                content=part_content,
+                                embed=part_emb,
+                                collapsible_mode="none",
+                                **part_kw,
+                            )
+                            self.last_delivery_mode = "webhook"
+                            _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(self._ch, "id", None))
+                            _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.discard(getattr(base_channel, "id", None))
+                            continue
+                        except Exception as retry_err:
+                            print(f"⚠️ [감사로그 웹훅 재전송 실패] {type(retry_err).__name__}: {retry_err}", flush=True)
+                    all_sent_ok = False
+                    break
+                except Exception as we:
+                    print(f"⚠️ [감사로그 웹훅 전송 실패] {type(we).__name__}: {we}", flush=True)
+                    all_sent_ok = False
+                    break
+
+            if all_sent_ok:
+                return last_sent
 
         self.last_delivery_mode = "blocked_permission" if not can_wh else "webhook_failed"
         if self.emit_perm_notice:
@@ -2601,7 +2782,7 @@ class LoggerCog(commands.Cog):
             e_title = getattr(emb, "title", None) or ""
             e_desc = getattr(emb, "description", None) or ""
             if e_title or e_desc:
-                embeds_summary.append(f"{e_title}: {e_desc[:80]}".strip(": "))
+                embeds_summary.append(f"{e_title}: {e_desc[:300]}".strip(": "))
 
         poll = getattr(message, "poll", None)
         poll_q = None
@@ -3917,9 +4098,7 @@ class LoggerCog(commands.Cog):
             return
 
         raw_content = message.content or (snap.get("content", "") if snap else "")
-        content_str = raw_content if raw_content else "*(텍스트 내용 없음)*"
-        if len(content_str) > 1000:
-            content_str = content_str[:1000] + "..."
+        content_str = _escape_codeblock_text(raw_content) if raw_content else "*(텍스트 내용 없음)*"
 
         att_str, img_url = self._format_attachments(getattr(message, "attachments", []) or [])
         if not att_str and snap:
@@ -3974,7 +4153,7 @@ class LoggerCog(commands.Cog):
             e_title = getattr(emb, "title", None) or ""
             e_desc = getattr(emb, "description", None) or ""
             if e_title or e_desc:
-                embeds_summary.append(f"{e_title}: {e_desc[:80]}".strip(": "))
+                embeds_summary.append(f"{e_title}: {e_desc[:300]}".strip(": "))
         if not embeds_summary and snap:
             embeds_summary = snap.get("embeds_summary", [])
         if embeds_summary:
@@ -3992,7 +4171,7 @@ class LoggerCog(commands.Cog):
                 f"📝 **삭제된 내용 원본:**\n```text\n{content_str}\n```"
                 f"{extra_content_block}"
                 f"{att_section}"
-            )[:4096],
+            ),
             color=discord.Color.red(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -4071,9 +4250,7 @@ class LoggerCog(commands.Cog):
         mod_block = "\n" + "\n".join(mod_lines)
 
         raw_content = snap.get("content", "")
-        content_str = raw_content if raw_content else "*(텍스트 내용 없음)*"
-        if len(content_str) > 1000:
-            content_str = content_str[:1000] + "..."
+        content_str = _escape_codeblock_text(raw_content) if raw_content else "*(텍스트 내용 없음)*"
         att_str = snap.get("att_str", "")
         att_section = f"\n\n📎 **삭제된 첨부파일 및 미디어:**\n{att_str}" if att_str else ""
 
@@ -4098,7 +4275,7 @@ class LoggerCog(commands.Cog):
                 f"📝 **삭제된 내용 원본:**\n```text\n{content_str}\n```"
                 f"{extra_block}"
                 f"{att_section}"
-            )[:4096],
+            ),
             color=discord.Color.red(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -4162,7 +4339,7 @@ class LoggerCog(commands.Cog):
                         f"\n👮 **실행 관리자:** {pin_entry.user.mention} (`{pin_entry.user}`)"
                         + (f"\n💬 **상세 사유:** `{pin_entry.reason}`" if pin_entry.reason else "")
                     )
-                preview = (after.content or "*(텍스트 내용 없음)*")[:300]
+                preview = _escape_codeblock_text(after.content) if after.content else "*(텍스트 내용 없음)*"
                 embed = discord.Embed(
                     title=pin_title,
                     description=(
@@ -4222,12 +4399,8 @@ class LoggerCog(commands.Cog):
         if not ch:
             return
 
-        before_text = before.content if before.content else "*(내용 없음)*"
-        after_text = after.content if after.content else "*(내용 없음)*"
-        if len(before_text) > 800:
-            before_text = before_text[:800] + "..."
-        if len(after_text) > 800:
-            after_text = after_text[:800] + "..."
+        before_text = _escape_codeblock_text(before.content) if before.content else "*(내용 없음)*"
+        after_text = _escape_codeblock_text(after.content) if after.content else "*(내용 없음)*"
 
         att_before, img_before = self._format_attachments(before.attachments)
         att_after, img_after = self._format_attachments(after.attachments)
@@ -4244,7 +4417,7 @@ class LoggerCog(commands.Cog):
                 f"🔴 **수정 전 (원본 내용):**\n```text\n{before_text}\n```\n"
                 f"🟢 **수정 후 (변경 내용):**\n```text\n{after_text}\n```"
                 f"{att_section}"
-            )[:4096],
+            ),
             color=discord.Color.gold(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -4342,16 +4515,17 @@ class LoggerCog(commands.Cog):
 
             full_line = f"{ts_prefix}{a_disp}: {raw_txt}"
             transcript_lines.append(full_line)
-            if len(preview_lines) < 15:
-                short_line = full_line[:110] + ("..." if len(full_line) > 110 else "")
+            if len(preview_lines) < 25:
+                short_line = full_line[:300] + ("..." if len(full_line) > 300 else "")
                 preview_lines.append(short_line)
 
-        author_line = f"\n👥 **포함된 작성자:** `{', '.join(authors[:8])}`" if authors else ""
+        author_sfx = f" 외 {len(authors) - 20}명" if len(authors) > 20 else ""
+        author_line = f"\n👥 **포함된 작성자:** `{', '.join(authors[:20])}{author_sfx}`" if authors else ""
         preview_block = ""
         if preview_lines:
-            joined_preview = "\n".join(preview_lines)
-            if len(joined_preview) > 950:
-                joined_preview = joined_preview[:950] + "\n..."
+            joined_preview = _escape_codeblock_text("\n".join(preview_lines))
+            if len(joined_preview) > 2800:
+                joined_preview = joined_preview[:2800] + "\n..."
             extra_cnt = len(transcript_lines) - len(preview_lines)
             more_hint = f"\n*(외 {extra_cnt}건 — 전체 내용은 첨부된 텍스트 파일 참조)*" if extra_cnt > 0 else ""
             preview_block = f"\n\n📝 **삭제된 메시지 내용 내역:**\n```text\n{joined_preview}\n```{more_hint}"
@@ -4448,13 +4622,16 @@ class LoggerCog(commands.Cog):
                 f"\n💬 **상세 사유:** `{bulk_entry.reason or '대량 메시지 정리 (사유 미입력)'}`"
             )
 
-        author_line = f"\n👥 **포함된 작성자:** `{', '.join(authors[:8])}`" if authors else ""
+        author_sfx = f" 외 {len(authors) - 20}명" if len(authors) > 20 else ""
+        author_line = f"\n👥 **포함된 작성자:** `{', '.join(authors[:20])}{author_sfx}`" if authors else ""
         preview_block = ""
         if recovered_lines:
-            joined_preview = "\n".join(recovered_lines[:15])
-            if len(joined_preview) > 950:
-                joined_preview = joined_preview[:950] + "\n..."
-            preview_block = f"\n\n📝 **삭제된 메시지 내용 내역:**\n```text\n{joined_preview}\n```"
+            joined_preview = _escape_codeblock_text("\n".join(recovered_lines[:25]))
+            if len(joined_preview) > 2800:
+                joined_preview = joined_preview[:2800] + "\n..."
+            extra_cnt = len(recovered_lines) - min(25, len(recovered_lines))
+            more_hint = f"\n*(외 {extra_cnt}건 — 전체 내용은 첨부된 텍스트 파일 참조)*" if extra_cnt > 0 else ""
+            preview_block = f"\n\n📝 **삭제된 메시지 내용 내역:**\n```text\n{joined_preview}\n```{more_hint}"
 
         embed = discord.Embed(
             title="🧹 메시지 대량 삭제",
@@ -4469,9 +4646,23 @@ class LoggerCog(commands.Cog):
             timestamp=datetime.datetime.now(core.KST),
         )
         try:
-            await ch.send(embed=embed)
+            if len(recovered_lines) > 1:
+                header = (
+                    f"=== 대량 삭제된 메시지 복원 로그 ({non_bot_count}건) ===\n"
+                    f"채널: #{getattr(target_ch, 'name', payload.channel_id)} (ID: {payload.channel_id})\n"
+                    + "=" * 52
+                    + "\n"
+                )
+                buf = io.BytesIO((header + "\n".join(recovered_lines)).encode("utf-8"))
+                file_obj = discord.File(fp=buf, filename=f"deleted_messages_{payload.channel_id or 'log'}.txt")
+                await ch.send(embed=embed, file=file_obj)
+            else:
+                await ch.send(embed=embed)
         except Exception:
-            pass
+            try:
+                await ch.send(embed=embed)
+            except Exception:
+                pass
 
     # ==========================================
     # 3. 👥 Members (입장, 퇴장/추방 구분, 차단, 해제, 역할부여/제거, 서버 아바타)
@@ -4553,7 +4744,7 @@ class LoggerCog(commands.Cog):
             stay_line = f"\n⏱️ **서버 체류 기간:** `{stay_dur}`"
 
         roles = [r.mention for r in getattr(member, "roles", []) if not r.is_default()]
-        role_line = f"\n🛡️ **보유했던 역할({len(roles)}개):** {', '.join(roles[:15])}" if roles else ""
+        role_line = f"\n🛡️ **보유했던 역할({len(roles)}개):** {', '.join(roles)}" if roles else ""
         kick_reason_line = ""
         if kick_entry and kick_entry.user:
             kick_reason_line = (
@@ -4992,11 +5183,11 @@ class LoggerCog(commands.Cog):
         if matched_kw:
             detail_lines.append(f"🔑 **감지 사유(키워드/패턴):** `{matched_kw}`")
         if matched_cnt:
-            detail_lines.append(f"🎯 **매칭된 텍스트:** `{str(matched_cnt)[:200]}`")
+            detail_lines.append(f"🎯 **매칭된 텍스트:** `{matched_cnt}`")
         if custom_msg:
             detail_lines.append(f"💬 **표시된 차단 안내 메시지:** `{custom_msg}`")
         if raw_cnt:
-            snippet = str(raw_cnt)[:600]
+            snippet = _escape_codeblock_text(str(raw_cnt))
             detail_lines.append(f"\n📝 **차단/감지된 원본 메시지 내용:**\n```text\n{snippet}\n```")
 
         embed = discord.Embed(
@@ -5155,7 +5346,7 @@ class LoggerCog(commands.Cog):
                 f"🎯 **대상:** {target_info}\n"
                 f"💬 **상세 사유:** `{entry.reason or '사유 미입력'}`"
                 f"{diff_str}"
-            )[:4096],
+            ),
             color=discord.Color.dark_gold(),
             timestamp=datetime.datetime.now(core.KST),
         )
@@ -5189,7 +5380,7 @@ class LoggerCog(commands.Cog):
                 f"\n👮 **생성 실행자:** {audit_entry.user.mention} (`{audit_entry.user}` / **ID: `{audit_entry.user.id}`**)"
                 f"\n💬 **상세 사유:** `{audit_entry.reason or '사유 미입력'}`"
             )
-        topic_line = f"\n📝 **채널 주제:** `{channel.topic[:120]}`" if getattr(channel, "topic", None) else ""
+        topic_line = f"\n📝 **채널 주제:** `{channel.topic}`" if getattr(channel, "topic", None) else ""
 
         embed = discord.Embed(
             title="➕ 채널 생성",
@@ -5261,7 +5452,7 @@ class LoggerCog(commands.Cog):
 
         deleted_details = []
         if getattr(channel, "topic", None):
-            deleted_details.append(f"• **삭제된 채널 주제:** `{str(channel.topic)[:150]}`")
+            deleted_details.append(f"• **삭제된 채널 주제:** `{channel.topic}`")
         if getattr(channel, "slowmode_delay", 0):
             deleted_details.append(f"• **슬로우 모드:** `{channel.slowmode_delay}초`")
         if getattr(channel, "nsfw", False):
@@ -5273,11 +5464,11 @@ class LoggerCog(commands.Cog):
         if getattr(channel, "available_tags", None):
             t_names = [getattr(t, "name", str(t)) for t in channel.available_tags]
             if t_names:
-                deleted_details.append(f"• **삭제된 포럼/미디어 태그({len(t_names)}개):** `{', '.join(t_names[:15])}`")
+                deleted_details.append(f"• **삭제된 포럼/미디어 태그({len(t_names)}개):** `{', '.join(t_names)}`")
         if getattr(channel, "overwrites", None):
             ow_targets = [
                 (t.mention if hasattr(t, "mention") else f"`{getattr(t, 'name', str(t))}`")
-                for t in list(channel.overwrites.keys())[:10]
+                for t in list(channel.overwrites.keys())
             ]
             if ow_targets:
                 deleted_details.append(f"• **설정되어 있던 권한 덮어쓰기 대상:** {', '.join(ow_targets)}")
@@ -5339,8 +5530,8 @@ class LoggerCog(commands.Cog):
         if before.name != after.name:
             changes.append(f"• **채널 이름:** `#{core.format_channel_display_name(before)}` ➡️ `#{core.format_channel_display_name(after)}`")
         if hasattr(before, "topic") and hasattr(after, "topic") and before.topic != after.topic:
-            b_top = f"`{before.topic[:120]}`" if before.topic else "(없음)"
-            a_top = f"`{after.topic[:120]}`" if after.topic else "(없음)"
+            b_top = f"`{before.topic}`" if before.topic else "(없음)"
+            a_top = f"`{after.topic}`" if after.topic else "(없음)"
             changes.append(f"• **채널 주제:** {b_top} ➡️ {a_top}")
         if getattr(before, "category", None) != getattr(after, "category", None):
             b_cat = f"`{before.category.name}`" if getattr(before, "category", None) else "(카테고리 없음)"
@@ -5729,7 +5920,7 @@ class LoggerCog(commands.Cog):
             f"멘션 허용: `{'예' if getattr(role, 'mentionable', False) else '아니오'}`"
         )
         perms = [PERM_KR_MAP.get(name, name) for name, p in getattr(role, "permissions", []) if p]
-        perm_line = f"\n🔐 **보유했던 권한({len(perms)}개):** `{', '.join(perms[:20])}`" if perms else ""
+        perm_line = f"\n🔐 **보유했던 권한({len(perms)}개):** `{', '.join(perms)}`" if perms else ""
 
         embed = discord.Embed(
             title="➖ 역할 삭제",
@@ -5841,8 +6032,8 @@ class LoggerCog(commands.Cog):
         if before.name != after.name:
             changes.append(f"• **서버 이름:** `{before.name}` ➡️ `{after.name}`")
         if before.description != after.description:
-            b_desc = (before.description or "(없음)")[:80]
-            a_desc = (after.description or "(없음)")[:80]
+            b_desc = before.description or "(없음)"
+            a_desc = after.description or "(없음)"
             changes.append(f"• **서버 설명:** `{b_desc}` ➡️ `{a_desc}`")
         if before.icon != after.icon:
             b_url = f"[이전 아이콘]({before.icon.url})" if before.icon else "없음"
@@ -6081,7 +6272,7 @@ class LoggerCog(commands.Cog):
                 f"📌 **이벤트명:** **{event.name}** (**ID: `{event.id}`**)\n"
                 f"⏰ **시작 일시:** {time_str}\n"
                 f"📍 **장소/채널:** {loc_str}"
-                + (f"\n📝 **설명:** `{event.description[:200]}`" if event.description else "")
+                + (f"\n📝 **설명:** `{event.description}`" if event.description else "")
                 + mod_line
             ),
             color=discord.Color.teal(),
@@ -6109,7 +6300,7 @@ class LoggerCog(commands.Cog):
             if loc_obj and hasattr(loc_obj, "mention")
             else (f"\n📍 **예정 장소:** `{event.location}`" if getattr(event, "location", None) else "")
         )
-        desc_line = f"\n📝 **삭제된 이벤트 설명:** `{event.description[:200]}`" if getattr(event, "description", None) else ""
+        desc_line = f"\n📝 **삭제된 이벤트 설명:** `{event.description}`" if getattr(event, "description", None) else ""
         audit_entry = await self._fetch_recent_audit_entry(
             event.guild, discord.AuditLogAction.scheduled_event_delete, target_id=event.id
         )
@@ -6154,8 +6345,8 @@ class LoggerCog(commands.Cog):
         if before.start_time != after.start_time and after.start_time:
             changes.append(f"• **시작 시각 변경:** <t:{int(after.start_time.timestamp())}:F>")
         if (before.description or "") != (after.description or ""):
-            b_d = (before.description or "(없음)")[:100]
-            a_d = (after.description or "(없음)")[:100]
+            b_d = before.description or "(없음)"
+            a_d = after.description or "(없음)"
             changes.append(f"• **이벤트 설명:** `{b_d}` ➡️ `{a_d}`")
 
         if changes:

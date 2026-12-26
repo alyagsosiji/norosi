@@ -3444,6 +3444,145 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_server_audit_log_no_truncation_no_collapsible_and_clean_split(self):
+        import types
+        from unittest.mock import AsyncMock
+        import discord
+        from cogs import logger as logger_cog
+
+        def _extract_td_texts(nodes):
+            out = []
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 10 and isinstance(n.get("content"), str):
+                    out.append(n["content"])
+                if isinstance(n.get("components"), list):
+                    out.extend(_extract_td_texts(n["components"]))
+            return out
+
+        async def _run():
+            sent_payloads = []
+
+            async def _wh_send(**kw):
+                sent_payloads.append(kw)
+                return types.SimpleNamespace(id=7000 + len(sent_payloads))
+
+            wh = types.SimpleNamespace(
+                id=8801,
+                name="무로시",
+                token="tok-audit-notrunc",
+                avatar="set",
+                user=types.SimpleNamespace(id=999111),
+                send=AsyncMock(side_effect=_wh_send),
+            )
+            perms = types.SimpleNamespace(manage_webhooks=True, view_channel=True, send_messages=True)
+            bot_obj = types.SimpleNamespace(user=types.SimpleNamespace(id=999111, display_avatar=None, avatar=None))
+            guild = types.SimpleNamespace(id=9201, name="감사로그검증서버", icon=None, me=bot_obj.user)
+            ch = types.SimpleNamespace(
+                id=9202,
+                name="감사로그",
+                guild=guild,
+                permissions_for=lambda _m: perms,
+                webhooks=AsyncMock(return_value=[wh]),
+                create_webhook=AsyncMock(),
+                send=AsyncMock(),
+            )
+            guild.get_channel = lambda cid: ch if cid == 9202 else None
+
+            logger_cog._LOG_WEBHOOK_CACHE.clear()
+            logger_cog._LOG_WEBHOOK_LOCKS.clear()
+            logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+            logger_cog._LOG_WEBHOOK_CACHE[9202] = wh
+            logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR.add(8801)
+            try:
+                disp = logger_cog._ServerLogChannelDispatcher(ch, guild=guild, category_key="messages", bot=bot_obj)
+
+                # 1) 2,500-char deleted message log with attachment section -> 1 message, zero Collapsible(type 24), 100% preserved
+                del_body = ("삭제원본줄-" * 200) + "FINAL_DEL_MARKER_END"
+                self.assertGreater(len(del_body), 1200)
+                emb_del = discord.Embed(
+                    title="🗑️ 메시지 삭제",
+                    description=(
+                        "👤 **작성자:** <@123> (`유저` / **ID: `123`**)\n"
+                        "📢 **채널:** <#456> (**메시지 ID: `789`**)\n"
+                        "👮 **삭제 실행자:** 작성자 본인 (또는 시스템)\n\n"
+                        f"📝 **삭제된 내용 원본:**\n```text\n{logger_cog._escape_codeblock_text(del_body)}\n```\n\n"
+                        "📎 **삭제된 첨부파일 및 미디어:**\n• [proof.png](https://example.com/proof.png)"
+                    ),
+                    color=discord.Color.red(),
+                )
+                sent_payloads.clear()
+                await disp.send(embed=emb_del)
+                self.assertEqual(len(sent_payloads), 1)
+                v2_del = sent_payloads[0]["view"].to_components()
+                self.assertFalse(core.has_v2_collapsible(v2_del), "Audit log must never auto-collapse")
+                del_txt = "\n".join(_extract_td_texts(v2_del))
+                self.assertIn("FINAL_DEL_MARKER_END", del_txt)
+                self.assertIn("proof.png", del_txt)
+                self.assertIn(del_body, del_txt)
+
+                # 2) Long edit log (~5,800 chars: 2,800 before + 2,800 after) -> clean multi-part split, balanced fences, <= 4000 chars each
+                before_msg = ("수정전-" * 695) + "BEFORE_END_MARK"
+                after_msg = ("수정후-" * 695) + "AFTER_END_MARK"
+                emb_edit = discord.Embed(
+                    title="✏️ 메시지 수정",
+                    description=(
+                        "👤 **작성자:** <@123> (`유저` / **ID: `123`**)\n"
+                        "📢 **채널:** <#456>\n\n"
+                        f"🔴 **수정 전 (원본 내용):**\n```text\n{logger_cog._escape_codeblock_text(before_msg)}\n```\n"
+                        f"🟢 **수정 후 (변경 내용):**\n```text\n{logger_cog._escape_codeblock_text(after_msg)}\n```"
+                    ),
+                    color=discord.Color.gold(),
+                )
+                sent_payloads.clear()
+                await disp.send(embed=emb_edit)
+                self.assertGreaterEqual(len(sent_payloads), 2)
+                combined_parts = []
+                for idx, kw in enumerate(sent_payloads, start=1):
+                    v2_p = kw["view"].to_components()
+                    self.assertFalse(core.has_v2_collapsible(v2_p))
+                    part_texts = _extract_td_texts(v2_p)
+                    part_joined = "\n".join(part_texts)
+                    self.assertLessEqual(sum(len(t) for t in part_texts), 4000, f"Part {idx} exceeded 4000 chars")
+                    self.assertEqual(part_joined.count("```") % 2, 0, f"Part {idx} has unbalanced code fence")
+                    combined_parts.append(part_joined)
+                all_edit_txt = "\n".join(combined_parts)
+                self.assertIn("BEFORE_END_MARK", all_edit_txt)
+                self.assertIn("AFTER_END_MARK", all_edit_txt)
+
+                # 3) Triple backtick escaping prevents premature code block breakout
+                tricky = "hello ```text\nbreak``` world"
+                escaped = logger_cog._escape_codeblock_text(tricky)
+                self.assertNotIn("```", escaped)
+                wrapped = f"```text\n{escaped}\n```"
+                self.assertEqual(wrapped.count("```"), 2)
+
+                # 4) Ultra-long audit log (>6 parts, ~25,000 chars) caps at 6 parts and attaches audit_log_full.txt
+                mega_lines = [f"줄-{i:04d}: " + ("가" * 60) for i in range(360)] + ["MEGA_FINAL_TAIL_MARKER"]
+                mega_emb = discord.Embed(
+                    title="🗑️ 메시지 삭제",
+                    description="📝 **삭제된 내용 원본:**\n```text\n" + "\n".join(mega_lines) + "\n```",
+                    color=discord.Color.red(),
+                )
+                sent_payloads.clear()
+                await disp.send(embed=mega_emb)
+                self.assertEqual(len(sent_payloads), 6)
+                last_files = sent_payloads[-1].get("files") or []
+                self.assertEqual(len(last_files), 1)
+                self.assertEqual(last_files[0].filename, "audit_log_full.txt")
+                last_files[0].fp.seek(0)
+                full_txt = last_files[0].fp.read().decode("utf-8")
+                self.assertIn("MEGA_FINAL_TAIL_MARKER", full_txt)
+                self.assertIn("줄-0000:", full_txt)
+            finally:
+                logger_cog._LOG_WEBHOOK_CACHE.clear()
+                logger_cog._LOG_WEBHOOK_LOCKS.clear()
+                logger_cog._LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
+                logger_cog._LOG_WEBHOOK_HAS_UPLOADED_AVATAR.clear()
+
+        asyncio.run(_run())
+
 
 class TestFishingBanners(unittest.TestCase):
     def _setup_temp_env(self):
