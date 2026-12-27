@@ -12119,6 +12119,82 @@ class TestFishingBanners(unittest.TestCase):
         reflowed_2_2 = core.SafeView._reflow_mobile_component_rows(wide_4, max_row_px=296.0)
         self.assertEqual([len(r["components"]) for r in reflowed_2_2], [2, 2])
 
+    def test_responsive_screen_size_button_width_alignment(self):
+        """화면 크기별(소형 모바일 V2 컨테이너·일반 모바일·태블릿·데스크톱) 시각적 가로폭 균형 정렬 및 3단계 Overflow 배치 검증"""
+        # 1) Mixed-width 5-button row: [Wide, S1, S2, S3, S4] splits into width-matched 2+3 (~200px / ~200px) instead of lopsided 3+2
+        mixed_5 = [{
+            "type": 1,
+            "components": [
+                {"type": 2, "style": 3, "label": "📊 상세 통계 전체 보기", "custom_id": "v:wide"},
+                {"type": 2, "style": 2, "label": "조회", "custom_id": "v:s1"},
+                {"type": 2, "style": 2, "label": "기록", "custom_id": "v:s2"},
+                {"type": 2, "style": 2, "label": "목록", "custom_id": "v:s3"},
+                {"type": 2, "style": 2, "label": "닫기", "custom_id": "v:s4"},
+            ],
+        }]
+        res_mixed = core.SafeView._harmonize_responsive_button_rows(mixed_5, inside_v2_container=True)
+        self.assertEqual([len(r["components"]) for r in res_mixed], [2, 3])
+        w0 = core.estimate_mobile_row_px(res_mixed[0])
+        w1 = core.estimate_mobile_row_px(res_mixed[1])
+        self.assertLessEqual(max(w0, w1), core.V2_RESPONSIVE_REFLOW_PX)
+        self.assertLess(abs(w0 - w1), 65.0)
+
+        # 2) Pre-split lopsided 3+2 rows with huge width mismatch rebalance to width-matched 2+3 within compact phone V2 width
+        lopsided_width_rows = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 3, "label": "📊 상세 통계 전체 보기", "custom_id": "v:wide"},
+                {"type": 2, "style": 2, "label": "조회", "custom_id": "v:s1"},
+                {"type": 2, "style": 2, "label": "기록", "custom_id": "v:s2"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "목록", "custom_id": "v:s3"},
+                {"type": 2, "style": 2, "label": "닫기", "custom_id": "v:s4"},
+            ]},
+        ]
+        rebal = core.SafeView._harmonize_responsive_button_rows(lopsided_width_rows, inside_v2_container=True)
+        self.assertEqual([len(r["components"]) for r in rebal], [2, 3])
+        self.assertLessEqual(
+            max(core.estimate_mobile_row_px(r) for r in rebal),
+            core.V2_RESPONSIVE_REFLOW_PX,
+        )
+
+        # 3) Container(286px) vs Root(296px) budget distinction: a ~293px row splits inside V2 Container/Collapsible but stays 1 row at root
+        mid_row = {"type": 1, "components": [
+            {"type": 2, "style": 3, "label": "출석 체크하기", "custom_id": "v:m1"},
+            {"type": 2, "style": 2, "label": "보상 수령하기", "custom_id": "v:m2"},
+            {"type": 2, "style": 2, "label": "랭킹 보기", "custom_id": "v:m3"},
+        ]}
+        mid_w = core.estimate_mobile_row_px(mid_row)
+        self.assertGreater(mid_w, core.V2_RESPONSIVE_REFLOW_PX)
+        self.assertLessEqual(mid_w, core.LEGACY_RESPONSIVE_REFLOW_PX)
+        in_container = core.SafeLayoutView._reflow_layout_action_rows([
+            {"type": 17, "components": [{"type": 24, "components": [mid_row]}]},
+        ])
+        inner_ars = [c for c in in_container[0]["components"][0]["components"] if c.get("type") == 1]
+        self.assertEqual(len(inner_ars), 2)
+        at_root = core.SafeLayoutView._reflow_layout_action_rows([mid_row])
+        self.assertEqual(len(at_root), 1)
+
+        # 4) 3-tier Overflow Menu placement picks the row that stays <= V2_RESPONSIVE_REFLOW_PX (286px)
+        ov_rows = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 1, "label": "첫번째 긴 실행 버튼", "custom_id": "v:r0a"},
+                {"type": 2, "style": 2, "label": "두번째 긴 실행 버튼", "custom_id": "v:r0b"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "새로고침", "custom_id": "v:r1a"},
+                {"type": 2, "style": 2, "label": "설정", "custom_id": "v:opt1"},
+                {"type": 2, "style": 2, "label": "초기화", "custom_id": "v:opt2"},
+            ]},
+        ]
+        applied = core.apply_v2_overflow_menus(
+            ov_rows,
+            [{"groups": [("⚙️ 관리", ["v:opt1", "v:opt2"])]}],
+        )
+        # Row 0 + ⋯ exceeds 286px, while Row 1 ("새로고침" + ⋯) fits comfortably inside 286px
+        self.assertEqual(applied[1]["components"][-1]["type"], 25)
+        self.assertLessEqual(core.estimate_mobile_row_px(applied[1]), core.V2_RESPONSIVE_REFLOW_PX)
+
     def test_server_voice_mod_mute_deaf_who_and_how_audit_details(self):
         """감사로그 서버 관리자 마이크 음소거·헤드셋 차단/해제 실행자(누가) 및 전후 변경 내역(어떻게) 상세 표시 검증"""
         import ast

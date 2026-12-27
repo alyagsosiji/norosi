@@ -2068,6 +2068,15 @@ def estimate_mobile_row_px(row_dict: dict) -> float:
     return sum(estimate_mobile_button_px(c) for c in cs) + 9.0 * max(0, len(cs) - 1)
 
 
+# 반응형 화면 크기별(소형 모바일 360~375dp / 일반 모바일 390~412dp / 태블릿 / 데스크톱) 공통 안전 폭 예산(px)
+# Discord는 단일 컴포넌트 페이로드가 모든 클라이언트 화면에 동시에 렌더링되므로,
+# V2 Container(type 17) 내부 패딩을 반영한 소형 모바일 기준 폭 안에서 줄 너비와 개수를 시각적으로 균등 정렬합니다.
+V2_RESPONSIVE_COMPACT_PX: float = 280.0
+V2_RESPONSIVE_REFLOW_PX: float = 286.0
+LEGACY_RESPONSIVE_COMPACT_PX: float = 288.0
+LEGACY_RESPONSIVE_REFLOW_PX: float = 296.0
+
+
 _CRAMPED_BTN_EMOJI_RE = re.compile(
     r"^([\U0001F300-\U0001FAFF\u2600-\u2604\u2607-\u27BF\u23E9-\u23FA][\uFE0F\u20E3\u200D\U0001F300-\U0001FAFF]*)([가-힣A-Za-z0-9/+\-])"
 )
@@ -2301,9 +2310,37 @@ class SafeView(discord.ui.View):
                 btns = main_btns + nav_btns
         return {"type": row.get("type", 1), "components": btns + ovs}
 
+    @staticmethod
+    def _score_responsive_row_pair(
+        top_row: dict,
+        bot_row: dict,
+        max_row_px: float,
+    ) -> tuple[int, float, int, int, int, float, int]:
+        """두 인접 버튼 줄의 반응형 정렬 품질 점수(낮을수록 우수: 소형 모바일 무초과 → 고아 줄 방지 → 시각적 가로폭 균형 → 대칭 개수)."""
+        t_cs = top_row.get("components") or []
+        b_cs = bot_row.get("components") or []
+        tw = estimate_mobile_row_px(top_row)
+        bw = estimate_mobile_row_px(bot_row)
+        overflow_cnt = (1 if tw > max_row_px else 0) + (1 if bw > max_row_px else 0)
+        overflow_px = round(max(0.0, tw - max_row_px) + max(0.0, bw - max_row_px), 1)
+        orphan_pen = 1 if min(len(t_cs), len(b_cs)) <= 1 else 0
+        width_diff = abs(tw - bw)
+        width_bucket = int(width_diff // 24.0)
+        count_diff = abs(len(t_cs) - len(b_cs))
+        top_lighter = 0 if len(t_cs) >= len(b_cs) else 1
+        return (
+            overflow_cnt,
+            overflow_px,
+            orphan_pen,
+            width_bucket,
+            count_diff,
+            round(width_diff, 1),
+            top_lighter,
+        )
+
     @classmethod
-    def _compact_v2_button_rows(cls, rows: list[dict], max_row_px: float = 288.0) -> list[dict]:
-        """V2 Overflow Menu 흡수 뒤 고아 줄 병합, 단독 ⋯ 방지, 들쭉날쭉한 인접 버튼 줄(4+1/3+1/4+2)의 대칭 균형 정렬을 수행합니다."""
+    def _compact_v2_button_rows(cls, rows: list[dict], max_row_px: float = V2_RESPONSIVE_COMPACT_PX) -> list[dict]:
+        """V2 Overflow Menu 흡수 뒤 고아 줄 병합, 단독 ⋯ 방지, 반응형 가로폭·개수 대칭 균형 정렬을 수행합니다."""
         work: list[dict] = []
         for r in (rows or []):
             if not isinstance(r, dict):
@@ -2339,7 +2376,7 @@ class SafeView(discord.ui.View):
                     continue
             out.append(row)
 
-        # 2단계: 인접 순수 버튼 줄이 들쭉날쭉(4+1, 3+1, 4+2 등)하거나 단독 [⋯] 줄이 남았을 때 대칭 균형 재배치
+        # 2단계: 인접 순수 버튼 줄의 단독 [⋯] 방지 및 반응형 가로폭·개수 대칭 균형 재배치
         i = 0
         while i < len(out) - 1:
             prev = out[i]
@@ -2361,15 +2398,22 @@ class SafeView(discord.ui.View):
             if len(n_cs) == 1 and n_cs[0].get("type") == 25 and len(p_cs) >= 2 and all(c.get("type") == 2 for c in p_cs):
                 cand_top = cls._align_single_button_row({"type": 1, "components": p_cs[:-1]})
                 cand_bot = cls._align_single_button_row({"type": 1, "components": [p_cs[-1], n_cs[0]]})
-                if estimate_mobile_row_px(cand_bot) <= max_row_px + 12.0:
+                if estimate_mobile_row_px(cand_bot) <= max_row_px + 8.0:
                     out[i] = cand_top
                     out[i + 1] = cand_bot
                     i += 1
                     continue
 
-            # 2-B) 비-탭/비-순차 일반 액션 줄 간 개수 차이가 2 이상(예: 4+1→3+2, 3+1→2+2, 4+2→3+3)이면 균형 재분배
-            if (
+            # 2-B) 비-탭/비-순차 일반 액션 줄 간 개수 불균형(4+1, 3+1, 4+2) 또는 가로폭 편차(>=72px / 폭 초과) 시 최적 분할 탐색
+            w_prev = estimate_mobile_row_px(prev)
+            w_nxt = estimate_mobile_row_px(nxt)
+            needs_balance = (
                 abs(len(p_cs) - len(n_cs)) >= 2
+                or max(w_prev, w_nxt) > max_row_px
+                or abs(w_prev - w_nxt) >= 72.0
+            )
+            if (
+                needs_balance
                 and not cls._is_sequential_or_tab_action_row(prev)
                 and not cls._is_sequential_or_tab_action_row(nxt)
             ):
@@ -2379,25 +2423,41 @@ class SafeView(discord.ui.View):
                 total_items = combined_btns + combined_ovs
                 total_n = len(total_items)
                 if 4 <= total_n <= 10:
-                    split_k = (total_n + 1) // 2  # 4→2+2, 5→3+2, 6→3+3, 7→4+3
-                    cand_top = cls._align_single_button_row({"type": 1, "components": total_items[:split_k]})
-                    cand_bot = cls._align_single_button_row({"type": 1, "components": total_items[split_k:]})
-                    top_ok = len(cand_top["components"]) <= 5 and estimate_mobile_row_px(cand_top) <= max_row_px + 8.0
-                    bot_ok = (
-                        len(cand_bot["components"]) <= 5
-                        and estimate_mobile_row_px(cand_bot) <= max_row_px + 8.0
-                        and not (len(cand_bot["components"]) == 1 and cand_bot["components"][0].get("type") == 25)
-                    )
-                    if top_ok and bot_ok:
-                        out[i] = cand_top
-                        out[i + 1] = cand_bot
+                    cur_score = cls._score_responsive_row_pair(prev, nxt, max_row_px)
+                    best_pair: Optional[tuple[dict, dict]] = None
+                    best_score = cur_score
+                    for split_k in range(1, total_n):
+                        if split_k > 5 or (total_n - split_k) > 5:
+                            continue
+                        cand_top = cls._align_single_button_row({"type": 1, "components": total_items[:split_k]})
+                        cand_bot = cls._align_single_button_row({"type": 1, "components": total_items[split_k:]})
+                        if (
+                            (len(cand_top["components"]) == 1 and cand_top["components"][0].get("type") == 25)
+                            or (len(cand_bot["components"]) == 1 and cand_bot["components"][0].get("type") == 25)
+                        ):
+                            continue
+                        cand_score = cls._score_responsive_row_pair(cand_top, cand_bot, max_row_px)
+                        if cand_score >= best_score:
+                            continue
+                        # 이미 폭 초과·고아가 없고 개수 차이도 같다면, 시각적 폭 차이가 24px 이상 확실히 줄어들 때만 이동
+                        if (
+                            cand_score[0] == cur_score[0]
+                            and cand_score[2] == cur_score[2]
+                            and cand_score[4] >= cur_score[4]
+                            and (cur_score[5] - cand_score[5]) < 24.0
+                        ):
+                            continue
+                        best_score = cand_score
+                        best_pair = (cand_top, cand_bot)
+                    if best_pair is not None:
+                        out[i], out[i + 1] = best_pair
             i += 1
 
         return out
 
     @classmethod
     def _reflow_mobile_component_rows(cls, rows: list[dict], max_row_px: float = 310.0) -> list[dict]:
-        """여유 행(최대 5행)이 있는 뷰에서 모바일 가로 폭(max_row_px)을 넘는 버튼/더보기 줄을 가장 균형 있게(2+2, 3+2 대칭 우선) 자동 분할합니다."""
+        """여유 행(최대 5행)이 있는 뷰에서 모바일 가로 폭(max_row_px)을 넘는 버튼/더보기 줄을 시각적 폭·개수 균형에 맞게 자동 분할합니다."""
         out = [{"type": r.get("type", 1), "components": list(r.get("components") or [])} for r in (rows or [])]
         while len(out) < 5:
             best_idx = -1
@@ -2414,9 +2474,9 @@ class SafeView(discord.ui.View):
                 break
             cs = out[best_idx]["components"]
             n = len(cs)
-            # 양쪽 모두 max_row_px 이하에 들어오면서 개수 대칭(2+2, 3+2 우선)이 가장 뛰어난 분할 지점 선택
+            # 모든 화면(소형 모바일~데스크톱)에서 두 줄이 폭 안에 들면서 시각적 가로폭 차이·개수 대칭이 가장 뛰어난 분할 지점 선택
             best_split = max(1, (n + 1) // 2)
-            best_score: tuple[int, float, int, int] | None = None
+            best_score: tuple[int, int, int, float, float] | None = None
             for cand in range(1, n):
                 left_cs = cs[:cand]
                 right_cs = cs[cand:]
@@ -2426,13 +2486,15 @@ class SafeView(discord.ui.View):
                 rw = estimate_mobile_row_px({"type": 1, "components": right_cs})
                 pair_max = max(lw, rw)
                 both_fit = 0 if pair_max <= max_row_px else 1
+                orphan = 1 if min(len(left_cs), len(right_cs)) <= 1 else 0
                 count_diff = abs(len(left_cs) - len(right_cs))
+                width_diff = abs(lw - rw)
                 top_lighter = 0 if len(left_cs) >= len(right_cs) else 1
-                # 둘 다 폭 안에 들어가면 대칭 개수 우선, 초과하면 최대 폭 최소화 + 대칭 개수 순
                 if both_fit == 0:
-                    score = (0, float(count_diff * 1000 + top_lighter * 100) + pair_max, count_diff, top_lighter)
+                    # 둘 다 소형 모바일 폭 안에 들면: 고아 줄 방지 → 대칭 개수 → 시각적 우측 끝선 일치(width_diff) → 윗줄 소폭 우세
+                    score = (0, orphan, count_diff, round(width_diff + top_lighter * 18.0, 1), pair_max)
                 else:
-                    score = (1, pair_max + count_diff * 12.0, count_diff, top_lighter)
+                    score = (1, orphan, 0, round(pair_max + width_diff * 0.25 + count_diff * 12.0, 1), pair_max)
                 if best_score is None or score < best_score:
                     best_score = score
                     best_split = cand
@@ -2440,6 +2502,30 @@ class SafeView(discord.ui.View):
             right_row = cls._align_single_button_row({"type": 1, "components": cs[best_split:]})
             out[best_idx:best_idx + 1] = [left_row, right_row]
         return out
+
+    @classmethod
+    def _harmonize_responsive_button_rows(
+        cls,
+        rows: list[dict],
+        *,
+        inside_v2_container: bool = True,
+        max_row_px: Optional[float] = None,
+    ) -> list[dict]:
+        """소형 모바일~데스크톱 모든 화면 크기에 맞게 버튼 줄 정렬 → 안전 폭 분할 → 사후 균형 보정을 통합 수행합니다."""
+        reflow_px = (
+            float(max_row_px)
+            if max_row_px is not None
+            else (V2_RESPONSIVE_REFLOW_PX if inside_v2_container else LEGACY_RESPONSIVE_REFLOW_PX)
+        )
+        compact_px = min(
+            reflow_px,
+            V2_RESPONSIVE_COMPACT_PX if inside_v2_container else LEGACY_RESPONSIVE_COMPACT_PX,
+        )
+        compacted = cls._compact_v2_button_rows(rows, max_row_px=compact_px)
+        reflowed = cls._reflow_mobile_component_rows(compacted, max_row_px=reflow_px)
+        if len(reflowed) != len(compacted):
+            reflowed = cls._compact_v2_button_rows(reflowed, max_row_px=compact_px)
+        return reflowed
 
     def bind_v2_payload(
         self,
@@ -2553,8 +2639,7 @@ class SafeView(discord.ui.View):
         raw_action_rows = super().to_components()
         v2p = getattr(self, "_v2_payload", None)
         if not v2p:
-            aligned_rows = self._compact_v2_button_rows(raw_action_rows, max_row_px=300.0)
-            return self._reflow_mobile_component_rows(aligned_rows)
+            return self._harmonize_responsive_button_rows(raw_action_rows, inside_v2_container=False)
         action_rows = [
             {"type": r.get("type", 1), "components": list(r.get("components") or [])}
             for r in (raw_action_rows or [])
@@ -2587,9 +2672,8 @@ class SafeView(discord.ui.View):
                     action_rows,
                     protected_cids=protected_cids,
                 )
-        # V2 Container 내부 폭을 고려해 Overflow 적용 후 고아 줄 병합 → 모바일 균형 분할 수행
-        action_rows = self._compact_v2_button_rows(action_rows, max_row_px=288.0)
-        action_rows = self._reflow_mobile_component_rows(action_rows, max_row_px=296.0)
+        # V2 Container 내부 실측 폭(소형 모바일~데스크톱)에 맞춰 고아 줄 병합 → 안전 폭 분할 → 균형 보정 수행
+        action_rows = self._harmonize_responsive_button_rows(action_rows, inside_v2_container=True)
         c_mode = "none" if getattr(self, "_v2_collapsible_disabled", False) else str(getattr(self, "_v2_collapsible_mode", "auto") or "auto")
         c_keep = int(getattr(self, "_v2_collapsible_keep_open", 1))
         c_exp_first = bool(getattr(self, "_v2_collapsible_expand_first", False))
@@ -2829,8 +2913,13 @@ class SafeLayoutView(discord.ui.LayoutView):
     _v2_overflow_descriptions: dict[str, str] = {}
 
     @staticmethod
-    def _reflow_layout_action_rows(nodes: list[dict], max_row_px: float = 296.0) -> list[dict]:
-        """SafeLayoutView 트리 내 Container의 ActionRow들을 모바일 안전 폭으로 정리합니다."""
+    def _reflow_layout_action_rows(
+        nodes: list[dict],
+        max_row_px: Optional[float] = None,
+        *,
+        _inside_container: bool = False,
+    ) -> list[dict]:
+        """SafeLayoutView 트리 내 Container(type 17)·Collapsible(type 24)·루트 ActionRow들을 모든 화면 크기에 맞게 반응형 균형 정렬합니다."""
         out: list[dict] = []
         ar_buf: list[dict] = []
 
@@ -2838,9 +2927,12 @@ class SafeLayoutView(discord.ui.LayoutView):
             nonlocal ar_buf
             if not ar_buf:
                 return
-            compacted = SafeView._compact_v2_button_rows(ar_buf, max_row_px=288.0)
-            reflowed = SafeView._reflow_mobile_component_rows(compacted, max_row_px=max_row_px)
-            out.extend(reflowed)
+            harmonized = SafeView._harmonize_responsive_button_rows(
+                ar_buf,
+                inside_v2_container=_inside_container,
+                max_row_px=max_row_px,
+            )
+            out.extend(harmonized)
             ar_buf = []
 
         for node in (nodes or []):
@@ -2848,9 +2940,13 @@ class SafeLayoutView(discord.ui.LayoutView):
                 ar_buf.append(node)
                 continue
             _flush_ars()
-            if isinstance(node, dict) and node.get("type") == 17 and isinstance(node.get("components"), list):
+            if isinstance(node, dict) and node.get("type") in (17, 24) and isinstance(node.get("components"), list):
                 new_c = dict(node)
-                new_c["components"] = SafeLayoutView._reflow_layout_action_rows(node["components"], max_row_px=max_row_px)
+                new_c["components"] = SafeLayoutView._reflow_layout_action_rows(
+                    node["components"],
+                    max_row_px=max_row_px,
+                    _inside_container=True,
+                )
                 out.append(new_c)
             else:
                 out.append(node)
@@ -2871,7 +2967,7 @@ class SafeLayoutView(discord.ui.LayoutView):
                 descriptions=getattr(self, "_v2_overflow_descriptions", None) or None,
             )
         if isinstance(comps, list) and comps:
-            comps = self._reflow_layout_action_rows(comps, max_row_px=296.0)
+            comps = self._reflow_layout_action_rows(comps)
         return comps
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -3593,7 +3689,7 @@ def apply_v2_overflow_menus_in_tree(
     ar_slice: list[dict] = []
 
     for node in nodes:
-        if isinstance(node, dict) and node.get("type") == 17 and isinstance(node.get("components"), list):
+        if isinstance(node, dict) and node.get("type") in (17, 24) and isinstance(node.get("components"), list):
             new_c = dict(node)
             new_c["components"] = apply_v2_overflow_menus_in_tree(
                 node["components"],
@@ -3718,7 +3814,7 @@ def apply_v2_overflow_menus(
             if kept:
                 next_rows.append({"type": row.get("type", 1), "components": kept})
 
-        # Overflow Menu 배치 대상 버튼 ActionRow 탐색 (모바일 폭 300px 이내의 여유 버튼 행 우선)
+        # Overflow Menu 배치 대상 버튼 ActionRow 탐색 (소형 모바일 V2 폭 → 일반 모바일 폭 → 여유 슬롯(<5) 3단계 반응형 탐색)
         inserted = False
         candidate_indices: list[int] = []
         if isinstance(preferred_row, int) and 0 <= preferred_row < len(next_rows):
@@ -3726,22 +3822,16 @@ def apply_v2_overflow_menus(
         for idx_r in range(len(next_rows)):
             if idx_r not in candidate_indices:
                 candidate_indices.append(idx_r)
-        # 1차: 모바일 폭(300px) 안에서 여유 있게 들어가는 버튼 행 선택
-        for idx_r in candidate_indices:
-            cs = next_rows[idx_r]["components"]
-            if len(cs) < 5 and all(c.get("type") in (2, 25) for c in cs):
-                if estimate_mobile_row_px({"type": 1, "components": cs + [menu_node]}) <= 300.0:
-                    cs.append(menu_node)
-                    inserted = True
-                    break
-        # 2차: 300px 이하 여유 행이 없으면 기존 preferred_row 우선으로 슬롯(<5)에 배치 (후속 리플로우가 균형 분할)
-        if not inserted:
+        for budget_px in (V2_RESPONSIVE_REFLOW_PX, 300.0, None):
+            if inserted:
+                break
             for idx_r in candidate_indices:
                 cs = next_rows[idx_r]["components"]
                 if len(cs) < 5 and all(c.get("type") in (2, 25) for c in cs):
-                    cs.append(menu_node)
-                    inserted = True
-                    break
+                    if budget_px is None or estimate_mobile_row_px({"type": 1, "components": cs + [menu_node]}) <= budget_px:
+                        cs.append(menu_node)
+                        inserted = True
+                        break
         if not inserted and len(next_rows) < 5:
             next_rows.append({"type": 1, "components": [menu_node]})
             inserted = True
