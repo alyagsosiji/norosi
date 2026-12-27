@@ -12195,6 +12195,119 @@ class TestFishingBanners(unittest.TestCase):
         self.assertEqual(applied[1]["components"][-1]["type"], 25)
         self.assertLessEqual(core.estimate_mobile_row_px(applied[1]), core.V2_RESPONSIVE_REFLOW_PX)
 
+    def test_intentional_button_layout_bypass_auto_alignment(self):
+        """의도한 버튼 배치(명시적 row=, 의미적 고정 줄, SafeLayoutView 명시적 ActionRow, _v2_preserve_button_layout)는 자동 정렬 없이 원배치 그대로 통과 검증"""
+        import discord
+
+        # 1) Explicit row=0 (3 buttons) + row=1 (solo confirm button) -> NOT merged & order NOT reshuffled
+        b_cancel = discord.ui.Button(label="취소", style=discord.ButtonStyle.secondary, custom_id="v:c", row=0)
+        b_go = discord.ui.Button(label="실행", style=discord.ButtonStyle.primary, custom_id="v:go", row=0)
+        b_solo = discord.ui.Button(label="확정 수령", style=discord.ButtonStyle.success, custom_id="v:ok", row=1)
+        raw_rows = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "취소", "custom_id": "v:c"},
+                {"type": 2, "style": 1, "label": "실행", "custom_id": "v:go"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 3, "label": "확정 수령", "custom_id": "v:ok"},
+            ]},
+        ]
+        intent_idxs = core.SafeView._detect_intentional_row_indices([b_cancel, b_go, b_solo], raw_rows)
+        self.assertEqual(intent_idxs, {0, 1})
+        kept = core.SafeView._harmonize_responsive_button_rows(
+            raw_rows,
+            inside_v2_container=True,
+            intentional_rows=intent_idxs,
+        )
+        self.assertEqual(len(kept), 2)
+        self.assertEqual([c["custom_id"] for c in kept[0]["components"]], ["v:c", "v:go"])
+        self.assertEqual([c["custom_id"] for c in kept[1]["components"]], ["v:ok"])
+
+        # 2) Auto-packed (row=None) buttons are NOT intentional -> still auto-aligned & merged
+        b_auto1 = discord.ui.Button(label="취소", style=discord.ButtonStyle.secondary, custom_id="v:ac")
+        b_auto2 = discord.ui.Button(label="실행", style=discord.ButtonStyle.primary, custom_id="v:ago")
+        b_auto3 = discord.ui.Button(label="확인", style=discord.ButtonStyle.success, custom_id="v:aok")
+        auto_rows = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "취소", "custom_id": "v:ac"},
+                {"type": 2, "style": 1, "label": "실행", "custom_id": "v:ago"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 3, "label": "확인", "custom_id": "v:aok"},
+            ]},
+        ]
+        auto_intent = core.SafeView._detect_intentional_row_indices([b_auto1, b_auto2, b_auto3], auto_rows)
+        self.assertEqual(auto_intent, set())
+        merged = core.SafeView._harmonize_responsive_button_rows(
+            auto_rows,
+            inside_v2_container=True,
+            intentional_rows=auto_intent,
+        )
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["components"][-1]["custom_id"], "v:ac")
+
+        # 3) Semantic intentional rows (all-link, all-danger, all-primary/success, symbol keypad) are preserved untouched
+        semantic_rows = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 3, "label": "파티 참가", "custom_id": "v:join"},
+                {"type": 2, "style": 1, "label": "지금 출발", "custom_id": "v:start"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 5, "label": "공식 문서", "url": "https://example.com/1"},
+                {"type": 2, "style": 5, "label": "지원 서버", "url": "https://example.com/2"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "1", "custom_id": "v:k1"},
+                {"type": 2, "style": 2, "label": "2", "custom_id": "v:k2"},
+                {"type": 2, "style": 2, "label": "3", "custom_id": "v:k3"},
+            ]},
+        ]
+        sem_out = core.SafeView._compact_v2_button_rows(semantic_rows)
+        self.assertEqual([len(r["components"]) for r in sem_out], [2, 2, 3])
+        self.assertEqual([c["custom_id"] for c in sem_out[0]["components"]], ["v:join", "v:start"])
+
+        # 4) Hard opt-out (preserve_layout=True or per-row _preserve_layout=True) skips even wide reflow & strips internal flag
+        wide_preserved = [{
+            "type": 1,
+            "_preserve_layout": True,
+            "components": [
+                {"type": 2, "style": 2, "label": "취소", "custom_id": "v:p0"},
+                {"type": 2, "style": 1, "label": "아주 긴 첫번째 실행 버튼", "custom_id": "v:p1"},
+                {"type": 2, "style": 2, "label": "아주 긴 두번째 실행 버튼", "custom_id": "v:p2"},
+                {"type": 2, "style": 2, "label": "아주 긴 세번째 실행 버튼", "custom_id": "v:p3"},
+            ],
+        }]
+        out_per_row = core.SafeView._harmonize_responsive_button_rows(wide_preserved, inside_v2_container=True)
+        self.assertEqual(len(out_per_row), 1)
+        self.assertNotIn("_preserve_layout", out_per_row[0])
+        self.assertEqual([c["custom_id"] for c in out_per_row[0]["components"]], ["v:p0", "v:p1", "v:p2", "v:p3"])
+
+        out_full = core.SafeView._harmonize_responsive_button_rows(
+            [{"type": 1, "components": wide_preserved[0]["components"]}],
+            inside_v2_container=True,
+            preserve_layout=True,
+        )
+        self.assertEqual(len(out_full), 1)
+        self.assertEqual([c["custom_id"] for c in out_full[0]["components"]], ["v:p0", "v:p1", "v:p2", "v:p3"])
+
+        # 5) SafeLayoutView explicit ActionRows (intentional_sigs) do NOT merge intentional solo row into previous row
+        layout_nodes = [{
+            "type": 17,
+            "components": [
+                {"type": 1, "components": [
+                    {"type": 2, "style": 2, "label": "옵션 A", "custom_id": "lv:a"},
+                    {"type": 2, "style": 2, "label": "옵션 B", "custom_id": "lv:b"},
+                ]},
+                {"type": 1, "components": [
+                    {"type": 2, "style": 2, "label": "돌아가기", "custom_id": "lv:back"},
+                ]},
+            ],
+        }]
+        sigs = core.SafeLayoutView._collect_layout_button_row_sigs(layout_nodes)
+        reflowed_lv = core.SafeLayoutView._reflow_layout_action_rows(layout_nodes, intentional_sigs=sigs)
+        self.assertEqual(len(reflowed_lv[0]["components"]), 2)
+        self.assertEqual(reflowed_lv[0]["components"][1]["components"][0]["custom_id"], "lv:back")
+
     def test_server_voice_mod_mute_deaf_who_and_how_audit_details(self):
         """감사로그 서버 관리자 마이크 음소거·헤드셋 차단/해제 실행자(누가) 및 전후 변경 내역(어떻게) 상세 표시 검증"""
         import ast
