@@ -4402,6 +4402,7 @@ class CharacterRankView(core.SafeView):
 
 
 class RerollSimulatorView(core.SafeView):
+    _v2_hero_cta = ("auto_reroll_until_hit", "reroll_once")
     """보관함/랭킹/쿨타임 영향 없이 10연차와 픽업 저격 확률을 체험하는 리세마라 연습 시뮬레이터 뷰"""
 
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, pickup_cfg: dict | None = None, banner_type: str | None = None, initial_drawn: list | None = None):
@@ -4693,6 +4694,7 @@ class RerollSimulatorView(core.SafeView):
 
 
 class DestinyRerollView(core.SafeView):
+    _v2_hero_cta = ("confirm_set",)
     """일일 1회 '운명 다시 뽑기': 최대 3세트의 10연차를 굴려보고 가장 마음에 드는 1세트를 확정 수령하는 뷰"""
 
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, pickup_cfg: dict | None = None, banner_type: str | None = None, first_set: list[dict] | None = None):
@@ -5077,6 +5079,7 @@ class GachaRankingView(core.SafeView):
 
 
 class CardTradeAcceptView(core.SafeView):
+    _v2_hero_cta = ("accept_trade",)
     """유저 간 1:1 카드 교환 상대방 수락/거절 및 양측 일러스트 미리보기 인터랙티브 뷰 (수락 시 신청자 크리스탈 100 소모)"""
     def __init__(self, guild_id: int = 0, requester: discord.User | None = None, target: discord.User | None = None, req_card: dict | None = None, tgt_card: dict | None = None):
         super().__init__(timeout=300)
@@ -5843,6 +5846,18 @@ class CardIllustToggleView(core.SafeView):
 class CharacterCostumeWardrobeView(core.SafeView):
     """캐릭터별 3D 의상 착용 및 다른 캐릭터 의상 제작/구매(300 💎) 뷰"""
     _v2_hero_cta = ("btn_stage_toggle",)
+    _v2_overflow_menus = (
+        {
+            "row": 4,
+            "groups": (
+                ("🎨 의상 정보·이동", ("btn_info", "back_to_gacha_btn")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "btn_info": "선택한 의상의 획득처 및 상세 정보를 봅니다.",
+        "back_to_gacha_btn": "프로세카 가챠 메인 화면으로 돌아갑니다.",
+    }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, initial_char_id: int = 1, parent_gacha_view=None):
@@ -6280,6 +6295,8 @@ class CharacterCostumeWardrobeView(core.SafeView):
 
 
 class ProsekaRatePaginationView(core.SafeView):
+    _v2_hero_cta = ("next_page",)
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     def __init__(self, all_prob_cards=None, pickup_cfg=None, items_per_page=5, banner_type: str | None = None):
@@ -7191,6 +7208,7 @@ class MyInventoryView(core.SafeView):
 
 class CardPokedexView(core.SafeView):
     _v2_hero_cta = ("tab_char_btn",)
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     """
@@ -7659,6 +7677,7 @@ class CardPokedexView(core.SafeView):
 
 
 class GuildGachaResetConfirmView(core.SafeView):
+    _v2_hero_cta = ("confirm_guild_reset",)
     def __init__(self, guild: discord.Guild | None = None):
         super().__init__(timeout=60)
         self.guild = guild
@@ -7701,6 +7720,7 @@ class GuildGachaResetConfirmView(core.SafeView):
 
 
 class AllGachaResetConfirmView(core.SafeView):
+    _v2_hero_cta = ("confirm_all_reset",)
     def __init__(self, bot_instance=None):
         super().__init__(timeout=60)
         self.bot_instance = bot_instance

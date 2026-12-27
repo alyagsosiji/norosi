@@ -836,7 +836,7 @@ class EatDishSelect(discord.ui.Select):
 
 class CookingView(core.SafeView):
     _v2_collapsible_mode = "auto"
-    _v2_hero_cta = ("norosi:CookingView:refresh",)
+    _v2_hero_cta = ("norosi:CookingView:toggle_auto_eat",)
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,
@@ -976,7 +976,7 @@ class LifeDashboardView(core.SafeView):
         'btn_cook': '요리 및 버프 제작 화면을 엽니다.',
         'btn_refresh': '생활 대시보드를 새로고침합니다.',
     }
-    _v2_hero_cta = ("btn_refresh",)
+    _v2_hero_cta = ("btn_farm",)
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,

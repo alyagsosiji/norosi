@@ -1364,6 +1364,7 @@ class TicketCloseSummaryV2View(core.SafeLayoutView):
 
 class TicketDeleteConfirmView(core.SafeView):
     """티켓 영구 삭제 전 담당자 2단계 확인 뷰"""
+    _v2_hero_cta = ("btn_confirm_delete",)
 
     def __init__(self, guild_id: int = 0, channel_id: int = 0, requester_id: int = 0, ticket_no: int = 0):
         super().__init__(timeout=45)

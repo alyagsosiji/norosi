@@ -3060,6 +3060,7 @@ def build_feature_disabled_embed(
 
 class FeatureDisabledQuickAdminView(core.SafeView):
     """비활성화(OFF) 안내 메시지에서 서버 관리자가 원클릭으로 즉시 기능을 켜거나 ON/OFF 제어판을 열 수 있는 뷰"""
+    _v2_hero_cta = ("기능 켜기", "켜고 실행")
 
     def __init__(
         self,

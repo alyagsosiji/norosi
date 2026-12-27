@@ -884,6 +884,7 @@ class HSRInventorySearchModal(core.SafeModal, title="🔍 스타레일 보관함
 
 class HSRInventoryView(core.SafeView):
     _v2_hero_cta = ("search",)
+    _v2_overflow_mode = "none"
     def __init__(
         self,
         guild_id: int = 0,
@@ -1469,6 +1470,7 @@ class HSRPokedexSearchModal(core.SafeModal, title="🔍 스타레일 도감 이�
 
 class HSRPokedexView(core.SafeView):
     _v2_hero_cta = ("search",)
+    _v2_overflow_mode = "none"
     def __init__(
         self,
         guild_id: int = 0,
@@ -1777,6 +1779,8 @@ class HSRPokedexView(core.SafeView):
 
 
 class HSRShopView(core.SafeView):
+    _v2_hero_cta = ("norosi:HSRShopView:tab_starlight",)
+    _v2_overflow_mode = "none"
     def __init__(self, guild_id: int = 0, user: discord.User | None = None, shop_tab: str = "starlight", parent_gacha_view=None):
         super().__init__(timeout=300)
         self.guild_id = guild_id
@@ -2165,6 +2169,8 @@ class HSRPartyView(core.SafeView):
 
 
 class HSRRankingView(core.SafeView):
+    _v2_hero_cta = ("norosi:HSRRankingView:tab_ranking",)
+    _v2_overflow_mode = "none"
     def __init__(self, guild_id: int = 0, mode: str = "ranking"):
         super().__init__(timeout=300)
         self.guild_id = guild_id
@@ -2406,6 +2412,7 @@ class HSRRateView(core.SafeView):
 
 
 class HSRGuildResetConfirmView(core.SafeView):
+    _v2_hero_cta = ("confirm",)
     def __init__(self, guild_id: int = 0, caller: discord.User | None = None):
         super().__init__(timeout=60)
         self.guild_id = guild_id

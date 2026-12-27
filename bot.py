@@ -5892,7 +5892,7 @@ class OwnerGuildManageLaunchView(core.SafeView):
 
 class OwnerOpsConsoleView(core.SafeView):
     """[봇 주인 전용] 통합 운영 콘솔 뷰 (!운영리포트 / /설정 -> 고급 4p)"""
-    _v2_hero_cta = ('btn_refresh_ops',)
+    _v2_hero_cta = ('btn_refresh_ops', 'btn_toggle_maintenance')
     _v2_overflow_menus = (
         {
             'row': 0,

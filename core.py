@@ -193,6 +193,7 @@ except ImportError:
             super().__init_subclass__()
     class _StubUI:
         View = _StubView
+        LayoutView = _StubView
         Modal = _StubModal
         Item = object
         Button = object
@@ -202,6 +203,14 @@ except ImportError:
         ChannelSelect = object
         MentionableSelect = object
         TextInput = object
+        ActionRow = object
+        Container = object
+        Section = object
+        TextDisplay = object
+        Separator = object
+        Thumbnail = object
+        MediaGallery = object
+        File = object
     class _StubUtils:
         MISSING = object()
     class _StubButtonStyle:
@@ -2207,16 +2216,74 @@ class SafeView(discord.ui.View):
         self._fold_unicode_button_emoji(item)
         return super().add_item(item)
 
+    @staticmethod
+    def _is_pagination_action_row(row: dict) -> bool:
+        cs = row.get("components") or []
+        if not cs or any(c.get("type") != 2 for c in cs):
+            return False
+        page_hits = 0
+        for c in cs:
+            lbl = str(c.get("label") or "").replace("\ufe0f", "").strip()
+            if lbl in _V2_PAGE_BTN_LABELS or _V2_PAGE_COUNTER_RE.match(lbl):
+                page_hits += 1
+        return page_hits >= 2
+
+    @classmethod
+    def _compact_v2_button_rows(cls, rows: list[dict], max_row_px: float = 288.0) -> list[dict]:
+        """V2 Overflow Menu 흡수 뒤 1~2개 버튼만 남아 흩어진 인접 버튼 줄을 모바일 안전 폭 안에서 깔끔하게 합칩니다."""
+        work: list[dict] = []
+        for r in (rows or []):
+            if not isinstance(r, dict):
+                continue
+            cs = list(r.get("components") or [])
+            if not cs:
+                continue
+            # Overflow Menu(type 25)가 있으면 항상 해당 줄의 맨 오른쪽(끝)에 정렬
+            if any(c.get("type") == 25 for c in cs) and all(c.get("type") in (2, 25) for c in cs):
+                btns = [c for c in cs if c.get("type") != 25]
+                ovs = [c for c in cs if c.get("type") == 25]
+                cs = btns + ovs
+            work.append({"type": r.get("type", 1), "components": cs})
+
+        out: list[dict] = []
+        for row in work:
+            if not out:
+                out.append(row)
+                continue
+            prev = out[-1]
+            p_cs = prev["components"]
+            c_cs = row["components"]
+            p_btn_only = bool(p_cs) and all(c.get("type") in (2, 25) for c in p_cs)
+            c_btn_only = bool(c_cs) and all(c.get("type") in (2, 25) for c in c_cs)
+            # 한쪽이 1개짜리 고아 버튼/오버플로 줄일 때만 인접 줄과 안전 병합 (의도된 2줄 탭·페이지네이션 레이아웃 보존)
+            if (
+                p_btn_only
+                and c_btn_only
+                and (len(p_cs) == 1 or len(c_cs) == 1)
+                and not cls._is_pagination_action_row(prev)
+                and not cls._is_pagination_action_row(row)
+                and len(p_cs) + len(c_cs) <= 5
+            ):
+                merged_raw = p_cs + c_cs
+                btns = [c for c in merged_raw if c.get("type") != 25]
+                ovs = [c for c in merged_raw if c.get("type") == 25]
+                merged = btns + ovs
+                if estimate_mobile_row_px({"type": 1, "components": merged}) <= max_row_px:
+                    prev["components"] = merged
+                    continue
+            out.append(row)
+        return out
+
     @classmethod
     def _reflow_mobile_component_rows(cls, rows: list[dict], max_row_px: float = 310.0) -> list[dict]:
-        """여유 행(최대 5행)이 있는 뷰에서 모바일 가로 폭(max_row_px)을 넘는 버튼 줄을 가장 균형 있게 자동 분할합니다."""
+        """여유 행(최대 5행)이 있는 뷰에서 모바일 가로 폭(max_row_px)을 넘는 버튼/더보기 줄을 가장 균형 있게 자동 분할합니다."""
         out = [{"type": r.get("type", 1), "components": list(r.get("components") or [])} for r in (rows or [])]
         while len(out) < 5:
             best_idx = -1
             best_px = max_row_px
             for idx, r in enumerate(out):
                 cs = r["components"]
-                if len(cs) < 2 or any(c.get("type") != 2 for c in cs):
+                if len(cs) < 2 or any(c.get("type") not in (2, 25) for c in cs):
                     continue
                 w = estimate_mobile_row_px(r)
                 if w > best_px:
@@ -2226,12 +2293,16 @@ class SafeView(discord.ui.View):
                 break
             cs = out[best_idx]["components"]
             n = len(cs)
-            # 분할 후 양쪽 행 중 최대 폭이 가장 작아지는 균형 분할 지점 선택
+            # 분할 후 양쪽 행 중 최대 폭이 가장 작아지는 균형 분할 지점 선택 (Overflow Menu ⋯ 혼자 남는 분할 회피)
             best_split = max(1, n // 2)
             best_pair_max = float("inf")
             for cand in range(1, n):
-                lw = estimate_mobile_row_px({"type": 1, "components": cs[:cand]})
-                rw = estimate_mobile_row_px({"type": 1, "components": cs[cand:]})
+                left_cs = cs[:cand]
+                right_cs = cs[cand:]
+                if len(right_cs) == 1 and right_cs[0].get("type") == 25 and n >= 3:
+                    continue
+                lw = estimate_mobile_row_px({"type": 1, "components": left_cs})
+                rw = estimate_mobile_row_px({"type": 1, "components": right_cs})
                 pair_max = max(lw, rw)
                 if pair_max < best_pair_max - 0.5 or (
                     abs(pair_max - best_pair_max) <= 0.5 and cand > best_split
@@ -2353,10 +2424,15 @@ class SafeView(discord.ui.View):
         for child in list(getattr(self, "children", [])):
             self._sanitize_ui_item(child)
             self._fold_unicode_button_emoji(child)
-        action_rows = self._reflow_mobile_component_rows(super().to_components())
+        raw_action_rows = super().to_components()
         v2p = getattr(self, "_v2_payload", None)
         if not v2p:
-            return action_rows
+            return self._reflow_mobile_component_rows(raw_action_rows)
+        action_rows = [
+            {"type": r.get("type", 1), "components": list(r.get("components") or [])}
+            for r in (raw_action_rows or [])
+            if isinstance(r, dict)
+        ]
         hero_cids, hero_kws = self._resolve_v2_hero_cta_matchers()
         if _is_v2_overflow_enabled() and not getattr(self, "_v2_overflow_disabled", False):
             protected_cids = set(hero_cids)
@@ -2384,6 +2460,9 @@ class SafeView(discord.ui.View):
                     action_rows,
                     protected_cids=protected_cids,
                 )
+        # V2 Container 내부 폭을 고려해 Overflow 적용 후 고아 줄 병합 → 모바일 균형 분할 수행
+        action_rows = self._compact_v2_button_rows(action_rows, max_row_px=288.0)
+        action_rows = self._reflow_mobile_component_rows(action_rows, max_row_px=296.0)
         c_mode = "none" if getattr(self, "_v2_collapsible_disabled", False) else str(getattr(self, "_v2_collapsible_mode", "auto") or "auto")
         c_keep = int(getattr(self, "_v2_collapsible_keep_open", 1))
         c_exp_first = bool(getattr(self, "_v2_collapsible_expand_first", False))
@@ -2622,6 +2701,35 @@ class SafeLayoutView(discord.ui.LayoutView):
     _v2_overflow_menus: tuple[dict, ...] = ()
     _v2_overflow_descriptions: dict[str, str] = {}
 
+    @staticmethod
+    def _reflow_layout_action_rows(nodes: list[dict], max_row_px: float = 296.0) -> list[dict]:
+        """SafeLayoutView 트리 내 Container의 ActionRow들을 모바일 안전 폭으로 정리합니다."""
+        out: list[dict] = []
+        ar_buf: list[dict] = []
+
+        def _flush_ars():
+            nonlocal ar_buf
+            if not ar_buf:
+                return
+            compacted = SafeView._compact_v2_button_rows(ar_buf, max_row_px=288.0)
+            reflowed = SafeView._reflow_mobile_component_rows(compacted, max_row_px=max_row_px)
+            out.extend(reflowed)
+            ar_buf = []
+
+        for node in (nodes or []):
+            if isinstance(node, dict) and node.get("type") == 1:
+                ar_buf.append(node)
+                continue
+            _flush_ars()
+            if isinstance(node, dict) and node.get("type") == 17 and isinstance(node.get("components"), list):
+                new_c = dict(node)
+                new_c["components"] = SafeLayoutView._reflow_layout_action_rows(node["components"], max_row_px=max_row_px)
+                out.append(new_c)
+            else:
+                out.append(node)
+        _flush_ars()
+        return out
+
     def to_components(self):
         self._normalize_layout_children()
         comps = super().to_components()
@@ -2635,6 +2743,8 @@ class SafeLayoutView(discord.ui.LayoutView):
                 self._v2_overflow_menus,
                 descriptions=getattr(self, "_v2_overflow_descriptions", None) or None,
             )
+        if isinstance(comps, list) and comps:
+            comps = self._reflow_layout_action_rows(comps, max_row_px=296.0)
         return comps
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
@@ -3086,6 +3196,7 @@ def _button_dict_to_menu_action_item(btn: dict, descriptions: Optional[dict[str,
     if btn.get("disabled"):
         item["disabled"] = True
 
+    desc_raw = None
     if descriptions:
         cid_suffix = cid.rsplit(":", 1)[-1] if cid else ""
         desc_raw = (
@@ -3094,10 +3205,12 @@ def _button_dict_to_menu_action_item(btn: dict, descriptions: Optional[dict[str,
             or descriptions.get(raw_lbl)
             or descriptions.get(lbl_text)
         )
-        if desc_raw:
-            desc_clean = strip_v2_collapsible_plain_text(desc_raw, max_len=100)
-            if desc_clean:
-                item["description"] = desc_clean
+    if not desc_raw:
+        desc_raw = _infer_v2_overflow_description(btn)
+    if desc_raw:
+        desc_clean = strip_v2_collapsible_plain_text(desc_raw, max_len=100)
+        if desc_clean:
+            item["description"] = desc_clean
     return item
 
 
@@ -3162,7 +3275,9 @@ def _match_button_dict(btn: dict, target: str) -> bool:
 
 
 _V2_PAGE_BTN_LABELS = frozenset({
-    "◀", "▶", "⏮", "⏭", "-5", "+5", "-10", "+10", "이전", "다음", "◀ 이전", "다음 ▶",
+    "◀", "▶", "⏮", "⏭", "⬅", "➡", "⏪", "⏩",
+    "-5", "+5", "-10", "+10", "이전", "다음",
+    "◀ 이전", "다음 ▶", "⬅ 이전", "다음 ➡",
 })
 _V2_PAGE_COUNTER_RE = re.compile(r"^\s*(?:📄\s*)?\d+\s*/\s*\d+\s*$")
 _V2_AUTO_DANGER_KWS = (
@@ -3197,6 +3312,21 @@ _V2_AUTO_DESC_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("호출", "ping"), "참여 중인 대상 멤버를 호출합니다."),
     (("공유", "share"), "현재 항목을 공유합니다."),
     (("복원", "restore"), "이전 상태를 복원합니다."),
+    (("추가", "등록", "add", "create"), "새 항목을 추가하거나 등록합니다."),
+    (("수정", "편집", "edit", "rename"), "선택한 항목의 내용을 수정합니다."),
+    (("정렬", "sort", "역순", "셔플", "shuffle"), "목록 정렬 순서나 배치를 변경합니다."),
+    (("필터", "filter", "분류"), "표시 조건이나 필터를 전환합니다."),
+    (("이동", "move", "점프", "jump"), "항목 위치나 화면을 이동합니다."),
+    (("복사", "copy", "링크", "url"), "관련 링크나 정보를 확인·복사합니다."),
+    (("수령", "claim", "보상", "reward"), "달성한 보상을 수령합니다."),
+    (("교환", "거래", "trade", "convert", "전환"), "항목 교환·전환 작업을 실행합니다."),
+    (("재생", "play", "음성", "voice"), "음성채널 재생 관련 작업을 실행합니다."),
+    (("공개", "reveal", "결과"), "현재 라운드 또는 결과를 공개합니다."),
+    (("초기화", "reset", "리셋", "비우기", "clear"), "현재 상태나 목록을 초기화합니다."),
+    (("삭제", "제거", "delete", "remove"), "선택한 항목을 삭제합니다."),
+    (("취소", "종료", "닫기", "cancel", "stop", "close"), "진행 중인 작업을 종료하거나 취소합니다."),
+    (("열기", "재개", "reopen", "open"), "관련 패널이나 상태를 다시 엽니다."),
+    (("정보", "상세", "info", "detail", "상태"), "상세 정보와 현재 상태를 확인합니다."),
 )
 
 
@@ -3461,7 +3591,7 @@ def apply_v2_overflow_menus(
             if kept:
                 next_rows.append({"type": row.get("type", 1), "components": kept})
 
-        # Overflow Menu 배치 대상 버튼 ActionRow 탐색 (type 2/25 전용, 5슬롯 미만)
+        # Overflow Menu 배치 대상 버튼 ActionRow 탐색 (모바일 폭 300px 이내의 여유 버튼 행 우선)
         inserted = False
         candidate_indices: list[int] = []
         if isinstance(preferred_row, int) and 0 <= preferred_row < len(next_rows):
@@ -3469,12 +3599,22 @@ def apply_v2_overflow_menus(
         for idx_r in range(len(next_rows)):
             if idx_r not in candidate_indices:
                 candidate_indices.append(idx_r)
+        # 1차: 모바일 폭(300px) 안에서 여유 있게 들어가는 버튼 행 선택
         for idx_r in candidate_indices:
             cs = next_rows[idx_r]["components"]
             if len(cs) < 5 and all(c.get("type") in (2, 25) for c in cs):
-                cs.append(menu_node)
-                inserted = True
-                break
+                if estimate_mobile_row_px({"type": 1, "components": cs + [menu_node]}) <= 300.0:
+                    cs.append(menu_node)
+                    inserted = True
+                    break
+        # 2차: 300px 이하 여유 행이 없으면 기존 preferred_row 우선으로 슬롯(<5)에 배치 (후속 리플로우가 균형 분할)
+        if not inserted:
+            for idx_r in candidate_indices:
+                cs = next_rows[idx_r]["components"]
+                if len(cs) < 5 and all(c.get("type") in (2, 25) for c in cs):
+                    cs.append(menu_node)
+                    inserted = True
+                    break
         if not inserted and len(next_rows) < 5:
             next_rows.append({"type": 1, "components": [menu_node]})
             inserted = True

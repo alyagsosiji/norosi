@@ -11884,7 +11884,152 @@ class TestFishingBanners(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_v2_button_ux_compaction_overflow_reflow_and_repo_invariants(self):
+        """전 기능 파일(bot.py + cogs/*.py) V2 버튼 UX 정합성(Hero vs Overflow 무충돌, 고아 줄 병합, type 25 모바일 리플로우, 자동 설명) 검증"""
+        import ast
+        import re
+        from pathlib import Path
+        # 1) _compact_v2_button_rows: 1-button orphan merge & type 25 right-edge pin
+        rows = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 1, "label": "확인", "custom_id": "a"},
+                {"type": 25, "groups": [{"components": [{"type": 26, "label": "설정", "custom_id": "s"}]}]},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "취소", "custom_id": "b"},
+            ]},
+        ]
+        compacted = core.SafeView._compact_v2_button_rows(rows)
+        self.assertEqual(len(compacted), 1)
+        self.assertEqual(compacted[0]["components"][-1]["type"], 25)
+
+        # Pagination row must NOT absorb unrelated trailing orphan button
+        pag_rows = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "◀️ 이전", "custom_id": "prev"},
+                {"type": 2, "style": 2, "label": "1/5", "custom_id": "page", "disabled": True},
+                {"type": 2, "style": 2, "label": "다음 ▶️", "custom_id": "next"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 1, "label": "단독", "custom_id": "solo"},
+            ]},
+        ]
+        self.assertEqual(len(core.SafeView._compact_v2_button_rows(pag_rows)), 2)
+
+        # 2) _reflow_mobile_component_rows: reflow wide row containing type 25 without orphaning type 25 alone
+        wide_with_ov = [{
+            "type": 1,
+            "components": [
+                {"type": 2, "style": 1, "label": "아주 긴 첫번째 실행 버튼", "custom_id": "b1"},
+                {"type": 2, "style": 2, "label": "아주 긴 두번째 실행 버튼", "custom_id": "b2"},
+                {"type": 2, "style": 2, "label": "세번째 버튼", "custom_id": "b3"},
+                {"type": 25, "groups": [{"components": [{"type": 26, "label": "더보기", "custom_id": "m1"}]}]},
+            ],
+        }]
+        reflowed = core.SafeView._reflow_mobile_component_rows(wide_with_ov, max_row_px=296.0)
+        self.assertGreaterEqual(len(reflowed), 2)
+        self.assertEqual(reflowed[-1]["components"][-1]["type"], 25)
+        self.assertGreaterEqual(len(reflowed[-1]["components"]), 2)
+
+        # 3) _button_dict_to_menu_action_item: automatic Korean description fallback (<= 100 chars)
+        for sample_btn in (
+            {"type": 2, "style": 2, "label": "🔄 새로고침", "custom_id": "v:refresh_btn"},
+            {"type": 2, "style": 4, "label": "🗑️ 전체 초기화", "custom_id": "v:reset_all"},
+            {"type": 2, "style": 5, "label": "공식 가이드", "url": "https://example.com"},
+            {"type": 2, "style": 2, "label": "⚙️ 알림 설정", "custom_id": "v:notify_cfg"},
+        ):
+            item = core._button_dict_to_menu_action_item(sample_btn, descriptions={})
+            self.assertIsNotNone(item)
+            desc = str(item.get("description") or "")
+            self.assertGreaterEqual(len(desc), 4)
+            self.assertLessEqual(len(desc), 100)
+
+        # 4) SafeLayoutView._reflow_layout_action_rows reflows wide V2 Container ActionRows
+        layout_payload = [{
+            "type": 17,
+            "components": [
+                {"type": 10, "content": "# 타이틀"},
+                {"type": 14, "divider": True, "spacing": 1},
+                {"type": 1, "components": [
+                    {"type": 2, "style": 1, "label": "길이가 매우 긴 첫번째 액션 버튼", "custom_id": "l1"},
+                    {"type": 2, "style": 2, "label": "길이가 매우 긴 두번째 액션 버튼", "custom_id": "l2"},
+                    {"type": 2, "style": 2, "label": "세번째 버튼", "custom_id": "l3"},
+                ]},
+            ],
+        }]
+        reflowed_layout = core.SafeLayoutView._reflow_layout_action_rows(layout_payload)
+        action_rows = [c for c in reflowed_layout[0]["components"] if c.get("type") == 1]
+        self.assertEqual(len(action_rows), 2)
+
+        # 5) Repo-wide AST invariants across bot.py + all cogs/*.py
+        files = ["bot.py"] + sorted(str(p) for p in Path("cogs").glob("*.py"))
+        cramped_re = re.compile(
+            r"^[\U0001F300-\U0001FAFF\u2600-\u27BF\u23E9-\u23FA\u2B50\u2705\u274C\u2728\u26A0\u2699\u2764\u26A1\u2753\u270F\u2714\u2716\uFE0F\u200D]+[가-힣A-Za-z0-9/+\-]"
+        )
+        for fp in files:
+            tree = ast.parse(Path(fp).read_text(encoding="utf-8"), fp)
+            for node in tree.body:
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                bases = [
+                    b.attr if isinstance(b, ast.Attribute) else (b.id if isinstance(b, ast.Name) else "")
+                    for b in node.bases
+                ]
+                if not any(b in ("SafeView", "SafeLayoutView") for b in bases):
+                    continue
+                attrs = {}
+                for stmt in node.body:
+                    if isinstance(stmt, ast.Assign):
+                        for t in stmt.targets:
+                            if isinstance(t, ast.Name):
+                                try:
+                                    attrs[t.id] = ast.literal_eval(stmt.value)
+                                except Exception:
+                                    attrs[t.id] = "<expr>"
+                btn_count = 0
+                for sub in ast.walk(node):
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        for dec in sub.decorator_list:
+                            if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and dec.func.attr == "button":
+                                btn_count += 1
+                                for kw in dec.keywords:
+                                    if kw.arg == "label" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                                        self.assertIsNone(cramped_re.match(kw.value.value), f"Cramped emoji label: {fp}:{node.name}.{sub.name} -> {kw.value.value!r}")
+                    elif isinstance(sub, ast.Call):
+                        fn = sub.func
+                        if (isinstance(fn, ast.Attribute) and fn.attr == "Button") or (isinstance(fn, ast.Name) and fn.id == "Button"):
+                            btn_count += 1
+                            for kw in sub.keywords:
+                                if kw.arg == "label" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                                    self.assertIsNone(cramped_re.match(kw.value.value), f"Cramped emoji label: {fp}:{node.name} -> {kw.value.value!r}")
+
+                hero = attrs.get("_v2_hero_cta")
+                ov = attrs.get("_v2_overflow_menus")
+                if isinstance(hero, (tuple, list)) and isinstance(ov, (tuple, list)):
+                    ov_targets = {
+                        str(tgt)
+                        for spec in ov if isinstance(spec, dict)
+                        for g in spec.get("groups", ()) if isinstance(g, (tuple, list)) and len(g) >= 2
+                        for tgt in g[1]
+                    }
+                    for h in hero:
+                        hs = str(h)
+                        for ot in ov_targets:
+                            self.assertFalse(
+                                hs == ot or hs.endswith(":" + ot) or ot.endswith(":" + hs),
+                                f"Hero vs Overflow conflict in {fp}:{node.name}: hero={hs!r}, overflow={ot!r}",
+                            )
+                if "SafeView" in bases:
+                    if btn_count >= 2:
+                        self.assertTrue(bool(hero), f"Multi-button SafeView missing _v2_hero_cta: {fp}:{node.name}")
+                    if btn_count >= 5:
+                        self.assertTrue(
+                            bool(ov) or attrs.get("_v2_overflow_mode") == "none",
+                            f"Dense SafeView missing _v2_overflow_menus or _v2_overflow_mode='none': {fp}:{node.name}",
+                        )
+
 
 if __name__ == "__main__":
     unittest.main()
+
 

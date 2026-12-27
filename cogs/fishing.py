@@ -391,6 +391,7 @@ class FishingBaitSelect(discord.ui.Select):
 
 class FishingCastView(core.SafeView):
     """무결점 낚시 출조 & 입질 타이밍 미니게임 뷰"""
+    _v2_hero_cta = ("btn_cast", "btn_pull")
     _v2_overflow_menus = (
         {
             "row": 4,
@@ -2490,6 +2491,7 @@ class FishingPokedexSortSelect(discord.ui.Select):
 
 class FishingPokedexView(core.SafeView):
     _v2_hero_cta = ("btn_search",)
+    _v2_overflow_mode = "none"
     def __init__(
         self,
         user: discord.abc.User,
@@ -3992,6 +3994,7 @@ class FishingQuestView(core.SafeView):
 
 class FishingPokedexMilestoneView(core.SafeView):
     """낚시 도감 수역별·전체 수집 마일스톤 보상 & 시즌 칭호 수령 뷰"""
+    _v2_hero_cta = ("btn_claim",)
 
     def __init__(self, user: discord.abc.User, guild_id: int = 0, status: Optional[Dict[str, Any]] = None):
         super().__init__(timeout=300)
@@ -4715,6 +4718,7 @@ def _resolve_user_or_stub(interaction: discord.Interaction, uid: int, fallback_n
 
 
 class FishingDuelView(core.SafeView):
+    _v2_hero_cta = ("btn_accept", "btn_throw")
     MAX_ROUNDS = 3
 
     def __init__(

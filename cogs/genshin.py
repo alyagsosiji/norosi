@@ -782,6 +782,7 @@ class GenshinPullAgainView(core.SafeView):
 
 
 class GenshinFatePathView(core.SafeView):
+    _v2_hero_cta = ("🧭",)
     def __init__(self, guild_id: int = 0, user: discord.User | None = None, parent_gacha_view=None):
         super().__init__(timeout=600)
         self.guild_id = guild_id
@@ -1510,6 +1511,7 @@ class GenshinPokedexSearchModal(core.SafeModal, title="🔍 원신 도감 이름
 
 class GenshinPokedexView(core.SafeView):
     _v2_hero_cta = ("search",)
+    _v2_overflow_mode = "none"
     def __init__(
         self,
         guild_id: int = 0,
@@ -2143,6 +2145,9 @@ class GenshinPartyView(core.SafeView):
 
 
 class GenshinRankingView(core.SafeView):
+    _v2_hero_cta = ("norosi:GenshinRankingView:tab_ranking",)
+    _v2_overflow_mode = "none"
+
     def __init__(self, guild_id: int = 0, mode: str = "ranking"):
         super().__init__(timeout=300)
         self.guild_id = guild_id
@@ -2154,9 +2159,12 @@ class GenshinRankingView(core.SafeView):
         if not msg:
             return
         mode_map = {
+            "🏆 컬렉션 랭킹": "ranking",
             "🏆 통합 컬렉션 랭킹": "ranking",
             "🏆 서버 컬렉션 랭킹": "ranking",
+            "🌟 명예의 전당": "hof",
             "🌟 10연 명예의 전당": "hof",
+            "⚡ ★5 속보": "recent",
             "⚡ 최근 ★5 속보": "recent",
         }
         for row in getattr(msg, "components", []) or []:
@@ -2174,7 +2182,7 @@ class GenshinRankingView(core.SafeView):
 
     def _build(self):
         self.clear_items()
-        for lbl, m in [("🏆 통합 컬렉션 랭킹", "ranking"), ("🌟 10연 명예의 전당", "hof"), ("⚡ 최근 ★5 속보", "recent")]:
+        for lbl, m in [("🏆 컬렉션 랭킹", "ranking"), ("🌟 명예의 전당", "hof"), ("⚡ ★5 속보", "recent")]:
             b = discord.ui.Button(
                 label=lbl,
                 style=discord.ButtonStyle.primary if self.mode == m else discord.ButtonStyle.secondary,
@@ -2373,6 +2381,7 @@ class GenshinRateView(core.SafeView):
 
 
 class GenshinGuildResetConfirmView(core.SafeView):
+    _v2_hero_cta = ("confirm",)
     def __init__(self, guild_id: int = 0, caller: discord.User | None = None):
         super().__init__(timeout=60)
         self.guild_id = guild_id

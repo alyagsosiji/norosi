@@ -2,7 +2,14 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 
-const PORT = Number(process.env.PORT) || 3000;
+const envPort = Number(process.env.PORT);
+const nginxPort = Number(process.env.NGINX_PORT);
+const defaultAppPort = Number(process.env.DEFAULT_APP_PORT) || 3000;
+const PORT =
+  Number(process.env.PREVIEW_PORT) ||
+  (process.env.NODE_ENV === "production" && Number.isFinite(envPort) && envPort > 0 && envPort !== nginxPort
+    ? envPort
+    : defaultAppPort);
 const HOST = "0.0.0.0";
 const ROOT_DIR = __dirname;
 const WEB_DIR = path.join(ROOT_DIR, "web");
@@ -231,7 +238,6 @@ function sendFile(res, filePath, contentType) {
       "Content-Type": contentType,
       "Cache-Control": "no-cache",
       "X-Content-Type-Options": "nosniff",
-      "X-Frame-Options": "SAMEORIGIN",
       "Referrer-Policy": "no-referrer",
     });
     res.end(content);
@@ -278,6 +284,12 @@ const server = http.createServer((req, res) => {
 
   if (urlPath === "/" || urlPath === "/dashboard") {
     sendFile(res, path.join(WEB_DIR, "index.html"), "text/html; charset=utf-8");
+    return;
+  }
+
+  if (urlPath === "/favicon.ico") {
+    res.writeHead(204);
+    res.end();
     return;
   }
 

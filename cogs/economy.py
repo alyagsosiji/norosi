@@ -125,7 +125,7 @@ class ProfileCardView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     """통합 PNG 프로필 카드 하단 빠른 액션 뷰"""
-    _v2_hero_cta = ("refresh_btn",)
+    _v2_hero_cta = ("daily_pass_btn", "refresh_btn")
     _v2_overflow_menus = (
         {
             "row": 0,
@@ -423,6 +423,8 @@ class ProfileCardView(core.SafeView):
 
 class GachaReportView(core.SafeView):
     """프로세카 · 원신 · 스타레일 3대 가챠 통합 통계 리포트 (내 가챠 성적표)"""
+    _v2_hero_cta = ("btn_sum",)
+    _v2_overflow_mode = "none"
 
     def __init__(
         self,
@@ -583,6 +585,7 @@ class ProfileCustomHexModal(core.SafeModal, title="🎨 프로필 카드 배경 
 
 class ProfileCardCustomView(core.SafeView):
     """프로필 카드 PNG 배경 색상(프리셋·HEX) 및 대표 게임 우선순위 커스텀 뷰"""
+    _v2_hero_cta = ("직접 HEX 색상 입력",)
 
     def __init__(
         self,
@@ -884,12 +887,11 @@ class TitleStudioView(core.SafeView):
         {
             'row': 2,
             'groups': (
-                ('🔗 카드·이동', ('preview_card', 'preview_cuff', 'open_lottery', 'refresh')),
+                ('🔗 카드·이동', ('preview_cuff', 'open_lottery', 'refresh')),
             ),
         },
     )
     _v2_overflow_descriptions = {
-        'preview_card': '통합 프로필 카드 미리보기를 엽니다.',
         'preview_cuff': '프로세카 명함 카드를 미리 봅니다.',
         'open_lottery': '주간 복권 추첨 스튜디오로 이동합니다.',
         'refresh': '칭호 스튜디오 정보를 새로고침합니다.',

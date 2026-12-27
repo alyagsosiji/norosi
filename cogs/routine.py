@@ -276,7 +276,7 @@ class CurrencyExchangeView(core.SafeView):
         'btn_goto_weekly': '주간 미션 화면으로 이동합니다.',
         'btn_refresh': '환전소 잔액을 새로고침합니다.',
     }
-    _v2_hero_cta = ("btn_refresh",)
+    _v2_hero_cta = ("btn_g2c",)
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
         super().__init__(timeout=300)
         self.user = user
@@ -737,7 +737,7 @@ class DiceDuelView(core.SafeView):
         embed.set_footer(text="2d6 합계 최고점 승리")
         return embed
 
-    @discord.ui.button(label="🎲 참가 & 주사위 굴리기", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🎲 주사위 굴리기", style=discord.ButtonStyle.success, row=0)
     async def btn_roll(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         async with self._lock:
@@ -1042,6 +1042,7 @@ class BaseballGuessModal(core.SafeModal, title="⚾ 숫자 야구 추측 입력"
 
 class NumberBaseballView(core.SafeView):
     """채널 멤버가 함께 추리하는 숫자 야구 (3자리/4자리)"""
+    _v2_hero_cta = ("btn_guess",)
 
     def __init__(self, host: discord.abc.User, digits: int = 3):
         super().__init__(timeout=300)
@@ -1114,6 +1115,18 @@ class NumberBaseballView(core.SafeView):
 class LiarGameView(core.SafeView):
     """3~10명 파티용 라이어 게임 (에페메럴 역할/제시어 확인 + 라이어 공개)"""
     _v2_hero_cta = ("btn_join",)
+    _v2_overflow_menus = (
+        {
+            "row": 0,
+            "groups": (
+                ("🎭 진행·관리", ("btn_reveal", "btn_reset_lobby")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "btn_reveal": "라이어 정체와 제시어를 공개합니다.",
+        "btn_reset_lobby": "현재 게임을 초기화하고 새로 모집합니다.",
+    }
 
     def __init__(self, host: discord.abc.User):
         super().__init__(timeout=600)
@@ -1246,6 +1259,7 @@ class LiarGameView(core.SafeView):
 
 class BingoGameView(core.SafeView):
     """3x3(1~9) 멀티플레이 스피드 빙고 게임 (2줄 먼저 완성 시 승리)"""
+    _v2_hero_cta = ("btn_join", "btn_draw")
 
     def __init__(self, host: discord.abc.User):
         super().__init__(timeout=600)
@@ -1347,6 +1361,7 @@ class BingoGameView(core.SafeView):
 
 class MiniBattleHubView(core.SafeView):
     _v2_hero_cta = ("btn_dice_free",)
+    _v2_overflow_mode = "none"
     def __init__(self, user: Optional[discord.abc.User] = None):
         super().__init__(timeout=300)
         self.user = user

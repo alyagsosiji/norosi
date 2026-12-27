@@ -296,7 +296,7 @@ class AttendanceCalendarView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     """이번 달 출석 날짜 시각적 달력과 개근 보상 마일스톤(7/14/21/28일)을 보여주는 전용 뷰"""
-    _v2_hero_cta = ("check_now_btn", "refresh_cal_btn")
+    _v2_hero_cta = ("check_now_btn",)
     def __init__(self, bot_instance, user: discord.User, cal_info: dict):
         super().__init__(timeout=600)
         self.bot_instance = bot_instance
@@ -1526,6 +1526,7 @@ class PersonalNotifySettingsView(core.SafeView):
 class AttendanceRankingView(core.SafeView):
     """현재 서버 독립 출석 랭킹 & 전체 서버 통합 출석 랭킹 실시간 전환 및 페이징 뷰"""
     _v2_hero_cta = ("guild_scope_btn",)
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_collapsible_expand_first = True
@@ -1935,6 +1936,7 @@ class DDayQuickAddModal(core.SafeModal, title="📅 새 D-Day & 전광판 채널
 
 class DDayCategoryPickView(core.SafeView):
     """D-Day 전광판 음성채널을 생성하거나 이동할 카테고리를 직접 선택하는 뷰"""
+    _v2_hero_cta = ("use_default", "create_top")
 
     def __init__(
         self,
@@ -2618,7 +2620,7 @@ class DDayListBoardView(core.SafeView):
     등록된 모든 D-Day 일정의 진행 상황을 남은 기간(diff)에 따라 색상이 동적으로 변하는
     '은하수 잔디 막대 그래프'로 시각화하는 인터랙티브 대시보드 뷰 (/디데이목록)
     """
-    _v2_hero_cta = ("refresh_dday_btn",)
+    _v2_hero_cta = ("quick_add_dday_btn",)
     def __init__(self, bot_instance, user: discord.User, data: dict, guild: discord.Guild | None = None, initial_filter: str = "all"):
         super().__init__(timeout=600)
         self.bot_instance = bot_instance
@@ -3339,6 +3341,7 @@ class PartnerHubView(core.SafeView):
 # ==========================================
 class PartnerAcceptView(core.SafeView):
     """짝꿍(파트너) 신청 수락/거절 인터랙티브 뷰"""
+    _v2_hero_cta = ("accept_partner",)
     def __init__(self, requester: discord.User, target: discord.User):
         super().__init__(timeout=300)
         self.requester = requester
@@ -3935,11 +3938,13 @@ class DDayDeleteView(core.SafeView):
 
 
 class ResetConfirmView(core.SafeView):
+    _v2_hero_cta = ("confirm_reset",)
+
     def __init__(self, bot_instance):
         super().__init__(timeout=60)
         self.bot_instance = bot_instance
 
-    @discord.ui.button(label="⚠️ 모든 데이터 및 디데이 채널 초기화 실행", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="⚠️ 데이터·채널 초기화 실행", style=discord.ButtonStyle.danger, row=0)
     async def confirm_reset(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not interaction.guild or not isinstance(interaction.user, discord.Member) or not interaction.user.guild_permissions.administrator:
             await core.safe_send_response(interaction, "❌ 서버 관리자만 실행할 수 있습니다.", ephemeral=True)
@@ -6147,13 +6152,12 @@ class ServerBirthdayCountdownView(core.SafeView):
         {
             'row': 1,
             'groups': (
-                ('🎨 보기·도구', ('preview_theme_btn', 'focus_me_btn', 'refresh_cd_btn')),
+                ('🎨 보기·도구', ('preview_theme_btn', 'refresh_cd_btn')),
             ),
         },
     )
     _v2_overflow_descriptions = {
         'preview_theme_btn': '카운트다운 효과 테마를 전환합니다.',
-        'focus_me_btn': '내 생일 카운트다운 위치로 이동합니다.',
         'refresh_cd_btn': '생일 카운트다운을 새로고침합니다.',
     }
     _v2_hero_cta = ("focus_me_btn",)

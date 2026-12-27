@@ -240,6 +240,7 @@ class OtherLifeSpecialtySelect(discord.ui.Select):
 # 2. 새 인생 시작 확인 View (진행 중 덮어쓰기 방지)
 # ==========================================
 class OtherLifeConfirmResetView(core.SafeView):
+    _v2_hero_cta = ("btn_confirm_quick",)
     def __init__(
         self,
         parent_view: Optional["OtherLifeGameView"] = None,
@@ -507,6 +508,7 @@ class OtherLifeCollectionView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:OtherLifeCollectionView:open_play",)
+    _v2_overflow_mode = "none"
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,
@@ -1296,6 +1298,7 @@ class OtherLifeRankingView(core.SafeView):
 # 5. 메인 인터랙티브 플레이 View
 # ==========================================
 class OtherLifeGameView(core.SafeView):
+    _v2_hero_cta = ("start_life", "quick_new_life", "resume_life", "pass_year")
     _v2_overflow_menus = (
         {
             'groups': (
@@ -2077,7 +2080,7 @@ class OtherLifeSeasonChallengeView(core.SafeView):
             timestamp=datetime.datetime.now(core.KST),
         )
 
-    @discord.ui.button(label="🎁 달성 도전과제 일괄 수령", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🎁 도전과제 보상 수령", style=discord.ButtonStyle.success, row=0)
     async def btn_claim(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():

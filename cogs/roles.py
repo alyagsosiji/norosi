@@ -1833,6 +1833,7 @@ async def _execute_bulk_role_job(
 
 class BulkRoleConfirmView(core.SafeView):
     """/역할전체지급 · /역할전체제거 실행 전 인원 미리보기 및 확인 뷰"""
+    _v2_hero_cta = ("confirm_btn",)
 
     def __init__(
         self,
@@ -1976,7 +1977,7 @@ class BulkRoleManageView(core.SafeView):
     }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
-    _v2_hero_cta = ("refresh_btn",)
+    _v2_hero_cta = ("bulk_add_btn",)
     """서버 관리자용 역할 전체 지급 & 전체 제거 대화형 관리 패널"""
 
     def __init__(

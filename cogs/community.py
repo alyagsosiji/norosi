@@ -2751,7 +2751,7 @@ class TempVoiceCategoryChannelModal(core.SafeModal, title="📁 새 카테고리
 class TempVoiceSetupView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
-    _v2_hero_cta = ("toggle_btn",)
+    _v2_hero_cta = ("auto_create_btn", "toggle_btn")
     _v2_overflow_menus = (
         {
             "row": 0,

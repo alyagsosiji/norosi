@@ -706,7 +706,7 @@ class ServerLogHubView(core.SafeView):
     }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
-    _v2_hero_cta = ("norosi:ServerLogHubView:open_modal",)
+    _v2_hero_cta = ("norosi:ServerLogHubView:toggle_master", "norosi:ServerLogHubView:cat_toggle")
     """서버 관리자를 위한 7대 카테고리 감사 로그 통합 & 카테고리별 개별 채널·상세 설정 스튜디오 뷰"""
     def __init__(
         self,
@@ -7104,7 +7104,7 @@ class InactiveUserListView(core.SafeView):
         self._update_buttons()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
-    @discord.ui.button(label="명단 TXT 다운로드", style=discord.ButtonStyle.primary, emoji="💾", row=0)
+    @discord.ui.button(label="TXT 다운로드", style=discord.ButtonStyle.primary, emoji="💾", row=0)
     async def download_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if interaction.user.id != self.author.id:
             await core.safe_send_response(interaction, content="❌ 조회 관리자만 다운로드할 수 있습니다.", ephemeral=True)

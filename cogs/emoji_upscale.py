@@ -2214,7 +2214,7 @@ class EmojiUpscaleConfigView(core.SafeView):
         emb = build_emoji_upscale_embed(interaction.guild, interaction.channel, False)
         await core.safe_edit_response(interaction, embed=emb, view=self)
 
-    @discord.ui.button(label="🌐 이미지 서버 주소 설정", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="🌐 이미지 서버 설정", style=discord.ButtonStyle.secondary, row=0)
     async def btn_cdn_config(self, interaction: discord.Interaction, button: discord.ui.Button):
         bot_ref = self.bot or interaction.client
         if not bot_ref or not hasattr(bot_ref, "is_bot_owner_user") or not await bot_ref.is_bot_owner_user(interaction.user):

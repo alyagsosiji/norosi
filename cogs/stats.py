@@ -1586,7 +1586,7 @@ class ActivityRankView(core.SafeView):
     }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
-    _v2_hero_cta = ("norosi:ActivityRankView:refresh_btn",)
+    _v2_hero_cta = ("norosi:ActivityRankView:mode_profile",)
     _ADMIN_COMPONENT_IDS = {
         "norosi:ActivityRankView:mode_settings",
         "norosi:ActivityRankView:excluded_channels_select",
@@ -2702,7 +2702,7 @@ class SponsorView(core.SafeView):
     }
     _v2_collapsible_mode = "accordion"
     """GitHub Sponsors 후원 페이지 바로가기 및 명예 서포터 전당(Hall of Fame) 탭 뷰"""
-    _v2_hero_cta = ("btn_edit_hof_msg",)
+    _v2_hero_cta = ("btn_tab_info",)
 
     def __init__(self, bot_user_id: Optional[int] = None, mode: str = "info"):
         super().__init__(timeout=300)
@@ -3498,6 +3498,7 @@ def build_invite_embed(
 
 
 class InviteHubView(core.SafeView):
+    _v2_hero_cta = ("norosi 봇 초대",)
     def __init__(self, bot_user: Optional[discord.abc.User | int] = None):
         super().__init__(timeout=300)
         bot_id = bot_user if isinstance(bot_user, int) else getattr(bot_user, "id", None)
@@ -3686,6 +3687,7 @@ class TermsPrivacyView(core.SafeView):
 
 class UserDataDeleteView(core.SafeView):
     """/데이터삭제 2단계 본인 데이터 영구 파기 확인 뷰"""
+    _v2_hero_cta = ("btn_confirm_delete",)
 
     def __init__(self, user: Optional[discord.abc.User] = None):
         super().__init__(timeout=120)
@@ -3697,7 +3699,7 @@ class UserDataDeleteView(core.SafeView):
         return discord.Embed(
             title="⚠️ 내 모든 개인 데이터 영구 파기 확인",
             description=(
-                f"**{u_disp}** (`{u_id}`)님, 아래 **`[⚠️ 내 모든 데이터 영구 삭제 실행]`** 버튼을 누르시면 다음 데이터가 즉시 영구 파기되며 **복구할 수 없습니다.**\n\n"
+                f"**{u_disp}** (`{u_id}`)님, 아래 **`[⚠️ 내 데이터 영구 삭제]`** 버튼을 누르시면 다음 데이터가 즉시 영구 파기되며 **복구할 수 없습니다.**\n\n"
                 "• 통합 프로필 · 출석 기록 · 크리스탈(CR) 및 골드(G)\n"
                 "• 프로세카 · 원신 · 스타레일 보관함 및 덱 데이터\n"
                 "• 낚시 가방 · 수족관 · 어류 도감 · 농장 · 동반 펫 · 타인의 삶 엔딩\n"
@@ -3715,7 +3717,7 @@ class UserDataDeleteView(core.SafeView):
             return False
         return True
 
-    @discord.ui.button(label="⚠️ 내 모든 데이터 영구 삭제 실행", style=discord.ButtonStyle.danger, row=0)
+    @discord.ui.button(label="⚠️ 내 데이터 영구 삭제", style=discord.ButtonStyle.danger, row=0)
     async def btn_confirm_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         stats_cog = interaction.client.get_cog("StatsCog") if getattr(interaction, "client", None) else None
@@ -3755,6 +3757,7 @@ class UserDataDeleteView(core.SafeView):
 
 class GuildDataDeleteView(core.SafeView):
     """/서버데이터삭제 서버 관리자 전용 서버 데이터 영구 파기 확인 뷰"""
+    _v2_hero_cta = ("btn_confirm_guild_delete",)
 
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, guild_name: str = "서버"):
         super().__init__(timeout=120)
@@ -5763,6 +5766,7 @@ class WordChainInputModal(core.SafeModal, title="✏️ 끝말잇기 단어 입�
 
 
 class WordChainGameView(core.SafeView):
+    _v2_hero_cta = ("input_btn",)
     def __init__(self, host_user: discord.User, opponent: discord.Member | None, start_word: str = "세카이"):
         super().__init__(timeout=300)
         start_word = start_word or "세카이"
@@ -6059,6 +6063,7 @@ ROULETTE_PENALTIES = [
 
 
 class RussianRouletteView(core.SafeView):
+    _v2_hero_cta = ("pull_trigger_btn",)
     def __init__(self, host_user: discord.User, bullets: int = 1, bet_crystals: int = 0):
         super().__init__(timeout=300)
         self.host_user = host_user

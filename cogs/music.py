@@ -185,6 +185,7 @@ class MusicRecommendView(core.SafeView):
 class MusicLibraryPaginationView(core.SafeView):
     """음악 보관함 페이징 + 음성방 바로 재생 + 곡 삭제 + 랜덤 셔플 버튼 (개인 및 파트너 공유 보관함 겸용)"""
     _v2_hero_cta = ("play_voice_btn",)
+    _v2_overflow_mode = "none"
     def __init__(self, title_str: str = "❤️ 음악 보관함", music_list: list | None = None, items_per_page: int = 5, owner_id: int = 0):
         super().__init__(timeout=600)
         self.title_str = title_str
@@ -3066,6 +3067,7 @@ class VoicePlayerControlView(core.SafeView):
     - Row 3: [-15%] [+15%] [배속] [음향] [취침]
     - Row 4: [헤드셋] [재연결] [24/7] [새로고침]
     """
+    _v2_hero_cta = ("pause_resume_btn",)
     _v2_overflow_menus = (
         {
             "row": 1,
@@ -3839,6 +3841,18 @@ MOOD_RADIO_MAP: dict[str, dict] = {st["key"]: st for st in MOOD_RADIO_STATIONS}
 
 class MoodRadioView(core.SafeView):
     _v2_hero_cta = ("norosi:MoodRadioView:play",)
+    _v2_overflow_menus = (
+        {
+            "row": 2,
+            "groups": (
+                ("⚙️ 라디오 옵션", ("shuffle", "stay247")),
+            ),
+        },
+    )
+    _v2_overflow_descriptions = {
+        "shuffle": "무드 스테이션 셔플 재생을 전환합니다.",
+        "stay247": "24시간 음성채널 상주 모드를 전환합니다.",
+    }
     """원클릭 분위기(무드) 음성 라디오 선택 & 즉시 스트리밍 컨트롤 뷰"""
 
     def __init__(
@@ -4724,6 +4738,7 @@ class PlaylistSearchResultView(core.SafeView):
 
 class PlaylistClearConfirmView(core.SafeView):
     """플레이리스트 전체 비우기 확인 뷰"""
+    _v2_hero_cta = ("confirm_btn",)
     def __init__(self, studio_view: "PlaylistStudioView", parent_message: Optional[discord.Message] = None):
         super().__init__(timeout=60)
         self.studio_view = studio_view
