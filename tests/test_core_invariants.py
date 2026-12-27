@@ -12028,8 +12028,188 @@ class TestFishingBanners(unittest.TestCase):
                             f"Dense SafeView missing _v2_overflow_menus or _v2_overflow_mode='none': {fp}:{node.name}",
                         )
 
+    def test_button_alignment_symmetric_balance_and_trailing_nav(self):
+        """모든 버튼 줄 정렬(취소/돌아가기 우측, ⋯ 맨 우측, 4+1→3+2 / 4+2→3+3 대칭 재배치, 단독 ⋯ 방지, 2+2 균형 리플로우, 탭/페이지 보존) 검증"""
+        # 1) Single-row alignment: cancel/back right-aligned before type 25 overflow
+        row_messy = {
+            "type": 1,
+            "components": [
+                {"type": 25, "groups": [{"components": [{"type": 26, "label": "옵션", "custom_id": "o1"}]}]},
+                {"type": 2, "style": 2, "label": "❌ 취소", "custom_id": "v:btn_cancel"},
+                {"type": 2, "style": 3, "label": "✅ 실행", "custom_id": "v:btn_go"},
+                {"type": 2, "style": 2, "label": "🔄 새로고침", "custom_id": "v:btn_refresh"},
+            ],
+        }
+        aligned = core.SafeView._align_single_button_row(row_messy)
+        ids = [c.get("custom_id", "OV") for c in aligned["components"]]
+        self.assertEqual(ids, ["v:btn_go", "v:btn_refresh", "v:btn_cancel", "OV"])
+
+        # 2) Lopsided 4+1 action rows -> rebalanced symmetrically to 3+2 (when merged 5 > max_row_px)
+        lopsided_4_1 = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 3, "label": "버튼 A 실행", "custom_id": "v:a"},
+                {"type": 2, "style": 2, "label": "버튼 B 실행", "custom_id": "v:b"},
+                {"type": 2, "style": 2, "label": "버튼 C 실행", "custom_id": "v:c"},
+                {"type": 2, "style": 2, "label": "버튼 D 실행", "custom_id": "v:d"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "버튼 E 실행", "custom_id": "v:e"},
+            ]},
+        ]
+        bal_3_2 = core.SafeView._compact_v2_button_rows(lopsided_4_1, max_row_px=288.0)
+        self.assertEqual([len(r["components"]) for r in bal_3_2], [3, 2])
+
+        # 3) Lopsided 4+2 action rows -> rebalanced symmetrically to 3+3
+        lopsided_4_2 = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 3, "label": "액션 1", "custom_id": "v:a1"},
+                {"type": 2, "style": 2, "label": "액션 2", "custom_id": "v:a2"},
+                {"type": 2, "style": 2, "label": "액션 3", "custom_id": "v:a3"},
+                {"type": 2, "style": 2, "label": "액션 4", "custom_id": "v:a4"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "액션 5", "custom_id": "v:a5"},
+                {"type": 2, "style": 2, "label": "액션 6", "custom_id": "v:a6"},
+            ]},
+        ]
+        bal_3_3 = core.SafeView._compact_v2_button_rows(lopsided_4_2, max_row_px=288.0)
+        self.assertEqual([len(r["components"]) for r in bal_3_3], [3, 3])
+
+        # 4) Lone trailing Overflow Menu ([⋯]) is never left alone when preceding row has >= 2 buttons
+        lone_ov = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 1, "label": "길이가 긴 첫번째 작업", "custom_id": "v:x1"},
+                {"type": 2, "style": 2, "label": "길이가 긴 두번째 작업", "custom_id": "v:x2"},
+                {"type": 2, "style": 2, "label": "길이가 긴 세번째 작업", "custom_id": "v:x3"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 25, "groups": [{"components": [{"type": 26, "label": "관리", "custom_id": "m1"}]}]},
+            ]},
+        ]
+        paired = core.SafeView._compact_v2_button_rows(lone_ov, max_row_px=288.0)
+        self.assertEqual([len(r["components"]) for r in paired], [2, 2])
+        self.assertEqual(paired[-1]["components"][-1]["type"], 25)
+
+        # 5) Intentional 4-tab bar + 2 utility buttons must NOT break the 4-tab row
+        tab_plus_util = [
+            {"type": 1, "components": [
+                {"type": 2, "style": 1, "label": "탭1", "custom_id": "v:tab_1"},
+                {"type": 2, "style": 2, "label": "탭2", "custom_id": "v:tab_2"},
+                {"type": 2, "style": 2, "label": "탭3", "custom_id": "v:tab_3"},
+                {"type": 2, "style": 2, "label": "탭4", "custom_id": "v:tab_4"},
+            ]},
+            {"type": 1, "components": [
+                {"type": 2, "style": 2, "label": "새로고침", "custom_id": "v:refresh"},
+                {"type": 2, "style": 2, "label": "닫기", "custom_id": "v:close"},
+            ]},
+        ]
+        kept_tabs = core.SafeView._compact_v2_button_rows(tab_plus_util, max_row_px=288.0)
+        self.assertEqual([len(r["components"]) for r in kept_tabs], [4, 2])
+
+        # 6) Symmetric 2+2 mobile reflow on a wide 4-button row (instead of jagged 3+1)
+        wide_4 = [{
+            "type": 1,
+            "components": [
+                {"type": 2, "style": 1, "label": "첫번째 항목 보기", "custom_id": "v:w1"},
+                {"type": 2, "style": 2, "label": "두번째 항목 보기", "custom_id": "v:w2"},
+                {"type": 2, "style": 2, "label": "세번째 항목 보기", "custom_id": "v:w3"},
+                {"type": 2, "style": 2, "label": "네번째 항목 보기", "custom_id": "v:w4"},
+            ],
+        }]
+        reflowed_2_2 = core.SafeView._reflow_mobile_component_rows(wide_4, max_row_px=296.0)
+        self.assertEqual([len(r["components"]) for r in reflowed_2_2], [2, 2])
+
+    def test_server_voice_mod_mute_deaf_who_and_how_audit_details(self):
+        """감사로그 서버 관리자 마이크 음소거·헤드셋 차단/해제 실행자(누가) 및 전후 변경 내역(어떻게) 상세 표시 검증"""
+        import ast
+        from pathlib import Path
+        import types
+
+        # Verify source structure & helper contracts without requiring discord.py runtime when offline
+        logger_src = Path("cogs/logger.py").read_text(encoding="utf-8")
+        tree = ast.parse(logger_src, "cogs/logger.py")
+        logger_cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "LoggerCog")
+        method_names = {n.name for n in logger_cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        for req_m in (
+            "_extract_audit_after_map",
+            "_extract_audit_before_map",
+            "_resolve_audit_actor_async",
+            "_build_server_voice_mod_embed",
+            "_handle_voice_mod_audit_fallback",
+            "on_voice_state_update",
+            "on_audit_log_entry_create",
+        ):
+            self.assertIn(req_m, method_names, f"LoggerCog missing {req_m}")
+
+        # Exercise _build_server_voice_mod_embed & _extract_audit_before/after_map directly when cogs.logger imports cleanly
+        try:
+            from cogs import logger as logger_cog
+        except ModuleNotFoundError:
+            return
+
+        fake_ch = types.SimpleNamespace(id=555, name="회의실", mention="<#555>")
+        # 1) Apply mic mute + headset deafen
+        emb_apply = logger_cog.LoggerCog._build_server_voice_mod_embed(
+            target_user_str="<@2001> (`타겟` / **ID: `2001`**)",
+            target_id=2001,
+            target_avatar_url=None,
+            channel=fake_ch,
+            actor_str="<@1001> (`관리자A` / **ID: `1001`**)",
+            actor_id=1001,
+            reason="소음 차단",
+            has_audit_perm=True,
+            mute_change=(False, True),
+            deaf_change=(False, True),
+            after_mute_state=True,
+            after_deaf_state=True,
+        )
+        self.assertIn("🔇 음성 채널 서버 강제 음소거 조치", emb_apply.title)
+        self.assertIn("마이크 차단·헤드셋 차단", emb_apply.title)
+        self.assertIn("관리자A", emb_apply.description)
+        self.assertIn("해제(발언 가능)` ➔ **`적용됨(마이크 차단)`", emb_apply.description)
+        self.assertIn("해제(듣기 가능)` ➔ **`적용됨(헤드셋 차단)`", emb_apply.description)
+        self.assertIn("마이크 `🔇 차단중` · 헤드셋 `🙉 차단중`", emb_apply.description)
+        self.assertIn("소음 차단", emb_apply.description)
+
+        # 2) Release headset deafen (self-action badge when actor == target)
+        emb_release = logger_cog.LoggerCog._build_server_voice_mod_embed(
+            target_user_str="<@1001> (`관리자A` / **ID: `1001`**)",
+            target_id=1001,
+            target_avatar_url=None,
+            channel=fake_ch,
+            actor_str="<@1001> (`관리자A` / **ID: `1001`**)",
+            actor_id=1001,
+            reason=None,
+            has_audit_perm=True,
+            mute_change=None,
+            deaf_change=(True, False),
+            after_mute_state=False,
+            after_deaf_state=False,
+        )
+        self.assertIn("🔊 음성 채널 서버 강제 음소거 해제", emb_release.title)
+        self.assertIn("헤드셋 해제", emb_release.title)
+        self.assertIn("본인 직접 조작", emb_release.description)
+        self.assertIn("적용됨(헤드셋 차단)` ➔ **`해제됨(듣기 허용)`", emb_release.description)
+
+        # 3) Raw _changes extraction merges mute/deaf into both after_map and before_map
+        fake_entry = types.SimpleNamespace(
+            after={"nick": "새닉네임"},
+            before={"nick": "옛닉네임"},
+            _changes=[
+                {"key": "mute", "old_value": False, "new_value": True},
+                {"key": "deaf", "old_value": True, "new_value": False},
+            ],
+        )
+        amap = logger_cog.LoggerCog._extract_audit_after_map(fake_entry)
+        bmap = logger_cog.LoggerCog._extract_audit_before_map(fake_entry)
+        self.assertEqual(amap.get("mute"), True)
+        self.assertEqual(amap.get("deaf"), False)
+        self.assertEqual(bmap.get("mute"), False)
+        self.assertEqual(bmap.get("deaf"), True)
+
 
 if __name__ == "__main__":
     unittest.main()
+
 
 

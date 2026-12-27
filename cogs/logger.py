@@ -112,7 +112,7 @@ LOG_SUB_EVENTS_META: dict[str, list[tuple[str, str, str, bool]]] = {
         ("timeout", "⏳ 타임아웃 적용/해제", "멤버 타임아웃(활동 제한) 적용 및 해제 감지", True),
         ("nickname", "🏷️ 닉네임(별명) 변경", "멤버 서버 별명 변경 전·후 비교 감지", True),
         ("kick_prune", "🥾 멤버 추방 / 정리", "강제 추방(Kick) 및 비활성 멤버 정리(Prune) 감지", True),
-        ("voice_mod", "🔇 음성 강제 조치", "관리자에 의한 서버 음소거·강제 이동·연결 끊기 감지", True),
+        ("voice_mod", "🔇 음성 강제 조치", "관리자에 의한 서버 마이크 음소거·헤드셋 차단/해제·강제 이동·연결 끊기 감지", True),
         ("automod_action", "🤖 오토모드 & 레이드 보안 조치", "오토모드 실시간 차단·규칙 변경 및 레이드 초대/DM 일시중지 조치 감지", True),
     ],
     "channels": [
@@ -2735,8 +2735,16 @@ class LoggerCog(commands.Cog):
         self._recent_audit_entries: dict[tuple[int, str], list[discord.AuditLogEntry]] = {}
         self._consumed_audit_entry_ids: dict[int, float] = {}
         self._audit_entry_events: dict[tuple[int, str], asyncio.Event] = {}
+        self._recent_voice_mod_logs: dict[tuple[int, int], float] = {}
+        self._pending_fallback_tasks: set[asyncio.Task] = set()
 
     async def cog_unload(self):
+        for t in list(self._pending_fallback_tasks):
+            try:
+                t.cancel()
+            except Exception:
+                pass
+        self._pending_fallback_tasks.clear()
         _LOG_WEBHOOK_CACHE.clear()
         _LOG_WEBHOOK_LOCKS.clear()
         _LOG_WEBHOOK_PERM_NOTICED_CHANNELS.clear()
@@ -2891,17 +2899,44 @@ class LoggerCog(commands.Cog):
                         after_map[k] = v
             except TypeError:
                 pass
-        if not after_map:
-            raw_changes = getattr(entry, "_changes", None)
-            if isinstance(raw_changes, list):
-                for ch_item in raw_changes:
-                    if isinstance(ch_item, dict) and "key" in ch_item:
-                        k = str(ch_item["key"])
+        raw_changes = getattr(entry, "_changes", None)
+        if isinstance(raw_changes, list):
+            for ch_item in raw_changes:
+                if isinstance(ch_item, dict) and "key" in ch_item:
+                    k = str(ch_item["key"])
+                    if k not in after_map and "new_value" in ch_item:
                         val = ch_item.get("new_value")
                         after_map[k] = val
                         if k == "communication_disabled_until" and "timed_out_until" not in after_map:
                             after_map["timed_out_until"] = val
         return after_map
+
+    @staticmethod
+    def _extract_audit_before_map(entry: discord.AuditLogEntry) -> dict[str, Any]:
+        before_map: dict[str, Any] = {}
+        before_obj = getattr(entry, "before", None)
+        if before_obj is None:
+            changes_obj = getattr(entry, "changes", None)
+            before_obj = getattr(changes_obj, "before", None) if changes_obj is not None else None
+        if isinstance(before_obj, dict):
+            before_map.update(before_obj)
+        elif isinstance(before_obj, discord.AuditLogDiff):
+            before_map.update(dict(before_obj))
+        elif before_obj is not None:
+            try:
+                for k, v in vars(before_obj).items():
+                    if not str(k).startswith("_") and not callable(v):
+                        before_map[k] = v
+            except TypeError:
+                pass
+        raw_changes = getattr(entry, "_changes", None)
+        if isinstance(raw_changes, list):
+            for ch_item in raw_changes:
+                if isinstance(ch_item, dict) and "key" in ch_item:
+                    k = str(ch_item["key"])
+                    if k not in before_map and "old_value" in ch_item:
+                        before_map[k] = ch_item.get("old_value")
+        return before_map
 
     def _record_recent_audit_entry(self, entry: discord.AuditLogEntry) -> None:
         guild = getattr(entry, "guild", None)
@@ -2984,6 +3019,126 @@ class LoggerCog(commands.Cog):
         if actor_id_int is not None:
             return f"<@{actor_id_int}> (**ID: `{actor_id_int}`**)", actor_id_int
         return None, None
+
+    async def _resolve_audit_actor_async(
+        self,
+        guild: discord.Guild | None,
+        entry: discord.AuditLogEntry | None,
+    ) -> tuple[str | None, int | None]:
+        """감사 로그 실행자를 포맷하되, 게이트웨이 캐시 누락 시 fetch_member/fetch_user로 닉네임까지 보강합니다."""
+        actor_str, actor_id = self._format_audit_actor(guild, entry)
+        if actor_id is None or (actor_str and "(`" in actor_str):
+            return actor_str, actor_id
+        resolved = None
+        if guild is not None and hasattr(guild, "fetch_member"):
+            try:
+                resolved = await guild.fetch_member(actor_id)
+            except Exception:
+                resolved = None
+        if resolved is None and self.bot is not None and hasattr(self.bot, "fetch_user"):
+            try:
+                resolved = await self.bot.fetch_user(actor_id)
+            except Exception:
+                resolved = None
+        if resolved is not None and getattr(resolved, "id", None) is not None:
+            mention = getattr(resolved, "mention", None) or f"<@{actor_id}>"
+            disp = getattr(resolved, "display_name", None) or getattr(resolved, "name", None) or str(resolved)
+            return f"{mention} (`{disp}` / **ID: `{actor_id}`**)", actor_id
+        return actor_str, actor_id
+
+    @staticmethod
+    def _build_server_voice_mod_embed(
+        *,
+        target_user_str: str,
+        target_id: int | None,
+        target_avatar_url: str | None,
+        channel: Any | None,
+        actor_str: str | None,
+        actor_id: int | None,
+        reason: str | None,
+        has_audit_perm: bool,
+        mute_change: tuple[bool | None, bool] | None,
+        deaf_change: tuple[bool | None, bool] | None,
+        after_mute_state: bool | None = None,
+        after_deaf_state: bool | None = None,
+        now_kst: datetime.datetime | None = None,
+    ) -> discord.Embed:
+        """서버 관리자의 음성 채널 강제 마이크 음소거/헤드셋 차단·해제 상세 감사 로그 임베드를 생성합니다."""
+        applied_parts: list[str] = []
+        released_parts: list[str] = []
+        change_lines: list[str] = []
+
+        if mute_change is not None:
+            _, new_m = mute_change
+            if new_m:
+                applied_parts.append("마이크 차단")
+                change_lines.append("🔇 **서버 강제 마이크 음소거:** `해제(발언 가능)` ➔ **`적용됨(마이크 차단)`**")
+            else:
+                released_parts.append("마이크 해제")
+                change_lines.append("🔊 **서버 강제 마이크 음소거:** `적용됨(마이크 차단)` ➔ **`해제됨(발언 허용)`**")
+
+        if deaf_change is not None:
+            _, new_d = deaf_change
+            if new_d:
+                applied_parts.append("헤드셋 차단")
+                change_lines.append("🙉 **서버 강제 헤드셋 음소거:** `해제(듣기 가능)` ➔ **`적용됨(헤드셋 차단)`**")
+            else:
+                released_parts.append("헤드셋 해제")
+                change_lines.append("🎧 **서버 강제 헤드셋 음소거:** `적용됨(헤드셋 차단)` ➔ **`해제됨(듣기 허용)`**")
+
+        if applied_parts and not released_parts:
+            title = f"🔇 음성 채널 서버 강제 음소거 조치 · {'·'.join(applied_parts)}"
+            color = discord.Color.red()
+        elif released_parts and not applied_parts:
+            title = f"🔊 음성 채널 서버 강제 음소거 해제 · {'·'.join(released_parts)}"
+            color = discord.Color.green()
+        else:
+            title = "🔇 음성 채널 서버 강제 음소거 조치 · 마이크/헤드셋 상태 변경"
+            color = discord.Color.dark_gold()
+
+        if actor_str:
+            self_badge = " *(본인 직접 조작)*" if (actor_id is not None and target_id is not None and actor_id == target_id) else ""
+            actor_line = f"👮 **조치 관리자:** {actor_str}{self_badge}"
+        elif not has_audit_perm:
+            actor_line = "👮 **조치 관리자:** `확인 불가` *(봇에 '감사 로그 보기' 권한 필요)*"
+        else:
+            actor_line = "👮 **조치 관리자:** `확인 불가` *(디스코드 감사 로그 미기록 또는 지연)*"
+
+        if channel is not None:
+            ch_mention = getattr(channel, "mention", f"<#{getattr(channel, 'id', 0)}>")
+            ch_line = f"📢 **음성 채널:** {ch_mention} (`#{core.format_channel_display_name(channel)}`)"
+        else:
+            ch_line = "📢 **음성 채널:** *(채널 정보 없음 · 퇴장/비접속 상태)*"
+
+        desc_lines = [
+            actor_line,
+            f"🎯 **대상 유저:** {target_user_str}",
+            ch_line,
+            "",
+            "📝 **조치 상세 (어떻게 변경했는지):**",
+            *change_lines,
+        ]
+
+        state_parts: list[str] = []
+        if after_mute_state is not None:
+            state_parts.append(f"마이크 `{'🔇 차단중' if after_mute_state else '🎙️ 정상'}`")
+        if after_deaf_state is not None:
+            state_parts.append(f"헤드셋 `{'🙉 차단중' if after_deaf_state else '🎧 정상'}`")
+        if state_parts:
+            desc_lines.append(f"🎛️ **변경 후 서버 상태:** {' · '.join(state_parts)}")
+
+        if reason:
+            desc_lines.append(f"💬 **상세 사유:** `{reason}`")
+
+        embed = discord.Embed(
+            title=title,
+            description="\n".join(desc_lines),
+            color=color,
+            timestamp=now_kst or datetime.datetime.now(core.KST),
+        )
+        if target_avatar_url:
+            embed.set_thumbnail(url=target_avatar_url)
+        return embed
 
     def _audit_entry_matches(
         self,
@@ -3737,7 +3892,14 @@ class LoggerCog(commands.Cog):
     # ==========================================
     @commands.Cog.listener()
     async def on_voice_state_update(self, member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
-        if not member.guild or member.bot:
+        if not member.guild:
+            return
+        is_bot_target = bool(getattr(member, "bot", False))
+        has_server_voice_mod = (
+            before.channel is not None
+            and (bool(before.mute) != bool(after.mute) or bool(before.deaf) != bool(after.deaf))
+        )
+        if is_bot_target and not has_server_voice_mod:
             return
         data = core.get_cached_data_ro()
         if any(
@@ -3751,7 +3913,7 @@ class LoggerCog(commands.Cog):
         user_info = f"👤 **유저:** {member.mention} (`{member.display_name}` / **ID: `{member.id}`**)"
 
         # 1-A. Voice Join
-        if before.channel is None and after.channel is not None:
+        if not is_bot_target and before.channel is None and after.channel is not None:
             if len(self._voice_join_times) >= 2000 and v_key not in self._voice_join_times:
                 cutoff = now_kst - datetime.timedelta(hours=48)
                 stale = [k for k, dt in self._voice_join_times.items() if dt < cutoff]
@@ -3781,7 +3943,7 @@ class LoggerCog(commands.Cog):
                     pass
 
         # 1-B. Voice Leave (with stay duration)
-        elif before.channel is not None and after.channel is None:
+        elif not is_bot_target and before.channel is not None and after.channel is None:
             joined_dt = self._voice_join_times.pop(v_key, None)
             dur_line = ""
             if joined_dt:
@@ -3806,7 +3968,7 @@ class LoggerCog(commands.Cog):
                     pass
 
         # 1-C. Voice Move
-        elif before.channel is not None and after.channel is not None and before.channel.id != after.channel.id:
+        elif not is_bot_target and before.channel is not None and after.channel is not None and before.channel.id != after.channel.id:
             ch = self._get_log_channel(member.guild, data, category_key="voice", sub_event_key="voice_move")
             if ch:
                 embed = discord.Embed(
@@ -3825,8 +3987,8 @@ class LoggerCog(commands.Cog):
                 except Exception:
                     pass
 
-        # 1-D. 음성 채널 내 상태 변경 (미디어/발언/서버 강제 음소거/개인 마이크)
-        if before.channel is not None and after.channel is not None:
+        # 1-D. 음성 채널 내 상태 변경 (미디어/발언)
+        if not is_bot_target and before.channel is not None and after.channel is not None:
             same_channel = before.channel.id == after.channel.id
 
             # 화면 공유(Go Live) & 카메라 비디오 & 스테이지 발언권 -> voice.voice_stream
@@ -3881,60 +4043,61 @@ class LoggerCog(commands.Cog):
                         except Exception:
                             pass
 
-            # 서버 관리자 강제 마이크/헤드셋 음소거 -> mod_admin.voice_mod (채널 이동과 동시에 발생한 경우도 포함)
-            mod_voice_changes = []
+            # 개인 마이크/헤드셋 상태 변경은 일반 유저 전용 (아래 서버 강제 음소거는 퇴장 동시 발생 및 봇 대상 포함)
+
+        # 1-E. 서버 관리자 강제 마이크/헤드셋 음소거 적용·해제 -> mod_admin.voice_mod (채널 이동·퇴장 동시 발생 포함)
+        if before.channel is not None:
             expected_after: dict[str, bool] = {}
+            mute_change: tuple[bool | None, bool] | None = None
+            deaf_change: tuple[bool | None, bool] | None = None
             if bool(before.mute) != bool(after.mute):
                 expected_after["mute"] = bool(after.mute)
-                mod_voice_changes.append(
-                    "🔇 **서버 강제 마이크 음소거:** `적용됨`" if after.mute else "🔊 **서버 강제 마이크 음소거:** `해제됨`"
-                )
+                mute_change = (bool(before.mute), bool(after.mute))
             if bool(before.deaf) != bool(after.deaf):
                 expected_after["deaf"] = bool(after.deaf)
-                mod_voice_changes.append(
-                    "🙉 **서버 강제 헤드셋 음소거:** `적용됨`" if after.deaf else "🎧 **서버 강제 헤드셋 음소거:** `해제됨`"
-                )
-            if mod_voice_changes:
+                deaf_change = (bool(before.deaf), bool(after.deaf))
+            if mute_change is not None or deaf_change is not None:
                 ch_vmod = self._get_log_channel(member.guild, data, category_key="mod_admin", sub_event_key="voice_mod")
                 if ch_vmod:
                     audit_entry = await self._fetch_recent_audit_entry(
                         member.guild,
                         discord.AuditLogAction.member_update,
                         target_id=member.id,
-                        max_age_sec=15.0,
+                        max_age_sec=18.0,
                         expected_after=expected_after,
                         retry_delays=(0.4, 0.8, 1.2),
                         consume=True,
                     )
-                    actor_str, _ = self._format_audit_actor(member.guild, audit_entry)
-                    if actor_str:
-                        mod_line = f"\n👮 **조치 관리자:** {actor_str}"
-                        if getattr(audit_entry, "reason", None):
-                            mod_line += f"\n💬 **상세 사유:** `{audit_entry.reason}`"
-                    else:
-                        me_perms = getattr(getattr(member.guild, "me", None), "guild_permissions", None)
-                        if not (me_perms and getattr(me_perms, "view_audit_log", False)):
-                            mod_line = "\n👮 **조치 관리자:** `확인 불가` *(봇에 '감사 로그 보기' 권한 필요)*"
-                        else:
-                            mod_line = "\n👮 **조치 관리자:** `확인 불가` *(디스코드 감사 로그 미기록 또는 지연)*"
-                    embed = discord.Embed(
-                        title="🔇 음성 채널 서버 강제 음소거 조치",
-                        description=(
-                            f"{user_info}\n"
-                            f"📢 **음성 채널:** {after.channel.mention} (`#{core.format_channel_display_name(after.channel)}`)"
-                            f"{mod_line}\n"
-                            + "\n".join(mod_voice_changes)
-                        ),
-                        color=discord.Color.dark_gold(),
-                        timestamp=now_kst,
+                    actor_str, actor_id = await self._resolve_audit_actor_async(member.guild, audit_entry)
+                    me_perms = getattr(getattr(member.guild, "me", None), "guild_permissions", None)
+                    has_audit_perm = bool(me_perms and getattr(me_perms, "view_audit_log", False))
+                    target_plain = f"{member.mention} (`{member.display_name}` / **ID: `{member.id}`**)"
+                    embed = self._build_server_voice_mod_embed(
+                        target_user_str=target_plain,
+                        target_id=member.id,
+                        target_avatar_url=getattr(getattr(member, "display_avatar", None), "url", None),
+                        channel=after.channel or before.channel,
+                        actor_str=actor_str,
+                        actor_id=actor_id,
+                        reason=getattr(audit_entry, "reason", None) if audit_entry is not None else None,
+                        has_audit_perm=has_audit_perm,
+                        mute_change=mute_change,
+                        deaf_change=deaf_change,
+                        after_mute_state=bool(after.mute),
+                        after_deaf_state=bool(after.deaf),
+                        now_kst=now_kst,
                     )
-                    embed.set_thumbnail(url=member.display_avatar.url if hasattr(member, "display_avatar") else None)
+                    if len(self._recent_voice_mod_logs) >= 500:
+                        self._recent_voice_mod_logs.clear()
+                    self._recent_voice_mod_logs[(member.guild.id, member.id)] = time.monotonic()
                     try:
                         await ch_vmod.send(embed=embed)
                     except Exception:
                         pass
 
-            # 개인 마이크/헤드셋 상태 변경 (기본 OFF, 유저가 상세설정에서 켰을 때만 작동) -> voice.voice_state
+        # 1-F. 개인 마이크/헤드셋 상태 변경 (기본 OFF, 유저가 상세설정에서 켰을 때만 작동) -> voice.voice_state
+        if not is_bot_target and before.channel is not None and after.channel is not None:
+            same_channel = before.channel.id == after.channel.id
             if same_channel:
                 self_state_changes = []
                 if bool(before.self_mute) != bool(after.self_mute):
@@ -5204,6 +5367,95 @@ class LoggerCog(commands.Cog):
         except Exception:
             pass
 
+    async def _handle_voice_mod_audit_fallback(
+        self,
+        entry: discord.AuditLogEntry,
+        after_map: dict[str, Any],
+    ) -> None:
+        """on_voice_state_update가 캐시 누락/비접속 등으로 놓친 서버 마이크·헤드셋 강제 조치를 감사 로그로 보완 기록합니다."""
+        try:
+            await asyncio.sleep(2.2)
+        except asyncio.CancelledError:
+            return
+        guild = getattr(entry, "guild", None)
+        if not guild:
+            return
+        entry_id = getattr(entry, "id", None)
+        if entry_id is not None and entry_id in self._consumed_audit_entry_ids:
+            return
+        target = getattr(entry, "target", None)
+        raw_tid = getattr(target, "id", None) if target is not None else getattr(entry, "_target_id", None)
+        try:
+            tid_int = int(raw_tid) if raw_tid is not None else None
+        except (ValueError, TypeError):
+            tid_int = None
+        if tid_int is not None:
+            last_logged = self._recent_voice_mod_logs.get((guild.id, tid_int), 0.0)
+            if (time.monotonic() - last_logged) < 4.5:
+                return
+
+        member_obj = target if isinstance(target, discord.Member) else (
+            guild.get_member(tid_int) if (tid_int is not None and hasattr(guild, "get_member")) else None
+        )
+        v_state = getattr(member_obj, "voice", None) if member_obj is not None else None
+        v_ch = getattr(v_state, "channel", None) if v_state is not None else None
+
+        data = core.get_cached_data_ro()
+        if v_ch is not None and self._is_configured_log_channel(guild, data, getattr(v_ch, "id", None)):
+            return
+        ch_vmod = self._get_log_channel(guild, data, category_key="mod_admin", sub_event_key="voice_mod")
+        if not ch_vmod:
+            return
+
+        before_map = self._extract_audit_before_map(entry)
+        mute_change: tuple[bool | None, bool] | None = None
+        deaf_change: tuple[bool | None, bool] | None = None
+        if "mute" in after_map and after_map["mute"] is not None:
+            bm = before_map.get("mute")
+            mute_change = (bool(bm) if bm is not None else (not bool(after_map["mute"])), bool(after_map["mute"]))
+        if "deaf" in after_map and after_map["deaf"] is not None:
+            bd = before_map.get("deaf")
+            deaf_change = (bool(bd) if bd is not None else (not bool(after_map["deaf"])), bool(after_map["deaf"]))
+        if mute_change is None and deaf_change is None:
+            return
+
+        self._consume_audit_entry(entry)
+        if tid_int is not None:
+            self._recent_voice_mod_logs[(guild.id, tid_int)] = time.monotonic()
+
+        actor_str, actor_id = await self._resolve_audit_actor_async(guild, entry)
+        target_user_str = self._format_audit_target(guild, entry, "member_update")
+        target_avatar = getattr(getattr(member_obj or target, "display_avatar", None), "url", None)
+        after_mute_state = (
+            bool(after_map["mute"])
+            if "mute" in after_map and after_map["mute"] is not None
+            else (bool(v_state.mute) if v_state is not None else None)
+        )
+        after_deaf_state = (
+            bool(after_map["deaf"])
+            if "deaf" in after_map and after_map["deaf"] is not None
+            else (bool(v_state.deaf) if v_state is not None else None)
+        )
+        embed = self._build_server_voice_mod_embed(
+            target_user_str=target_user_str,
+            target_id=tid_int,
+            target_avatar_url=target_avatar,
+            channel=v_ch,
+            actor_str=actor_str,
+            actor_id=actor_id,
+            reason=getattr(entry, "reason", None),
+            has_audit_perm=True,
+            mute_change=mute_change,
+            deaf_change=deaf_change,
+            after_mute_state=after_mute_state,
+            after_deaf_state=after_deaf_state,
+            now_kst=datetime.datetime.now(core.KST),
+        )
+        try:
+            await ch_vmod.send(embed=embed)
+        except Exception:
+            pass
+
     @commands.Cog.listener()
     async def on_audit_log_entry_create(self, entry: discord.AuditLogEntry):
         if not entry.guild:
@@ -5213,6 +5465,16 @@ class LoggerCog(commands.Cog):
             return
 
         raw_action, _ = resolve_audit_log_action_key(entry.action)
+        if raw_action == "member_update":
+            after_map = self._extract_audit_after_map(entry)
+            if ("mute" in after_map and after_map["mute"] is not None) or ("deaf" in after_map and after_map["deaf"] is not None):
+                try:
+                    task = asyncio.create_task(self._handle_voice_mod_audit_fallback(entry, dict(after_map)))
+                    self._pending_fallback_tasks.add(task)
+                    task.add_done_callback(self._pending_fallback_tasks.discard)
+                except RuntimeError:
+                    pass
+            return
         if raw_action in self._DEDICATED_LISTENER_AUDIT_ACTIONS:
             return
 

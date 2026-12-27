@@ -2169,8 +2169,10 @@ class SafeView(discord.ui.View):
                         item.min_values = item.max_values
             elif isinstance(item, discord.ui.Button):
                 lbl = getattr(item, "label", None)
-                if isinstance(lbl, str) and len(lbl) > 80:
-                    item.label = lbl[:80]
+                if isinstance(lbl, str):
+                    clean_lbl = " ".join(lbl.split())
+                    if clean_lbl != lbl or len(clean_lbl) > 80:
+                        item.label = clean_lbl[:80]
         except Exception:
             pass
 
@@ -2228,9 +2230,80 @@ class SafeView(discord.ui.View):
                 page_hits += 1
         return page_hits >= 2
 
+    _TRAILING_NAV_LABELS = frozenset({
+        "취소", "닫기", "돌아가기", "뒤로", "뒤로가기", "목록으로", "처음으로", "나가기",
+    })
+    _TRAILING_NAV_CID_KEYS = (
+        "cancel", "close", "back_to_", "btn_back", "go_back", "back_overview",
+    )
+    _SEQUENTIAL_BTN_KWS = (
+        "이전", "다음", "처음", "마지막", "◀", "▶", "⏮", "⏭", "⏪", "⏩",
+        "⬅", "➡", "-15%", "+15%", "일시정지", "다시재생", "배속",
+    )
+    _TAB_CID_PREFIXES = (
+        "tab_", "mode_", "mood_", "scope_", "cat_", "filter_", "sort_",
+    )
+
+    @classmethod
+    def _is_sequential_or_tab_action_row(cls, row: dict) -> bool:
+        """페이지네이션·미디어 조작·탭 전환·번호 선택 등 좌우 순서가 의도적으로 고정된 버튼 줄인지 판별합니다."""
+        cs = row.get("components") or []
+        if not cs or any(c.get("type") != 2 for c in cs):
+            return False
+        if cls._is_pagination_action_row(row):
+            return True
+        # 미디어·방향 조작 버튼이 포함된 줄은 순서 보존
+        for c in cs:
+            lbl = str(c.get("label") or "").replace("\ufe0f", "").strip()
+            if any(kw in lbl for kw in cls._SEQUENTIAL_BTN_KWS):
+                return True
+        # 3개 이상의 탭/필터 버튼 줄 (활성 1 primary + 나머지 secondary, 또는 동일 탭/모드 접두사)
+        if len(cs) >= 3:
+            styles = [int(c.get("style", 2) or 2) for c in cs]
+            if styles.count(1) == 1 and styles.count(2) == len(cs) - 1:
+                return True
+            sfx_list = [str(c.get("custom_id") or "").rsplit(":", 1)[-1].lower() for c in cs]
+            for pref in cls._TAB_CID_PREFIXES:
+                if sum(1 for s in sfx_list if s.startswith(pref)) >= 2:
+                    return True
+            # 숫자 페이지 버튼 줄 (예: 1, 2, 3, 4, 5)
+            if sum(1 for c in cs if str(c.get("label") or "").strip().isdigit()) >= 2:
+                return True
+        return False
+
+    @classmethod
+    def _is_trailing_nav_button(cls, comp: dict) -> bool:
+        """취소·닫기·돌아가기 등 줄 오른쪽 끝(⋯ 바로 앞)에 정렬하면 깔끔한 보조 종료/복귀 버튼인지 판별합니다."""
+        if not isinstance(comp, dict) or comp.get("type") != 2:
+            return False
+        if int(comp.get("style", 2) or 2) != 2:
+            return False
+        raw_lbl = str(comp.get("label") or "").strip()
+        m_em = _LEADING_UNICODE_EMOJI_SPLIT_RE.match(raw_lbl)
+        clean_lbl = (m_em.group(2).strip() if m_em else raw_lbl).replace(" ", "")
+        if clean_lbl in cls._TRAILING_NAV_LABELS:
+            return True
+        cid_sfx = str(comp.get("custom_id") or "").rsplit(":", 1)[-1].lower()
+        return any(k in cid_sfx for k in cls._TRAILING_NAV_CID_KEYS)
+
+    @classmethod
+    def _align_single_button_row(cls, row: dict) -> dict:
+        """단일 버튼/더보기 줄 내부의 시각적 좌우 정렬을 통일합니다 (핵심·일반 액션 좌측, 취소/돌아가기 우측, ⋯ 맨 우측)."""
+        cs = list(row.get("components") or [])
+        if not cs or any(c.get("type") not in (2, 25) for c in cs):
+            return {"type": row.get("type", 1), "components": cs}
+        btns = [c for c in cs if c.get("type") != 25]
+        ovs = [c for c in cs if c.get("type") == 25]
+        if len(btns) >= 2 and not cls._is_sequential_or_tab_action_row({"type": 1, "components": btns}):
+            main_btns = [b for b in btns if not cls._is_trailing_nav_button(b)]
+            nav_btns = [b for b in btns if cls._is_trailing_nav_button(b)]
+            if main_btns and nav_btns:
+                btns = main_btns + nav_btns
+        return {"type": row.get("type", 1), "components": btns + ovs}
+
     @classmethod
     def _compact_v2_button_rows(cls, rows: list[dict], max_row_px: float = 288.0) -> list[dict]:
-        """V2 Overflow Menu 흡수 뒤 1~2개 버튼만 남아 흩어진 인접 버튼 줄을 모바일 안전 폭 안에서 깔끔하게 합칩니다."""
+        """V2 Overflow Menu 흡수 뒤 고아 줄 병합, 단독 ⋯ 방지, 들쭉날쭉한 인접 버튼 줄(4+1/3+1/4+2)의 대칭 균형 정렬을 수행합니다."""
         work: list[dict] = []
         for r in (rows or []):
             if not isinstance(r, dict):
@@ -2238,13 +2311,9 @@ class SafeView(discord.ui.View):
             cs = list(r.get("components") or [])
             if not cs:
                 continue
-            # Overflow Menu(type 25)가 있으면 항상 해당 줄의 맨 오른쪽(끝)에 정렬
-            if any(c.get("type") == 25 for c in cs) and all(c.get("type") in (2, 25) for c in cs):
-                btns = [c for c in cs if c.get("type") != 25]
-                ovs = [c for c in cs if c.get("type") == 25]
-                cs = btns + ovs
-            work.append({"type": r.get("type", 1), "components": cs})
+            work.append(cls._align_single_button_row({"type": r.get("type", 1), "components": cs}))
 
+        # 1단계: 1개짜리 고아 버튼/오버플로 줄을 인접 비-페이지네이션 버튼 줄과 안전 폭 안에서 병합
         out: list[dict] = []
         for row in work:
             if not out:
@@ -2255,7 +2324,6 @@ class SafeView(discord.ui.View):
             c_cs = row["components"]
             p_btn_only = bool(p_cs) and all(c.get("type") in (2, 25) for c in p_cs)
             c_btn_only = bool(c_cs) and all(c.get("type") in (2, 25) for c in c_cs)
-            # 한쪽이 1개짜리 고아 버튼/오버플로 줄일 때만 인접 줄과 안전 병합 (의도된 2줄 탭·페이지네이션 레이아웃 보존)
             if (
                 p_btn_only
                 and c_btn_only
@@ -2265,18 +2333,71 @@ class SafeView(discord.ui.View):
                 and len(p_cs) + len(c_cs) <= 5
             ):
                 merged_raw = p_cs + c_cs
-                btns = [c for c in merged_raw if c.get("type") != 25]
-                ovs = [c for c in merged_raw if c.get("type") == 25]
-                merged = btns + ovs
-                if estimate_mobile_row_px({"type": 1, "components": merged}) <= max_row_px:
-                    prev["components"] = merged
+                aligned = cls._align_single_button_row({"type": 1, "components": merged_raw})
+                if estimate_mobile_row_px(aligned) <= max_row_px:
+                    prev["components"] = aligned["components"]
                     continue
             out.append(row)
+
+        # 2단계: 인접 순수 버튼 줄이 들쭉날쭉(4+1, 3+1, 4+2 등)하거나 단독 [⋯] 줄이 남았을 때 대칭 균형 재배치
+        i = 0
+        while i < len(out) - 1:
+            prev = out[i]
+            nxt = out[i + 1]
+            p_cs = prev["components"]
+            n_cs = nxt["components"]
+            p_btn_only = bool(p_cs) and all(c.get("type") in (2, 25) for c in p_cs)
+            n_btn_only = bool(n_cs) and all(c.get("type") in (2, 25) for c in n_cs)
+            if (
+                not p_btn_only
+                or not n_btn_only
+                or cls._is_pagination_action_row(prev)
+                or cls._is_pagination_action_row(nxt)
+            ):
+                i += 1
+                continue
+
+            # 2-A) 단독 Overflow Menu([⋯])가 다음 줄에 외롭게 남아 있으면 윗줄 끝 버튼 1개를 내려 짝지음
+            if len(n_cs) == 1 and n_cs[0].get("type") == 25 and len(p_cs) >= 2 and all(c.get("type") == 2 for c in p_cs):
+                cand_top = cls._align_single_button_row({"type": 1, "components": p_cs[:-1]})
+                cand_bot = cls._align_single_button_row({"type": 1, "components": [p_cs[-1], n_cs[0]]})
+                if estimate_mobile_row_px(cand_bot) <= max_row_px + 12.0:
+                    out[i] = cand_top
+                    out[i + 1] = cand_bot
+                    i += 1
+                    continue
+
+            # 2-B) 비-탭/비-순차 일반 액션 줄 간 개수 차이가 2 이상(예: 4+1→3+2, 3+1→2+2, 4+2→3+3)이면 균형 재분배
+            if (
+                abs(len(p_cs) - len(n_cs)) >= 2
+                and not cls._is_sequential_or_tab_action_row(prev)
+                and not cls._is_sequential_or_tab_action_row(nxt)
+            ):
+                combined_all = p_cs + n_cs
+                combined_btns = [c for c in combined_all if c.get("type") != 25]
+                combined_ovs = [c for c in combined_all if c.get("type") == 25]
+                total_items = combined_btns + combined_ovs
+                total_n = len(total_items)
+                if 4 <= total_n <= 10:
+                    split_k = (total_n + 1) // 2  # 4→2+2, 5→3+2, 6→3+3, 7→4+3
+                    cand_top = cls._align_single_button_row({"type": 1, "components": total_items[:split_k]})
+                    cand_bot = cls._align_single_button_row({"type": 1, "components": total_items[split_k:]})
+                    top_ok = len(cand_top["components"]) <= 5 and estimate_mobile_row_px(cand_top) <= max_row_px + 8.0
+                    bot_ok = (
+                        len(cand_bot["components"]) <= 5
+                        and estimate_mobile_row_px(cand_bot) <= max_row_px + 8.0
+                        and not (len(cand_bot["components"]) == 1 and cand_bot["components"][0].get("type") == 25)
+                    )
+                    if top_ok and bot_ok:
+                        out[i] = cand_top
+                        out[i + 1] = cand_bot
+            i += 1
+
         return out
 
     @classmethod
     def _reflow_mobile_component_rows(cls, rows: list[dict], max_row_px: float = 310.0) -> list[dict]:
-        """여유 행(최대 5행)이 있는 뷰에서 모바일 가로 폭(max_row_px)을 넘는 버튼/더보기 줄을 가장 균형 있게 자동 분할합니다."""
+        """여유 행(최대 5행)이 있는 뷰에서 모바일 가로 폭(max_row_px)을 넘는 버튼/더보기 줄을 가장 균형 있게(2+2, 3+2 대칭 우선) 자동 분할합니다."""
         out = [{"type": r.get("type", 1), "components": list(r.get("components") or [])} for r in (rows or [])]
         while len(out) < 5:
             best_idx = -1
@@ -2293,9 +2414,9 @@ class SafeView(discord.ui.View):
                 break
             cs = out[best_idx]["components"]
             n = len(cs)
-            # 분할 후 양쪽 행 중 최대 폭이 가장 작아지는 균형 분할 지점 선택 (Overflow Menu ⋯ 혼자 남는 분할 회피)
-            best_split = max(1, n // 2)
-            best_pair_max = float("inf")
+            # 양쪽 모두 max_row_px 이하에 들어오면서 개수 대칭(2+2, 3+2 우선)이 가장 뛰어난 분할 지점 선택
+            best_split = max(1, (n + 1) // 2)
+            best_score: tuple[int, float, int, int] | None = None
             for cand in range(1, n):
                 left_cs = cs[:cand]
                 right_cs = cs[cand:]
@@ -2304,15 +2425,20 @@ class SafeView(discord.ui.View):
                 lw = estimate_mobile_row_px({"type": 1, "components": left_cs})
                 rw = estimate_mobile_row_px({"type": 1, "components": right_cs})
                 pair_max = max(lw, rw)
-                if pair_max < best_pair_max - 0.5 or (
-                    abs(pair_max - best_pair_max) <= 0.5 and cand > best_split
-                ):
-                    best_pair_max = pair_max
+                both_fit = 0 if pair_max <= max_row_px else 1
+                count_diff = abs(len(left_cs) - len(right_cs))
+                top_lighter = 0 if len(left_cs) >= len(right_cs) else 1
+                # 둘 다 폭 안에 들어가면 대칭 개수 우선, 초과하면 최대 폭 최소화 + 대칭 개수 순
+                if both_fit == 0:
+                    score = (0, float(count_diff * 1000 + top_lighter * 100) + pair_max, count_diff, top_lighter)
+                else:
+                    score = (1, pair_max + count_diff * 12.0, count_diff, top_lighter)
+                if best_score is None or score < best_score:
+                    best_score = score
                     best_split = cand
-            out[best_idx:best_idx + 1] = [
-                {"type": 1, "components": cs[:best_split]},
-                {"type": 1, "components": cs[best_split:]},
-            ]
+            left_row = cls._align_single_button_row({"type": 1, "components": cs[:best_split]})
+            right_row = cls._align_single_button_row({"type": 1, "components": cs[best_split:]})
+            out[best_idx:best_idx + 1] = [left_row, right_row]
         return out
 
     def bind_v2_payload(
@@ -2427,7 +2553,8 @@ class SafeView(discord.ui.View):
         raw_action_rows = super().to_components()
         v2p = getattr(self, "_v2_payload", None)
         if not v2p:
-            return self._reflow_mobile_component_rows(raw_action_rows)
+            aligned_rows = self._compact_v2_button_rows(raw_action_rows, max_row_px=300.0)
+            return self._reflow_mobile_component_rows(aligned_rows)
         action_rows = [
             {"type": r.get("type", 1), "components": list(r.get("components") or [])}
             for r in (raw_action_rows or [])
