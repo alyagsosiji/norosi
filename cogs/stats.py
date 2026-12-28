@@ -6,7 +6,7 @@ import stat
 import time
 import io
 import copy
-import gzip
+import math
 import json
 import shutil
 import random
@@ -4684,7 +4684,7 @@ class StatsCog(commands.Cog):
 
         # 4. WebSocket 핑 및 등급
         ws_raw = self.bot.latency
-        ws_latency = round(ws_raw * 1000, 1) if ws_raw == ws_raw and ws_raw >= 0 else -1.0
+        ws_latency = round(ws_raw * 1000, 1) if math.isfinite(ws_raw) and ws_raw >= 0 else -1.0
         if ws_latency < 0:
             ws_badge = "⚪ 측정 중"
             embed_color = discord.Color.light_grey()
@@ -5015,7 +5015,7 @@ class StatsCog(commands.Cog):
         m = await asyncio.to_thread(self._collect_host_metrics_sync)
 
         ws_raw = self.bot.latency
-        ws_latency = round(ws_raw * 1000, 1) if ws_raw == ws_raw and ws_raw >= 0 else -1.0
+        ws_latency = round(ws_raw * 1000, 1) if math.isfinite(ws_raw) and ws_raw >= 0 else -1.0
         if ws_latency < 0:
             ws_badge = "⚪ 측정 중"
             embed_color = discord.Color.light_grey()
@@ -6035,8 +6035,8 @@ class WordChainGameView(core.SafeView):
             if self.finished:
                 return
             self.finished = True
-        self.input_btn.disabled = True
-        self.surrender_btn.disabled = True
+            self.input_btn.disabled = True
+            self.surrender_btn.disabled = True
 
         if self.opponent:
             winner = self.opponent if interaction.user.id == self.host_user.id else self.host_user
@@ -6713,8 +6713,15 @@ class SuggestionResultV2View(core.SafeLayoutView):
             discord.ui.TextDisplay(f"**내용 요약**\n>>> {sugg_body}"),
         ]
         media_url = rec.get("attachment_url")
+        att_name = str(rec.get("attachment_name") or "첨부 파일")
         if isinstance(media_url, str) and media_url.startswith("https://"):
-            items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(media_url)))
+            from urllib.parse import urlparse
+            url_path = urlparse(media_url).path.lower()
+            media_exts = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm")
+            if url_path.endswith(media_exts) or att_name.lower().endswith(media_exts):
+                items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(media_url)))
+            else:
+                items.append(discord.ui.TextDisplay(f"📎 **첨부 파일:** [{att_name}]({media_url})"))
         items.append(discord.ui.TextDisplay("-# 운영진이 확인 후 안내해 드릴게요. 소중한 의견 감사합니다!"))
 
         super().__init__(timeout=None)

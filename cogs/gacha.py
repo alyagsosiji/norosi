@@ -704,7 +704,7 @@ async def send_gacha_pull_result(
     """뽑기 결과 전송/제자리 갱신: 기본은 ★3·★4·생일 모든 주요 카드 일러스트를 출력하며 재뽑기·전환 시 기존 메시지를 수정합니다."""
     eff_3star = bool(show_3star_illust) if show_3star_illust is not None else bool(getattr(view, "show_3star_illust", True))
     init_illust_mode = getattr(view, "illust_mode", "normal") or "normal"
-    payload_task = asyncio.create_task(
+    payload_task = core.spawn_background_task(
         _build_gacha_result_payload(
             drawn,
             pickup_cfg,
@@ -716,7 +716,8 @@ async def send_gacha_pull_result(
             pity_info=pity_info,
             illust_mode=init_illust_mode,
             show_3star_illust=eff_3star,
-        )
+        ),
+        name="proseka_gacha_payload",
     )
 
     intro_msg = None
@@ -751,9 +752,23 @@ async def send_gacha_pull_result(
                     except Exception:
                         pass
                 await asyncio.sleep(wait_sec)
-        embeds, file_specs, card_embed_pairs, grid_pair = await payload_task
+        if payload_task is None:
+            embeds, file_specs, card_embed_pairs, grid_pair = await _build_gacha_result_payload(
+                drawn,
+                pickup_cfg,
+                pull_count,
+                interaction.user,
+                banner_type=banner_type,
+                mode_note=mode_note,
+                grid_tag=grid_tag,
+                pity_info=pity_info,
+                illust_mode=init_illust_mode,
+                show_3star_illust=eff_3star,
+            )
+        else:
+            embeds, file_specs, card_embed_pairs, grid_pair = await payload_task
     except BaseException:
-        if not payload_task.done():
+        if payload_task is not None and not payload_task.done():
             payload_task.cancel()
         raise
 
@@ -1506,7 +1521,7 @@ async def return_to_proseka_gacha_view(
             d = core.get_cached_data_ro()
             pc = copy.deepcopy(core.as_dict(d.get("gacha_pickup")) or core.DEFAULT_CONFIG["gacha_pickup"])
             pi = copy.deepcopy(core.get_user_gacha_pity_state(gid, target_user.id, data=d))
-            pr = core.safe_get_dict(d, "users", str(target_user.id))
+            pr = core.safe_get_dict(d, "user_profiles", str(target_user.id))
             return pc, pi, int(pr.get("crystals", 0) or 0)
 
     pickup_cfg, pity_info, crystals = await asyncio.to_thread(_load_snapshot)
@@ -2614,7 +2629,7 @@ def _build_proseka_profile_payload(guild_id: int, target_user: discord.abc.User)
 
     with core._DATA_LOCK:
         data = core.get_cached_data_ro()
-        profile = copy.deepcopy(core.safe_get_dict(data, "users", u_key))
+        profile = copy.deepcopy(core.safe_get_dict(data, "user_profiles", u_key))
         u_gacha = copy.deepcopy(core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key))
         guild_att = copy.deepcopy(core.safe_get_dict(data, "guild_attendance", g_key, u_key))
     oshi_raw = profile.get("oshi")
@@ -2903,20 +2918,43 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
         custom_id="norosi:ProsekaProfileView:switch_member",
     )
     async def switch_member_select(self, interaction: discord.Interaction, select: discord.ui.UserSelect):
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+            return
         try:
             if not select.values:
                 await core.safe_send_response(interaction, "❌ 조회할 멤버를 선택해 주세요.", ephemeral=True)
                 return
-            picked = select.values[0]
-            if isinstance(picked, (str, int)):
-                uid = int(picked) if str(picked).isdigit() else 0
-                picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
-                    interaction.client.get_user(uid) if uid else None
-                ) or interaction.user
-            elif interaction.guild and not isinstance(picked, discord.Member):
-                picked = interaction.guild.get_member(picked.id) or picked
-            await core.safe_defer(interaction)
-            await self._render_profile_for(interaction, picked)
+            async with lock:
+                picked = select.values[0]
+                if isinstance(picked, (str, int)):
+                    uid = int(picked) if str(picked).isdigit() else 0
+                    picked = (interaction.guild.get_member(uid) if interaction.guild and uid else None) or (
+                        interaction.client.get_user(uid) if uid else None
+                    ) or interaction.user
+                elif interaction.guild and not isinstance(picked, discord.Member):
+                    picked = interaction.guild.get_member(picked.id) or picked
+                is_bystander = bool(self.target_user and interaction.user.id != self.target_user.id)
+                if is_bystander:
+                    await core.safe_defer(interaction, ephemeral=True)
+                    gid = self.guild_id or (interaction.guild_id or 0)
+                    embed, rep_card = await asyncio.to_thread(_build_proseka_profile_payload, gid, picked)
+                    view = ProsekaProfileView(gid, picked, card=rep_card)
+                    if rep_card:
+                        img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, rep_card, "normal")
+                        if img_bytes and filename:
+                            file = discord.File(io.BytesIO(img_bytes), filename=filename)
+                            embed.set_image(url=f"attachment://{filename}")
+                            await core.send_v2(interaction.followup, embed=embed, file=file, view=view, ephemeral=True)
+                            return
+                        img_url = core.get_proseka_card_image_url(rep_card, "normal")
+                        if img_url and img_url.startswith(("http://", "https://")):
+                            embed.set_image(url=img_url)
+                    await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True)
+                    return
+                await core.safe_defer(interaction)
+                await self._render_profile_for(interaction, picked)
         except Exception as e:
             await core.safe_send_response(interaction, core.format_user_error(e, action="멤버 프로세카 프로필 전환"), ephemeral=True)
 
@@ -2931,12 +2969,17 @@ class ProsekaProfileView(SimpleCardIllustToggleView):
 
     @discord.ui.button(label="🪪 통합 PNG 카드", style=discord.ButtonStyle.primary, row=2, custom_id="norosi:ProsekaProfileView:png_card")
     async def open_png_card_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        lock = self.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+            return
         try:
-            await core.safe_defer(interaction)
-            from cogs import economy
-            target = self.target_user or interaction.user
-            gid = self.guild_id or (interaction.guild_id or 0)
-            await economy._send_profile_card(interaction.followup.send, target, gid)
+            async with lock:
+                await core.safe_defer(interaction)
+                from cogs import economy
+                target = self.target_user or interaction.user
+                gid = self.guild_id or (interaction.guild_id or 0)
+                await economy._send_profile_card(interaction.followup.send, target, gid)
         except Exception as e:
             await core.safe_send_response(interaction, core.format_user_error(e, action="통합 프로필 카드 조회"), ephemeral=True)
 
@@ -9391,7 +9434,7 @@ class GachaCog(commands.Cog):
             def _load_trade_snapshot():
                 with core._DATA_LOCK:
                     data = core.get_cached_data_ro()
-                    req_prof = core.safe_get_dict(data, "users", r_key)
+                    req_prof = core.safe_get_dict(data, "user_profiles", r_key)
                     crys = int(req_prof.get("crystals", 0) or 0)
                     r_cards = copy.deepcopy(core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, r_key, "cards"))
                     t_cards = copy.deepcopy(core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, t_key, "cards"))
@@ -10464,7 +10507,7 @@ class MySekaiHubView(core.SafeView):
             caller_id = self.caller.id if self.caller else self.owner.id
             is_owner = (caller_id == self.owner.id)
             with core._DATA_LOCK:
-                raw_prof = core.safe_get_dict(self.data, "users", str(self.owner.id))
+                raw_prof = core.safe_get_dict(self.data, "user_profiles", str(self.owner.id))
                 profile = copy.deepcopy(raw_prof) if isinstance(raw_prof, dict) else {}
         else:
             is_owner = True

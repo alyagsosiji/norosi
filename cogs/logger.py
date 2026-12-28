@@ -2839,8 +2839,15 @@ class LoggerCog(commands.Cog):
         if channel_id in excluded_ids:
             return True
         channel = guild.get_channel_or_thread(channel_id) if hasattr(guild, "get_channel_or_thread") else guild.get_channel(channel_id)
-        parent_id = getattr(getattr(channel, "parent", None), "id", None)
+        cat_id = getattr(channel, "category_id", None)
+        if cat_id in excluded_ids:
+            return True
+        parent_obj = getattr(channel, "parent", None)
+        parent_id = getattr(parent_obj, "id", None)
         if parent_id in excluded_ids:
+            return True
+        parent_cat_id = getattr(parent_obj, "category_id", None)
+        if parent_cat_id in excluded_ids:
             return True
         if log_cfg.get("channel_id") == channel_id:
             return True
@@ -4146,8 +4153,19 @@ class LoggerCog(commands.Cog):
         data = core.get_cached_data_ro()
         ch_obj = getattr(message, "channel", None)
         ch_id = getattr(ch_obj, "id", None)
-        parent_id = getattr(getattr(ch_obj, "parent", None), "id", None)
-        if chat_archive_core.is_channel_archived(message.guild.id, ch_id, parent_id, data, is_bot=is_bot_or_wh):
+        parent_obj = getattr(ch_obj, "parent", None)
+        parent_id = getattr(parent_obj, "id", None)
+        ch_cat_id = getattr(ch_obj, "category_id", None)
+        parent_cat_id = getattr(parent_obj, "category_id", None)
+        if chat_archive_core.is_channel_archived(
+            message.guild.id,
+            ch_id,
+            parent_id,
+            data,
+            is_bot=is_bot_or_wh,
+            category_id=ch_cat_id,
+            parent_category_id=parent_cat_id,
+        ):
             arch_cfg = chat_archive_core.get_archive_config(data, message.guild.id)
             author = getattr(message, "author", None)
             atts = [
@@ -4460,9 +4478,21 @@ class LoggerCog(commands.Cog):
         else:
             self._cache_message_snapshot(after)
         data = core.get_cached_data_ro()
-        edit_ch_id = getattr(after.channel, "id", None)
-        edit_parent_id = getattr(getattr(after.channel, "parent", None), "id", None)
-        if chat_archive_core.is_channel_archived(before.guild.id, edit_ch_id, edit_parent_id, data, is_bot=self._is_bot_or_webhook_message(after)):
+        edit_ch_obj = after.channel
+        edit_ch_id = getattr(edit_ch_obj, "id", None)
+        edit_parent_obj = getattr(edit_ch_obj, "parent", None)
+        edit_parent_id = getattr(edit_parent_obj, "id", None)
+        edit_cat_id = getattr(edit_ch_obj, "category_id", None)
+        edit_parent_cat_id = getattr(edit_parent_obj, "category_id", None)
+        if chat_archive_core.is_channel_archived(
+            before.guild.id,
+            edit_ch_id,
+            edit_parent_id,
+            data,
+            is_bot=self._is_bot_or_webhook_message(after),
+            category_id=edit_cat_id,
+            parent_category_id=edit_parent_cat_id,
+        ):
             edit_atts = [
                 f"{getattr(a, 'filename', 'file')} ({getattr(a, 'url', '')})".strip()
                 for a in (getattr(after, "attachments", None) or [])
@@ -5469,9 +5499,13 @@ class LoggerCog(commands.Cog):
             after_map = self._extract_audit_after_map(entry)
             if ("mute" in after_map and after_map["mute"] is not None) or ("deaf" in after_map and after_map["deaf"] is not None):
                 try:
-                    task = asyncio.create_task(self._handle_voice_mod_audit_fallback(entry, dict(after_map)))
-                    self._pending_fallback_tasks.add(task)
-                    task.add_done_callback(self._pending_fallback_tasks.discard)
+                    task = core.spawn_background_task(
+                        self._handle_voice_mod_audit_fallback(entry, dict(after_map)),
+                        name="logger_voice_mod_fallback",
+                    )
+                    if task is not None:
+                        self._pending_fallback_tasks.add(task)
+                        task.add_done_callback(self._pending_fallback_tasks.discard)
                 except RuntimeError:
                     pass
             return
@@ -7745,18 +7779,31 @@ async def _export_audit_log_reverse_extract(
         )
         return
 
-    is_json = (fmt == "json")
-    raw_bytes = await asyncio.to_thread(
-        chat_archive_core.format_audit_extract_json if is_json else chat_archive_core.format_audit_extract_txt,
-        guild.name,
-        target_channel_id,
-        target_channel_name,
-        entries,
-        scanned_count=len(scanned_msgs),
-    )
-    ext = "json" if is_json else "txt"
     tag = str(target_channel_id) if target_channel_id else core.sanitize_attachment_filename(target_channel_name or "channel")
-    fn = core.sanitize_attachment_filename(f"audit_extract_{tag}.{ext}")
+    if fmt == "chat_only":
+        raw_bytes, kept_cnt = await asyncio.to_thread(chat_archive_core.format_audit_chat_only_txt, entries)
+        if kept_cnt == 0:
+            await core.safe_send_response(
+                interaction,
+                content="ℹ️ 감사로그 역추출 결과 중 메타데이터를 제외한 순수 채팅 기록이 없습니다. 전체 기록이 필요하면 `텍스트 리포트 (.txt)` 형식을 선택해 주세요.",
+                ephemeral=True,
+            )
+            return
+        fn = core.sanitize_attachment_filename(f"audit_extract_{tag}_chat_only.txt")
+        fmt_desc = f"채팅기록만 (TXT · 순수 대화 {kept_cnt:,}건)"
+    else:
+        is_json = (fmt == "json")
+        raw_bytes = await asyncio.to_thread(
+            chat_archive_core.format_audit_extract_json if is_json else chat_archive_core.format_audit_extract_txt,
+            guild.name,
+            target_channel_id,
+            target_channel_name,
+            entries,
+            scanned_count=len(scanned_msgs),
+        )
+        ext = "json" if is_json else "txt"
+        fn = core.sanitize_attachment_filename(f"audit_extract_{tag}.{ext}")
+        fmt_desc = ext.upper()
     file = discord.File(io.BytesIO(raw_bytes), filename=fn)
     emb = discord.Embed(
         title="🔎 기존 감사로그 역추출 완료",
@@ -7765,7 +7812,7 @@ async def _export_audit_log_reverse_extract(
             + (f" (`{target_channel_id}`)" if target_channel_id else "")
             + f"\n• **스캔 범위:** {', '.join(scanned_ch_labels)} (`{len(scanned_msgs):,}건`)\n"
             f"• **매칭 기록:** **`{len(entries):,}건`** (첨부 대화록 `{fetched_files}개` 분석)\n"
-            f"• **파일 크기:** `{len(raw_bytes) / 1024:.1f} KB` · **형식:** `{ext.upper()}`\n"
+            f"• **파일 크기:** `{len(raw_bytes) / 1024:.1f} KB` · **형식:** `{fmt_desc}`\n"
             "-# 🔒 민감 시크릿 자동 마스킹 적용 · 관리자 본인에게만 비공개 전송됩니다."
         ),
         color=discord.Color.blurple(),
@@ -7957,6 +8004,12 @@ async def _discover_deleted_channels(
         ),
         reverse=True,
     )
+    expired_gids = [
+        k for k, (ts_val, _) in _DELETED_CHANNELS_SCAN_CACHE.items()
+        if (now_mono - ts_val) >= _DELETED_CHANNELS_CACHE_TTL
+    ]
+    for k in expired_gids:
+        _DELETED_CHANNELS_SCAN_CACHE.pop(k, None)
     if len(_DELETED_CHANNELS_SCAN_CACHE) >= 200 and gid not in _DELETED_CHANNELS_SCAN_CACHE:
         _DELETED_CHANNELS_SCAN_CACHE.pop(next(iter(_DELETED_CHANNELS_SCAN_CACHE)), None)
     _DELETED_CHANNELS_SCAN_CACHE[gid] = (now_mono, results)
@@ -8168,6 +8221,7 @@ class ChatHistoryAuditExtractModal(core.SafeModal, title="🔎 기존 감사로�
             required=True,
             options=[
                 discord.RadioGroupOption(label="📄 텍스트 리포트 (.txt)", value="txt", default=True),
+                discord.RadioGroupOption(label="💬 채팅기록만 (.txt · 순수 대화만)", value="chat_only"),
                 discord.RadioGroupOption(label="🧾 구조화 JSON (.json)", value="json"),
             ],
         )
@@ -8192,7 +8246,7 @@ class ChatHistoryAuditExtractModal(core.SafeModal, title="🔎 기존 감사로�
             lim = int((self.scan_limit.value or "1000").strip())
         except ValueError:
             lim = 1000
-        fmt = "json" if self.format_radio.value == "json" else "txt"
+        fmt = self.format_radio.value if self.format_radio.value in ("txt", "chat_only", "json") else "txt"
         await core.safe_defer(interaction, ephemeral=True, thinking=True)
         await _export_audit_log_reverse_extract(
             interaction,
@@ -8369,10 +8423,16 @@ class ChatArchiveHubView(core.SafeView):
         self.add_item(sel_ch)
 
         # Row 2: 아카이브 저장 제외 채널 선택기
+        excl_defaults = [
+            discord.Object(id=int(cid))
+            for cid in (self.cfg.get("excluded_channel_ids") or [])
+            if str(cid).isdigit() and self.guild and self.guild.get_channel(int(cid))
+        ][:25]
         excl_sel = discord.ui.ChannelSelect(
             placeholder="🚫 아카이브 제외 채널 선택 (여러 개 가능)",
             min_values=0,
             max_values=25,
+            default_values=excl_defaults,
             row=2,
             custom_id="norosi:ChatArchiveHubView:excl_select",
         )
@@ -8507,6 +8567,9 @@ class ChatArchiveHubView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_select_excluded_channels(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, content="❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
         raw_vals = (interaction.data.get("values", []) if isinstance(interaction.data, dict) else []) or []
         excl_ids = [int(v) for v in raw_vals if str(v).isdigit()]
         gid = interaction.guild.id
@@ -8544,10 +8607,16 @@ class ChatArchiveHubView(core.SafeView):
         )
 
     async def _on_refresh(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, content="❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
         await self._refresh_state(interaction.guild.id, guild=interaction.guild)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_toggle_archive(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, content="❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
         gid = interaction.guild.id
         target_on = not bool(self.cfg.get("enabled"))
 
@@ -8563,6 +8632,9 @@ class ChatArchiveHubView(core.SafeView):
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     async def _on_toggle_del_backup(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, content="❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
         gid = interaction.guild.id
         target_bk = not bool(self.cfg.get("auto_backup_on_channel_delete", True))
 
@@ -8581,6 +8653,9 @@ class ChatArchiveHubView(core.SafeView):
         await core.safe_send_modal(interaction, ChatArchiveConfigModal(parent_view=self))
 
     async def _on_purge(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, content="❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
         confirm_view = ChatArchivePurgeConfirmView(guild_id=interaction.guild.id, parent_view=self)
         emb = discord.Embed(
             title="⚠️ 서버 채팅 아카이브 전체 삭제 확인",

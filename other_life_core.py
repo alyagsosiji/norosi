@@ -16,9 +16,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import core
 import other_life_narratives as ol_narratives
 from other_life_endings import (
-    ARCHETYPE_META,
+    ARCHETYPE_META,  # noqa: F401
     ENDINGS,
-    LEGACY_ENDING_MAP,
+    LEGACY_ENDING_MAP,  # noqa: F401
     migrate_legacy_ending_id,
     resolve_ending,
 )
@@ -778,6 +778,22 @@ def apply_life_choice(
         return True, f"📖 {next_age}세의 이야기로 이어집니다.", copy.deepcopy(u), copy.deepcopy(chosen)
 
 
+def _resolve_unlocked_ending_ids(u: Dict[str, Any]) -> set[str]:
+    unlocked = u.get("unlocked_endings") or {}
+    hist_raw = u.get("history") if isinstance(u.get("history"), list) else None
+    raw_keys = unlocked.keys() if isinstance(unlocked, dict) else (unlocked if isinstance(unlocked, list) else [])
+    resolved_keys: set[str] = set()
+    for k in raw_keys:
+        ks = str(k or "").strip()
+        if ks in ENDINGS:
+            resolved_keys.add(ks)
+        else:
+            mk = migrate_legacy_ending_id(ks, hist_raw)
+            if mk and mk in ENDINGS:
+                resolved_keys.add(mk)
+    return resolved_keys
+
+
 def get_other_life_ranking(
     guild_id: int | str,
     limit: int = 10,
@@ -789,19 +805,7 @@ def get_other_life_ranking(
         items = [(u_key, copy.deepcopy(raw)) for u_key, raw in g_map.items() if isinstance(raw, dict)]
     rows: List[Dict[str, Any]] = []
     for u_key, raw in items:
-        unlocked = raw.get("unlocked_endings") or {}
-        hist_raw = raw.get("history") if isinstance(raw.get("history"), list) else None
-        raw_keys = unlocked.keys() if isinstance(unlocked, dict) else (unlocked if isinstance(unlocked, list) else [])
-        resolved_keys = set()
-        for k in raw_keys:
-            ks = str(k or "").strip()
-            if ks in ENDINGS:
-                resolved_keys.add(ks)
-            else:
-                mk = migrate_legacy_ending_id(ks, hist_raw)
-                if mk and mk in ENDINGS:
-                    resolved_keys.add(mk)
-        endings_cnt = len(resolved_keys)
+        endings_cnt = len(_resolve_unlocked_ending_ids(raw))
         lives = max(0, _safe_int(raw.get("lives_completed"), 0))
         best_score = max(0, _safe_int(raw.get("best_score"), 0))
         if lives <= 0 and endings_cnt <= 0:
@@ -874,9 +878,7 @@ def _check_challenge_done(u: Dict[str, Any], ch: Dict[str, Any]) -> bool:
     if "min_lives" in ch:
         return _safe_int(u.get("lives_completed"), 0) >= int(ch["min_lives"])
     if "min_endings" in ch:
-        unlocked = u.get("unlocked_endings") or {}
-        cnt = len(unlocked) if isinstance(unlocked, (dict, list)) else 0
-        return cnt >= int(ch["min_endings"])
+        return len(_resolve_unlocked_ending_ids(u)) >= int(ch["min_endings"])
     if "min_score" in ch:
         return _safe_int(u.get("best_score"), 0) >= int(ch["min_score"])
     req_o = ch.get("origin_id")
@@ -886,11 +888,9 @@ def _check_challenge_done(u: Dict[str, Any], ch: Dict[str, Any]) -> bool:
             continue
         if (not req_o or h.get("origin_id") == req_o) and (not req_c or h.get("career") == req_c):
             return True
-    # Also check unlocked_endings keys which follow `grp_x__<origin>__<career>__...`
-    unlocked = u.get("unlocked_endings") or {}
-    keys = unlocked.keys() if isinstance(unlocked, dict) else (unlocked if isinstance(unlocked, list) else [])
-    for ek in keys:
-        ed = ENDINGS.get(str(ek))
+    # Also check unlocked_endings keys (migrating legacy ending IDs)
+    for ek in _resolve_unlocked_ending_ids(u):
+        ed = ENDINGS.get(ek)
         if isinstance(ed, dict):
             if (not req_o or ed.get("origin_id") == req_o) and (not req_c or ed.get("career") == req_c):
                 return True

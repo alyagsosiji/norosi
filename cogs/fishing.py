@@ -1159,7 +1159,7 @@ class FishingCastView(core.SafeView):
                         return
                     sess.bite_started_at = time.monotonic()
                     sess.updated_at = sess.bite_started_at
-                    sess.expire_task = asyncio.create_task(_on_bite_expire())
+                    sess.expire_task = core.spawn_background_task(_on_bite_expire(), name="fishing_bite_expire")
             except asyncio.CancelledError:
                 return
             except Exception as ex:
@@ -1167,7 +1167,7 @@ class FishingCastView(core.SafeView):
 
         async with sess.lock:
             if sess.cast_seq == my_seq and sess.phase == "waiting_bite":
-                sess.wait_task = asyncio.create_task(_wait_and_bite())
+                sess.wait_task = core.spawn_background_task(_wait_and_bite(), name="fishing_wait_bite")
 
     @discord.ui.button(label="당겨", style=discord.ButtonStyle.secondary, disabled=True, row=2)
     async def btn_pull(self, interaction: discord.Interaction, button: discord.ui.Button):

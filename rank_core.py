@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import datetime
 import io
-import math
 import os
 import re
 import time

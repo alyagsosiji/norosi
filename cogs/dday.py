@@ -1292,7 +1292,11 @@ class NotifyDndTimeModal(core.SafeModal, title="🌙 방해금지(DND) 시간 �
         self.parent_view = parent_view
         cur = parent_view.dnd if isinstance(parent_view.dnd, dict) else {}
         if cur.get("enabled"):
-            self.dnd_input.default = f"{int(cur.get('start_hour', 23)):02d}~{int(cur.get('end_hour', 8)):02d}"
+            s_h = int(cur.get("start_hour", 23))
+            s_m = int(cur.get("start_minute", 0) or 0)
+            e_h = int(cur.get("end_hour", 8))
+            e_m = int(cur.get("end_minute", 0) or 0)
+            self.dnd_input.default = f"{s_h:02d}:{s_m:02d}~{e_h:02d}:{e_m:02d}" if (s_m or e_m) else f"{s_h:02d}~{e_h:02d}"
         else:
             self.dnd_input.default = "OFF"
 
@@ -1313,6 +1317,8 @@ class NotifyDndTimeModal(core.SafeModal, title="🌙 방해금지(DND) 시간 �
                 int(parsed["start_hour"]),
                 int(parsed["end_hour"]),
                 interaction.user.display_name,
+                start_minute=int(parsed.get("start_minute", 0) or 0),
+                end_minute=int(parsed.get("end_minute", 0) or 0),
             )
         self.parent_view.dnd = updated_dnd
         self.parent_view._rebuild()
@@ -4961,7 +4967,7 @@ class DDayCog(commands.Cog):
                                 pass
                     muted_member_ids.clear()
 
-        task = asyncio.create_task(run_pomodoro_cycle())
+        task = core.spawn_background_task(run_pomodoro_cycle(), name=f"pomodoro:{key}")
         core.ACTIVE_POMODORO_TASKS[key] = {"task": task, "voice_channel": target_vc, "muted_member_ids": muted_member_ids}
 
     @app_commands.command(
@@ -5327,7 +5333,7 @@ class DDayCog(commands.Cog):
                                 pass
                     muted_member_ids.clear()
 
-        task = asyncio.create_task(run_hardcore_cycle())
+        task = core.spawn_background_task(run_hardcore_cycle(), name=f"hardcore_study:{key}")
         info_dict["task"] = task
         core.ACTIVE_HARDCORE_STUDY_TASKS[key] = info_dict
 
@@ -5392,7 +5398,7 @@ class DDayCog(commands.Cog):
             deleted = await asyncio.to_thread(_del_bday)
             if deleted:
                 try:
-                    asyncio.create_task(refresh_posted_birthday_boards(self.bot, guild_id=guild.id))
+                    core.spawn_background_task(refresh_posted_birthday_boards(self.bot, guild_id=guild.id), name=f"bday_refresh:{guild.id}")
                 except Exception:
                     pass
                 await interaction.followup.send(
@@ -5429,7 +5435,7 @@ class DDayCog(commands.Cog):
 
             data = await asyncio.to_thread(_reg_bday)
             try:
-                asyncio.create_task(refresh_posted_birthday_boards(self.bot, guild_id=guild.id))
+                core.spawn_background_task(refresh_posted_birthday_boards(self.bot, guild_id=guild.id), name=f"bday_refresh:{guild.id}")
             except Exception:
                 pass
         else:
@@ -5683,7 +5689,7 @@ class BirthdayRegisterModal(core.SafeModal, title="🎂 이 서버 내 생일 �
             posted_rec = posts.get(str(guild.id)) if isinstance(posts.get(str(guild.id)), dict) else None
             posted_mid = int(posted_rec.get("message_id", 0) or 0) if posted_rec else 0
             if client is not None and (edited_public_msg_id is None or posted_mid != edited_public_msg_id):
-                asyncio.create_task(refresh_posted_birthday_boards(client, guild_id=guild.id))
+                core.spawn_background_task(refresh_posted_birthday_boards(client, guild_id=guild.id), name=f"bday_refresh:{guild.id}")
         except Exception:
             pass
         try:
@@ -6008,7 +6014,7 @@ class BirthdayBoardView(core.SafeView):
             try:
                 client = getattr(interaction, "client", None)
                 if client is not None:
-                    asyncio.create_task(refresh_posted_birthday_boards(client, guild_id=guild.id))
+                    core.spawn_background_task(refresh_posted_birthday_boards(client, guild_id=guild.id), name=f"bday_refresh:{guild.id}")
             except Exception:
                 pass
             await interaction.followup.send(
@@ -6065,7 +6071,7 @@ class BirthdayBoardView(core.SafeView):
         try:
             client = getattr(interaction, "client", None)
             if client is not None:
-                asyncio.create_task(refresh_posted_birthday_boards(client, guild_id=guild.id))
+                core.spawn_background_task(refresh_posted_birthday_boards(client, guild_id=guild.id), name=f"bday_refresh:{guild.id}")
         except Exception:
             pass
         t_label = core.BIRTHDAY_BOARD_THEMES.get(new_theme, {}).get("label", new_theme)
@@ -6477,6 +6483,12 @@ class PostedBirthdayBoardView(core.SafeView):
         arm_map = self._confirm_bday_del_until
         arm_key = (guild.id, interaction.user.id)
         if now_m > float(arm_map.get(arm_key, 0.0) or 0.0):
+            if len(arm_map) > 500:
+                expired_keys = [k for k, ts_val in arm_map.items() if now_m > float(ts_val or 0.0)]
+                for k in expired_keys:
+                    arm_map.pop(k, None)
+                if len(arm_map) > 500:
+                    arm_map.pop(next(iter(arm_map)), None)
             arm_map[arm_key] = now_m + 15.0
             await core.safe_send_response(
                 interaction,
@@ -6540,6 +6552,15 @@ class PostedBirthdayBoardView(core.SafeView):
                 ephemeral=True,
             )
             return
+        if len(self._guild_refresh_ts) > 500:
+            expired_gids = [
+                k for k, ts_val in self._guild_refresh_ts.items()
+                if (now_m - float(ts_val or 0.0)) >= self._REFRESH_COOLDOWN_SEC
+            ]
+            for k in expired_gids:
+                self._guild_refresh_ts.pop(k, None)
+            if len(self._guild_refresh_ts) > 500:
+                self._guild_refresh_ts.pop(next(iter(self._guild_refresh_ts)), None)
         self._guild_refresh_ts[guild.id] = now_m
         await core.safe_defer(interaction)
 
@@ -6715,13 +6736,19 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
         if selected_mode not in ("both", "dm", "channel"):
             selected_mode = "both"
 
-        def _add_modal_rem() -> dict:
+        def _add_modal_rem() -> tuple[dict | None, bool]:
             with core._DATA_LOCK:
                 data = core.load_data()
                 reminders = data.get("reminders")
                 if not isinstance(reminders, list):
                     reminders = []
                     data["reminders"] = reminders
+                user_pending = sum(
+                    1 for r in reminders
+                    if isinstance(r, dict) and r.get("user_id") == interaction.user.id
+                )
+                if user_pending >= 25:
+                    return None, False
                 reminders.append({
                     "id": rem_id,
                     "user_id": interaction.user.id,
@@ -6735,9 +6762,16 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
                     "created_at": core.get_now_datetime_str()
                 })
                 core.save_data(data)
-                return data
+                return data, True
 
-        data = await asyncio.to_thread(_add_modal_rem)
+        data, added = await asyncio.to_thread(_add_modal_rem)
+        if not added or data is None:
+            await core.safe_send_response(
+                interaction,
+                "❌ 개인 알림은 동시에 최대 25개까지 예약할 수 있습니다. 완료되거나 불필요한 알림을 삭제한 뒤 다시 시도해 주세요.",
+                ephemeral=True,
+            )
+            return
         self.hub_view.data = data
         self.hub_view.update_select()
         await core.safe_edit_response(interaction, embed=self.hub_view.build_embed(), view=self.hub_view)

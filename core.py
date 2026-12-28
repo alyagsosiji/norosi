@@ -9,7 +9,6 @@ import math
 import random
 import socket
 import ipaddress
-import colorsys
 import calendar
 import asyncio
 import datetime

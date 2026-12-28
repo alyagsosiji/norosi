@@ -2068,7 +2068,6 @@ class TestContentAndFunctionalErrorRegressions(unittest.TestCase):
             gacha,
             help as help_cog,
             music,
-            other_life,
             routine,
             stats as stats_cog,
         )
@@ -4241,7 +4240,6 @@ class TestFishingBanners(unittest.TestCase):
         import re
         import types
         from unittest.mock import AsyncMock, MagicMock, patch
-        import discord
         from discord import app_commands
         import bot as bot_mod
         import core
@@ -9854,6 +9852,7 @@ class TestFishingBanners(unittest.TestCase):
             with (
                 patch.object(player, "ensure_connected", side_effect=_fake_ensure_connected),
                 patch.object(core, "resolve_voice_stream", side_effect=_fake_resolve),
+                patch.object(core, "is_safe_external_url", return_value=True),
                 patch.object(core, "get_ffmpeg_executable", return_value="ffmpeg"),
                 patch.object(core, "ensure_opus_loaded", return_value=True),
                 patch.object(discord, "FFmpegPCMAudio", side_effect=_FakeSource),
@@ -10466,7 +10465,7 @@ class TestFishingBanners(unittest.TestCase):
         import asyncio
         import time
         import types
-        from unittest.mock import AsyncMock, MagicMock, patch
+        from unittest.mock import AsyncMock, patch
         import discord
         import core
         import bot as bot_mod
@@ -11508,7 +11507,6 @@ class TestFishingBanners(unittest.TestCase):
     def test_chat_archive_export_deleted_channel_audit_extract_and_admin_only(self):
         import asyncio
         import datetime
-        import io
         import json
         import os
         import tempfile
@@ -12395,6 +12393,580 @@ class TestFishingBanners(unittest.TestCase):
         self.assertEqual(amap.get("deaf"), False)
         self.assertEqual(bmap.get("mute"), False)
         self.assertEqual(bmap.get("deaf"), True)
+
+
+class TestFullCodebaseAuditRemediations(unittest.TestCase):
+    def test_security_ssrf_github_url_dashboard_api_and_music_playlist_url(self):
+        import asyncio
+        import os
+        import tempfile
+        import types
+        from unittest.mock import patch
+        import bot as bot_mod
+        import core
+        from cogs import music as music_cog
+
+        # 1) SSRF blocks CGNAT 100.64.0.0/10 and loopback
+        self.assertFalse(core.is_safe_external_url("http://100.64.0.1/a"))
+        self.assertFalse(core.is_safe_external_url("http://127.0.0.1/"))
+
+        # 2) _sanitize_github_url checks exact hostname
+        self.assertEqual(
+            bot_mod.NorosiBot._sanitize_github_url("https://github.com.evil.com/a/b"),
+            "https://github.com",
+        )
+        self.assertEqual(
+            bot_mod.NorosiBot._sanitize_github_url("https://github.com/alyagsosiji/norosi"),
+            "https://github.com/alyagsosiji/norosi",
+        )
+
+        # 3) Owner dashboard API blocks non-loopback & proxied access when token unset, strips snapshot disk path
+        fake_bot = bot_mod.NorosiBot.__new__(bot_mod.NorosiBot)
+        fake_bot._check_web_rate_limit = lambda *a, **kw: True
+
+        async def _run():
+            with patch.dict(os.environ, {"OWNER_DASHBOARD_TOKEN": "", "OWNER_DASHBOARD_ALLOW_OPEN": ""}):
+                req_remote = types.SimpleNamespace(headers={}, remote="203.0.113.5")
+                resp_remote = await fake_bot.handle_owner_dashboard_api(req_remote)
+                self.assertEqual(resp_remote.status, 403)
+
+                req_proxy = types.SimpleNamespace(
+                    headers={"X-Forwarded-For": "203.0.113.5"},
+                    remote="127.0.0.1",
+                )
+                resp_proxy = await fake_bot.handle_owner_dashboard_api(req_proxy)
+                self.assertEqual(resp_proxy.status, 403)
+
+        asyncio.run(_run())
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            snap_file = os.path.join(tmp_dir, "snap_20261227_000000.json.gz")
+            with open(snap_file, "wb") as fp:
+                fp.write(b"fake")
+            orig_snap_dir = getattr(core, "BACKUP_DIR", None)
+            try:
+                if orig_snap_dir is not None:
+                    core.BACKUP_DIR = tmp_dir
+                with patch.object(
+                    core,
+                    "list_db_snapshots",
+                    return_value=[{"filename": "snap_20261227_000000.json.gz", "path": snap_file, "size_bytes": 4, "mtime": 1.0}],
+                ):
+                    payload = core.build_owner_web_dashboard_payload({})
+                latest = payload.get("snapshots", {}).get("latest")
+                self.assertIsInstance(latest, dict)
+                self.assertNotIn("path", latest)
+            finally:
+                if orig_snap_dir is not None:
+                    core.BACKUP_DIR = orig_snap_dir
+
+        # 4) Playlist URL validator checks exact hostname and SSRF
+        self.assertFalse(music_cog._is_allowed_music_playlist_url("https://evil.com/youtube.com/playlist"))
+        self.assertFalse(music_cog._is_allowed_music_playlist_url("http://127.0.0.1/youtube.com"))
+        with patch.object(core, "is_safe_external_url", return_value=True):
+            self.assertTrue(music_cog._is_allowed_music_playlist_url("https://www.youtube.com/playlist?list=PL123"))
+
+    def test_persistence_merge_todo_grass_dnd_minutes_and_reminder_parser(self):
+        import datetime
+        import os
+        import tempfile
+        import core
+
+        # 1) _merge_local_and_remote preserves all 9 previously omitted keys
+        local = {
+            "chat_archive_configs": {"123": {"enabled": True}},
+            "guild_feature_toggles": {"123": {"attendance": False}},
+            "blacklist": {"users": {"99": {"reason": "spam"}}, "guilds": {}},
+            "github_webhook_configs": {"123": {"channel_id": 456}},
+            "guild_settings": {"123": {"default_category_id": 789}},
+            "guild_music_prefs": {"123": {"channel_id": 321}},
+            "ops_metrics": {"usage": {"2026-12-27": {"cmd": 5}}, "errors": {"2026-12-27": 1}},
+            "fishing_tournaments": {"123": {"active": {"id": "t1"}}},
+            "fishing_boss_raids": {"123": {"active": {"hp": 100}}},
+        }
+        merged = core._merge_local_and_remote(local, {"ddays": {}})
+        for k, expected in local.items():
+            self.assertIn(k, merged, f"missing merged key: {k}")
+            if k == "blacklist":
+                self.assertEqual(merged[k]["users"], expected["users"])
+            elif k == "ops_metrics":
+                self.assertEqual(merged[k]["usage"], expected["usage"])
+                self.assertEqual(merged[k]["errors"], expected["errors"])
+            else:
+                self.assertEqual(merged[k], expected)
+
+        # 2) Todo galaxy grass preserves today's completed count after clearing done tasks
+        today_s = core.get_today_str()
+        todo = {"tasks": [{"text": "공부", "done": False}], "history": {}}
+        core.sync_todo_history_today(todo, cleared_done_delta=2)
+        self.assertEqual(todo["history"][today_s]["done"], 2)
+        self.assertEqual(todo["history"][today_s]["cleared_done"], 2)
+        core.sync_todo_history_today(todo)
+        self.assertEqual(todo["history"][today_s]["done"], 2)
+        self.assertEqual(todo["history"][today_s]["cleared_done"], 2)
+        bar, stats_or_cnt = core.get_todo_galaxy_grass({"todo": todo})
+        self.assertIsInstance(bar, str)
+        self.assertGreaterEqual(int(stats_or_cnt if isinstance(stats_or_cnt, int) else 2), 2)
+
+        # 3) DND minutes support & boundary checks
+        ok, parsed, _ = core.parse_dnd_window_text("22:30~08:15")
+        self.assertTrue(ok)
+        self.assertEqual(parsed["start_hour"], 22)
+        self.assertEqual(parsed["start_minute"], 30)
+        self.assertEqual(parsed["end_hour"], 8)
+        self.assertEqual(parsed["end_minute"], 15)
+
+        orig_data_file = core.DATA_FILE
+        orig_cache = core._DATA_CACHE
+        orig_fb = getattr(core, "FIREBASE_URL", "")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            try:
+                core.DATA_FILE = os.path.join(tmp_dir, "data.json")
+                core._DATA_CACHE = None
+                if hasattr(core, "FIREBASE_URL"):
+                    core.FIREBASE_URL = ""
+                core.set_user_notify_dnd(99001, True, 22, 8, "Tester", start_minute=30, end_minute=15)
+                d = core.load_data()
+                tz = core.KST
+                self.assertFalse(core.is_in_user_dnd_window(d, 99001, datetime.datetime(2026, 12, 27, 22, 29, tzinfo=tz)))
+                self.assertTrue(core.is_in_user_dnd_window(d, 99001, datetime.datetime(2026, 12, 27, 22, 30, tzinfo=tz)))
+                self.assertTrue(core.is_in_user_dnd_window(d, 99001, datetime.datetime(2026, 12, 28, 8, 14, tzinfo=tz)))
+                self.assertFalse(core.is_in_user_dnd_window(d, 99001, datetime.datetime(2026, 12, 28, 8, 15, tzinfo=tz)))
+            finally:
+                core.DATA_FILE = orig_data_file
+                core._DATA_CACHE = orig_cache
+                if hasattr(core, "FIREBASE_URL"):
+                    core.FIREBASE_URL = orig_fb
+
+        # 4) Natural reminder parser rejects invalid clock/date expressions cleanly
+        dt_bad1, err1 = core.parse_natural_reminder_time("25:99")
+        self.assertIsNone(dt_bad1)
+        self.assertTrue(err1)
+        dt_bad2, err2 = core.parse_natural_reminder_time("2026-02-31 10:00")
+        self.assertIsNone(dt_bad2)
+        self.assertTrue(err2)
+
+    def test_v2_engine_and_suggestion_attachment_safety(self):
+        import types
+        import discord
+        import core
+        from cogs import stats as stats_cog
+
+        # 1) flatten_v2_action_rows unwraps type 25 overflow menu & converts style int -> ButtonStyle
+        msg_raw = types.SimpleNamespace(
+            components=[
+                {
+                    "type": 17,
+                    "components": [
+                        {
+                            "type": 1,
+                            "components": [
+                                {"type": 2, "style": 3, "label": "저장", "custom_id": "btn_save"},
+                                {
+                                    "type": 25,
+                                    "groups": [
+                                        {
+                                            "label": "더보기",
+                                            "components": [
+                                                {"type": 26, "label": "설정", "custom_id": "btn_cfg"},
+                                            ],
+                                        }
+                                    ],
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ]
+        )
+        rows = core.flatten_v2_action_rows(msg_raw)
+        flat_children = [c for r in rows for c in getattr(r, "children", [])]
+        btn_save = next((c for c in flat_children if getattr(c, "custom_id", "") == "btn_save"), None)
+        btn_cfg = next((c for c in flat_children if getattr(c, "custom_id", "") == "btn_cfg"), None)
+        self.assertIsNotNone(btn_save)
+        self.assertEqual(btn_save.style, discord.ButtonStyle.success)
+        self.assertIsNotNone(btn_cfg)
+
+        # 2) reconstruct_compat_embed_from_v2 avoids duplicating ### field headers & traverses Collapsible(type 24)
+        msg_v2 = types.SimpleNamespace(
+            components=[
+                {
+                    "type": 17,
+                    "accent_color": 0x38BDF8,
+                    "components": [
+                        {"type": 10, "content": "## 제목 테스트\n본문 내용"},
+                        {"type": 10, "content": "### 필드A\n필드값A"},
+                        {
+                            "type": 24,
+                            "items": [
+                                {
+                                    "label": "숨김필드",
+                                    "components": [{"type": 10, "content": "숨김값"}],
+                                }
+                            ],
+                        },
+                    ],
+                }
+            ]
+        )
+        compat = core.reconstruct_compat_embed_from_v2(msg_v2)
+        self.assertIsNotNone(compat)
+        field_names = [f.name for f in compat.fields]
+        self.assertIn("필드A", field_names)
+        self.assertIn("숨김필드", field_names)
+        self.assertNotIn("### 필드A", compat.description or "")
+
+        # 3) build_v2_edit_kwargs with view=None on existing V2 message keeps buttonless _V2EmbedCardView
+        v2_msg = types.SimpleNamespace(flags=types.SimpleNamespace(value=32768))
+        emb = discord.Embed(title="유지 테스트", description="내용")
+        edit_kw = core.build_v2_edit_kwargs(embed=emb, view=None, message=v2_msg)
+        self.assertIsInstance(edit_kw.get("view"), core._V2EmbedCardView)
+        self.assertTrue(edit_kw["view"].to_components())
+
+        # 4) SuggestionResultV2View routes .log to TextDisplay and .png to MediaGallery
+        def _collect_types(comps):
+            found = []
+            for item in comps:
+                t = item.get("type") if isinstance(item, dict) else getattr(getattr(item, "type", None), "value", None)
+                found.append(t)
+                sub = item.get("components") if isinstance(item, dict) else getattr(item, "children", None)
+                if sub:
+                    found.extend(_collect_types(sub))
+            return found
+
+        v_log = stats_cog.SuggestionResultV2View(
+            {
+                "id": "SG-1",
+                "title": "로그 첨부",
+                "content": "테스트 본문",
+                "attachment_name": "error.log",
+                "attachment_url": "https://cdn.discordapp.com/attachments/1/2/error.log",
+            }
+        )
+        self.assertNotIn(12, _collect_types(v_log.to_components()))
+
+        v_png = stats_cog.SuggestionResultV2View(
+            {
+                "id": "SG-2",
+                "title": "이미지 첨부",
+                "content": "테스트 본문",
+                "attachment_name": "shot.png",
+                "attachment_url": "https://cdn.discordapp.com/attachments/1/2/shot.png",
+            }
+        )
+        self.assertIn(12, _collect_types(v_png.to_components()))
+
+    def test_logger_category_exclusion_and_chat_archive_hardening(self):
+        import json
+        import os
+        import stat
+        import tempfile
+        import time
+        import types
+        import chat_archive_core
+        from cogs import logger as logger_cog
+
+        orig_db = chat_archive_core.CHAT_ARCHIVE_DB_PATH
+        orig_init = set(chat_archive_core._INITIALIZED_DB_PATHS)
+        orig_counts = dict(chat_archive_core._insert_counts)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            try:
+                db_path = os.path.join(tmp_dir, "arch.sqlite3")
+                chat_archive_core.CHAT_ARCHIVE_DB_PATH = db_path
+                chat_archive_core._INITIALIZED_DB_PATHS.clear()
+                chat_archive_core._insert_counts.clear()
+
+                now_ts = int(time.time())
+                chat_archive_core.record_message(
+                    guild_id=10,
+                    channel_id=100,
+                    channel_name="general",
+                    message_id=1,
+                    author_id=500,
+                    author_name="alice",
+                    author_display_name="Alice",
+                    is_bot=False,
+                    content="literal 100%_match test",
+                    created_at=now_ts,
+                )
+                chat_archive_core.record_message(
+                    guild_id=10,
+                    channel_id=100,
+                    channel_name="general",
+                    message_id=2,
+                    author_id=500,
+                    author_name="alice",
+                    author_display_name="Alice",
+                    is_bot=False,
+                    content="literal 100XXmatch test",
+                    created_at=now_ts + 1,
+                )
+
+                # 1) 0o600 DB permissions
+                mode = stat.S_IMODE(os.stat(db_path).st_mode)
+                self.assertEqual(mode, 0o600)
+
+                # 2) Escaped LIKE wildcards
+                hits = chat_archive_core.query_archived_messages(10, 100, keyword="100%_match")
+                self.assertEqual([m["message_id"] for m in hits], [1])
+
+                # 3) _walk_v2_component_texts traverses type 24 Collapsible items
+                extracted = chat_archive_core._walk_v2_component_texts(
+                    [{"type": 24, "items": [{"label": "섹션", "components": [{"type": 10, "content": "collapsible body"}]}]}]
+                )
+                self.assertIn("collapsible body", extracted)
+
+                # 4) format_transcript_json respects max_bytes
+                big_msgs = [
+                    {
+                        "message_id": i,
+                        "author_name": "u",
+                        "author_display_name": "User",
+                        "content": "가" * 120,
+                        "created_at": now_ts + i,
+                    }
+                    for i in range(60)
+                ]
+                raw_json = chat_archive_core.format_transcript_json(
+                    "G", "general", 100, big_msgs, max_bytes=4500
+                )
+                self.assertLessEqual(len(raw_json), 4500)
+                parsed_json = json.loads(raw_json.decode("utf-8"))
+                self.assertTrue(parsed_json.get("truncated"))
+                self.assertIn("messages", parsed_json)
+
+                # 5) format_audit_chat_only_txt extracts pure text
+                pure_bytes, kept_cnt = chat_archive_core.format_audit_chat_only_txt(
+                    [
+                        {"created_at_kst": "2026-12-27 12:00", "text": "안녕하세요 테스트"},
+                        {"created_at_kst": "2026-12-27 12:01", "text": ""},
+                    ]
+                )
+                self.assertEqual(kept_cnt, 1)
+                self.assertIn("안녕하세요 테스트", pure_bytes.decode("utf-8"))
+
+                # 6) category_id & parent_category_id exclusions in is_channel_archived
+                cfg_data = {}
+                chat_archive_core.set_archive_config(
+                    cfg_data, 10, enabled=True, excluded_channel_ids=[777]
+                )
+                self.assertFalse(
+                    chat_archive_core.is_channel_archived(10, 200, None, cfg_data, category_id=777)
+                )
+                self.assertFalse(
+                    chat_archive_core.is_channel_archived(10, 300, 200, cfg_data, parent_category_id=777)
+                )
+                self.assertTrue(
+                    chat_archive_core.is_channel_archived(10, 201, None, cfg_data, category_id=888)
+                )
+
+                # 7) LoggerCog._is_configured_log_channel excludes category & thread parent category
+                cog = logger_cog.LoggerCog(types.SimpleNamespace())
+                ch_in_cat = types.SimpleNamespace(id=200, category_id=777, parent=None)
+                th_in_cat = types.SimpleNamespace(id=300, category_id=None, parent=ch_in_cat)
+                ch_other = types.SimpleNamespace(id=201, category_id=888, parent=None)
+                guild_map = {200: ch_in_cat, 300: th_in_cat, 201: ch_other}
+                fake_guild = types.SimpleNamespace(
+                    id=10,
+                    get_channel_or_thread=lambda cid: guild_map.get(cid),
+                    get_channel=lambda cid: guild_map.get(cid),
+                )
+                log_data = {"server_logs": {"10": {"excluded_channel_ids": [777]}}}
+                self.assertTrue(cog._is_configured_log_channel(fake_guild, log_data, 200))
+                self.assertTrue(cog._is_configured_log_channel(fake_guild, log_data, 300))
+                self.assertFalse(cog._is_configured_log_channel(fake_guild, log_data, 201))
+            finally:
+                chat_archive_core.CHAT_ARCHIVE_DB_PATH = orig_db
+                chat_archive_core._INITIALIZED_DB_PATHS.clear()
+                chat_archive_core._INITIALIZED_DB_PATHS.update(orig_init)
+                chat_archive_core._insert_counts.clear()
+                chat_archive_core._insert_counts.update(orig_counts)
+
+    def test_cogs_core_audit_remediations(self):
+        import datetime
+        import os
+        import tempfile
+        import time
+        import types
+        from unittest.mock import patch
+        import core
+        import fishing_core
+        import genshin_core
+        import hsr_core
+        import life_core
+        import other_life_core
+        import rank_core
+        import sns_embed_core
+        import ticket_core
+        from cogs import gacha as gacha_cog
+
+        # 1) Proseka _build_proseka_profile_payload reads user_profiles (not users)
+        fake_data = {
+            "user_profiles": {"42": {"crystals": 1234, "oshi": "하츠네 미쿠", "liked_music": [], "attendance": {}}},
+            "users": {"42": {"crystals": 9999, "oshi": "WRONG"}},
+            "gacha_users": {core.GLOBAL_GACHA_BUCKET: {"42": {"cards": {}}}},
+            "guild_attendance": {},
+        }
+        fake_user = types.SimpleNamespace(id=42, display_name="MikuFan", name="mikufan", display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/a.png"))
+        with patch.object(core, "get_cached_data_ro", return_value=fake_data):
+            emb, _ = gacha_cog._build_proseka_profile_payload(1, fake_user)
+        emb_txt = (emb.description or "") + " " + " ".join(f.value for f in emb.fields)
+        self.assertIn("1,234", emb_txt)
+        self.assertIn("하츠네 미쿠", emb_txt)
+        self.assertNotIn("WRONG", emb_txt)
+
+        # 2) Genshin & HSR shop redemption passes grant_currency=False
+        orig_df, orig_c = core.DATA_FILE, core._DATA_CACHE
+        orig_fb = getattr(core, "FIREBASE_URL", "")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            try:
+                core.DATA_FILE = os.path.join(tmp_dir, "shop.json")
+                core._DATA_CACHE = None
+                if hasattr(core, "FIREBASE_URL"):
+                    core.FIREBASE_URL = ""
+
+                gi_cat = genshin_core.get_genshin_shop_catalog()
+                if gi_cat.get("chars"):
+                    gi_char = gi_cat["chars"][0]
+                    d = core.load_data()
+                    gi_u = genshin_core.ensure_genshin_user(d, 1, 77)
+                    gi_u["starglitter"] = 40
+                    gi_u["stardust"] = 0
+                    gi_u["items"] = {gi_char["id"]: {**gi_char, "count": 1, "constellation": 0}}
+                    core.save_data(d)
+                    ok, _, after_gi = genshin_core.purchase_genshin_shop_item(1, 77, f"buy_char:{gi_char['id']}")
+                    self.assertTrue(ok)
+                    self.assertEqual(after_gi["starglitter"], 6)
+                    self.assertEqual(after_gi["stardust"], 0)
+
+                hsr_cat = hsr_core.get_hsr_shop_catalog()
+                if hsr_cat.get("chars"):
+                    hsr_char = hsr_cat["chars"][0]
+                    d = core.load_data()
+                    hsr_u = hsr_core.ensure_hsr_user(d, 1, 77)
+                    hsr_u["starlight"] = 150
+                    hsr_u["embers"] = 0
+                    hsr_u["items"] = {hsr_char["id"]: {**hsr_char, "count": 1, "eidolon": 0}}
+                    core.save_data(d)
+                    ok, _, after_hsr = hsr_core.purchase_hsr_shop_item(1, 77, f"buy_char:{hsr_char['id']}")
+                    self.assertTrue(ok)
+                    self.assertEqual(after_hsr["starlight"], 10)
+                    self.assertEqual(after_hsr["embers"], 0)
+
+                # 6) ticket_core.register_ticket persists custom metadata
+                rec = ticket_core.register_ticket(
+                    1,
+                    202,
+                    77,
+                    "Tester",
+                    "문의 제목",
+                    "내용",
+                    ticket_no=5,
+                    category_label="버그 제보",
+                    staff_ping_text="<@&999>",
+                    image_filenames=["a.png"],
+                    file_filenames=["b.txt"],
+                )
+                self.assertEqual(rec["category_label"], "버그 제보")
+                self.assertEqual(rec["staff_ping_text"], "<@&999>")
+                self.assertEqual(rec["image_filenames"], ["a.png"])
+                self.assertEqual(rec["file_filenames"], ["b.txt"])
+            finally:
+                core.DATA_FILE, core._DATA_CACHE = orig_df, orig_c
+                if hasattr(core, "FIREBASE_URL"):
+                    core.FIREBASE_URL = orig_fb
+
+        # 3) life_core.consume_attendance_life_bonus preserves gold_bonus dish (rare_bonus=0)
+        future_ts = time.time() + 3600
+        life_data = {
+            "life_users": {
+                "1": {
+                    "77": {
+                        "active_buffs": [
+                            {
+                                "name": "골드 구이",
+                                "expires_at": future_ts,
+                                "attendance_bonus": 20,
+                                "rare_bonus": 0.0,
+                                "gold_bonus": 0.25,
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+        bonus, _ = life_core.consume_attendance_life_bonus(life_data, 1, 77)
+        self.assertEqual(bonus, 20)
+        rem_buffs = life_data["life_users"]["1"]["77"]["active_buffs"]
+        self.assertEqual(len(rem_buffs), 1)
+        self.assertEqual(rem_buffs[0]["attendance_bonus"], 0)
+        self.assertEqual(rem_buffs[0]["gold_bonus"], 0.25)
+
+        # 4) other_life_core._check_challenge_done recognizes migrated legacy ending IDs
+        legacy_key = next(iter(other_life_core.LEGACY_ENDING_MAP))
+        mapped_id = other_life_core.LEGACY_ENDING_MAP[legacy_key]
+        mapped_meta = other_life_core.ENDINGS[mapped_id]
+        fake_ol_u = {"unlocked_endings": {legacy_key: 1}, "history": []}
+        self.assertTrue(
+            other_life_core._check_challenge_done(
+                fake_ol_u,
+                {"origin_id": mapped_meta["origin_id"], "career": mapped_meta["career"]},
+            )
+        )
+        self.assertTrue(other_life_core._check_challenge_done(fake_ol_u, {"min_endings": 1}))
+
+        # 5) sns_embed_core._sanitize_discord_url preserves signed percent-escapes
+        signed_url = "https://cdn.discordapp.com/attachments/1/2/pic.png?ex=abc&sig=a%2Fb%2Bc%3D"
+        cleaned_url = sns_embed_core._sanitize_discord_url(signed_url)
+        self.assertIn("%2F", cleaned_url)
+        self.assertIn("%2B", cleaned_url)
+        self.assertIn("%3D", cleaned_url)
+
+        # 7) rank_core attachment spam & solo/deaf voice pause
+        chat_tracker = rank_core.ChatAntiSpamTracker(cooldown_sec=10.0)
+        ok1, _, _ = chat_tracker.check_and_record(1, 77, "", has_attachment=True, now=100.0)
+        ok2, reason2, _ = chat_tracker.check_and_record(1, 77, "", has_attachment=True, now=115.0)
+        self.assertTrue(ok1)
+        self.assertFalse(ok2)
+        self.assertEqual(reason2, "attachment_cooldown")
+
+        m_human_solo = types.SimpleNamespace(id=1, bot=False, voice=types.SimpleNamespace(self_deaf=False, deaf=False))
+        m_bot = types.SimpleNamespace(id=2, bot=True, voice=types.SimpleNamespace(self_deaf=False, deaf=False))
+        m_deaf = types.SimpleNamespace(id=3, bot=False, voice=types.SimpleNamespace(self_deaf=True, deaf=False))
+        vc_solo = types.SimpleNamespace(id=50, category_id=None, members=[m_human_solo, m_bot])
+        vc_pair_deaf = types.SimpleNamespace(id=51, category_id=None, members=[m_human_solo, m_deaf])
+        self.assertFalse(rank_core.VoiceSessionTracker.is_member_voice_eligible(m_human_solo, vc_solo))
+        self.assertFalse(rank_core.VoiceSessionTracker.is_member_voice_eligible(m_deaf, vc_pair_deaf))
+
+        # 8) fishing_core tank non-retroactive feed buff & custom tournament anti-farm guard
+        t0 = datetime.datetime(2026, 12, 27, 10, 0, tzinfo=core.KST)
+        t1 = datetime.datetime(2026, 12, 27, 12, 0, tzinfo=core.KST)
+        u_tank = {
+            "tank": [{"rarity": 1, "is_trophy": False, "variant": None}],
+            "last_tank_collect": t0.isoformat(),
+            "tank_feed_buff_until": None,
+            "tank_banked_gold": 0,
+        }
+        before_pending, base_rate = fishing_core.get_tank_pending_gold(u_tank, now=t1)
+        fishing_core._accrue_tank_pending_to_bank(u_tank, now=t1)
+        u_tank["tank_feed_buff_until"] = (t1 + datetime.timedelta(hours=2)).isoformat()
+        after_pending, boosted_rate = fishing_core.get_tank_pending_gold(u_tank, now=t1)
+        self.assertEqual(after_pending, before_pending)
+        self.assertGreater(boosted_rate, base_rate)
+
+        t_data = {}
+        tourney = {
+            "id": "custom_1",
+            "title": "테스트 대회",
+            "is_auto_weekend": False,
+            "started_at": t1.isoformat(),
+            "ends_at": (t1 + datetime.timedelta(hours=1)).isoformat(),
+            "participants": {"77": {"user_id": "77", "user_name": "Solo", "seasonal_pts": 500, "catch_count": 1}},
+        }
+        res = fishing_core._settle_tournament_unlocked(t_data, 1, tourney)
+        self.assertTrue(res["prizes_forfeited"])
+        self.assertEqual(res["final_rankings"][0]["reward_gold"], 0)
+        self.assertEqual(res["final_rankings"][0]["reward_crystals"], 0)
 
 
 if __name__ == "__main__":

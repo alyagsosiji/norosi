@@ -2,6 +2,7 @@ import os
 import re
 import sys
 import copy
+import math
 import time
 import hmac
 import signal
@@ -3525,7 +3526,7 @@ class NorosiBot(commands.Bot):
             h, rem = divmod(uptime_sec, 3600)
             m, s = divmod(rem, 60)
             lat = getattr(self, "latency", 0.0) or 0.0
-            ping_ms = round(lat * 1000) if lat == lat else 0
+            ping_ms = round(lat * 1000) if math.isfinite(lat) else 0
             def _read_rss_mb_sync() -> str:
                 try:
                     with open("/proc/self/status", "r", encoding="utf-8") as sf:

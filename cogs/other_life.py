@@ -2087,7 +2087,7 @@ class OtherLifeSeasonChallengeView(core.SafeView):
             await core.safe_send_response(interaction, "⏳ 보상을 수령 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
             return
         async with lock:
-            await core.safe_defer(interaction, ephemeral=True)
+            await core.safe_defer(interaction)
             gid = self.guild_id or (interaction.guild_id or 0)
             _, msg, _ = await asyncio.to_thread(
                 other_life_core.claim_season_challenges, gid, interaction.user.id, interaction.user.display_name

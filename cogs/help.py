@@ -74,7 +74,7 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
         "name": "서버 기능 ON/OFF 제어판",
         "perm": "admin",
         "settings_path": "⚙️ 고급 1p > 🎛️ 서버 기능 ON/OFF",
-        "desc": "[서버 관리자] 13개 모듈 단위 및 78개 세부 기능 단위로 서버에서 사용할 봇 기능을 원클릭 ON/OFF 토글 (비활성화된 기능은 버튼에 [OFF] 표시 및 클릭 시 안내 전송, 봇주인 전용 기능 제외)",
+        "desc": "[서버 관리자] 13개 모듈 단위 및 79개 세부 기능 단위로 서버에서 사용할 봇 기능을 원클릭 ON/OFF 토글 (비활성화된 기능은 버튼에 [OFF] 표시 및 클릭 시 안내 전송, 봇주인 전용 기능 제외)",
         "params": "모듈 전체 ON/OFF · 개별 세부 기능 ON/OFF · 기본값 복원",
         "example": "/설정 ➔ ⚙️ 고급 1p ➔ 🎛️ 서버 기능 ON/OFF",
         "source": "cogs/dashboard.py",
@@ -2482,7 +2482,8 @@ class HelpCog(commands.Cog):
             author=interaction.user,
             perm_filter="all",
         )
-        await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True, wait=True)
+        view.message = msg
 
 async def setup(bot: commands.Bot):
     bot.remove_command("help")

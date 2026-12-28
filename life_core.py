@@ -692,7 +692,10 @@ def consume_attendance_life_bonus(data: dict, guild_id: int | str, user_id: int 
                 total_bonus += att_b
                 reasons.append(f"{b.get('emoji', '🍨')} {b.get('name', '요리 버프')}(+{att_b}💎)")
                 # 출석 보너스 소모 후 다른 지속 버프가 남으면 attendance_bonus만 0으로, 아니면 제거
-                if _safe_float(b.get("rare_bonus"), 0.0) > 0:
+                if any(
+                    _safe_float(b.get(k), 0.0) > 0.0
+                    for k in ("cooldown_reduce", "rare_bonus", "size_bonus", "trophy_bonus", "gold_bonus")
+                ):
                     b["attendance_bonus"] = 0
                     kept_buffs.append(b)
             else:
@@ -1689,11 +1692,12 @@ def cook_and_consume_recipe(
     user_name: str = "",
 ) -> Tuple[bool, str]:
     """레시피 1개를 조리한 뒤 즉시 먹어서 생활 버프를 활성화합니다."""
-    ok, msg = cook_recipe(guild_id, user_id, recipe_id, 1, user_name)
-    if not ok:
-        return False, msg
-    ok_eat, msg_eat = consume_dish(guild_id, user_id, recipe_id, user_name)
-    if not ok_eat:
-        return True, msg
-    return True, f"{msg}\n└ {msg_eat}"
+    with _LIFE_LOCK:
+        ok, msg = cook_recipe(guild_id, user_id, recipe_id, 1, user_name)
+        if not ok:
+            return False, msg
+        ok_eat, msg_eat = consume_dish(guild_id, user_id, recipe_id, user_name)
+        if not ok_eat:
+            return True, msg
+        return True, f"{msg}\n└ {msg_eat}"
 

@@ -8,10 +8,31 @@ import queue
 import threading
 import datetime
 from typing import Optional
+from urllib.parse import urlparse
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 import core
+
+_ALLOWED_PLAYLIST_HOSTS = ("youtube.com", "youtu.be", "spotify.com", "soundcloud.com")
+
+
+def _is_allowed_music_playlist_url(url: str) -> bool:
+    raw = str(url or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    if not any(host == dom or host.endswith("." + dom) for dom in _ALLOWED_PLAYLIST_HOSTS):
+        return False
+    return bool(core.is_safe_external_url(raw))
 
 # PCMVolumeTransformer가 하위 오디오 소스의 _current_error를 투명하게 전달하도록 확장
 if not hasattr(discord.PCMVolumeTransformer, "_current_error"):
@@ -1664,7 +1685,7 @@ class GuildVoicePlaylistPlayer:
             except asyncio.CancelledError:
                 pass
 
-        self._sleep_task = asyncio.create_task(_timer_job())
+        self._sleep_task = core.spawn_background_task(_timer_job(), name=f"music_sleep:{self.guild.id}")
 
     async def set_deafen(self, enable: bool) -> bool:
         """봇의 헤드셋 끄기(청각 차단 / deafen) 상태를 변경합니다."""
@@ -2382,9 +2403,12 @@ class GuildVoicePlaylistPlayer:
 
         # 1순위: FFmpeg PCM 오디오 + 5초 무지연 사전 버퍼링 + 실시간 볼륨 조절기 (디스코드 권장 최고음질)
         # 2순위: FFmpegOpusAudio 폴백
+        stream_url_str = str(stream_meta.get("stream_url") or "")
+        if not core.is_safe_external_url(stream_url_str):
+            raise RuntimeError("안전하지 않은 오디오 스트림 URL이 차단되었습니다.")
         try:
             raw_audio = discord.FFmpegPCMAudio(
-                stream_meta["stream_url"],
+                stream_url_str,
                 executable=ffmpeg_exe,
                 before_options=before_opts,
                 options=out_opts
@@ -2393,7 +2417,7 @@ class GuildVoicePlaylistPlayer:
             source = discord.PCMVolumeTransformer(buffered_audio, volume=max(0.05, min(self.volume, 2.0)))
         except Exception:
             source = discord.FFmpegOpusAudio(
-                stream_meta["stream_url"],
+                stream_url_str,
                 executable=ffmpeg_exe,
                 before_options=before_opts,
                 options=out_opts
@@ -2433,10 +2457,16 @@ class GuildVoicePlaylistPlayer:
                 print(f"⚠️ [음성 재생 오류] {play_error}", flush=True)
                 if self.text_channel:
                     self.bot.loop.call_soon_threadsafe(
-                        lambda: asyncio.create_task(self._report_playback_error(str(play_error)))
+                        lambda: core.spawn_background_task(
+                            self._report_playback_error(str(play_error)),
+                            name=f"music_err:{self.guild.id}",
+                        )
                     )
             self.bot.loop.call_soon_threadsafe(
-                lambda: asyncio.create_task(self._on_track_finished(my_gen))
+                lambda: core.spawn_background_task(
+                    self._on_track_finished(my_gen),
+                    name=f"music_finish:{self.guild.id}",
+                )
             )
 
         try:
@@ -2482,7 +2512,7 @@ class GuildVoicePlaylistPlayer:
                 if not vc.is_playing() and not self.is_paused_flag and self.is_playing_flag:
                     print("⚠️ [오디오 스트림 조기 끊김 감지] URL 만료 또는 코덱 오류 가능성", flush=True)
 
-        asyncio.create_task(_verify_playback())
+        core.spawn_background_task(_verify_playback(), name=f"music_verify:{self.guild.id}")
 
         if not initial and refresh_panel and self.auto_announce:
             await self.refresh_control_panel()
@@ -5986,7 +6016,7 @@ class PlaylistStudioView(core.SafeView):
                     self.data = await core.async_mutate_data(_set_pl_plat)
                 except Exception as e:
                     print(f"⚠️ 플랫폼 변경 비동기 저장 중 예외 발생: {e}", flush=True)
-            asyncio.create_task(_bg_save())
+            core.spawn_background_task(_bg_save(), name="music_playlist_save")
 
     @discord.ui.button(label="랜덤", style=discord.ButtonStyle.secondary, row=0)
     async def shuffle_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -6240,6 +6270,22 @@ class MusicCog(commands.Cog):
     async def cog_unload(self):
         if self._voice_247_watchdog.is_running():
             self._voice_247_watchdog.cancel()
+
+    @commands.Cog.listener()
+    async def on_guild_remove(self, guild: discord.Guild):
+        gid = getattr(guild, "id", None)
+        if not gid:
+            return
+        player = _VOICE_PLAYERS.pop(int(gid), None)
+        if player is not None:
+            try:
+                await player.stop_and_disconnect(clear_247=True)
+            except Exception as e:
+                print(f"⚠️ [음악 플레이어 퇴장 정리 예외] guild={gid}: {e}", flush=True)
+        try:
+            await asyncio.to_thread(core.clear_voice_247_config, int(gid))
+        except Exception as e:
+            print(f"⚠️ [24/7 설정 정리 예외] guild={gid}: {e}", flush=True)
 
     @tasks.loop(seconds=45)
     async def _voice_247_watchdog(self):
@@ -7205,7 +7251,7 @@ class MusicCog(commands.Cog):
             await core.safe_send_response(interaction, "❌ 서버 관리 권한(`서버 관리`)이 있는 유저만 음악 추천 설정을 변경할 수 있습니다.", ephemeral=True)
             return
 
-        if 플레이리스트링크 and not any(k in 플레이리스트링크 for k in ("youtube.com/", "youtu.be/", "spotify.com/", "soundcloud.com/")):
+        if 플레이리스트링크 and not _is_allowed_music_playlist_url(플레이리스트링크):
             await core.safe_send_response(
                 interaction,
                 content="❌ 플레이리스트 링크는 **YouTube, Spotify** 또는 **SoundCloud** 주소여야 합니다.",
