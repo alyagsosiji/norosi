@@ -1684,12 +1684,13 @@ async def _fetch_avatar_png_bytes(target: Any) -> Optional[bytes]:
             except Exception:
                 asset = disp_av
 
+    max_avatar_bytes = 5 * 1024 * 1024
     for cand in (asset, disp_av):
         if cand is None or not hasattr(cand, "read"):
             continue
         try:
             raw = await asyncio.wait_for(cand.read(), timeout=2.5)
-            if raw:
+            if raw and len(raw) <= max_avatar_bytes:
                 return raw
         except Exception:
             continue
@@ -1697,11 +1698,18 @@ async def _fetch_avatar_png_bytes(target: Any) -> Optional[bytes]:
     av_url = str(getattr(asset, "url", None) or getattr(disp_av, "url", "") or "")
     if aiohttp is not None and av_url.startswith(("http://", "https://")) and "example.com" not in av_url:
         try:
-            timeout = aiohttp.ClientTimeout(total=2.5)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(av_url) as resp:
-                    if resp.status == 200:
-                        return await resp.read()
+            import core
+
+            if await asyncio.to_thread(core.is_safe_external_url, av_url):
+                timeout = aiohttp.ClientTimeout(total=2.5)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.get(av_url, allow_redirects=False) as resp:
+                        if resp.status == 200:
+                            cl = resp.content_length
+                            if not cl or cl <= max_avatar_bytes:
+                                raw_av = await resp.content.read(max_avatar_bytes + 1)
+                                if raw_av and len(raw_av) <= max_avatar_bytes:
+                                    return raw_av
         except Exception:
             return None
     return None

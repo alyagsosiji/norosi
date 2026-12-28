@@ -1278,7 +1278,7 @@ def claim_community_farm_daily(guild_id: int | str, user_id: int | str, user_nam
             claimed_today = {}
             gf["daily_claimed"][today] = claimed_today
 
-        if claimed_today.get(u_key):
+        if claimed_today.get(u_key) or prof.get("guild_farm_daily_claimed_date") == today:
             return False, "ℹ️ 오늘의 공동 농장 수확 배당금을 이미 수령했습니다! 내일(00:00 KST) 다시 수령할 수 있습니다."
 
         if _safe_int(gf.get("level"), 1) <= 1 and _safe_int(gf.get("exp"), 0) <= 0 and not gf.get("water_log"):
@@ -1288,6 +1288,8 @@ def claim_community_farm_daily(guild_id: int | str, user_id: int | str, user_nam
         gold_div = min(1500, 150 + lvl * 75)
         cry_div = min(60, 10 + lvl * 4)
         claimed_today[u_key] = True
+        prof["guild_farm_daily_claimed_date"] = today
+        prof["last_fish_life_date"] = today
         _add_guild_gold(data, guild_id, user_id, gold_div, user_name)
         prof["crystals"] = max(0, _safe_int(prof.get("crystals"), 0)) + cry_div
         lu["pet_food"] = lu.get("pet_food", 0) + 1
