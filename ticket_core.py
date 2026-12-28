@@ -94,7 +94,11 @@ def update_ticket_config(guild_id: int | str, **updates) -> Dict[str, Any]:
                 if k == "mode":
                     cur[k] = "thread" if v == "thread" else "channel"
                 elif k == "max_per_user":
-                    cur[k] = max(1, min(5, int(v or 2)))
+                    try:
+                        parsed_max = int(v) if not isinstance(v, bool) else 2
+                    except (TypeError, ValueError):
+                        parsed_max = 2
+                    cur[k] = max(1, min(5, parsed_max or 2))
                 elif k in ("panel_channel_id", "panel_message_id", "staff_role_id", "category_id", "log_channel_id"):
                     cur[k] = _safe_optional_id(v)
                 elif k == "button_label":
@@ -239,7 +243,7 @@ def claim_ticket(guild_id: int | str, channel_id: int | str, staff_id: int, staf
         if not isinstance(rec, dict):
             return False, "❌ 이 채널에 등록된 티켓 정보를 찾을 수 없습니다.", None
         if rec.get("status") != "open":
-            return False, "⚠️ 이미 닫힌 티켓은 접수할 수 없습니다.", rec
+            return False, "⚠️ 이미 닫힌 티켓은 접수할 수 없습니다.", copy.deepcopy(rec)
         rec["claimed_by"] = int(staff_id)
         rec["claimed_name"] = staff_name
         core.save_data(data)
@@ -426,12 +430,15 @@ def format_ticket_transcript(
 
     lines.append("")
     lines.append("==================== END OF TRANSCRIPT ====================")
-    payload = "\n".join(lines).encode("utf-8")
+    payload = core.redact_secrets("\n".join(lines)).encode("utf-8")
     if max_bytes is not None and max_bytes > 0 and len(payload) > max_bytes:
         notice = "\n\n... [파일 용량 제한으로 인해 뒷부분이 생략되었습니다] ...\n==================== END OF TRANSCRIPT ====================\n".encode("utf-8")
-        keep = max(0, max_bytes - len(notice))
-        trimmed = payload[:keep].decode("utf-8", errors="ignore").encode("utf-8")
-        payload = trimmed + notice
+        if max_bytes <= len(notice):
+            payload = payload[:max_bytes].decode("utf-8", errors="ignore").encode("utf-8")
+        else:
+            keep = max_bytes - len(notice)
+            trimmed = payload[:keep].decode("utf-8", errors="ignore").encode("utf-8")
+            payload = trimmed + notice
     buf = io.BytesIO(payload)
     buf.seek(0)
     return filename, buf
