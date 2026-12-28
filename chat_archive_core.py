@@ -38,11 +38,12 @@ _INITIALIZED_DB_PATHS: set[str] = set()
 
 
 def _chmod_db_owner_only(target: str) -> None:
-    try:
-        if os.path.exists(target):
-            os.chmod(target, 0o600)
-    except OSError:
-        pass
+    for path in (target, f"{target}-wal", f"{target}-shm"):
+        try:
+            if os.path.exists(path):
+                os.chmod(path, 0o600)
+        except OSError:
+            pass
 
 
 def _connect(db_path: Optional[str] = None) -> sqlite3.Connection:
@@ -51,11 +52,11 @@ def _connect(db_path: Optional[str] = None) -> sqlite3.Connection:
     if parent_dir:
         os.makedirs(parent_dir, exist_ok=True)
     conn = sqlite3.connect(target, timeout=5.0, isolation_level=None)
-    _chmod_db_owner_only(target)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA busy_timeout=5000;")
+    _chmod_db_owner_only(target)
     return conn
 
 
@@ -656,6 +657,7 @@ def prune_guild_archive(
     with _ARCHIVE_LOCK:
         conn = _open_ready_conn(db_path)
         try:
+            conn.execute("BEGIN IMMEDIATE;")
             cur1 = conn.execute(
                 "DELETE FROM archived_messages WHERE guild_id = ? AND created_at < ?",
                 (gid, cutoff_ts),
@@ -683,7 +685,14 @@ def prune_guild_archive(
                 """,
                 (gid, gid),
             )
+            conn.execute("COMMIT;")
             return removed
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except Exception:
+                pass
+            raise
         finally:
             conn.close()
 
@@ -696,10 +705,18 @@ def purge_guild_archive(guild_id: int, *, db_path: Optional[str] = None) -> int:
     with _ARCHIVE_LOCK:
         conn = _open_ready_conn(db_path)
         try:
+            conn.execute("BEGIN IMMEDIATE;")
             cur = conn.execute("DELETE FROM archived_messages WHERE guild_id = ?", (gid,))
             conn.execute("DELETE FROM archived_channels WHERE guild_id = ?", (gid,))
+            conn.execute("COMMIT;")
             _insert_counts.pop(gid, None)
             return cur.rowcount
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except Exception:
+                pass
+            raise
         finally:
             conn.close()
 
@@ -730,10 +747,14 @@ def _fmt_kst(ts: Optional[int]) -> str:
 
 
 def _truncate_utf8(raw_bytes: bytes, limit_bytes: int = MAX_EXPORT_BYTES, suffix: str = "\n\n... [용량 상한(15MB) 초과로 이후 내역이 생략되었습니다] ...\n") -> bytes:
+    if limit_bytes <= 0:
+        return b""
     if len(raw_bytes) <= limit_bytes:
         return raw_bytes
     suf_b = suffix.encode("utf-8")
-    keep = max(0, limit_bytes - len(suf_b))
+    if limit_bytes <= len(suf_b):
+        return raw_bytes[:limit_bytes].decode("utf-8", errors="ignore").encode("utf-8")
+    keep = limit_bytes - len(suf_b)
     cut = raw_bytes[:keep].decode("utf-8", errors="ignore").encode("utf-8")
     return cut + suf_b
 
@@ -774,6 +795,10 @@ def _truncate_json_list_payload(payload: dict[str, Any], list_key: str, max_byte
     fallback[list_key] = []
     fallback["truncated"] = True
     fallback["truncated_dropped_count"] = len(items)
+    if "message_count" in fallback:
+        fallback["message_count"] = 0
+    if "matched_count" in fallback:
+        fallback["matched_count"] = 0
     return json.dumps(fallback, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
@@ -872,7 +897,7 @@ def format_transcript_json(
                 "is_bot": bool(m.get("is_bot", False)),
                 "reply_to_id": str(m["reply_to_id"]) if m.get("reply_to_id") else None,
                 "content": core.redact_secrets(str(m.get("content") or "")),
-                "attachments": list(m.get("attachments") or []),
+                "attachments": [core.redact_secrets(str(a)) for a in (m.get("attachments") or [])],
                 "stickers": list(m.get("stickers") or []),
                 "embeds_summary": core.redact_secrets(str(m.get("embeds_summary") or "")),
             }

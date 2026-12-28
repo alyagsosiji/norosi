@@ -623,7 +623,13 @@ def collect_user_unified_stats(
     today_str = core.get_today_str()
     att_today_done = (str(att.get("last_date") or "") == today_str) or (str(g_att.get("last_date") or "") == today_str)
     routine_rec = core.as_dict(prof.get("daily_routine"))
-    todo_today_done = (cur_todo_date == today_str and cur_done >= 1) or (str(routine_rec.get("last_claim_date") or "") == today_str) or (merged_todo_dates.get(today_str, 0) >= 1)
+    routine_state = core.as_dict(prof.get("routine_state"))
+    todo_today_done = (
+        (cur_todo_date == today_str and cur_done >= 1)
+        or (str(routine_rec.get("last_claim_date") or "") == today_str)
+        or (str(routine_state.get("last_daily_bonus_date") or "") == today_str)
+        or (merged_todo_dates.get(today_str, 0) >= 1)
+    )
     live_today_done = (str(live_stats.get("last_date") or "") == today_str and _safe_int(live_stats.get("daily_count"), 0) >= 1)
     gacha_today_done = (
         str(prof.get("last_gacha_date") or "") == today_str
@@ -1248,15 +1254,16 @@ def execute_lottery_draw(triggered_by: str = "auto", winning_override: Optional[
         lot["jackpot"] = next_jackpot
         lot["pool"] = 0
         lot["tickets"] = []
-        lot["last_draw"] = draw_record
+        lot["last_draw"] = copy.deepcopy(draw_record)
         hist = lot.setdefault("history", [])
-        hist.insert(0, draw_record)
+        hist.insert(0, copy.deepcopy(draw_record))
         lot["history"] = hist[:10]
         announce_channels = copy.deepcopy(lot.get("announce_channels") or {})
 
         core.save_data(data)
-        draw_record["announce_channels"] = announce_channels
-        return draw_record
+        result = copy.deepcopy(draw_record)
+        result["announce_channels"] = announce_channels
+        return result
 
 
 # ==========================================
@@ -1957,7 +1964,10 @@ async def build_proseka_custom_profile_bytes(
     def _load_stats():
         with core._DATA_LOCK:
             data = core.load_data()
-            return collect_user_unified_stats(data, guild_id, uid, uname)
+            st = collect_user_unified_stats(data, guild_id, uid, uname)
+            if st["newly_unlocked_titles"]:
+                core.save_data(data)
+            return st
 
     stats = await asyncio.to_thread(_load_stats)
     card = rep_card_override or (stats.get("sekai") or {}).get("rep_card")
@@ -2028,11 +2038,17 @@ async def build_unified_profile_card_bytes(
             av_url = str(getattr(disp_av, "url", "") or "")
             if aiohttp is not None and av_url.startswith(("http://", "https://")) and "example.com" not in av_url:
                 try:
-                    timeout = aiohttp.ClientTimeout(total=2.5)
-                    async with aiohttp.ClientSession(timeout=timeout) as session:
-                        async with session.get(av_url) as resp:
-                            if resp.status == 200:
-                                avatar_bytes = await resp.read()
+                    if await asyncio.to_thread(core.is_safe_external_url, av_url):
+                        max_avatar_bytes = 5 * 1024 * 1024
+                        timeout = aiohttp.ClientTimeout(total=2.5)
+                        async with aiohttp.ClientSession(timeout=timeout) as session:
+                            async with session.get(av_url, allow_redirects=False) as resp:
+                                if resp.status == 200:
+                                    cl = resp.content_length
+                                    if not cl or cl <= max_avatar_bytes:
+                                        raw_av = await resp.content.read(max_avatar_bytes + 1)
+                                        if len(raw_av) <= max_avatar_bytes:
+                                            avatar_bytes = raw_av
                 except Exception:
                     avatar_bytes = None
 
