@@ -1,0 +1,203 @@
+import asyncio
+import datetime
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+sys.dont_write_bytecode = True
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import community_core  # noqa: E402
+import core  # noqa: E402
+import life_core  # noqa: E402
+import rank_core  # noqa: E402
+import routine_core  # noqa: E402
+
+
+class TestRankCommunityLifeDeployHardening(unittest.TestCase):
+    def _with_temp_core_db(self):
+        class _Ctx:
+            def __enter__(ctx_self):
+                core.flush_and_wait_persist(timeout=3.0)
+                ctx_self._tmp = tempfile.TemporaryDirectory(prefix="norosi_cycle3_")
+                ctx_self._orig_df = core.DATA_FILE
+                ctx_self._orig_cache = core._DATA_CACHE
+                ctx_self._has_fb = hasattr(core, "FIREBASE_URL")
+                ctx_self._orig_fb = getattr(core, "FIREBASE_URL", None)
+                with core._DATA_LOCK:
+                    core.DATA_FILE = os.path.join(ctx_self._tmp.name, "ddays_data.json")
+                    core._DATA_CACHE = core.normalize_data({})
+                    if ctx_self._has_fb:
+                        core.FIREBASE_URL = ""
+                return ctx_self._tmp.name
+
+            def __exit__(ctx_self, exc_type, exc, tb):
+                core.flush_and_wait_persist(timeout=3.0)
+                with core._DATA_LOCK:
+                    core.DATA_FILE = ctx_self._orig_df
+                    core._DATA_CACHE = ctx_self._orig_cache
+                    if ctx_self._has_fb:
+                        core.FIREBASE_URL = ctx_self._orig_fb
+                ctx_self._tmp.cleanup()
+                return False
+
+        return _Ctx()
+
+    def test_rank_avatar_fetch_ssrf_no_redirects_and_size_cap(self):
+        # 1) Unsafe URL must never instantiate ClientSession
+        unsafe_av = types.SimpleNamespace(
+            url="http://127.0.0.1/avatar.png",
+            read=AsyncMock(side_effect=RuntimeError("asset read failed")),
+        )
+        unsafe_target = types.SimpleNamespace(display_avatar=unsafe_av)
+        with (
+            patch.object(core, "is_safe_external_url", return_value=False) as mock_safe,
+            patch.object(rank_core.aiohttp, "ClientSession") as mock_session_cls,
+        ):
+            res_unsafe = asyncio.run(rank_core._fetch_avatar_png_bytes(unsafe_target))
+        self.assertIsNone(res_unsafe)
+        mock_safe.assert_called_once_with("http://127.0.0.1/avatar.png")
+        mock_session_cls.assert_not_called()
+
+        # 2) Safe URL must disable redirects and reject >5 MiB without awaiting content.read()
+        fake_content_big = MagicMock()
+        fake_content_big.read = AsyncMock(return_value=b"")
+
+        class _FakeResp:
+            def __init__(self, status: int, content_length: int, content):
+                self.status = status
+                self.content_length = content_length
+                self.content = content
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        seen_kwargs = {}
+
+        class _FakeSession:
+            def __init__(self, resp):
+                self._resp = resp
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            def get(self, url, **kwargs):
+                seen_kwargs["url"] = url
+                seen_kwargs.update(kwargs)
+                return self._resp
+
+        safe_url = "https://cdn.discordapp.com/avatars/1/a.png"
+        safe_target = types.SimpleNamespace(
+            display_avatar=types.SimpleNamespace(
+                url=safe_url,
+                read=AsyncMock(side_effect=RuntimeError("asset read failed")),
+            )
+        )
+        with (
+            patch.object(core, "is_safe_external_url", return_value=True),
+            patch.object(rank_core.aiohttp, "ClientSession", return_value=_FakeSession(_FakeResp(200, 6 * 1024 * 1024, fake_content_big))),
+        ):
+            res_big = asyncio.run(rank_core._fetch_avatar_png_bytes(safe_target))
+        self.assertIsNone(res_big)
+        self.assertEqual(seen_kwargs.get("url"), safe_url)
+        self.assertIs(seen_kwargs.get("allow_redirects"), False)
+        fake_content_big.read.assert_not_awaited()
+
+        # 3) Safe URL with small valid PNG bytes returns the bytes
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+        fake_content_ok = MagicMock()
+        fake_content_ok.read = AsyncMock(return_value=png_bytes)
+        with (
+            patch.object(core, "is_safe_external_url", return_value=True),
+            patch.object(rank_core.aiohttp, "ClientSession", return_value=_FakeSession(_FakeResp(200, len(png_bytes), fake_content_ok))),
+        ):
+            res_ok = asyncio.run(rank_core._fetch_avatar_png_bytes(safe_target))
+        self.assertEqual(res_ok, png_bytes)
+
+        # 4) disp_av.read() returning >5 MiB must be rejected
+        oversized_direct = types.SimpleNamespace(
+            display_avatar=types.SimpleNamespace(
+                url="",
+                read=AsyncMock(return_value=b"x" * (5 * 1024 * 1024 + 1)),
+            )
+        )
+        self.assertIsNone(asyncio.run(rank_core._fetch_avatar_png_bytes(oversized_direct)))
+
+    def test_community_url_transform_credentials_ports_countdown_naive_and_banner(self):
+        # Credential-bearing URL is skipped
+        self.assertIsNone(
+            community_core.transform_single_url("https://user:secret@example.com/p?utm_source=fb")
+        )
+        # Default port :443 on X rewrites cleanly without :443
+        res_x = community_core.transform_single_url("https://x.com:443/alice/status/123456?s=20")
+        self.assertIsNotNone(res_x)
+        self.assertEqual(res_x["cleaned"], "https://fxtwitter.com/alice/status/123456")
+        self.assertEqual(res_x["canonical"], "https://x.com/alice/status/123456")
+        # Non-default port :8443 preserved on tracking-only strip
+        res_port = community_core.transform_single_url("https://example.com:8443/p?utm_source=fb&id=1")
+        self.assertIsNotNone(res_port)
+        self.assertEqual(res_port["cleaned"], "https://example.com:8443/p?id=1")
+        # Invalid port returns None instead of raising ValueError
+        self.assertIsNone(
+            community_core.transform_single_url("https://example.com:99999/p?utm_source=fb")
+        )
+        # Naive now_dt works in parse_countdown_time_spec
+        ts_val = community_core.parse_countdown_time_spec(
+            "내일 20:00",
+            now_dt=datetime.datetime(2026, 12, 28, 12, 0),
+        )
+        expected_ts = int(datetime.datetime(2026, 12, 29, 20, 0, tzinfo=core.KST).timestamp())
+        self.assertEqual(ts_val, expected_ts)
+        # render_welcome_banner_png returns valid PNG bytes and cleans up resources
+        png = community_core.render_welcome_banner_png("테스트서버", "멤버", 10)
+        self.assertIsNotNone(png)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_life_community_farm_daily_enforces_global_cap_across_guilds(self):
+        with self._with_temp_core_db():
+            ok_w1, _ = life_core.contribute_community_farm(100, 777, mode="water", user_name="유저")
+            ok_w2, _ = life_core.contribute_community_farm(200, 777, mode="water", user_name="유저")
+            self.assertTrue(ok_w1)
+            self.assertTrue(ok_w2)
+
+            ok_c1, _ = life_core.claim_community_farm_daily(100, 777, "유저")
+            self.assertTrue(ok_c1)
+            today = core.get_today_str()
+            prof = core._DATA_CACHE["user_profiles"]["777"]
+            self.assertEqual(prof.get("guild_farm_daily_claimed_date"), today)
+            self.assertEqual(prof.get("last_fish_life_date"), today)
+
+            ok_c2, _ = life_core.claim_community_farm_daily(200, 777, "유저")
+            self.assertFalse(ok_c2)
+
+            routine = routine_core.get_daily_routine_status(200, 777, "유저")
+            gf_item = next(it for it in routine["items"] if it["key"] == "guild_farm")
+            self.assertTrue(gf_item["done"])
+            self.assertFalse(gf_item["claimable"])
+
+    def test_deploy_systemd_unit_and_setup_script_invariants(self):
+        service_txt = (ROOT / "deploy" / "norosi.service").read_text(encoding="utf-8")
+        self.assertIn('elif [ -x "./venv/bin/python3" ]', service_txt)
+        self.assertNotIn('elif [ -x "./.venv/bin/python3" ]', service_txt)
+        self.assertIn("UMask=0077", service_txt)
+
+        setup_txt = (ROOT / "deploy" / "setup_gcp.sh").read_text(encoding="utf-8")
+        self.assertIn("UMask=0077", setup_txt)
+        self.assertIn("ExecStart=$VENV_PY -u $APP_DIR/bot.py", setup_txt)
+
+
+if __name__ == "__main__":
+    unittest.main()

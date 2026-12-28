@@ -210,8 +210,16 @@ def transform_single_url(
         return None
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return None
 
-    host = parsed.netloc.lower()
     path = parsed.path or ""
     new_host = host
     service_label = None
@@ -296,9 +304,17 @@ def transform_single_url(
                 kept_pairs.append((k, v))
         new_query = urllib.parse.urlencode(kept_pairs, doseq=True)
 
+    def _format_netloc(h: str, p: Optional[int], sch: str) -> str:
+        base_h = f"[{h}]" if ":" in h and not h.startswith("[") else h
+        if p is not None and not ((sch == "https" and p == 443) or (sch == "http" and p == 80)):
+            return f"{base_h}:{p}"
+        return base_h
+
     scheme = "https" if service_label else parsed.scheme
-    cleaned_url = urllib.parse.urlunsplit((scheme, new_host, parsed.path, new_query, parsed.fragment))
-    canonical_url = urllib.parse.urlunsplit((scheme, host, parsed.path, new_query, parsed.fragment))
+    cleaned_netloc = new_host if service_label else _format_netloc(new_host, port, scheme)
+    canonical_netloc = host if service_label else _format_netloc(host, port, scheme)
+    cleaned_url = urllib.parse.urlunsplit((scheme, cleaned_netloc, parsed.path, new_query, parsed.fragment))
+    canonical_url = urllib.parse.urlunsplit((scheme, canonical_netloc, parsed.path, new_query, parsed.fragment))
     if cleaned_url == url and not service_label:
         return None
 
@@ -1481,92 +1497,110 @@ def render_welcome_banner_png(
     bg_dark = (20, 22, 31)
     card_bg = (29, 32, 46)
 
-    img = Image.new("RGBA", (W, H), (*bg_dark, 255))
-    draw = ImageDraw.Draw(img)
-
-    # 배경 카드 및 상단·좌측 포인트 컬러 바
-    draw.rounded_rectangle((14, 14, W - 14, H - 14), radius=22, fill=(*card_bg, 255), outline=(*accent_rgb, 180), width=2)
-    draw.rounded_rectangle((14, 14, 26, H - 14), radius=6, fill=(*accent_rgb, 255))
-
-    # 우측 상단 은은한 장식 원
-    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ov_draw = ImageDraw.Draw(overlay)
-    ov_draw.ellipse((W - 210, -70, W + 50, 190), fill=(*accent_rgb, 32))
-    ov_draw.ellipse((W - 130, H - 110, W + 60, H + 80), fill=(*accent_rgb, 22))
-    img = Image.alpha_composite(img, overlay)
-    draw = ImageDraw.Draw(img)
-
-    # 원형 아바타 (148x148)
-    av_size = 148
-    av_x, av_y = 54, (H - av_size) // 2
-    draw.ellipse((av_x - 5, av_y - 5, av_x + av_size + 5, av_y + av_size + 5), fill=(*accent_rgb, 255))
-    draw.ellipse((av_x - 2, av_y - 2, av_x + av_size + 2, av_y + av_size + 2), fill=(*bg_dark, 255))
-
+    img = None
+    overlay = None
     avatar_img = None
-    if avatar_bytes:
-        try:
-            raw_av = Image.open(io.BytesIO(avatar_bytes)).convert("RGBA")
-            avatar_img = raw_av.resize((av_size, av_size), Image.Resampling.LANCZOS)
-        except Exception:
-            avatar_img = None
-
-    if avatar_img is None:
-        avatar_img = Image.new("RGBA", (av_size, av_size), (*accent_rgb, 255))
-        av_d = ImageDraw.Draw(avatar_img)
-        init_font = core._get_grid_font(56, bold=True)
-        initial_ch = (str(member_name or "N").strip()[:1] or "N").upper()
-        av_d.text((av_size // 2, av_size // 2), initial_ch, fill=(255, 255, 255, 255), font=init_font, anchor="mm")
-
-    mask = Image.new("L", (av_size, av_size), 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, av_size, av_size), fill=255)
-    img.paste(avatar_img, (av_x, av_y), mask)
-
-    # 우측 텍스트 영역
-    tx = 232
-    f_badge = core._get_grid_font(17, bold=True)
-    f_name = core._get_grid_font(36, bold=True)
-    f_sub = core._get_grid_font(20, bold=False)
-    f_meta = core._get_grid_font(16, bold=True)
-
-    disp_name = str(member_name or "신규 멤버").strip()[:22]
-    raw_badge = badge_text.strip() if badge_text and badge_text.strip() else (DEFAULT_GOODBYE_BADGE if is_goodbye else DEFAULT_WELCOME_BADGE)
-    badge_txt = format_welcome_text(
-        raw_badge,
-        user_mention=disp_name,
-        username=disp_name,
-        server_name=str(guild_name or "서버"),
-        member_count=member_count,
-    )[:36]
+    mask = None
     try:
-        bbox = draw.textbbox((0, 0), badge_txt, font=f_badge)
-        badge_w = max(180, min(520, (bbox[2] - bbox[0]) + 32))
-    except Exception:
-        badge_w = 290
-    draw.rounded_rectangle((tx, 44, tx + badge_w, 76), radius=10, fill=(*accent_rgb, 45), outline=(*accent_rgb, 190), width=1)
-    draw.text((tx + 14, 60), badge_txt, fill=(*accent_rgb, 255), font=f_badge, anchor="lm")
+        base_img = Image.new("RGBA", (W, H), (*bg_dark, 255))
+        draw = ImageDraw.Draw(base_img)
 
-    draw.text((tx, 114), disp_name, fill=(255, 255, 255, 255), font=f_name, anchor="lm")
+        # 배경 카드 및 상단·좌측 포인트 컬러 바
+        draw.rounded_rectangle((14, 14, W - 14, H - 14), radius=22, fill=(*card_bg, 255), outline=(*accent_rgb, 180), width=2)
+        draw.rounded_rectangle((14, 14, 26, H - 14), radius=6, fill=(*accent_rgb, 255))
 
-    if is_goodbye:
-        raw_sub = goodbye_subtitle or subtitle or DEFAULT_GOODBYE_SUBTITLE
-    else:
-        raw_sub = subtitle or DEFAULT_WELCOME_SUBTITLE
-    sub_line = format_welcome_text(
-        raw_sub,
-        user_mention=disp_name,
-        username=disp_name,
-        server_name=str(guild_name or "서버"),
-        member_count=member_count,
-    )[:44]
-    draw.text((tx, 162), sub_line, fill=(200, 206, 224, 255), font=f_sub, anchor="lm")
+        # 우측 상단 은은한 장식 원
+        overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ov_draw = ImageDraw.Draw(overlay)
+        ov_draw.ellipse((W - 210, -70, W + 50, 190), fill=(*accent_rgb, 32))
+        ov_draw.ellipse((W - 130, H - 110, W + 60, H + 80), fill=(*accent_rgb, 22))
+        img = Image.alpha_composite(base_img, overlay)
+        base_img.close()
+        overlay.close()
+        overlay = None
+        draw = ImageDraw.Draw(img)
 
-    now_str = datetime.datetime.now(core.KST).strftime("%Y.%m.%d %H:%M KST")
-    meta_txt = f"{str(guild_name or 'Server')[:20]}  ·  MEMBER #{max(1, int(member_count or 1)):,}  ·  {now_str}"
-    draw.text((tx, 204), meta_txt, fill=(142, 150, 175, 255), font=f_meta, anchor="lm")
+        # 원형 아바타 (148x148)
+        av_size = 148
+        av_x, av_y = 54, (H - av_size) // 2
+        draw.ellipse((av_x - 5, av_y - 5, av_x + av_size + 5, av_y + av_size + 5), fill=(*accent_rgb, 255))
+        draw.ellipse((av_x - 2, av_y - 2, av_x + av_size + 2, av_y + av_size + 2), fill=(*bg_dark, 255))
 
-    out = io.BytesIO()
-    img.save(out, format="PNG", optimize=True)
-    return out.getvalue()
+        if avatar_bytes:
+            try:
+                with Image.open(io.BytesIO(avatar_bytes)) as raw_av:
+                    converted_av = raw_av.convert("RGBA")
+                    try:
+                        avatar_img = converted_av.resize((av_size, av_size), Image.Resampling.LANCZOS)
+                    finally:
+                        converted_av.close()
+            except Exception:
+                avatar_img = None
+
+        if avatar_img is None:
+            avatar_img = Image.new("RGBA", (av_size, av_size), (*accent_rgb, 255))
+            av_d = ImageDraw.Draw(avatar_img)
+            init_font = core._get_grid_font(56, bold=True)
+            initial_ch = (str(member_name or "N").strip()[:1] or "N").upper()
+            av_d.text((av_size // 2, av_size // 2), initial_ch, fill=(255, 255, 255, 255), font=init_font, anchor="mm")
+
+        mask = Image.new("L", (av_size, av_size), 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, av_size, av_size), fill=255)
+        img.paste(avatar_img, (av_x, av_y), mask)
+
+        # 우측 텍스트 영역
+        tx = 232
+        f_badge = core._get_grid_font(17, bold=True)
+        f_name = core._get_grid_font(36, bold=True)
+        f_sub = core._get_grid_font(20, bold=False)
+        f_meta = core._get_grid_font(16, bold=True)
+
+        disp_name = str(member_name or "신규 멤버").strip()[:22]
+        raw_badge = badge_text.strip() if badge_text and badge_text.strip() else (DEFAULT_GOODBYE_BADGE if is_goodbye else DEFAULT_WELCOME_BADGE)
+        badge_txt = format_welcome_text(
+            raw_badge,
+            user_mention=disp_name,
+            username=disp_name,
+            server_name=str(guild_name or "서버"),
+            member_count=member_count,
+        )[:36]
+        try:
+            bbox = draw.textbbox((0, 0), badge_txt, font=f_badge)
+            badge_w = max(180, min(520, (bbox[2] - bbox[0]) + 32))
+        except Exception:
+            badge_w = 290
+        draw.rounded_rectangle((tx, 44, tx + badge_w, 76), radius=10, fill=(*accent_rgb, 45), outline=(*accent_rgb, 190), width=1)
+        draw.text((tx + 14, 60), badge_txt, fill=(*accent_rgb, 255), font=f_badge, anchor="lm")
+
+        draw.text((tx, 114), disp_name, fill=(255, 255, 255, 255), font=f_name, anchor="lm")
+
+        if is_goodbye:
+            raw_sub = goodbye_subtitle or subtitle or DEFAULT_GOODBYE_SUBTITLE
+        else:
+            raw_sub = subtitle or DEFAULT_WELCOME_SUBTITLE
+        sub_line = format_welcome_text(
+            raw_sub,
+            user_mention=disp_name,
+            username=disp_name,
+            server_name=str(guild_name or "서버"),
+            member_count=member_count,
+        )[:44]
+        draw.text((tx, 162), sub_line, fill=(200, 206, 224, 255), font=f_sub, anchor="lm")
+
+        now_str = datetime.datetime.now(core.KST).strftime("%Y.%m.%d %H:%M KST")
+        meta_txt = f"{str(guild_name or 'Server')[:20]}  ·  MEMBER #{max(1, int(member_count or 1)):,}  ·  {now_str}"
+        draw.text((tx, 204), meta_txt, fill=(142, 150, 175, 255), font=f_meta, anchor="lm")
+
+        out = io.BytesIO()
+        img.save(out, format="PNG", optimize=True)
+        return out.getvalue()
+    finally:
+        for res in (mask, avatar_img, overlay, img):
+            if res is not None:
+                try:
+                    res.close()
+                except Exception:
+                    pass
 
 
 # ==========================================
@@ -1584,6 +1618,10 @@ def parse_countdown_time_spec(raw_spec: str, now_dt: Optional[datetime.datetime]
     if not s:
         return None
     base_now = now_dt if now_dt is not None else datetime.datetime.now(core.KST)
+    if base_now.tzinfo is None:
+        base_now = base_now.replace(tzinfo=core.KST)
+    else:
+        base_now = base_now.astimezone(core.KST)
     now_ts = int(base_now.timestamp())
 
     # 1) 순수 숫자 -> 분 단위
