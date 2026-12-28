@@ -321,6 +321,8 @@ class ChatAntiSpamTracker:
 
         key = (str(guild_id), str(user_id))
         entry = self._state.get(key)
+        is_attachment_only = (not norm) and has_attachment
+        att_cooldown_sec = max(30.0, self.cooldown_sec * 3.0)
         if entry is not None:
             last_ts = float(entry.get("last_ts", -1e9))
             if (ts - last_ts) < self.cooldown_sec:
@@ -331,15 +333,32 @@ class ChatAntiSpamTracker:
                 if (ts - float(r_ts)) < self.duplicate_window_sec
             ]
             entry["recent"] = recent
-            if norm and any(r_txt == norm for _, r_txt in recent):
+            if is_attachment_only:
+                last_att_ts = float(entry.get("last_att_ts", -1e9))
+                if (ts - last_att_ts) < att_cooldown_sec:
+                    return False, "attachment_cooldown", 0
+                att_recent = [
+                    float(a_ts)
+                    for a_ts in (entry.get("att_recent") or [])
+                    if (ts - float(a_ts)) < self.duplicate_window_sec
+                ]
+                entry["att_recent"] = att_recent
+                if len(att_recent) >= 2:
+                    return False, "attachment_duplicate", 0
+            elif norm and any(r_txt == norm for _, r_txt in recent):
                 return False, "duplicate", 0
         else:
-            entry = {"last_ts": -1e9, "recent": []}
+            entry = {"last_ts": -1e9, "recent": [], "last_att_ts": -1e9, "att_recent": []}
             self._state[key] = entry
 
         # 통과: 상태 기록 및 XP 계산
         entry["last_ts"] = ts
-        if norm:
+        if is_attachment_only:
+            entry["last_att_ts"] = ts
+            att_recent = list(entry.get("att_recent") or [])
+            att_recent.append(ts)
+            entry["att_recent"] = att_recent[-CHAT_RECENT_HISTORY_SIZE:]
+        elif norm:
             recent = list(entry.get("recent") or [])
             recent.append((ts, norm))
             entry["recent"] = recent[-CHAT_RECENT_HISTORY_SIZE:]
@@ -393,6 +412,31 @@ class VoiceSessionTracker:
             return False
         return True
 
+    @classmethod
+    def is_member_voice_eligible(
+        cls,
+        member: Any,
+        channel: Any,
+        guild: Any = None,
+        *,
+        data: Optional[dict] = None,
+        excluded_ids: Optional[Set[str]] = None,
+        voice_state: Any = None,
+    ) -> bool:
+        if member is None or getattr(member, "bot", False):
+            return False
+        if not cls.is_voice_channel_eligible(channel, guild, data=data, excluded_ids=excluded_ids):
+            return False
+        vs = voice_state if voice_state is not None else getattr(member, "voice", None)
+        if vs is not None and (getattr(vs, "self_deaf", False) or getattr(vs, "deaf", False)):
+            return False
+        ch_members = getattr(channel, "members", None)
+        if ch_members is not None:
+            human_count = sum(1 for m in ch_members if not getattr(m, "bot", False))
+            if len(ch_members) > 0 and human_count <= 1:
+                return False
+        return True
+
     def handle_voice_state_update(
         self,
         guild: Any,
@@ -403,6 +447,7 @@ class VoiceSessionTracker:
         data: Optional[dict] = None,
         excluded_ids: Optional[Set[str]] = None,
         now: Optional[float] = None,
+        after_state: Any = None,
     ) -> int:
         """
         음성 상태 변경을 처리하고 정산된 음성 시간(초)을 반환합니다.
@@ -417,7 +462,14 @@ class VoiceSessionTracker:
         key = (g_key, u_key)
         display_name = str(getattr(member, "display_name", None) or getattr(member, "name", None) or f"User-{u_key}")
 
-        after_ok = self.is_voice_channel_eligible(after_channel, guild, data=data, excluded_ids=excluded_ids)
+        after_ok = self.is_member_voice_eligible(
+            member,
+            after_channel,
+            guild,
+            data=data,
+            excluded_ids=excluded_ids,
+            voice_state=after_state,
+        )
         existing = self._active.get(key)
 
         settled = 0
@@ -427,7 +479,7 @@ class VoiceSessionTracker:
                 existing["channel_id"] = str(getattr(after_channel, "id", ""))
                 existing["name"] = display_name
                 return 0
-            # 퇴장 또는 제외/AFK 채널로 이동: 이전 세션 정산
+            # 퇴장, 음소거(헤드셋 끔), 혼자 남음, 또는 제외/AFK 채널로 이동: 이전 세션 정산 후 일시정지
             elapsed = int(max(0.0, ts - float(existing.get("started_ts", ts))))
             self._active.pop(key, None)
             if elapsed >= self.min_session_sec:
@@ -441,6 +493,46 @@ class VoiceSessionTracker:
                 "name": display_name,
             }
         return 0
+
+    def reconcile_channel_members(
+        self,
+        guild: Any,
+        channel: Any,
+        *,
+        data: Optional[dict] = None,
+        excluded_ids: Optional[Set[str]] = None,
+        now: Optional[float] = None,
+    ) -> Dict[str, Tuple[str, int]]:
+        """채널 내 다른 멤버들의 solo/deaf 자격 변화를 즉시 반영(정산·일시정지 또는 재개)합니다."""
+        if guild is None or channel is None:
+            return {}
+        ts = float(time.monotonic() if now is None else now)
+        g_key = str(getattr(guild, "id", ""))
+        if not g_key:
+            return {}
+        settled_map: Dict[str, Tuple[str, int]] = {}
+        for m in getattr(channel, "members", None) or []:
+            if getattr(m, "bot", False):
+                continue
+            u_key = str(getattr(m, "id", ""))
+            if not u_key:
+                continue
+            key = (g_key, u_key)
+            display_name = str(getattr(m, "display_name", None) or getattr(m, "name", None) or f"User-{u_key}")
+            eligible = self.is_member_voice_eligible(m, channel, guild, data=data, excluded_ids=excluded_ids)
+            existing = self._active.get(key)
+            if existing is not None and not eligible:
+                elapsed = int(max(0.0, ts - float(existing.get("started_ts", ts))))
+                self._active.pop(key, None)
+                if elapsed >= self.min_session_sec:
+                    settled_map[u_key] = (display_name, elapsed)
+            elif existing is None and eligible:
+                self._active[key] = {
+                    "channel_id": str(getattr(channel, "id", "")),
+                    "started_ts": ts,
+                    "name": display_name,
+                }
+        return settled_map
 
     def seed_guild_voice_members(
         self,
@@ -463,7 +555,7 @@ class VoiceSessionTracker:
             if not self.is_voice_channel_eligible(ch, guild, data=data, excluded_ids=excluded_ids):
                 continue
             for m in getattr(ch, "members", None) or []:
-                if getattr(m, "bot", False):
+                if not self.is_member_voice_eligible(m, ch, guild, data=data, excluded_ids=excluded_ids):
                     continue
                 u_key = str(getattr(m, "id", ""))
                 if not u_key:

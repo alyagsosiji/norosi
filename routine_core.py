@@ -150,45 +150,48 @@ def get_daily_routine_status(
         rb = _ensure_routine_bucket(prof)
         data = d
 
-    # 1) 출석체크
-    g_att = core.safe_get_dict(data, "guild_attendance", g_key, u_key) if guild_id else core.as_dict(prof.get("attendance"))
-    att_done = (g_att.get("last_date") == today)
-    att_streak = int(g_att.get("streak", 0) or 0)
+        # 1) 출석체크
+        g_att = core.safe_get_dict(data, "guild_attendance", g_key, u_key) if guild_id else core.as_dict(prof.get("attendance"))
+        att_done = (g_att.get("last_date") == today)
+        att_streak = int(g_att.get("streak", 0) or 0)
 
-    # 2) 낚시 일일 의뢰
-    fu = fishing_core.ensure_fishing_user(data, guild_id, user_id, user_name)
-    dq = core.as_dict(fu.get("daily_quests"))
-    q_items = [q for q in (dq.get("items") or []) if isinstance(q, dict)]
-    q_claimed = sum(1 for q in q_items if q.get("claimed"))
-    q_claimable = sum(1 for q in q_items if not q.get("claimed") and int(q.get("progress", 0) or 0) >= int(q.get("target", 1) or 1))
-    q_done = (len(q_items) > 0 and (q_claimed + q_claimable) >= len(q_items))
+        # 2) 낚시 일일 의뢰
+        fu = fishing_core.ensure_fishing_user(data, guild_id, user_id, user_name)
+        dq = core.as_dict(fu.get("daily_quests"))
+        q_items = [q for q in (dq.get("items") or []) if isinstance(q, dict)]
+        q_claimed = sum(1 for q in q_items if q.get("claimed"))
+        q_claimable = sum(1 for q in q_items if not q.get("claimed") and int(q.get("progress", 0) or 0) >= int(q.get("target", 1) or 1))
+        q_done = (len(q_items) > 0 and (q_claimed + q_claimable) >= len(q_items))
 
-    # 3) 개인 농장
-    lu = life_core.ensure_life_user(data, guild_id, user_id, user_name)
-    plots = [p for p in (lu.get("plots") or []) if isinstance(p, dict)]
-    farm_ready = sum(1 for p in plots if p.get("seed_id") and float(p.get("ready_at", 0) or 0) <= now_ts)
-    farm_growing = sum(1 for p in plots if p.get("seed_id") and float(p.get("ready_at", 0) or 0) > now_ts)
-    farm_need_water = sum(1 for p in plots if p.get("seed_id") and float(p.get("ready_at", 0) or 0) > now_ts and not p.get("watered"))
-    farm_done = (farm_growing > 0 and farm_ready == 0 and farm_need_water == 0)
+        # 3) 개인 농장
+        lu = life_core.ensure_life_user(data, guild_id, user_id, user_name)
+        plots = [p for p in (lu.get("plots") or []) if isinstance(p, dict)]
+        farm_ready = sum(1 for p in plots if p.get("seed_id") and float(p.get("ready_at", 0) or 0) <= now_ts)
+        farm_growing = sum(1 for p in plots if p.get("seed_id") and float(p.get("ready_at", 0) or 0) > now_ts)
+        farm_need_water = sum(1 for p in plots if p.get("seed_id") and float(p.get("ready_at", 0) or 0) > now_ts and not p.get("watered"))
+        farm_done = (farm_growing > 0 and farm_ready == 0 and farm_need_water == 0)
 
-    # 4) 서버 공동농장 일일 배당금
-    gf = life_core.ensure_guild_farm(data, guild_id)
-    gf_claimed = bool(core.as_dict(core.as_dict(gf.get("daily_claimed")).get(today)).get(u_key))
-    gf_can_claim = (not gf_claimed) and (int(gf.get("exp", 0) or 0) > 0 or int(gf.get("level", 1) or 1) > 1)
+        # 4) 서버 공동농장 일일 배당금 (글로벌 일일 1회 상한 포함)
+        gf = life_core.ensure_guild_farm(data, guild_id)
+        gf_claimed = bool(core.as_dict(core.as_dict(gf.get("daily_claimed")).get(today)).get(u_key)) or (prof.get("guild_farm_daily_claimed_date") == today)
+        gf_can_claim = (not gf_claimed) and (int(gf.get("exp", 0) or 0) > 0 or int(gf.get("level", 1) or 1) > 1)
 
-    # 5) 프로세카 일일 운명 다시뽑기
-    ug = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
-    destiny_done = (ug.get("last_destiny_date") == today or ug.get("destiny_reroll_date") == today)
+        # 5) 프로세카 일일 운명 다시뽑기
+        ug = core.safe_get_dict(data, "gacha_users", core.GLOBAL_GACHA_BUCKET, u_key)
+        destiny_done = (ug.get("last_destiny_date") == today or ug.get("destiny_reroll_date") == today)
 
-    # 6) 오늘의 목표 잔디
-    todo = core.ensure_user_todo_today(prof)
-    t_list = [t for t in (todo.get("tasks") or []) if isinstance(t, dict)]
-    t_done_cnt = sum(1 for t in t_list if t.get("done"))
-    t_done = (len(t_list) > 0 and t_done_cnt >= len(t_list))
+        # 6) 오늘의 목표 잔디
+        todo = core.ensure_user_todo_today(prof)
+        t_list = [t for t in (todo.get("tasks") or []) if isinstance(t, dict)]
+        t_done_cnt = sum(1 for t in t_list if t.get("done"))
+        t_done = (len(t_list) > 0 and t_done_cnt >= len(t_list))
 
-    # 7) 파트너 농장 물주기 여부
-    partner_id = prof.get("partner_id")
-    partner_watered = (rb.get("last_partner_water_date") == today)
+        # 7) 파트너 농장 물주기 여부
+        partner_id = prof.get("partner_id")
+        partner_watered = (rb.get("last_partner_water_date") == today)
+        bonus_claimed = (rb.get("last_daily_bonus_date") == today)
+        crystals_val = int(prof.get("crystals", 0) or 0)
+        gold_val = int(fu.get("gold", 0) or 0)
 
     items = [
         {
@@ -249,14 +252,13 @@ def get_daily_routine_status(
     ]
 
     completed_cnt = sum(1 for it in items if it["done"])
-    bonus_claimed = (rb.get("last_daily_bonus_date") == today)
     bonus_eligible = (completed_cnt >= DAILY_ROUTINE_MIN_COMPLETE) and (not bonus_claimed)
 
     return {
         "today": today,
         "user_name": user_name,
-        "crystals": int(prof.get("crystals", 0) or 0),
-        "gold": int(fu.get("gold", 0) or 0),
+        "crystals": crystals_val,
+        "gold": gold_val,
         "items": items,
         "completed_cnt": completed_cnt,
         "total_cnt": len(items),
@@ -441,9 +443,15 @@ def _compute_weekly_progress(data: dict, guild_id: int, user_id: int, user_name:
         dirty = True
     w_fish_cnt = max(0, total_catches - int(base_catches))
 
-    # 3) 농장/생활 활동 (농장 수확 + 일일 보너스 + 파트너 물주기 종합)
-    lu = life_core.ensure_life_user(data, guild_id, user_id, user_name)
-    farm_harvests = int(lu.get("total_harvested", 0) or 0)
+    # 3) 농장/생활 활동 (전 서버 누적 농장 수확 합산 + 일일 보너스 + 파트너 물주기 종합)
+    life_core.ensure_life_user(data, guild_id, user_id, user_name)
+    life_users_root = core.as_dict(data.get("life_users"))
+    farm_harvests = 0
+    for g_map in life_users_root.values():
+        if isinstance(g_map, dict):
+            u_entry = g_map.get(u_key)
+            if isinstance(u_entry, dict):
+                farm_harvests += int(u_entry.get("total_harvested", 0) or 0)
     base_harvests = wcur.get("base_harvests")
     if base_harvests is None:
         base_harvests = farm_harvests if had_prior_weeks else max(0, farm_harvests - min(farm_harvests, 3))
@@ -546,6 +554,7 @@ def claim_weekly_missions(guild_id: int, user_id: int, user_name: str = "유저"
 # ==========================================
 def water_partner_farm(guild_id: int, user_id: int, user_name: str = "유저") -> Tuple[bool, str]:
     today = core.get_today_str()
+    w_ok = False
     with core._DATA_LOCK:
         data = core.load_data()
         prof = core.ensure_user_profile(data, user_id, user_name)
@@ -557,20 +566,36 @@ def water_partner_farm(guild_id: int, user_id: int, user_name: str = "유저") -
         if rb.get("last_partner_water_date") == today:
             return False, "💧 오늘은 이미 파트너의 농장에 물을 주었습니다! 내일 다시 도와줄 수 있어요."
 
-        p_uid = int(partner_id)
+        try:
+            p_uid = int(str(partner_id).strip())
+        except (TypeError, ValueError):
+            return False, "❌ 등록된 파트너 정보가 올바르지 않습니다. 파트너를 다시 등록해 주세요."
+        if p_uid <= 0 or p_uid == int(user_id):
+            return False, "❌ 올바른 파트너가 등록되어 있지 않습니다."
+
         p_prof = core.ensure_user_profile(data, p_uid, f"파트너({p_uid})")
         p_name = p_prof.get("name") or f"<@{p_uid}>"
         rb["last_partner_water_date"] = today
-        core.save_data(data)
 
-    # 파트너 농장에 물주기 적용
-    w_ok, _ = life_core.water_farm_plot(guild_id, p_uid, None, p_name)
+        # 파트너 농장에 물주기 직접 원자적 적용
+        p_lu = life_core.ensure_life_user(data, guild_id, p_uid, p_name)
+        now_ts = time.time()
+        watered_cnt = 0
+        for p in (p_lu.get("plots") or []):
+            if not isinstance(p, dict) or not p.get("seed_id") or p.get("watered"):
+                continue
+            try:
+                rem = float(p.get("ready_at", 0.0) or 0.0) - now_ts
+            except (TypeError, ValueError):
+                rem = 0.0
+            if rem <= 0:
+                continue
+            p["watered"] = True
+            p["ready_at"] = now_ts + rem * 0.65
+            watered_cnt += 1
+        w_ok = watered_cnt > 0
 
-    # 우정 보너스 지급 (양쪽 모두!)
-    with core._DATA_LOCK:
-        data = core.load_data()
-        prof = core.ensure_user_profile(data, user_id, user_name)
-        p_prof = core.ensure_user_profile(data, p_uid, p_name)
+        # 우정 보너스 지급 (양쪽 모두, 단일 락/단일 저장으로 원자성 보장)
         fu_me = fishing_core.ensure_fishing_user(data, guild_id, user_id, user_name)
         fu_pt = fishing_core.ensure_fishing_user(data, guild_id, p_uid, p_name)
 
@@ -578,6 +603,7 @@ def water_partner_farm(guild_id: int, user_id: int, user_name: str = "유저") -
         fu_me["gold"] = int(fu_me.get("gold", 0) or 0) + PARTNER_WATER_BONUS_GOLD
         p_prof["crystals"] = int(p_prof.get("crystals", 0) or 0) + PARTNER_WATER_BONUS_CRYSTALS
         fu_pt["gold"] = int(fu_pt.get("gold", 0) or 0) + PARTNER_WATER_BONUS_GOLD
+        prof["last_fish_life_date"] = today
 
         record_weekly_activity(data, user_id, user_name, "partner_water", 1)
         core.save_data(data)

@@ -380,13 +380,15 @@ async def send_genshin_pull_result(
         view.last_res = result
     if hasattr(view, "last_file_specs"):
         view.last_file_specs = list(file_specs)
-    files = [discord.File(io.BytesIO(b), filename=fn) for b, fn in file_specs]
+    def _make_files():
+        return [discord.File(io.BytesIO(b), filename=fn) for b, fn in file_specs]
+
     if edit_in_place or in_place_edited:
         try:
             await core.safe_edit_response(
                 interaction,
                 embeds=embeds,
-                attachments=files,
+                attachments=_make_files(),
                 view=view,
                 raise_on_error=True,
             )
@@ -411,7 +413,7 @@ async def send_genshin_pull_result(
 
     if intro_msg is not None:
         try:
-            await core.edit_v2(intro_msg, embeds=embeds, attachments=files, view=view)
+            await core.edit_v2(intro_msg, embeds=embeds, attachments=_make_files(), view=view)
             return
         except Exception:
             try:
@@ -420,8 +422,8 @@ async def send_genshin_pull_result(
                 pass
 
     try:
-        if files:
-            await core.send_v2(interaction.followup, embeds=embeds, files=files, view=view, wait=True)
+        if file_specs:
+            await core.send_v2(interaction.followup, embeds=embeds, files=_make_files(), view=view, wait=True)
         else:
             await core.send_v2(interaction.followup, embeds=embeds, view=view, wait=True)
     except discord.HTTPException:
@@ -1353,7 +1355,9 @@ class GenshinItemDetailView(core.SafeView):
         self.add_item(b_gacha)
 
     async def _on_back_to_inv(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction)
@@ -1372,7 +1376,9 @@ class GenshinItemDetailView(core.SafeView):
         )
 
     async def _on_back_to_gacha(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction)
@@ -1441,47 +1447,65 @@ class GenshinItemDetailView(core.SafeView):
         return emb, file_obj
 
     async def _on_lock(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인 아이템만 잠금할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        self.user = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        await asyncio.to_thread(genshin_core.toggle_genshin_item_lock, gid, interaction.user.id, self.item_key)
-        self._build()
-        emb, f = await self.build_embed_and_file()
-        await core.safe_edit_response(interaction, embed=emb, view=self, attachments=[f] if f else [])
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 아이템만 잠금할 수 있습니다.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            self.user = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            await asyncio.to_thread(genshin_core.toggle_genshin_item_lock, gid, interaction.user.id, self.item_key)
+            self._build()
+            emb, f = await self.build_embed_and_file()
+            await core.safe_edit_response(interaction, embed=emb, view=self, attachments=[f] if f else [])
 
     async def _on_lvup(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인 캐릭터만 레벨업할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        self.user = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        ok, msg, _ = await asyncio.to_thread(genshin_core.levelup_genshin_char, gid, interaction.user.id, self.item_key)
-        if not ok:
-            return await core.safe_send_response(interaction, msg, ephemeral=True)
-        self._build()
-        emb, f = await self.build_embed_and_file()
-        await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 캐릭터만 레벨업할 수 있습니다.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            self.user = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            ok, msg, _ = await asyncio.to_thread(genshin_core.levelup_genshin_char, gid, interaction.user.id, self.item_key)
+            if not ok:
+                return await core.safe_send_response(interaction, msg, ephemeral=True)
+            self._build()
+            emb, f = await self.build_embed_and_file()
+            await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
 
     async def _on_art_lvup(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인 성유물만 강화할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        self.user = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        ok, msg, _ = await asyncio.to_thread(genshin_core.levelup_genshin_artifact, gid, interaction.user.id, self.item_key)
-        if not ok:
-            return await core.safe_send_response(interaction, msg, ephemeral=True)
-        self._build()
-        emb, f = await self.build_embed_and_file()
-        await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 성유물만 강화할 수 있습니다.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            self.user = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            ok, msg, _ = await asyncio.to_thread(genshin_core.levelup_genshin_artifact, gid, interaction.user.id, self.item_key)
+            if not ok:
+                return await core.safe_send_response(interaction, msg, ephemeral=True)
+            self._build()
+            emb, f = await self.build_embed_and_file()
+            await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
 
 
 class GenshinPokedexSearchModal(core.SafeModal, title="🔍 원신 도감 이름 검색"):
@@ -1811,7 +1835,7 @@ class GenshinPokedexView(core.SafeView):
         return discord.Embed(
             title=f"📖 {owner_n}님의 원신 티바트 도감 (공식 DB 전체 동기화)",
             description=(
-                f"• **기원 도감 수집률:** `{stats['wishable_owned']}/{stats['wishable_total']}` (**`{stats['rate']:.1f}%`**)\n"
+                f"• **기원 도감 수집률:** `{stats['wishable_owned']}/{stats['wishable_total']}` (**`{stats['rate']:.1f}%`** · 전체 `{stats['owned_total']}/{stats['total_all']}`)\n"
                 f"  {stats['bar']}\n"
                 f"• **캐릭터 (5★·4★):** ★5 `{stats['c5'][0]}/{stats['c5'][1]}` · ★4 `{stats['c4'][0]}/{stats['c4'][1]}`\n"
                 f"• **무기 (5★~1★):** ★5 `{stats['w5'][0]}/{stats['w5'][1]}` · ★4 `{stats['w4'][0]}/{stats['w4'][1]}` · ★3 `{w3_own}/{w3_tot}` · ★2~1 `{w21_own}/{w21_tot}`\n"
@@ -2194,7 +2218,7 @@ class GenshinRankingView(core.SafeView):
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
                 self.mode = target_m
                 self._build()
-                await core.safe_edit_response(interaction, embed=self.build_embed(interaction.guild), view=self)
+                await core.safe_edit_response(interaction, embed=self.build_embed(interaction.guild, bot=interaction.client), view=self)
 
             b.callback = _cb
             self.add_item(b)
@@ -2208,16 +2232,25 @@ class GenshinRankingView(core.SafeView):
 
         async def _ref_cb(interaction: discord.Interaction):
             self.guild_id = self.guild_id or (interaction.guild_id or 0)
-            await core.safe_edit_response(interaction, embed=self.build_embed(interaction.guild), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(interaction.guild, bot=interaction.client), view=self)
 
         ref.callback = _ref_cb
         self.add_item(ref)
 
-    def build_embed(self, guild: discord.Guild | None = None) -> discord.Embed:
+    def build_embed(self, guild: discord.Guild | None = None, bot: discord.Client | None = None) -> discord.Embed:
         with core._DATA_LOCK:
             data = core.get_cached_data_ro()
             g_users = copy.deepcopy(core.safe_get_dict(data, "genshin_users", core.GLOBAL_GACHA_BUCKET))
             hof = copy.deepcopy(genshin_core.get_genshin_hall_of_fame(data, self.guild_id)) if self.mode in ("hof", "recent") else None
+
+        def _resolve_name(uid_i: int) -> str:
+            mem = guild.get_member(uid_i) if guild else None
+            if mem is not None:
+                return mem.display_name
+            usr = bot.get_user(uid_i) if bot else None
+            if usr is not None:
+                return usr.display_name
+            return f"여행자({uid_i})"
 
         if self.mode == "hof" and hof is not None:
             recs = hof["top_records"]
@@ -2226,8 +2259,7 @@ class GenshinRankingView(core.SafeView):
                 if not isinstance(r, dict) or not str(r.get("uid", "")).isdigit():
                     continue
                 uid_i = int(r["uid"])
-                mem = guild.get_member(uid_i) if guild else None
-                uname = mem.display_name if mem else f"여행자({uid_i})"
+                uname = _resolve_name(uid_i)
                 lines.append(f"**#{idx}** **{uname}** — ★5 **`{r['r5_count']}회`** (픽업 {r['pickup_count']} · 최소 {r['min_pity']}스택)\n└ {' / '.join(r['items'][:4])}")
             desc = "\n".join(lines) if lines else "*(아직 10연 기원에서 ★5 명예의 전당 기록이 없습니다)*"
             emb = discord.Embed(title="🌟 원신 10연 기원 명예의 전당", description=desc, color=discord.Color.gold(), timestamp=datetime.datetime.now(core.KST))
@@ -2240,8 +2272,7 @@ class GenshinRankingView(core.SafeView):
                 if not isinstance(r, dict) or not str(r.get("uid", "")).isdigit():
                     continue
                 uid_i = int(r["uid"])
-                mem = guild.get_member(uid_i) if guild else None
-                uname = mem.display_name if mem else f"여행자({uid_i})"
+                uname = _resolve_name(uid_i)
                 rad = "🌈광휘 " if r.get("is_radiance") else ("🎯픽업 " if r.get("is_pickup") else "")
                 lines.append(f"• **{uname}**: {rad}**★★★★★ {r['name']}** (`{r.get('pity', '?')}스택` · {r.get('banner', '')})")
             desc = "\n".join(lines) if lines else "*(최근 ★5 출현 로그가 없습니다)*"
@@ -2263,8 +2294,7 @@ class GenshinRankingView(core.SafeView):
         rows.sort(key=lambda x: (-x[0], -x[1], -x[2], -x[3]))
         lines = []
         for idx, (r5, c6, uq, pl, uid_s) in enumerate(rows[:15], start=1):
-            mem = guild.get_member(int(uid_s)) if guild else None
-            uname = mem.display_name if mem else f"여행자({uid_s})"
+            uname = _resolve_name(int(uid_s))
             medal = ["🥇", "🥈", "🥉"][idx - 1] if idx <= 3 else f"**#{idx}**"
             lines.append(f"{medal} **{uname}** — ★5 `{r5}종` (완전돌파 `{c6}`) · 도감 `{uq}종` · 기원 `{pl:,}회`")
         desc = "\n".join(lines) if lines else "*(아직 원신 기원 기록이 있는 유저가 없습니다)*"
@@ -2423,7 +2453,7 @@ async def _fallback_genshin_artifact_autocomplete(interaction: discord.Interacti
     load_fn = getattr(genshin_core, "load_genshin_kr_db", None)
     if callable(load_fn):
         try:
-            load_fn()
+            await asyncio.to_thread(load_fn)
         except Exception:
             pass
     artifacts = getattr(genshin_core, "GENSHIN_ARTIFACTS", []) or []
@@ -2571,8 +2601,14 @@ class GenshinProfileEditModal(core.SafeModal, title="✏️ 원신 여행자 프
                         changed = True
                     else:
                         warn = f"⚠️ 보유 중인 원신 캐릭터에서 `{fav_raw}` 항목을 찾지 못해 대표 캐릭터는 유지되었습니다."
+                elif u_data.get("profile_char"):
+                    u_data["profile_char"] = ""
+                    changed = True
                 if bio_raw:
                     u_data["profile_note"] = bio_raw[:80]
+                    changed = True
+                elif u_data.get("profile_note"):
+                    u_data["profile_note"] = ""
                     changed = True
                 if changed:
                     core.save_data(data)
@@ -2667,6 +2703,14 @@ class GenshinProfileView(core.SafeView):
                     ) or interaction.user
                 elif interaction.guild and not isinstance(picked, discord.Member):
                     picked = interaction.guild.get_member(picked.id) or picked
+                is_bystander = bool(self.target_user and interaction.user.id != self.target_user.id)
+                if is_bystander:
+                    await core.safe_defer(interaction, ephemeral=True)
+                    gid = self.guild_id or (interaction.guild_id or 0)
+                    _, u_data = await asyncio.to_thread(_get_genshin_cached_state, gid, picked.id)
+                    emb = _build_genshin_profile_embed(picked, u_data)
+                    await core.send_v2(interaction.followup, embed=emb, view=GenshinProfileView(gid, picked), ephemeral=True)
+                    return
                 await core.safe_defer(interaction)
                 await self._render_for(interaction, picked)
         except Exception as e:
@@ -2675,6 +2719,9 @@ class GenshinProfileView(core.SafeView):
     @discord.ui.button(label="✏️ 프로필편집", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:GenshinProfileView:edit")
     async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
+            if self.target_user and interaction.user.id != self.target_user.id:
+                await core.safe_send_response(interaction, "❌ 본인 프로필 카드에서만 편집할 수 있습니다.", ephemeral=True)
+                return
             gid = self.guild_id or (interaction.guild_id or 0)
             _, u_data = _get_genshin_cached_state(gid, interaction.user.id)
             u_items = core.as_dict(u_data.get("items"))

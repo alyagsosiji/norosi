@@ -1094,6 +1094,14 @@ def set_guild_event_message_id(data: dict, guild_id: int, event_id: str, message
     return ev
 
 
+def delete_guild_event(data: dict, guild_id: int, event_id: str) -> Optional[dict]:
+    root = core.as_dict(data.get("guild_events"))
+    g_map = core.as_dict(root.get(str(guild_id)))
+    if not isinstance(g_map, dict):
+        return None
+    return g_map.pop(str(event_id), None)
+
+
 def update_event_rsvp(event: dict, user_id: int, action: str) -> tuple[str, Optional[int]]:
     """
     예약 이벤트 RSVP 상태를 갱신합니다.

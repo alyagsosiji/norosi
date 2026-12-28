@@ -1895,13 +1895,12 @@ def _compute_fish_weight_kg(sp: Dict[str, Any], length_cm: float) -> float:
     return round(w_kg, 2)
 
 
-def get_tank_pending_gold(u: Dict[str, Any], now: Optional[datetime.datetime] = None) -> Tuple[int, int]:
-    """수족관 누적 골드와 시간당 수익 반환 (변이 보너스 + 먹이주기 +35% 버프 반영, 최대 24시간 누적)"""
+def _compute_tank_elapsed_gold(u: Dict[str, Any], now_dt: datetime.datetime) -> Tuple[int, int]:
+    """마지막 정산(last_tank_collect) 이후 경과된 수족관 수익과 현재 시간당 수익을 계산합니다."""
     raw_tank = u.get("tank", [])
     tank = [item for item in raw_tank if isinstance(item, dict)] if isinstance(raw_tank, list) else []
     if not tank:
         return 0, 0
-    now_dt = now or datetime.datetime.now(core.KST)
     last_iso = u.get("last_tank_collect")
     try:
         last_dt = datetime.datetime.fromisoformat(last_iso) if last_iso else now_dt
@@ -1912,7 +1911,7 @@ def get_tank_pending_gold(u: Dict[str, Any], now: Optional[datetime.datetime] = 
     elapsed_min = max(0, int((now_dt - last_dt).total_seconds() // 60))
     capped_min = min(elapsed_min, 24 * 60)
 
-    hourly_rate = 0
+    base_hourly_rate = 0
     for item in tank:
         r = int(item.get("rarity", 1))
         base_r = RARITY_META.get(r, RARITY_META[1])["tank_rate"]
@@ -1921,14 +1920,46 @@ def get_tank_pending_gold(u: Dict[str, Any], now: Optional[datetime.datetime] = 
         v_meta = get_variant_meta(item.get("variant"))
         if v_meta["tank_mult"] > 1.0:
             base_r = int(base_r * v_meta["tank_mult"])
-        hourly_rate += base_r
+        base_hourly_rate += base_r
 
+    boosted_hourly_rate = int(round(base_hourly_rate * TANK_FEED_BUFF_MULT))
     feed_active, _ = is_tank_feed_buff_active(u, now_dt)
-    if feed_active:
-        hourly_rate = int(round(hourly_rate * TANK_FEED_BUFF_MULT))
+    current_hourly = boosted_hourly_rate if feed_active else base_hourly_rate
 
-    pending = int((hourly_rate / 60.0) * capped_min)
-    return pending, hourly_rate
+    boosted_min = 0
+    until_iso = u.get("tank_feed_buff_until")
+    if until_iso and capped_min > 0:
+        try:
+            until_dt = datetime.datetime.fromisoformat(str(until_iso))
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=core.KST)
+            if until_dt > last_dt:
+                boosted_end = min(now_dt, until_dt)
+                boosted_min = min(capped_min, max(0, int((boosted_end - last_dt).total_seconds() // 60)))
+        except Exception:
+            boosted_min = 0
+
+    normal_min = max(0, capped_min - boosted_min)
+    elapsed_pending = int((boosted_hourly_rate / 60.0) * boosted_min + (base_hourly_rate / 60.0) * normal_min)
+    return elapsed_pending, current_hourly
+
+
+def _accrue_tank_pending_to_bank(u: Dict[str, Any], now: Optional[datetime.datetime] = None) -> int:
+    """수족관 구성 변경 또는 먹이 버프 적용 직전에 기존 누적 수익을 tank_banked_gold로 정산·보존합니다."""
+    now_dt = now or datetime.datetime.now(core.KST)
+    elapsed_pending, _ = _compute_tank_elapsed_gold(u, now_dt)
+    if elapsed_pending > 0:
+        u["tank_banked_gold"] = max(0, _safe_int(u.get("tank_banked_gold"), 0)) + elapsed_pending
+    u["last_tank_collect"] = now_dt.isoformat()
+    return elapsed_pending
+
+
+def get_tank_pending_gold(u: Dict[str, Any], now: Optional[datetime.datetime] = None) -> Tuple[int, int]:
+    """수족관 누적 골드와 시간당 수익 반환 (변이 보너스 + 먹이주기 +35% 버프 반영, 최대 24시간 누적 + 정산 보관분)"""
+    now_dt = now or datetime.datetime.now(core.KST)
+    banked = max(0, _safe_int(u.get("tank_banked_gold"), 0))
+    elapsed_pending, current_hourly = _compute_tank_elapsed_gold(u, now_dt)
+    return banked + elapsed_pending, current_hourly
 
 
 # ==========================================
@@ -2702,6 +2733,17 @@ def finalize_fish_catch(
                         pop_idx = idx
                         break
             if pop_idx is None:
+                # 기존 가방이 전부 잠금 상태인 경우 방금 잡은 미잠금 개체 중 저등급부터 자동 판매해 가방 상한 우회 방지
+                best_cand_idx = None
+                best_cand_key = None
+                for idx, new_item in enumerate(bag):
+                    if isinstance(new_item, dict) and not new_item.get("locked"):
+                        cand_key = (_safe_int(new_item.get("rarity"), 1), _safe_int(new_item.get("gold"), 0), idx)
+                        if best_cand_key is None or cand_key < best_cand_key:
+                            best_cand_key = cand_key
+                            best_cand_idx = idx
+                pop_idx = best_cand_idx
+            if pop_idx is None:
                 break
             sold_item = bag.pop(pop_idx)
             sold_g = _safe_int(sold_item.get("gold"), 20)
@@ -2715,10 +2757,11 @@ def finalize_fish_catch(
             auto_sold_msg = f"가방 초과로 `{auto_sold_items[0][0]}` 자동 판매 (+{auto_sold_items[0][1]:,}🪙)"
         elif len(auto_sold_items) > 1:
             tot_auto_g = sum(g for _, g in auto_sold_items)
-            auto_sold_msg = f"가방 초과로 기존 물고기 {len(auto_sold_items)}마리 자동 판매 (+{tot_auto_g:,}🪙)"
+            auto_sold_msg = f"가방 초과로 물고기 {len(auto_sold_items)}마리 자동 판매 (+{tot_auto_g:,}🪙)"
 
         if total_crystal_bonus > 0:
             prof["crystals"] = _safe_int(prof.get("crystals"), 0) + total_crystal_bonus
+        prof["last_fish_life_date"] = core.get_today_str()
 
         old_lvl = _safe_int(u.get("level"), 1)
         u["exp"] = _safe_int(u.get("exp"), 0) + total_gain_exp
@@ -2837,7 +2880,7 @@ def sell_fishes_by_uids(
     guild_id: int | str,
     user_id: int | str,
     uids: List[str],
-    skip_locked: bool = False,
+    skip_locked: bool = True,
 ) -> Tuple[bool, str, int, int, List[str]]:
     target_set = {str(x) for x in (uids or []) if x}
     if not target_set:
@@ -3108,6 +3151,8 @@ def release_fish_by_uid(guild_id: int | str, user_id: int | str, uid: str) -> Tu
         bag = u.get("bag", [])
         for idx, item in enumerate(bag):
             if isinstance(item, dict) and item.get("uid") == uid:
+                if item.get("locked", False):
+                    return False, f"🔒 **{item.get('name', '물고기')}**은(는) 잠금 보호 상태라 방생할 수 없습니다! 먼저 잠금을 해제해 주세요."
                 bag.pop(idx)
                 bonus_exp = 15 + int(item.get("rarity", 1)) * 12
                 u["exp"] = int(u.get("exp", 0)) + bonus_exp
@@ -3129,25 +3174,40 @@ def release_fishes_by_uids(guild_id: int | str, user_id: int | str, uids: List[s
         kept = []
         rel_cnt = 0
         bonus_exp = 0
+        skipped_locked_uids: List[str] = []
         for item in bag:
-            if isinstance(item, dict) and str(item.get("uid") or "") in target_set:
-                rel_cnt += 1
-                bonus_exp += 15 + int(item.get("rarity", 1)) * 12
+            uid_s = str(item.get("uid") or "") if isinstance(item, dict) else ""
+            if isinstance(item, dict) and uid_s in target_set:
+                if item.get("locked", False):
+                    kept.append(item)
+                    skipped_locked_uids.append(uid_s)
+                else:
+                    rel_cnt += 1
+                    bonus_exp += 15 + int(item.get("rarity", 1)) * 12
             else:
                 kept.append(item)
         if rel_cnt == 0:
+            if skipped_locked_uids:
+                return (
+                    False,
+                    f"🔒 선택한 물고기 `{len(skipped_locked_uids)}마리`가 모두 잠금 보호 상태라 방생할 수 없습니다! 먼저 잠금을 해제해 주세요.",
+                    0,
+                    0,
+                    skipped_locked_uids,
+                )
             return False, "⚠️ 이미 처리되었거나 가방에 없는 개체들입니다.", 0, 0, []
         u["bag"] = kept
         u["exp"] = int(u.get("exp", 0)) + bonus_exp
         new_lvl, _, _ = _calc_level_from_exp(u["exp"])
         u["level"] = new_lvl
         core.save_data(data)
+        skip_note = f" (🔒 잠금 `{len(skipped_locked_uids)}마리` 제외)" if skipped_locked_uids else ""
         return (
             True,
-            f"🌊 방금 잡은 물고기 `{rel_cnt}마리`를 자연으로 방생했습니다! (`+{bonus_exp:,} EXP`)",
+            f"🌊 미잠금 물고기 `{rel_cnt}마리`를 자연으로 방생했습니다! (`+{bonus_exp:,} EXP`){skip_note}",
             rel_cnt,
             bonus_exp,
-            [],
+            skipped_locked_uids,
         )
 
 
@@ -3165,6 +3225,7 @@ def move_fish_to_tank(guild_id: int | str, user_id: int | str, uid: str) -> Tupl
         bag = u.get("bag", [])
         for idx, item in enumerate(bag):
             if isinstance(item, dict) and item.get("uid") == uid:
+                _accrue_tank_pending_to_bank(u)
                 moved = bag.pop(idx)
                 tank.append(moved)
                 core.save_data(data)
@@ -3193,22 +3254,26 @@ def move_fishes_to_tank(guild_id: int | str, user_id: int | str, uids: List[str]
             str(it.get("uid")): it for it in bag
             if isinstance(it, dict) and it.get("uid")
         }
-        moved_uids: set = set()
-        moved_names: List[str] = []
+        to_move: List[Tuple[str, Dict[str, Any]]] = []
         remaining_uids: List[str] = []
         for uid in ordered_uids:
             item = uid_to_item.get(uid)
             if not item:
                 continue
-            if len(moved_uids) < avail:
-                tank.append(item)
-                moved_uids.add(uid)
-                moved_names.append(item.get("name", "물고기"))
+            if len(to_move) < avail:
+                to_move.append((uid, item))
             else:
                 remaining_uids.append(uid)
 
-        if not moved_uids:
+        if not to_move:
             return False, "⚠️ 가방에 전시할 물고기가 없습니다.", 0, []
+        _accrue_tank_pending_to_bank(u)
+        moved_uids: set = set()
+        moved_names: List[str] = []
+        for uid, item in to_move:
+            tank.append(item)
+            moved_uids.add(uid)
+            moved_names.append(item.get("name", "물고기"))
         u["bag"] = [it for it in bag if not (isinstance(it, dict) and str(it.get("uid") or "") in moved_uids)]
         core.save_data(data)
         preview = ", ".join(moved_names[:3]) + (f" 외 {len(moved_names) - 3}마리" if len(moved_names) > 3 else "")
@@ -3235,6 +3300,7 @@ def remove_fish_from_tank(guild_id: int | str, user_id: int | str, uid: str) -> 
         tank = u.get("tank", [])
         for idx, item in enumerate(tank):
             if isinstance(item, dict) and item.get("uid") == uid:
+                _accrue_tank_pending_to_bank(u)
                 removed = tank.pop(idx)
                 bag.append(removed)
                 core.save_data(data)
@@ -3251,6 +3317,7 @@ def harvest_tank_gold(guild_id: int | str, user_id: int | str) -> Tuple[bool, st
         if pending <= 0:
             return False, f"ℹ️ 아직 수확할 수익이 모이지 않았습니다. (시간당 `{hourly:,}🪙` 생산 중)", 0
         u["last_tank_collect"] = now_dt.isoformat()
+        u["tank_banked_gold"] = 0
         u["gold"] += pending
         u["total_gold_earned"] = int(u.get("total_gold_earned", 0)) + pending
         core.save_data(data)
@@ -3307,6 +3374,9 @@ def feed_aquarium_fish(guild_id: int | str, user_id: int | str) -> Tuple[bool, s
 
         if int(u.get("gold", 0)) < TANK_FEED_COST:
             return False, f"❌ 고급 수족관 사료 비용이 부족합니다! (필요: `{TANK_FEED_COST:,}🪙` / 보유: `{int(u.get('gold', 0)):,}🪙`)", {}
+
+        # 먹이 버프 적용 직전에 기존 누적 수익을 기본 배율로 정산해 소급 적용을 방지합니다.
+        _accrue_tank_pending_to_bank(u, now_dt)
 
         u["gold"] -= TANK_FEED_COST
         u["last_tank_feed"] = now_dt.isoformat()
@@ -3778,7 +3848,7 @@ def attack_fishing_boss(
     bypass_cooldown: bool = False,
 ) -> Tuple[bool, str, Dict[str, Any]]:
     """진행 중인 서버 대어 보스에게 합동 릴 당기기 공격을 가합니다. HP 0 도달 시 전원 보상 지급!"""
-    cd_key = (int(guild_id or 0), int(user_id))
+    cd_key = int(user_id)
     now_mono = time.monotonic()
     with _FISHING_LOCK:
         if not bypass_cooldown:
@@ -3839,6 +3909,7 @@ def attack_fishing_boss(
         rewards_summary: List[Dict[str, Any]] = []
         if defeated_now:
             boss["defeated"] = True
+            today_str = core.get_today_str()
             total_dmg = max(1, sum(_safe_int(p.get("damage"), 0) for p in p_map.values() if isinstance(p, dict)))
             ranked_p = sorted(
                 [(k, v) for k, v in p_map.items() if isinstance(v, dict)],
@@ -3855,13 +3926,27 @@ def attack_fishing_boss(
                 c_gain = int(round(boss["base_crystals"] + boss["pool_crystals"] * share + (60 if p_uid == mvp_id else 0)))
                 pu = ensure_fishing_user(data, guild_id, p_uid, p_info.get("user_name", ""))
                 pprof = core.ensure_user_profile(data, p_uid, p_info.get("user_name", ""))
-                pu["gold"] = _safe_int(pu.get("gold"), 0) + g_gain
-                pu["total_gold_earned"] = _safe_int(pu.get("total_gold_earned"), 0) + g_gain
                 pu["boss_defeats"] = _safe_int(pu.get("boss_defeats"), 0) + 1
-                pprof["crystals"] = _safe_int(pprof.get("crystals"), 0) + c_gain
-                if b_bait_id in BAITS:
-                    p_baits = core.ensure_dict_path(pu, "baits")
-                    p_baits[b_bait_id] = _safe_int(p_baits.get(b_bait_id), 0) + b_bait_qty
+                pprof["last_fish_life_date"] = today_str
+
+                # 다중 서버/DM 보스 순회 파밍 방지: 유저당 일일 글로벌 보스 보상 수령 최대 3회
+                if pprof.get("fishing_boss_reward_date") != today_str:
+                    pprof["fishing_boss_reward_date"] = today_str
+                    pprof["fishing_boss_reward_count"] = 0
+                boss_daily_cnt = _safe_int(pprof.get("fishing_boss_reward_count"), 0)
+                if boss_daily_cnt >= 3:
+                    g_gain = 0
+                    c_gain = 0
+                    granted_bait_qty = 0
+                else:
+                    pprof["fishing_boss_reward_count"] = boss_daily_cnt + 1
+                    pu["gold"] = _safe_int(pu.get("gold"), 0) + g_gain
+                    pu["total_gold_earned"] = _safe_int(pu.get("total_gold_earned"), 0) + g_gain
+                    pprof["crystals"] = _safe_int(pprof.get("crystals"), 0) + c_gain
+                    granted_bait_qty = b_bait_qty
+                    if b_bait_id in BAITS:
+                        p_baits = core.ensure_dict_path(pu, "baits")
+                        p_baits[b_bait_id] = _safe_int(p_baits.get(b_bait_id), 0) + granted_bait_qty
                 rewards_summary.append({
                     "rank": rank_i,
                     "user_id": p_uid,
@@ -3870,8 +3955,9 @@ def attack_fishing_boss(
                     "gold": g_gain,
                     "crystals": c_gain,
                     "bait_name": BAITS.get(b_bait_id, {}).get("name", "특급 미끼"),
-                    "bait_qty": b_bait_qty,
+                    "bait_qty": granted_bait_qty,
                     "is_mvp": p_uid == mvp_id,
+                    "daily_capped": boss_daily_cnt >= 3,
                 })
 
             hist = list(root.get("history") or [])
@@ -5010,10 +5096,11 @@ def _settle_tournament_unlocked(data: Dict[str, Any], guild_id: int | str, tourn
     ranked = _rank_tournament_participants(tourney)
     now_dt = datetime.datetime.now(core.KST)
     now_iso = now_dt.isoformat()
+    today_str = core.get_today_str()
     is_auto_wk = bool(tourney.get("is_auto_weekend"))
-    solo_custom = (not is_auto_wk) and (len(ranked) < 2)
-    early_solo_abort = False
-    if solo_custom:
+    custom_too_short = False
+    custom_too_few = False
+    if not is_auto_wk:
         try:
             st_dt = datetime.datetime.fromisoformat(str(tourney.get("started_at")))
             if st_dt.tzinfo is None:
@@ -5021,10 +5108,12 @@ def _settle_tournament_unlocked(data: Dict[str, Any], guild_id: int | str, tourn
             end_dt = datetime.datetime.fromisoformat(str(tourney.get("ends_at")))
             if end_dt.tzinfo is None:
                 end_dt = end_dt.replace(tzinfo=core.KST)
-            if now_dt < end_dt and (now_dt - st_dt).total_seconds() < 300:
-                early_solo_abort = True
+            if now_dt < end_dt and (now_dt - st_dt).total_seconds() < 600:
+                custom_too_short = True
         except Exception:
-            pass
+            custom_too_short = True
+        if len(ranked) < 3:
+            custom_too_few = True
 
     awarded: List[Dict[str, Any]] = []
     for row in ranked:
@@ -5034,14 +5123,12 @@ def _settle_tournament_unlocked(data: Dict[str, Any], guild_id: int | str, tourn
         prof = core.ensure_user_profile(data, uid, uname)
         rank = row["rank"]
         prize = next((p for p in TOURNAMENT_PRIZES if p["rank"] == rank), None)
-        if early_solo_abort:
+        if custom_too_short:
             g_gain, c_gain, t_gain = 0, 0, 0
-            badge = "ℹ️ 조기 마감 (단독 5분 미만)"
-        elif solo_custom:
-            g_gain = int(TOURNAMENT_PARTICIPATION_PRIZE["gold"])
-            c_gain = int(TOURNAMENT_PARTICIPATION_PRIZE["crystals"])
-            t_gain = 0
-            badge = "🎖️ 단독 완주상 (2인 이상 시 정규 시상)"
+            badge = "ℹ️ 조기 마감 (최소 10분 경과 필요)"
+        elif custom_too_few:
+            g_gain, c_gain, t_gain = 0, 0, 0
+            badge = "ℹ️ 인원 미달 (3인 이상 참가 시 정규 시상)"
         elif prize:
             g_gain = int(prize["gold"])
             c_gain = int(prize["crystals"])
@@ -5052,6 +5139,15 @@ def _settle_tournament_unlocked(data: Dict[str, Any], guild_id: int | str, tourn
             c_gain = int(TOURNAMENT_PARTICIPATION_PRIZE["crystals"])
             t_gain = 0
             badge = f"🎖️ {rank}위 (완주 보상)"
+
+        # 커스텀 대회 글로벌 1일 1회 보상 상한 (다중 서버/DM/부계정 반복 정산 악용 차단)
+        if not is_auto_wk and (g_gain > 0 or c_gain > 0 or t_gain > 0):
+            if prof.get("last_custom_tourney_prize_date") == today_str:
+                g_gain, c_gain, t_gain = 0, 0, 0
+                badge = f"{badge} (오늘 커스텀 대회 보상 수령 완료)"
+            else:
+                prof["last_custom_tourney_prize_date"] = today_str
+
         u_fish["gold"] = _safe_int(u_fish.get("gold"), 0) + g_gain
         u_fish["total_gold_earned"] = _safe_int(u_fish.get("total_gold_earned"), 0) + g_gain
         if t_gain > 0:
@@ -5068,6 +5164,7 @@ def _settle_tournament_unlocked(data: Dict[str, Any], guild_id: int | str, tourn
     tourney["settled"] = True
     tourney["settled_at"] = now_iso
     tourney["final_rankings"] = awarded[:15]
+    tourney["prizes_forfeited"] = bool(custom_too_short or custom_too_few)
     root = _ensure_guild_tournament_root(data, guild_id)
     hist = list(root.get("history") or [])
     hist.insert(0, copy.deepcopy(tourney))
@@ -5342,6 +5439,12 @@ def finish_fishing_tournament(guild_id: int | str) -> Tuple[bool, str, Optional[
             return False, "ℹ️ 현재 진행 중인 낚시 대회가 없습니다.", None
         settled = _settle_tournament_unlocked(data, guild_id, active)
         core.save_data(data)
+        if settled.get("prizes_forfeited"):
+            return (
+                True,
+                f"ℹ️ `{settled.get('title', '낚시 대회')}`가 종료되었습니다. (커스텀 대회 최소 10분 경과 및 3인 이상 참가 조건 미충족으로 시상은 생략되었습니다.)",
+                copy.deepcopy(settled),
+            )
         return True, f"🏅 `{settled.get('title', '낚시 대회')}`가 종료되어 참가자 전원에게 시상 보상이 지급되었습니다!", copy.deepcopy(settled)
 
 
@@ -5363,11 +5466,15 @@ FISHING_POKEDEX_MILESTONES: List[Dict[str, Any]] = [
 ]
 
 
-def _compute_pokedex_scope_counts(pokedex: Dict[str, Any]) -> Dict[str, int]:
+def _compute_pokedex_scope_counts(pokedex: Any) -> Dict[str, int]:
     counts = {"all": 0, "lake": 0, "river": 0, "sea": 0}
-    if not isinstance(pokedex, dict):
+    if isinstance(pokedex, dict):
+        sp_ids = list(pokedex.keys())
+    elif isinstance(pokedex, (list, tuple, set)):
+        sp_ids = list(pokedex)
+    else:
         return counts
-    for sp_id in pokedex.keys():
+    for sp_id in sp_ids:
         sp = FISH_BY_ID.get(str(sp_id))
         if not sp:
             continue
@@ -5384,15 +5491,17 @@ def get_fishing_pokedex_milestone_status(
     user_name: str = "낚시꾼",
     data: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """유저의 낚시 도감 수역별/전체 완성 마일스톤 현황을 반환합니다 (비차단 캐시 조회)."""
-    d = data if isinstance(data, dict) else core.get_cached_data_ro()
+    """유저의 낚시 도감 수역별/전체 완성 마일스톤 현황을 반환합니다."""
     u_key = str(user_id)
-    u = core.safe_get_dict(d, "fishing_users", core.GLOBAL_GACHA_BUCKET, u_key)
-    if not u:
-        u = core.safe_get_dict(d, "fishing_users", str(guild_id or 0), u_key)
-    dex = u.get("pokedex") if isinstance(u.get("pokedex"), dict) else {}
-    counts = _compute_pokedex_scope_counts(dex)
-    claimed_set = set(str(x) for x in (u.get("pokedex_milestones_claimed") or []))
+    with core._DATA_LOCK:
+        d = data if isinstance(data, dict) else core.get_cached_data_ro()
+        u = core.safe_get_dict(d, "fishing_users", core.GLOBAL_GACHA_BUCKET, u_key)
+        if not u:
+            u = core.safe_get_dict(d, "fishing_users", str(guild_id or 0), u_key)
+        dex = u.get("pokedex") if isinstance(u.get("pokedex"), dict) else {}
+        dex_keys = list(dex.keys())
+        claimed_set = {str(x) for x in list(u.get("pokedex_milestones_claimed") or [])}
+    counts = _compute_pokedex_scope_counts(dex_keys)
     rows: List[Dict[str, Any]] = []
     claimable_cnt = 0
     for m in FISHING_POKEDEX_MILESTONES:

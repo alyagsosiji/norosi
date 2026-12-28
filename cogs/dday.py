@@ -340,11 +340,16 @@ class AttendanceCalendarView(core.SafeView):
                     f"{m['emoji']} **{m['days']}일 개근 ({m['title']})** ➔ 💎 **`+{m['reward']:,} 크리스탈`** *(달성까지 `{m['remaining_days']}일` 남음)*"
                 )
 
+        today_s = core.get_today_str()
+        yesterday_s = (datetime.datetime.now(core.KST).date() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+        last_att_date = str(guild_stats.get("last_date") or "")
+        eff_streak = int(guild_stats.get("streak", 0) or 0) if last_att_date in (today_s, yesterday_s) else 0
+
         embed = discord.Embed(
             title=f"🗓️ {self.user.display_name}님의 {c['year']}년 {c['month']}월 출석 캘린더 & 개근 마일스톤",
             description=(
                 f"• **기준 서버:** `{c.get('guild_name', '현재 서버')}` (서버별 1일 1회 독립 출석)\n"
-                f"• **이번 달 출석 달성률:** **`{c['month_count']}일 / {c['days_in_month']}일`** (연속 `{guild_stats.get('streak', 0)}일 🔥` · 누적 `{guild_stats.get('total_days', 0)}일`)\n"
+                f"• **이번 달 출석 달성률:** **`{c['month_count']}일 / {c['days_in_month']}일`** (연속 `{eff_streak}일 🔥` · 누적 `{guild_stats.get('total_days', 0)}일`)\n"
                 f"└ {c['month_bar']}\n"
                 f"• **💎 현재 보유 크리스탈:** **`{c.get('crystals', 0):,}개`**"
             ),
@@ -1063,8 +1068,11 @@ class TodoTrackerView(core.SafeView):
                 data = core.load_data()
                 profile = core.ensure_user_profile(data, u_key, u_disp)
                 todo = core.ensure_user_todo_today(profile)
-                todo["tasks"] = [t for t in todo.get("tasks", []) if not t.get("done")]
-                core.sync_todo_history_today(todo)
+                orig_tasks = todo.get("tasks", [])
+                remaining_tasks = [t for t in orig_tasks if not (isinstance(t, dict) and t.get("done"))]
+                cleared_cnt = sum(1 for t in orig_tasks if isinstance(t, dict) and t.get("done"))
+                todo["tasks"] = remaining_tasks
+                core.sync_todo_history_today(todo, cleared_done_delta=cleared_cnt)
                 core.save_data(data)
                 return profile
 

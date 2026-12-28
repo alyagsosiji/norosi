@@ -6,6 +6,7 @@ import stat
 import time
 import io
 import copy
+import gzip
 import json
 import shutil
 import random
@@ -20,7 +21,7 @@ import datetime
 import asyncio
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 from typing import Any, Optional, List
 import core
 import rank_core
@@ -643,7 +644,10 @@ def build_server_stats_embed(
         if not is_channel_excluded_for_stats(ch, guild=guild, excluded_ids=excluded_ids)
     ]
     included_voice_chs = [
-        vc for vc in (getattr(guild, "voice_channels", None) or [])
+        vc for vc in (
+            list(getattr(guild, "voice_channels", None) or [])
+            + list(getattr(guild, "stage_channels", None) or [])
+        )
         if not is_channel_excluded_for_stats(vc, guild=guild, excluded_ids=excluded_ids)
     ]
     roles_cnt = max(0, len(getattr(guild, "roles", None) or []) - 1)
@@ -702,8 +706,12 @@ def build_server_stats_embed(
     s_stats = core.safe_get_dict(data, "server_stats", g_key)
     is_daily = (timeframe == "daily")
     title_time = "일간 (오늘 00:00~현재)" if is_daily else "주간 (최근 7일 누적)"
-    today_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d")
+    now_kst_stats = datetime.datetime.now(core.KST)
+    today_str = now_kst_stats.strftime("%Y-%m-%d")
+    current_week_key = now_kst_stats.strftime("%Y-W%W")
     is_today_fresh = (str(s_stats.get("today_date") or "") == today_str)
+    _wk = str(s_stats.get("week_key") or "")
+    is_week_fresh = (not _wk) or (_wk == current_week_key)
 
     channel_msgs = core.as_dict(s_stats.get("channel_msgs")) if is_today_fresh else {}
     included_channel_entries = []
@@ -736,7 +744,11 @@ def build_server_stats_embed(
     except (TypeError, ValueError):
         today_msgs = 0
     try:
-        weekly_msgs = max(0, int(s_stats.get("weekly_msgs", 0) or 0) - excluded_channel_msgs_cnt)
+        weekly_msgs = (
+            max(0, int(s_stats.get("weekly_msgs", 0) or 0) - excluded_channel_msgs_cnt)
+            if is_week_fresh
+            else 0
+        )
     except (TypeError, ValueError):
         weekly_msgs = 0
     try:
@@ -746,7 +758,7 @@ def build_server_stats_embed(
     tot_msgs = today_msgs if is_daily else weekly_msgs
 
     today_bot_msgs = s_stats.get("today_bot_msgs", 0) if is_today_fresh else 0
-    weekly_bot_msgs = s_stats.get("weekly_bot_msgs", 0)
+    weekly_bot_msgs = s_stats.get("weekly_bot_msgs", 0) if is_week_fresh else 0
     total_bot_msgs = s_stats.get("total_bot_msgs", 0)
     tot_bot_msgs = today_bot_msgs if is_daily else weekly_bot_msgs
 
@@ -1575,13 +1587,12 @@ class ActivityRankView(core.SafeView):
         {
             'row': 0,
             'groups': (
-                ('⚙️ 랭킹 관리', ('mode_settings', 'refresh_btn', 'clear_excluded_btn')),
+                ('⚙️ 랭킹 관리', ('mode_settings', 'clear_excluded_btn')),
             ),
         },
     )
     _v2_overflow_descriptions = {
         'mode_settings': '활동 랭킹 제외 채널을 설정합니다.',
-        'refresh_btn': '활동 랭킹 보드를 새로고침합니다.',
         'clear_excluded_btn': '제외 채널 목록을 초기화합니다.',
     }
     _v2_collapsible_mode = "all"
@@ -2691,14 +2702,12 @@ class SponsorView(core.SafeView):
             'row': 0,
             'groups': (
                 ('🔗 후원·약관 링크', ('GitHub Sponsors', '이용약관')),
-                ('⚙️ 전당 설정', ('btn_edit_hof_msg',)),
             ),
         },
     )
     _v2_overflow_descriptions = {
         'GitHub Sponsors': 'GitHub Sponsors 후원 페이지로 이동합니다.',
         '이용약관': '이용약관 및 개인정보처리방침 문서로 이동합니다.',
-        'btn_edit_hof_msg': '명예 서포터 전당 표시 문구를 편집합니다.',
     }
     _v2_collapsible_mode = "accordion"
     """GitHub Sponsors 후원 페이지 바로가기 및 명예 서포터 전당(Hall of Fame) 탭 뷰"""
@@ -3975,7 +3984,13 @@ class StatsCog(commands.Cog):
         self._rank_flush_lock = asyncio.Lock()
         self._voice_seeded_guilds: set[str] = set()
 
+    async def cog_load(self):
+        if not self._periodic_rank_flush.is_running():
+            self._periodic_rank_flush.start()
+
     async def cog_unload(self):
+        if self._periodic_rank_flush.is_running():
+            self._periodic_rank_flush.cancel()
         try:
             await self._flush_msg_stats()
         except Exception:
@@ -3984,6 +3999,18 @@ class StatsCog(commands.Cog):
             await self._flush_rank_stats(settle_live=True, keep_active=False)
         except Exception:
             pass
+
+    @tasks.loop(minutes=5)
+    async def _periodic_rank_flush(self):
+        try:
+            await self._flush_rank_stats(settle_live=True, keep_active=True)
+        except Exception as e:
+            print(f"⚠️ [주기적 랭크 플러시 실패] {e}", flush=True)
+
+    @_periodic_rank_flush.before_loop
+    async def _before_periodic_rank_flush(self):
+        if hasattr(self.bot, "wait_until_ready"):
+            await self.bot.wait_until_ready()
 
     def _ensure_guild_voice_seeded(self, guild: Optional[discord.Guild], data: Optional[dict] = None) -> None:
         if guild is None:
@@ -4051,6 +4078,7 @@ class StatsCog(commands.Cog):
 
     async def _reconcile_guild_voice_exclusions(self, guild: discord.Guild, data: dict) -> None:
         settled = self._rank_voice_tracker.prune_excluded_sessions(guild, data=data)
+        self._rank_voice_tracker.seed_guild_voice_members(guild, data=data)
         if settled:
             now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S")
             for u_key, (u_name, sec) in settled.items():
@@ -4143,7 +4171,22 @@ class StatsCog(commands.Cog):
                                 cur["last_voice_at"] = str(d_row["last_voice_at"])
                     core.save_data(data)
 
-            await asyncio.to_thread(_apply_ranks)
+            try:
+                await asyncio.to_thread(_apply_ranks)
+            except Exception:
+                # I/O 실패 시 유실 방지를 위해 pending 델타를 버퍼에 복원
+                for g_key, u_deltas in pending.items():
+                    for u_key, d_row in u_deltas.items():
+                        self._queue_rank_delta(
+                            g_key,
+                            u_key,
+                            name=str(d_row.get("name") or ""),
+                            chat_count=int(d_row.get("chat_count", 0) or 0),
+                            chat_xp=int(d_row.get("chat_xp", 0) or 0),
+                            voice_seconds=int(d_row.get("voice_seconds", 0) or 0),
+                            now_str=str(d_row.get("last_voice_at") or d_row.get("last_chat_at") or ""),
+                        )
+                raise
 
     async def _flush_msg_stats(self):
         if not self._msg_buffer:
@@ -4220,7 +4263,28 @@ class StatsCog(commands.Cog):
                             lcd_map[u_id] = today_str
                     core.save_data(data)
 
-            await asyncio.to_thread(_apply_stats)
+            try:
+                await asyncio.to_thread(_apply_stats)
+            except Exception:
+                # I/O 실패 시 유실 방지를 위해 pending 버퍼를 복원
+                for buf_key, bucket in pending.items():
+                    cur_b = self._msg_buffer.get(buf_key)
+                    if cur_b is None:
+                        self._msg_buffer[buf_key] = bucket
+                    else:
+                        cur_b["count"] = int(cur_b.get("count", 0) or 0) + int(bucket.get("count", 0) or 0)
+                        cur_b["bot_count"] = int(cur_b.get("bot_count", 0) or 0) + int(bucket.get("bot_count", 0) or 0)
+                        for cid, (cname, ccnt) in (bucket.get("channels") or {}).items():
+                            prev_ch = cur_b.setdefault("channels", {}).get(cid)
+                            if prev_ch is None:
+                                cur_b["channels"][cid] = [cname, ccnt]
+                            else:
+                                cur_b["channels"][cid] = [cname, int(prev_ch[1]) + int(ccnt)]
+                        for hk, hcnt in (bucket.get("hours") or {}).items():
+                            cur_b.setdefault("hours", {})[hk] = int(cur_b["hours"].get(hk, 0) or 0) + int(hcnt)
+                        for uk, ucnt in (bucket.get("users") or {}).items():
+                            cur_b.setdefault("users", {})[uk] = int(cur_b["users"].get(uk, 0) or 0) + int(ucnt)
+                raise
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -4236,25 +4300,34 @@ class StatsCog(commands.Cog):
         before: discord.VoiceState,
         after: discord.VoiceState,
     ):
-        """서버 내 음성·스테이지 채널 참여 시간을 실시간 추적·정산합니다 (봇·AFK·제외 채널/카테고리 자동 제외)."""
+        """서버 내 음성·스테이지 채널 참여 시간을 실시간 추적·정산합니다 (봇·AFK·음소거·솔로·제외 채널/카테고리 자동 제외)."""
         guild = getattr(member, "guild", None)
         if not guild or getattr(member, "bot", False):
             return
         before_ch = getattr(before, "channel", None)
         after_ch = getattr(after, "channel", None)
-        if getattr(before_ch, "id", None) == getattr(after_ch, "id", None):
-            return
+        same_ch = (getattr(before_ch, "id", None) == getattr(after_ch, "id", None))
+        if same_ch:
+            deaf_changed = (
+                bool(getattr(before, "self_deaf", False)) != bool(getattr(after, "self_deaf", False))
+                or bool(getattr(before, "deaf", False)) != bool(getattr(after, "deaf", False))
+            )
+            if not deaf_changed:
+                return
         cached_data = core.get_cached_data_ro()
         self._ensure_guild_voice_seeded(guild, cached_data)
+        now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S")
+        any_settled = False
+
         settled = self._rank_voice_tracker.handle_voice_state_update(
             guild,
             member,
             before_ch,
             after_ch,
             data=cached_data,
+            after_state=after,
         )
         if settled > 0:
-            now_str = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S")
             self._queue_rank_delta(
                 guild.id,
                 member.id,
@@ -4262,6 +4335,21 @@ class StatsCog(commands.Cog):
                 voice_seconds=settled,
                 now_str=now_str,
             )
+            any_settled = True
+
+        # 채널 이동/입퇴장 시 남아있거나 함께 있는 멤버들의 solo 상태 변화도 즉시 정산/재개
+        reconcile_channels = []
+        if before_ch is not None:
+            reconcile_channels.append(before_ch)
+        if after_ch is not None and getattr(after_ch, "id", None) != getattr(before_ch, "id", None):
+            reconcile_channels.append(after_ch)
+        for ch_obj in reconcile_channels:
+            rec_map = self._rank_voice_tracker.reconcile_channel_members(guild, ch_obj, data=cached_data)
+            for u_k, (u_nm, sec) in rec_map.items():
+                self._queue_rank_delta(guild.id, u_k, name=u_nm, voice_seconds=sec, now_str=now_str)
+                any_settled = True
+
+        if any_settled:
             await self._flush_rank_stats(settle_live=False)
 
     @commands.Cog.listener()
@@ -4418,6 +4506,9 @@ class StatsCog(commands.Cog):
         기간: app_commands.Choice[str] = None,
         상세보기: app_commands.Choice[str] = None
     ):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 이 명령어는 디스코드 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
         await core.safe_defer(interaction, ephemeral=False)
         await self._flush_msg_stats()
         data = await asyncio.to_thread(core.load_data)
@@ -5183,6 +5274,7 @@ class StatsCog(commands.Cog):
         view = TermsPrivacyView(tab="tos")
         await core.safe_send_response(interaction, embed=view.build_embed(), view=view, ephemeral=False)
 
+    @core.user_installable_command
     @app_commands.command(name="데이터삭제", description="🗑️ 봇에 저장된 내 모든 개인 데이터를 영구 삭제합니다.")
     async def delete_my_data_cmd(self, interaction: discord.Interaction):
         view = UserDataDeleteView(interaction.user)
@@ -5303,6 +5395,7 @@ class StatsCog(commands.Cog):
     # ==========================================
     # 카테고리 1 - 1: /건의
     # ==========================================
+    @core.user_installable_command
     @app_commands.command(name="건의", description="📬 버그 제보·기능 제안·개선 의견을 전달합니다 (본인 이메일 필수 / 미작성 시 봇 DM 수신 허용 필요).")
     @app_commands.describe(
         분류="건의 분류 선택 (버그 제보 / 기능 제안 / UI·편의성 / 기타)",

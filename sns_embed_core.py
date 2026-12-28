@@ -6,6 +6,7 @@ sns_embed_core.py - 다중 SNS(X/Twitter, Instagram, TikTok, Threads, Bluesky, R
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import datetime
 import html
 from html.parser import HTMLParser
@@ -14,6 +15,7 @@ import ipaddress
 import json
 import re
 import socket
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -79,6 +81,8 @@ class _OGMetaParser(HTMLParser):
 
 
 _SHARED_SNS_SESSION: Optional[aiohttp.ClientSession] = None
+_YTDLP_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="sns-ytdlp")
+_SAFE_REDIRECT_HEADERS = frozenset({"user-agent", "accept", "accept-language", "accept-encoding"})
 
 
 def _make_http_session() -> aiohttp.ClientSession:
@@ -107,8 +111,27 @@ async def close_http_session() -> None:
             pass
 
 
+async def close_sns_http_session() -> None:
+    """close_http_session 호환 별칭입니다."""
+    await close_http_session()
+
+
+def _quote_preserving_pct(text: str, safe: str) -> str:
+    """기존의 유효한 %XX 퍼센트 이스케이프(예: %26, %3D, %2B, %2F)는 유지하고 비ASCII/유효하지 않은 문자만 인코딩합니다."""
+    if not text:
+        return ""
+    parts = re.split(r"(%[0-9A-Fa-f]{2})", text)
+    out_parts: list[str] = []
+    for idx, part in enumerate(parts):
+        if idx % 2 == 1:
+            out_parts.append(part)
+        elif part:
+            out_parts.append(urllib.parse.quote(part, safe=safe))
+    return "".join(out_parts)
+
+
 def _sanitize_discord_url(url: str) -> str:
-    """Discord Button/Thumbnail/MediaGallery에서 HTTP 400이 나지 않도록 비ASCII 경로를 안전 인코딩합니다."""
+    """Discord Button/Thumbnail/MediaGallery에서 HTTP 400이 나지 않도록 비ASCII 호스트(Punycode) 및 경로를 안전 인코딩합니다."""
     if not url or not isinstance(url, str):
         return ""
     u = url.strip()
@@ -118,10 +141,27 @@ def _sanitize_discord_url(url: str) -> str:
         return ""
     try:
         parsed = urllib.parse.urlsplit(u)
-        safe_path = urllib.parse.quote(urllib.parse.unquote(parsed.path), safe="/:@!$&'()*+,;=-._~")
-        safe_query = urllib.parse.quote(urllib.parse.unquote(parsed.query), safe="=&/:@!$'()*+,;?-._~")
-        safe_frag = urllib.parse.quote(urllib.parse.unquote(parsed.fragment), safe="/:@!$&'()*+,;=-._~")
-        out = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, safe_path, safe_query, safe_frag))
+        host = parsed.hostname or ""
+        if not host:
+            return ""
+        try:
+            ascii_host = host.encode("idna").decode("ascii")
+        except UnicodeError:
+            return ""
+        if ":" in ascii_host and not ascii_host.startswith("["):
+            ascii_host = f"[{ascii_host}]"
+        netloc = ascii_host
+        if parsed.port is not None:
+            netloc = f"{netloc}:{parsed.port}"
+        if parsed.username is not None:
+            uinfo = _quote_preserving_pct(parsed.username, safe="")
+            if parsed.password is not None:
+                uinfo = f"{uinfo}:{_quote_preserving_pct(parsed.password, safe='')}"
+            netloc = f"{uinfo}@{netloc}"
+        safe_path = _quote_preserving_pct(parsed.path, safe="/:@!$&'()*+,;=-._~")
+        safe_query = _quote_preserving_pct(parsed.query, safe="=&/:@!$'()*+,;?-._~")
+        safe_frag = _quote_preserving_pct(parsed.fragment, safe="/:@!$&'()*+,;=-._~")
+        out = urllib.parse.urlunsplit((parsed.scheme, netloc, safe_path, safe_query, safe_frag))
         return out if len(out) <= 2048 else ""
     except Exception:
         return ""
@@ -283,6 +323,14 @@ def _canonical_original_url(url: str, platform: str) -> str:
     return url
 
 
+def _url_origin(u: str) -> tuple[str, str, Optional[int]]:
+    try:
+        p = urllib.parse.urlsplit(u)
+        return (p.scheme.lower(), (p.hostname or "").lower(), p.port)
+    except Exception:
+        return ("", "", None)
+
+
 async def _safe_session_get_bytes(
     session: aiohttp.ClientSession,
     url: str,
@@ -293,23 +341,38 @@ async def _safe_session_get_bytes(
     require_html: bool = False,
     max_redirects: int = 3,
 ) -> Optional[bytes]:
-    """매 리다이렉트 홉마다 _is_safe_public_url_async를 검증하여 302 리다이렉트 경유 SSRF를 원천 차단합니다."""
+    """매 리다이렉트 홉마다 _is_safe_public_url_async를 검증하고 단일 deadline 및 교차 출처 헤더 정리를 적용합니다."""
     cur_url = url
+    cur_headers = dict(headers)
+    orig_origin = _url_origin(url)
+    deadline = time.monotonic() + max(0.5, float(timeout_sec))
     for _ in range(max_redirects + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
         if not await _is_safe_public_url_async(cur_url):
+            return None
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             return None
         try:
             async with session.get(
                 cur_url,
-                headers=headers,
-                timeout=aiohttp.ClientTimeout(total=timeout_sec),
+                headers=cur_headers,
+                timeout=aiohttp.ClientTimeout(total=remaining),
                 allow_redirects=False,
             ) as resp:
                 if resp.status in (301, 302, 303, 307, 308):
                     loc = (resp.headers.get("Location") or "").strip()
                     if not loc:
                         return None
-                    cur_url = urllib.parse.urljoin(cur_url, loc)
+                    next_url = urllib.parse.urljoin(cur_url, loc)
+                    if _url_origin(next_url) != orig_origin:
+                        cur_headers = {
+                            k: v for k, v in cur_headers.items()
+                            if k.lower() in _SAFE_REDIRECT_HEADERS
+                        }
+                    cur_url = next_url
                     continue
                 if resp.status != 200:
                     return None
@@ -322,6 +385,8 @@ async def _safe_session_get_bytes(
                     return None
                 buf = bytearray()
                 async for chunk in resp.content.iter_chunked(65536):
+                    if time.monotonic() > deadline:
+                        return None
                     buf.extend(chunk)
                     if len(buf) > max_bytes:
                         return None
@@ -414,7 +479,8 @@ async def _ytdlp_extract_info(url: str, timeout_sec: float = 9.0) -> Optional[di
             return None
 
     try:
-        return await asyncio.wait_for(asyncio.to_thread(_run), timeout=timeout_sec)
+        loop = asyncio.get_running_loop()
+        return await asyncio.wait_for(loop.run_in_executor(_YTDLP_EXECUTOR, _run), timeout=timeout_sec)
     except Exception:
         return None
 
@@ -967,7 +1033,8 @@ async def build_sns_components_v2_payload(
         h_disp = post.author_handle if post.author_handle.startswith(("@", "u/", "r/", "pixiv/")) else f"@{post.author_handle}"
         safe_aurl = _sanitize_discord_url(post.author_url)
         if safe_aurl:
-            author_lines.append(f"[{h_disp}]({safe_aurl})")
+            md_aurl = safe_aurl.replace("(", "%28").replace(")", "%29")
+            author_lines.append(f"[{h_disp}]({md_aurl})")
         else:
             author_lines.append(h_disp)
 

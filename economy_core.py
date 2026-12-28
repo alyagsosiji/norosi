@@ -13,6 +13,7 @@ import copy
 import datetime
 import io
 import random
+import threading
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -624,8 +625,34 @@ def collect_user_unified_stats(
     routine_rec = core.as_dict(prof.get("daily_routine"))
     todo_today_done = (cur_todo_date == today_str and cur_done >= 1) or (str(routine_rec.get("last_claim_date") or "") == today_str) or (merged_todo_dates.get(today_str, 0) >= 1)
     live_today_done = (str(live_stats.get("last_date") or "") == today_str and _safe_int(live_stats.get("daily_count"), 0) >= 1)
-    sekai_mission_done = live_today_done or (sekai_pulls >= 1 or gen_pulls >= 1 or hsr_pulls >= 1)
-    fish_life_mission_done = (fish_catches >= 1 or farm_lvl > 1 or total_cooked >= 1 or bool(eq_pet_id))
+    gacha_today_done = (
+        str(prof.get("last_gacha_date") or "") == today_str
+        or str(g_user.get("last_gacha_date") or "") == today_str
+        or str(gen_user.get("last_gacha_date") or "") == today_str
+        or str(hsr_user.get("last_gacha_date") or "") == today_str
+        or any(
+            isinstance(h, dict) and str(h.get("at") or "").startswith(today_str)
+            for h in ((gen_user.get("history") or [])[:3] + (hsr_user.get("history") or [])[:3])
+        )
+    )
+    sekai_mission_done = live_today_done or gacha_today_done
+    fish_dq = core.as_dict(fish_user.get("daily_quests"))
+    fish_dq_today_progress = (
+        str(fish_dq.get("date") or "") == today_str
+        and any(
+            isinstance(q, dict) and (_safe_int(q.get("progress"), 0) > 0 or bool(q.get("claimed")))
+            for q in (fish_dq.get("items") or [])
+        )
+    )
+    gf_claimed_today = bool(core.as_dict(core.as_dict(gf.get("daily_claimed")).get(today_str)).get(u_key))
+    fish_life_mission_done = (
+        str(prof.get("last_fish_life_date") or "") == today_str
+        or str(fish_user.get("last_fish_life_date") or "") == today_str
+        or str(life_user.get("last_fish_life_date") or "") == today_str
+        or fish_dq_today_progress
+        or str(fish_user.get("last_tank_collect") or "").startswith(today_str)
+        or gf_claimed_today
+    )
 
     pass_store = core.as_dict(prof.get("daily_mission_pass"))
     pass_claimed_today = (str(pass_store.get("last_claim_date") or "") == today_str)
@@ -1155,8 +1182,8 @@ def execute_lottery_draw(triggered_by: str = "auto", winning_override: Optional[
             elif matched == 2:
                 rank3.append(t)
 
-        total_prize_pot = jackpot + pool
-        r1_each = (max(1000, int(total_prize_pot * 0.70)) // len(rank1)) if rank1 else 0
+        total_prize_pot = max(1000, jackpot) + int(pool * 0.70)
+        r1_each = (total_prize_pot // len(rank1)) if rank1 else 0
         r2_each = 500
         r3_each = 120
 
@@ -1278,15 +1305,17 @@ def get_economy_leaderboard(guild_id: int | str) -> Dict[str, Any]:
 # ==========================================
 # 5. 통합 프로필 카드 고화질 PNG 렌더러
 # ==========================================
+_PROFILE_BG_LOCK = threading.Lock()
 _PROFILE_BG_CACHE: Dict[Tuple[int, int, int, int, int], Any] = {}
 
 
 def _get_profile_base_canvas(w: int, h: int, t_rgb: Tuple[int, int, int]):
     tr, tg, tb = int(t_rgb[0]), int(t_rgb[1]), int(t_rgb[2])
     key = (w, h, tr, tg, tb)
-    base = _PROFILE_BG_CACHE.get(key)
-    if base is not None:
-        return base.copy()
+    with _PROFILE_BG_LOCK:
+        base = _PROFILE_BG_CACHE.get(key)
+        if base is not None:
+            return base.copy()
     img = Image.new("RGBA", (w, h), (10, 14, 26, 255))
     draw = ImageDraw.Draw(img)
     for y in range(h):
@@ -1304,10 +1333,11 @@ def _get_profile_base_canvas(w: int, h: int, t_rgb: Tuple[int, int, int]):
     draw.rounded_rectangle([34, 32, w - 34, 226], radius=20, fill=(18, 25, 45, 238), outline=(tr, tg, tb, 155), width=2)
     draw.rounded_rectangle([36, 34, w - 36, 40], radius=4, fill=(tr, tg, tb, 190))
 
-    if len(_PROFILE_BG_CACHE) >= 32:
-        _PROFILE_BG_CACHE.pop(next(iter(_PROFILE_BG_CACHE)), None)
-    _PROFILE_BG_CACHE[key] = img
-    return img.copy()
+    with _PROFILE_BG_LOCK:
+        if len(_PROFILE_BG_CACHE) >= 32:
+            _PROFILE_BG_CACHE.pop(next(iter(_PROFILE_BG_CACHE)), None)
+        _PROFILE_BG_CACHE[key] = img
+        return img.copy()
 
 
 def _draw_progress_bar(
@@ -2146,6 +2176,8 @@ def build_gacha_report_stats(
             gi_r5_copies += cnt
         if gi_most_dup is None or cnt > gi_most_dup[1]:
             gi_most_dup = (str(it.get("name") or "아이템"), cnt)
+    if "gacha_5star_count" in gi_u:
+        gi_r5_copies = max(0, _safe_int(gi_u.get("gacha_5star_count"), 0))
     gi_rate = (gi_r5_copies / gi_pulls * 100.0) if gi_pulls > 0 else 0.0
     gi_avg_pity = (gi_pulls / gi_r5_copies) if gi_r5_copies > 0 else 0.0
     gi_grade, gi_comment = _grade_luck(gi_rate / 1.6, gi_pulls)
@@ -2166,6 +2198,8 @@ def build_gacha_report_stats(
             hsr_r5_copies += cnt
         if hsr_most_dup is None or cnt > hsr_most_dup[1]:
             hsr_most_dup = (str(it.get("name") or "아이템"), cnt)
+    if "gacha_5star_count" in hsr_u:
+        hsr_r5_copies = max(0, _safe_int(hsr_u.get("gacha_5star_count"), 0))
     hsr_rate = (hsr_r5_copies / hsr_pulls * 100.0) if hsr_pulls > 0 else 0.0
     hsr_avg_pity = (hsr_pulls / hsr_r5_copies) if hsr_r5_copies > 0 else 0.0
     hsr_grade, hsr_comment = _grade_luck(hsr_rate / 1.6, hsr_pulls)

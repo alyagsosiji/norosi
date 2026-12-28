@@ -741,20 +741,25 @@ async def _send_profile_card(
     guild_id: int,
     *,
     is_interaction: bool = True,
+    ephemeral: bool = False,
 ):
     stats, png_buf = await economy_core.build_unified_profile_card_bytes(target_user, guild_id=guild_id)
     embed = build_profile_card_embed(stats, target_user)
     view = ProfileCardView(user=target_user, guild_id=guild_id)
 
+    send_kw: Dict[str, Any] = {}
+    if is_interaction and ephemeral:
+        send_kw["ephemeral"] = True
+
     if png_buf is not None:
         file = discord.File(fp=png_buf, filename="profile_card.png")
         embed.set_image(url="attachment://profile_card.png")
-        await target_send(embed=embed, file=file, view=view)
+        await core.send_v2(target_send, embed=embed, file=file, view=view, **send_kw)
     else:
         _avatar_url = getattr(getattr(target_user, "display_avatar", None), "url", None)
         if _avatar_url:
             embed.set_thumbnail(url=_avatar_url)
-        await target_send(embed=embed, view=view)
+        await core.send_v2(target_send, embed=embed, view=view, **send_kw)
 
 
 # ==========================================
@@ -801,20 +806,25 @@ class TitleShopSelect(discord.ui.Select):
         if pv.user is None:
             pv.user = interaction.user
         pv.guild_id = pv.guild_id or (interaction.guild_id or 0)
-        await core.safe_defer(interaction)
-        tid = self.values[0]
-        ok, msg = await asyncio.to_thread(
-            economy_core.buy_or_equip_title,
-            pv.guild_id,
-            interaction.user.id,
-            tid,
-            interaction.user.display_name,
-        )
-        pv.status_msg = msg
-        await pv.refresh()
-        await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
-        if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+        lock = pv.get_action_lock()
+        if lock.locked():
+            await core.safe_send_response(interaction, "⏳ 이전 칭호 변경을 처리 중입니다. 잠시만 기다려 주세요.", ephemeral=True)
+            return
+        async with lock:
+            await core.safe_defer(interaction)
+            tid = self.values[0]
+            ok, msg = await asyncio.to_thread(
+                economy_core.buy_or_equip_title,
+                pv.guild_id,
+                interaction.user.id,
+                tid,
+                interaction.user.display_name,
+            )
+            pv.status_msg = msg
+            await pv.refresh()
+            await core.safe_edit_response(interaction, embed=pv.build_embed(), view=pv)
+            if not ok:
+                await interaction.followup.send(msg, ephemeral=True)
 
 
 class ProfileThemeSelect(discord.ui.Select):
@@ -1177,7 +1187,7 @@ class LotteryStudioView(core.SafeView):
                 f"• **🎁 1등 행운 보너스:** **`{total_pot:,}💎`** *(무료 응모 · 회차당 최대 {economy_core.LOTTERY_MAX_TICKETS_PER_ROUND}장)*\n"
                 f"• **🎟️ 전체 응모 티켓:** `{ov.get('total_tickets', 0):,}장`  ·  **내 보유 크리스탈:** **`{ov.get('crystals', 0):,}💎`**\n"
                 f"• **🏆 당첨 기준 (1~{economy_core.LOTTERY_POOL_MAX_NUM} 중 {economy_core.LOTTERY_PICK_COUNT}개 일치):** "
-                "4개 일치 **1등(+1,000💎+칭호)** · 3개 **2등(+500💎+칭호)** · 2개 **3등(+120💎)**"
+                f"4개 일치 **1등(+{total_pot:,}💎+칭호)** · 3개 **2등(+500💎+칭호)** · 2개 **3등(+120💎)**"
                 f"{notice}"
             )[:4096],
             color=discord.Color.gold(),
@@ -1405,10 +1415,12 @@ class ProfileCardStandaloneCog(commands.Cog):
 
     @core.user_installable_command
     @app_commands.command(name="프로필카드", description="🪪 프로세카·원신·스타레일·낚시·생활·칭호·배지 프로필 카드를 생성합니다.")
-    @app_commands.describe(유저="조회할 서버 멤버 (미입력 시 본인)")
-    async def profile_card_slash(self, interaction: discord.Interaction, 유저: Optional[discord.Member] = None):
+    @app_commands.describe(유저="조회할 서버 멤버 또는 유저 (미입력 시 본인)")
+    async def profile_card_slash(self, interaction: discord.Interaction, 유저: Optional[discord.User] = None):
         await core.safe_defer(interaction)
         target = 유저 or interaction.user
+        if interaction.guild is not None and not isinstance(target, discord.Member):
+            target = interaction.guild.get_member(target.id) or target
         guild_id = interaction.guild_id or 0
         await _send_profile_card(interaction.followup.send, target, guild_id)
 
@@ -1431,7 +1443,12 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 프로
         상대: discord.Member,
         금액: app_commands.Range[int, 10, 5000],
     ):
-        await core.safe_defer(interaction)
+        if 상대.bot:
+            await core.safe_send_response(interaction, "❌ 봇 계정에게는 크리스탈을 송금할 수 없습니다.", ephemeral=True)
+            return
+        if 상대.id == interaction.user.id:
+            await core.safe_send_response(interaction, "❌ 자기 자신에게는 크리스탈을 송금할 수 없습니다.", ephemeral=True)
+            return
         ok, msg, details = await asyncio.to_thread(
             economy_core.transfer_crystals,
             interaction.user.id,
@@ -1442,8 +1459,9 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 프로
             bool(상대.bot),
         )
         if not ok:
-            await interaction.followup.send(msg, ephemeral=True)
+            await core.safe_send_response(interaction, msg, ephemeral=True)
             return
+        await core.safe_defer(interaction)
         embed = discord.Embed(
             title="💸 크리스탈 송금 영수증",
             description=msg,

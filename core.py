@@ -643,7 +643,8 @@ def is_safe_external_url(url: str) -> bool:
             ip_str = info[4][0]
             ip_obj = ipaddress.ip_address(ip_str)
             if (
-                ip_obj.is_loopback
+                not ip_obj.is_global
+                or ip_obj.is_loopback
                 or ip_obj.is_private
                 or ip_obj.is_link_local
                 or ip_obj.is_multicast
@@ -654,6 +655,38 @@ def is_safe_external_url(url: str) -> bool:
         return True
     except Exception:
         return False
+
+
+_BACKGROUND_TASKS: set[asyncio.Task] = set()
+
+
+def spawn_background_task(coro: Any, *, name: Optional[str] = None) -> Optional[asyncio.Task]:
+    """asyncio.create_task 참조를 안전하게 추적하여 GC 중단 및 미처리 예외 소실을 방지합니다."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            coro.close()
+        except Exception:
+            pass
+        return None
+    task = loop.create_task(coro, name=name) if name else loop.create_task(coro)
+    _BACKGROUND_TASKS.add(task)
+
+    def _on_done(t: asyncio.Task) -> None:
+        _BACKGROUND_TASKS.discard(t)
+        if t.cancelled():
+            return
+        try:
+            exc = t.exception()
+            if exc is not None:
+                t_name = t.get_name() if hasattr(t, "get_name") else (name or "bg_task")
+                print(f"⚠️ [백그라운드 태스크 예외] {t_name}: {type(exc).__name__}: {exc}", flush=True)
+        except Exception:
+            pass
+
+    task.add_done_callback(_on_done)
+    return task
 
 
 KST = datetime.timezone(datetime.timedelta(hours=9))
@@ -702,7 +735,6 @@ _THUMB_CACHE_LOCK = threading.Lock()
 _ASSET_URL_CACHE = OrderedDict()
 _FONT_CACHE = {}
 _FONT_CACHE_LOCK = threading.Lock()
-_RAINBOW_FRAME_CACHE = {}
 _THREAD_LOCAL_HTTP = threading.local()
 MAX_IMAGE_CACHE_SIZE = 80
 MAX_THUMB_CACHE_SIZE = 240
@@ -805,6 +837,8 @@ def _is_v2_color_picker_rejection_error(err: Any) -> bool:
     if "28" in txt and ("component" in txt or "type" in txt or "invalid" in txt):
         return True
     if "not a valid component" in txt or "unknown component" in txt:
+        return True
+    if ".type" in txt and ("value must be one of" in txt or "must be one of" in txt):
         return True
     return False
 
@@ -918,7 +952,10 @@ async def send_webhook_v2(
     )
     out_view = v2_kw.get("view")
     try:
-        return await webhook.send(**v2_kw)
+        sent = await webhook.send(**v2_kw)
+        if out_view is not None and sent is not None:
+            sync_v2_overflow_view_store(out_view, sent, state=getattr(webhook, "_state", None))
+        return sent
     except discord.HTTPException as e:
         status = getattr(e, "status", None)
         code = getattr(e, "code", None)
@@ -929,15 +966,23 @@ async def send_webhook_v2(
             try:
                 sent = await webhook.send(**v2_kw)
                 _record_v2_collapsible_api_rejection(e)
+                if out_view is not None and sent is not None:
+                    sync_v2_overflow_view_store(out_view, sent, state=getattr(webhook, "_state", None))
                 return sent
             except discord.HTTPException:
                 pass
-        # V2 자체가 웹훅에서 거부될 경우 V1으로 무손실 폴백
+        # V2 자체가 웹훅에서 거부될 경우 V1으로 무손실 폴백 (SafeView의 V2 페이로드를 반드시 해제해 IS_COMPONENTS_V2 충돌 방지)
+        v1_view = view if isinstance(view, SafeView) else None
+        if v1_view is not None and hasattr(v1_view, "clear_v2_payload"):
+            try:
+                v1_view.clear_v2_payload()
+            except Exception:
+                pass
         v1_kw = build_v2_send_kwargs(
             content=content,
             embed=embed,
             embeds=embeds,
-            view=view if isinstance(view, SafeView) else None,
+            view=v1_view,
             file=file,
             files=files,
             silent=silent if silent else discord.utils.MISSING,
@@ -1123,6 +1168,8 @@ def build_v2_send_kwargs(
     is_v2_out = False
 
     if isinstance(view, SafeView) and (emb_list or safe_content is not None or file_names or media_items):
+        if collapsible_mode is not None:
+            view._v2_collapsible_mode = collapsible_mode
         view.bind_v2_payload(
             embeds=emb_list,
             content=safe_content,
@@ -1313,9 +1360,28 @@ def build_v2_edit_kwargs(
     if content is not _MISSING and not is_existing_v2:
         kwargs["content"] = text_content
     if view is not _MISSING:
-        if view is not None:
-            revive_view_if_stopped(view)
-        kwargs["view"] = view
+        if view is None and is_existing_v2:
+            if existing_msg is not None:
+                compat_emb = reconstruct_compat_embed_from_v2(existing_msg)
+                preserved_filenames = (
+                    [str(a.filename) for a in (getattr(existing_msg, "attachments", None) or []) if getattr(a, "filename", None)]
+                    if attachments is _MISSING
+                    else att_filenames
+                )
+                raw_comps = build_v2_components_from_payload(
+                    [compat_emb] if compat_emb is not None else [],
+                    content=None,
+                    file_filenames=preserved_filenames,
+                    media_items=media_items,
+                    spoiler=spoiler,
+                    thumbnail_size=thumbnail_size,
+                )
+                kwargs["view"] = _V2EmbedCardView(raw_comps)
+                _apply_v1_clear()
+        else:
+            if view is not None:
+                revive_view_if_stopped(view)
+            kwargs["view"] = view
     return kwargs
 
 
@@ -1401,6 +1467,8 @@ def _is_v2_overflow_rejection_error(err: Any) -> bool:
         return True
     if ("25" in err_txt or "26" in err_txt) and ("component" in err_txt or "type" in err_txt or "invalid" in err_txt):
         return True
+    if "collapsible" in err_txt or ("24" in err_txt and ("component" in err_txt or "type" in err_txt)):
+        return False
     if "not a valid component" in err_txt or "unknown component" in err_txt:
         return True
     if ".type" in err_txt and "value must be one of" in err_txt:
@@ -1430,9 +1498,55 @@ def _resolve_view_store(state: Any = None, target_msg: Any = None, view: Any = N
     return None
 
 
+_MAX_SYNCED_MESSAGE_VIEWS = 2000
+
+
+def _ensure_view_store_overflow_cleanup(vs: Any) -> None:
+    """ViewStore.remove_view 호출 시 Overflow Menu용 (26, custom_id) 엔트리도 함께 정리하도록 1회 래핑합니다."""
+    if vs is None or getattr(vs, "_norosi_overflow_cleanup_wrapped", False):
+        return
+    orig_remove = getattr(vs, "remove_view", None)
+    if not callable(orig_remove):
+        return
+
+    def _wrapped_remove_view(view_obj: Any) -> Any:
+        res = orig_remove(view_obj)
+        try:
+            views_map = getattr(vs, "_views", None)
+            if isinstance(views_map, dict) and view_obj is not None:
+                cids = {
+                    str(getattr(c, "custom_id", ""))
+                    for c in view_obj.walk_children()
+                    if getattr(c, "custom_id", None)
+                }
+                if cids:
+                    mid = getattr(getattr(view_obj, "message", None), "id", None)
+                    targets = [mid] if mid in views_map else list(views_map.keys())
+                    for k_mid in targets:
+                        bucket = views_map.get(k_mid)
+                        if not isinstance(bucket, dict):
+                            continue
+                        for cid in cids:
+                            if bucket.get((26, cid)) is not None and getattr(bucket.get((26, cid)), "view", None) is view_obj:
+                                bucket.pop((26, cid), None)
+                        if not bucket:
+                            views_map.pop(k_mid, None)
+        except Exception:
+            pass
+        return res
+
+    try:
+        vs.remove_view = _wrapped_remove_view
+        vs._norosi_overflow_cleanup_wrapped = True
+    except Exception:
+        pass
+
+
 def sync_v2_overflow_view_store(view: Any, target_msg: Any = None, state: Any = None) -> None:
     """_synced_message_views 동기화 및 Overflow Menu(type 25) 항목의 (26, custom_id) ViewStore 라우팅을 보장합니다."""
     if view is None or not isinstance(view, (SafeView, SafeLayoutView)):
+        return
+    if isinstance(view, _V2EmbedCardView) or (callable(getattr(view, "is_dispatchable", None)) and not view.is_dispatchable()):
         return
     try:
         mid = getattr(target_msg, "id", None) or getattr(getattr(view, "message", None), "id", None)
@@ -1441,8 +1555,17 @@ def sync_v2_overflow_view_store(view: Any, target_msg: Any = None, state: Any = 
         vs = _resolve_view_store(state, target_msg, view)
         if vs is None:
             return
+        _ensure_view_store_overflow_cleanup(vs)
         synced = getattr(vs, "_synced_message_views", None)
         if isinstance(synced, dict):
+            if mid in synced:
+                synced.pop(mid, None)
+            elif len(synced) >= _MAX_SYNCED_MESSAGE_VIEWS:
+                try:
+                    oldest_key = next(iter(synced))
+                    synced.pop(oldest_key, None)
+                except StopIteration:
+                    pass
             synced[mid] = view
         if not getattr(view, "_v2_overflow_menus", ()) and not _view_has_v2_overflow_menu(view):
             return
@@ -1470,6 +1593,8 @@ def _is_v2_collapsible_rejection_error(err: Any) -> bool:
         return True
     if ("24" in err_txt) and ("component" in err_txt or "type" in err_txt or "invalid" in err_txt):
         return True
+    if "overflow" in err_txt or "menu_action" in err_txt or ("25" in err_txt or "26" in err_txt) and ("component" in err_txt or "type" in err_txt):
+        return False
     if "not a valid component" in err_txt or "unknown component" in err_txt:
         return True
     if ".type" in err_txt and "value must be one of" in err_txt:
@@ -1477,12 +1602,14 @@ def _is_v2_collapsible_rejection_error(err: Any) -> bool:
     return False
 
 
-def _record_v2_collapsible_api_rejection(err: Any) -> None:
+def _record_v2_collapsible_api_rejection(err: Any, view: Any = None) -> None:
     """평탄화 재시도가 성공하고 원본 에러가 명확히 type 24 / type 25·26 거부인 경우에만 일시 쿨다운(5분)을 기록합니다."""
     global _V2_COLLAPSIBLE_DISABLED_UNTIL, _V2_OVERFLOW_DISABLED_UNTIL
-    if _is_v2_collapsible_rejection_error(err):
+    coll_flagged = view is None or bool(getattr(view, "_v2_collapsible_disabled", False))
+    ov_flagged = view is None or bool(getattr(view, "_v2_overflow_disabled", False))
+    if coll_flagged and _is_v2_collapsible_rejection_error(err):
         _V2_COLLAPSIBLE_DISABLED_UNTIL = time.monotonic() + 300.0
-    if _is_v2_overflow_rejection_error(err):
+    if ov_flagged and _is_v2_overflow_rejection_error(err):
         _V2_OVERFLOW_DISABLED_UNTIL = time.monotonic() + 300.0
 
 
@@ -1730,7 +1857,7 @@ async def safe_send_response(
                         sent_fb = _bind_view_msg(await interaction.response.send_message(**kwargs))
                     else:
                         sent_fb = None
-                    _record_v2_collapsible_api_rejection(e)
+                    _record_v2_collapsible_api_rejection(e, out_view)
                     return sent_fb
                 except Exception as retry_e:
                     print(f"⚠️ [safe_send_response Collapsible 폴백 재시도 실패] {retry_e}", flush=True)
@@ -1738,6 +1865,7 @@ async def safe_send_response(
             print(f"⚠️ [safe_send_response HTTP 예외] {e}", flush=True)
             return None
         try:
+            _rewind_v2_file_buffers(followup_kwargs)
             return _bind_view_msg(await interaction.followup.send(**followup_kwargs))
         except Exception:
             pass
@@ -1855,9 +1983,6 @@ async def safe_edit_response(
         except Exception:
             pass
 
-    if out_view is not _MISSING and (out_view is None or isinstance(out_view, (discord.ui.View, discord.ui.LayoutView))):
-        _supersede_old_view(msg)
-
     def _sync_edited_view(edited_msg: Any = None):
         target_msg = edited_msg if edited_msg is not None else msg
         if out_view is not _MISSING and isinstance(out_view, (discord.ui.View, discord.ui.LayoutView)):
@@ -1898,6 +2023,20 @@ async def safe_edit_response(
             _rewind_attachments()
             try:
                 return _sync_edited_view(await msg.edit(**kwargs))
+            except discord.HTTPException as fb_http_err:
+                if _fallback_flatten_view_collapsible(out_view, fb_http_err):
+                    _rewind_attachments()
+                    try:
+                        edited_fb = _sync_edited_view(await msg.edit(**kwargs))
+                        _record_v2_collapsible_api_rejection(fb_http_err, out_view)
+                        return edited_fb
+                    except Exception:
+                        pass
+                ch = getattr(interaction, "channel", None)
+                if ch is not None and hasattr(ch, "get_partial_message"):
+                    _rewind_attachments()
+                    return _sync_edited_view(await ch.get_partial_message(msg.id).edit(**kwargs))
+                raise
             except Exception:
                 ch = getattr(interaction, "channel", None)
                 if ch is not None and hasattr(ch, "get_partial_message"):
@@ -1934,7 +2073,7 @@ async def safe_edit_response(
                         edited_fb = _sync_edited_view(await interaction.response.edit_message(**kwargs))
                     else:
                         edited_fb = None
-                    _record_v2_collapsible_api_rejection(e)
+                    _record_v2_collapsible_api_rejection(e, out_view)
                     return edited_fb
                 except Exception:
                     pass
@@ -1947,6 +2086,7 @@ async def safe_edit_response(
                     raise e from fb_err
                 return None
         try:
+            _rewind_attachments()
             return _sync_edited_view(await interaction.edit_original_response(**kwargs))
         except Exception as inner_e:
             try:
@@ -3231,6 +3371,8 @@ class SafeLayoutView(discord.ui.LayoutView):
         self._normalize_layout_children()
         comps = super().to_components()
         orig_row_sigs = self._collect_layout_button_row_sigs(comps) if isinstance(comps, list) else set()
+        if (getattr(self, "_v2_collapsible_disabled", False) or not _is_v2_collapsible_enabled()) and has_v2_collapsible(comps):
+            comps = flatten_v2_collapsibles(comps)
         if (
             _is_v2_overflow_enabled()
             and not getattr(self, "_v2_overflow_disabled", False)
@@ -3475,6 +3617,7 @@ _V2_COLLAPSIBLE_DISABLED_UNTIL: float = 0.0
 _V2_OVERFLOW_API_ENABLED: bool = True
 _V2_OVERFLOW_DISABLED_UNTIL: float = 0.0
 _PLAIN_MENTION_NAME_CACHE: OrderedDict[str, str] = OrderedDict()
+_PLAIN_MENTION_NAME_LOCK = threading.Lock()
 _MAX_PLAIN_MENTION_CACHE_SIZE: int = 2000
 
 _RE_COLLAPSIBLE_MD_LINK = re.compile(r"\[([^\]]+)\]\(https?://[^)]+\)")
@@ -3512,23 +3655,25 @@ def register_plain_mention_name(entity_id: Any, name: Any, kind: str = "user") -
         return
     key = f"{prefix}:{clean_id}"
     is_placeholder = clean_name.startswith("User(") and clean_name.endswith(")")
-    existing = _PLAIN_MENTION_NAME_CACHE.get(key)
-    if existing and is_placeholder:
-        return
-    _PLAIN_MENTION_NAME_CACHE[key] = clean_name[:40]
-    _PLAIN_MENTION_NAME_CACHE.move_to_end(key)
-    while len(_PLAIN_MENTION_NAME_CACHE) > _MAX_PLAIN_MENTION_CACHE_SIZE:
-        _PLAIN_MENTION_NAME_CACHE.popitem(last=False)
+    with _PLAIN_MENTION_NAME_LOCK:
+        existing = _PLAIN_MENTION_NAME_CACHE.get(key)
+        if existing and is_placeholder:
+            return
+        _PLAIN_MENTION_NAME_CACHE[key] = clean_name[:40]
+        _PLAIN_MENTION_NAME_CACHE.move_to_end(key)
+        while len(_PLAIN_MENTION_NAME_CACHE) > _MAX_PLAIN_MENTION_CACHE_SIZE:
+            _PLAIN_MENTION_NAME_CACHE.popitem(last=False)
 
 
 def _resolve_plain_mention_user_name(uid_str: str) -> str:
     """메모리 캐시 및 읽기 전용 데이터 스냅샷에서 유저 ID의 표시 닉네임을 조회합니다 (디스크 I/O 없음)."""
     if not uid_str:
         return ""
-    cached = _PLAIN_MENTION_NAME_CACHE.get(f"u:{uid_str}")
-    if cached and not (cached.startswith("User(") and cached.endswith(")")):
-        _PLAIN_MENTION_NAME_CACHE.move_to_end(f"u:{uid_str}")
-        return cached
+    with _PLAIN_MENTION_NAME_LOCK:
+        cached = _PLAIN_MENTION_NAME_CACHE.get(f"u:{uid_str}")
+        if cached and not (cached.startswith("User(") and cached.endswith(")")):
+            _PLAIN_MENTION_NAME_CACHE.move_to_end(f"u:{uid_str}")
+            return cached
     fallback_name = cached or ""
     try:
         data = get_cached_data_ro()
@@ -3605,11 +3750,13 @@ def strip_v2_collapsible_plain_text(text: Any, max_len: int = 100, *, strip_trai
         return f"@{resolved}" if resolved else "@멤버"
 
     def _replace_channel(m: re.Match) -> str:
-        cname = _PLAIN_MENTION_NAME_CACHE.get(f"c:{m.group(1)}", "")
+        with _PLAIN_MENTION_NAME_LOCK:
+            cname = _PLAIN_MENTION_NAME_CACHE.get(f"c:{m.group(1)}", "")
         return f"#{cname}" if cname else "#채널"
 
     def _replace_role(m: re.Match) -> str:
-        rname = _PLAIN_MENTION_NAME_CACHE.get(f"r:{m.group(1)}", "")
+        with _PLAIN_MENTION_NAME_LOCK:
+            rname = _PLAIN_MENTION_NAME_CACHE.get(f"r:{m.group(1)}", "")
         return f"@{rname}" if rname else "@역할"
 
     def _replace_ts(m: re.Match) -> str:
@@ -4456,16 +4603,18 @@ def _compact_v2_component_count(top_nodes: list[dict], max_total: int = 40) -> l
     if _count_v2_components(nodes) <= max_total:
         return nodes
 
-    # Pass 1: Container 내부 Separator(type 14) 제거
+    # Pass 1: Container 내부 Separator(type 14) 제거 (실시간 남은 개수를 차감해 필요한 만큼만 제거)
+    cur_total = _count_v2_components(nodes)
     for n in nodes:
         if n.get("type") == 17 and isinstance(n.get("components"), list):
             new_kids: list[dict] = []
             for ch in n["components"]:
-                if ch.get("type") == 14 and _count_v2_components(nodes) > max_total:
+                if ch.get("type") == 14 and cur_total > max_total:
+                    cur_total -= 1
                     continue
                 new_kids.append(ch)
             n["components"] = new_kids
-            if _count_v2_components(nodes) <= max_total:
+            if cur_total <= max_total:
                 return nodes
 
     # Pass 2: Container 내부 인접 TextDisplay(type 10) 병합
@@ -4549,7 +4698,7 @@ def _compact_v2_component_count(top_nodes: list[dict], max_total: int = 40) -> l
                 if _count_v2_components(nodes) <= max_total:
                     return nodes
 
-    # Pass 3: 여러 Container가 있는 경우 뒤쪽 Container 텍스트를 첫 Container로 병합
+    # Pass 3: 여러 Container가 있는 경우 뒤쪽 Container 텍스트를 첫 Container로 병합 (File/ActionRow/Section accessory 보존)
     while _count_v2_components(nodes) > max_total:
         c_idxs = [i for i, n in enumerate(nodes) if n.get("type") == 17]
         if len(c_idxs) < 2:
@@ -4559,16 +4708,25 @@ def _compact_v2_component_count(top_nodes: list[dict], max_total: int = 40) -> l
         first_kids = first_c.setdefault("components", [])
         extra_texts: list[str] = []
         extra_media: list[dict] = []
+        preserved_nodes: list[dict] = []
         for ch in (last_c.get("components") or []):
             t = ch.get("type")
             if t == 10 and ch.get("content"):
                 extra_texts.append(str(ch["content"]))
             elif t == 9:
-                for sub in (ch.get("components") or []):
-                    if sub.get("type") == 10 and sub.get("content"):
-                        extra_texts.append(str(sub["content"]))
+                acc = ch.get("accessory")
+                if isinstance(acc, dict) and acc.get("type") == 2:
+                    preserved_nodes.append(ch)
+                else:
+                    for sub in (ch.get("components") or []):
+                        if sub.get("type") == 10 and sub.get("content"):
+                            extra_texts.append(str(sub["content"]))
+                    if isinstance(acc, dict) and acc.get("type") == 11 and isinstance(acc.get("media"), dict):
+                        extra_media.append({"media": acc["media"]})
             elif t == 12 and isinstance(ch.get("items"), list):
                 extra_media.extend(ch["items"])
+            elif t in (1, 13):
+                preserved_nodes.append(ch)
         if extra_texts:
             joined = "\n\n".join(extra_texts).strip()
             td_idx = next((i for i, k in enumerate(first_kids) if k.get("type") == 10), None)
@@ -4586,6 +4744,8 @@ def _compact_v2_component_count(top_nodes: list[dict], max_total: int = 40) -> l
                         existing_items.append(it)
             else:
                 first_kids.append({"type": 12, "items": extra_media[:10]})
+        if preserved_nodes:
+            first_kids.extend(preserved_nodes)
 
     # 최후 방어선: 여전히 40개 초과이면 Separator 및 끝쪽 TextDisplay 정리
     if _count_v2_components(nodes) > max_total:
@@ -4778,6 +4938,14 @@ def build_v2_components_from_payload(
 
         thumb_url = getattr(getattr(emb, "thumbnail", None), "url", None)
         has_valid_thumb = _is_valid_v2_media_url(thumb_url)
+        if has_valid_thumb:
+            t_url_chk = str(thumb_url).strip()
+            if (
+                t_url_chk.startswith("attachment://")
+                and file_filenames is not None
+                and t_url_chk[len("attachment://"):] not in clean_files
+            ):
+                has_valid_thumb = False
 
         if has_valid_thumb:
             t_url = str(thumb_url).strip()
@@ -4987,7 +5155,7 @@ def build_v2_components_from_payload(
             i_url = str(img_url).strip()
             is_stale_att = (
                 i_url.startswith("attachment://")
-                and (bool(clean_files) or bool(gallery_entries))
+                and (file_filenames is not None or bool(clean_files) or bool(gallery_entries))
                 and i_url[len("attachment://"):] not in clean_files
             )
             if not is_stale_att:
@@ -5513,7 +5681,7 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
             elif name in ("guild",):
                 kwargs[name] = interaction.guild
             elif name in ("guild_id",):
-                kwargs[name] = interaction.guild.id if interaction.guild else 0
+                kwargs[name] = getattr(interaction, "guild_id", None) or (interaction.guild.id if interaction.guild else 0)
             elif name in ("guild_name",):
                 kwargs[name] = getattr(interaction.guild, "name", "서버") if interaction.guild else "서버"
             elif name in ("channel", "target_channel", "default_channel"):
@@ -5529,7 +5697,7 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
             elif name == "summary":
                 if view_cls.__name__.startswith("Fishing"):
                     import fishing_core
-                    gid = interaction.guild.id if interaction.guild else 0
+                    gid = getattr(interaction, "guild_id", None) or (interaction.guild.id if interaction.guild else 0)
                     kwargs[name] = fishing_core.get_user_fishing_summary(
                         gid, orig_user.id, getattr(orig_user, "display_name", "강태공")
                     )
@@ -5543,10 +5711,10 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
             elif name in ("ddays",):
                 kwargs[name] = as_dict(_data().get("ddays"))
             elif name in ("guild_cfg",):
-                gid_s = str(interaction.guild.id if interaction.guild else 0)
+                gid_s = str(getattr(interaction, "guild_id", None) or (interaction.guild.id if interaction.guild else 0))
                 kwargs[name] = safe_get_dict(_data(), "server_logs", gid_s)
             elif name == "card_list" and view_cls.__name__ == "MyInventoryView":
-                gid_s = str(interaction.guild.id if interaction.guild else 0)
+                gid_s = str(getattr(interaction, "guild_id", None) or (interaction.guild.id if interaction.guild else 0))
                 uid_s = str(getattr(orig_user, "id", 0))
                 u_cards = safe_get_dict(_data(), "gacha_users", GLOBAL_GACHA_BUCKET, uid_s, "cards")
                 kwargs[name] = [c for c in u_cards.values() if isinstance(c, dict)]
@@ -5563,7 +5731,7 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
             ):
                 kwargs[name] = []
             elif name == "cal_info":
-                gid = interaction.guild.id if interaction.guild else 0
+                gid = getattr(interaction, "guild_id", None) or (interaction.guild.id if interaction.guild else 0)
                 gname = interaction.guild.name if interaction.guild else "개인 메시지(DM)"
                 kwargs[name] = build_monthly_attendance_calendar(
                     gid, gname, orig_user.id, getattr(orig_user, "display_name", "유저")
@@ -5573,7 +5741,7 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
                     kwargs[name] = None
                 elif view_cls.__name__ == "CardPokedexView":
                     kwargs[name] = get_card_pokedex_stats(
-                        interaction.guild.id if interaction.guild else 0, orig_user.id
+                        getattr(interaction, "guild_id", None) or (interaction.guild.id if interaction.guild else 0), orig_user.id
                     )
                 else:
                     kwargs[name] = {}
@@ -5621,11 +5789,11 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
             elif name == "pickup_cfg":
                 kwargs[name] = as_dict(_data().get("gacha_pickup")) or copy.deepcopy(DEFAULT_CONFIG["gacha_pickup"])
             elif name == "preview_info" and view_cls.__name__ == "DuplicateConvertConfirmView":
-                gid = interaction.guild.id if interaction.guild else 0
+                gid = getattr(interaction, "guild_id", None) or (interaction.guild.id if interaction.guild else 0)
                 kwargs[name] = preview_duplicate_cards(gid, getattr(orig_user, "id", 0))
             elif name == "events" and view_cls.__name__ == "EventHubView":
                 import community_core
-                gid = interaction.guild.id if interaction.guild else 0
+                gid = getattr(interaction, "guild_id", None) or (interaction.guild.id if interaction.guild else 0)
                 kwargs[name] = community_core.get_guild_events(_data(), gid, include_closed=False) if gid else []
             elif name in (
                 "user_cfg", "config", "card",
@@ -5713,7 +5881,7 @@ def reconstruct_compat_embed_from_v2(msg: Any) -> Optional[discord.Embed]:
         if idx == first_nonempty and stripped.startswith("-# ") and idx != last_nonempty:
             author_skipped = True
             continue
-        if (idx == first_nonempty or (author_skipped and not title)) and stripped.startswith("## "):
+        if not title and stripped.startswith("## ") and (idx == first_nonempty or author_skipped or len(body_lines) <= 4):
             t_raw = stripped[3:].strip()
             title = _RE_MD_LINK_TEXT.sub(r"\1", t_raw)
             continue
@@ -5722,20 +5890,51 @@ def reconstruct_compat_embed_from_v2(msg: Any) -> Optional[discord.Embed]:
             continue
         body_lines.append(ln)
 
+    # '### 필드명\n값' 및 '**필드명**\n값' 블록은 fields로 분리하여 description과 중복되지 않도록 복원
     body_text = "\n".join(body_lines).strip()
-    emb = discord.Embed(title=title or None, description=body_text or None)
-    if footer_text:
-        emb.set_footer(text=footer_text)
-
-    # '### 필드명\n값' 및 '**필드명**\n값' 블록을 fields로도 복원
+    desc_blocks: list[str] = []
+    parsed_fields: list[tuple[str, str]] = []
     if body_text:
         for block in re.split(r"\n{2,}", body_text):
             m_fld = re.match(r"^(?:###\s+(.+?)|\*\*(.+?)\*\*)\n([\s\S]+)$", block.strip())
-            if m_fld:
+            if m_fld and len(parsed_fields) < 25:
                 f_name = (m_fld.group(1) or m_fld.group(2) or "").strip()
                 f_val = m_fld.group(3).strip()
-                if f_name and f_val and len(emb.fields) < 25:
-                    emb.add_field(name=f_name[:256], value=f_val[:1024], inline=False)
+                if f_name and f_val:
+                    parsed_fields.append((f_name[:256], f_val[:1024]))
+                    continue
+            if block.strip():
+                desc_blocks.append(block)
+
+    final_desc = "\n\n".join(desc_blocks).strip()
+
+    # Container(type 17) accent_color 복원
+    restored_color: Optional[int] = None
+    for comp in (getattr(msg, "components", None) or []):
+        if isinstance(comp, dict) and comp.get("type") == 17 and isinstance(comp.get("accent_color"), int):
+            restored_color = int(comp["accent_color"])
+            break
+        raw_c = getattr(comp, "_raw_data", None)
+        if isinstance(raw_c, dict) and raw_c.get("type") == 17 and isinstance(raw_c.get("accent_color"), int):
+            restored_color = int(raw_c["accent_color"])
+            break
+        acc_c = getattr(comp, "accent_color", None) or getattr(comp, "accent_colour", None)
+        if acc_c is not None:
+            try:
+                restored_color = int(getattr(acc_c, "value", acc_c))
+                break
+            except Exception:
+                pass
+
+    emb = discord.Embed(
+        title=title or None,
+        description=final_desc or None,
+        color=discord.Color(restored_color) if restored_color is not None else None,
+    )
+    if footer_text:
+        emb.set_footer(text=footer_text)
+    for f_name, f_val in parsed_fields:
+        emb.add_field(name=f_name, value=f_val, inline=False)
 
     # Thumbnail(type 11) 및 MediaGallery(type 12) 첫 유효 미디어 URL 복원
     thumb_url: Optional[str] = None
@@ -5782,6 +5981,10 @@ def reconstruct_compat_embed_from_v2(msg: Any) -> Optional[discord.Embed]:
             if node.get("components"):
                 _walk_media(node["components"])
             return
+        raw_d = getattr(node, "_raw_data", None)
+        if isinstance(raw_d, dict) and raw_d.get("type") == 24:
+            _walk_media(raw_d)
+            return
         ctype = getattr(node, "type", None)
         if ctype == discord.ComponentType.thumbnail and not thumb_url:
             u = _extract_media_url(node)
@@ -5793,6 +5996,12 @@ def reconstruct_compat_embed_from_v2(msg: Any) -> Optional[discord.Embed]:
                 if _is_valid_v2_media_url(u):
                     image_url = str(u).strip()
                     break
+        items_attr = getattr(node, "items", None)
+        if isinstance(items_attr, (list, tuple)) and ctype != discord.ComponentType.media_gallery:
+            for it in items_attr:
+                sub_c = it.get("components") if isinstance(it, dict) else (getattr(it, "components", None) or getattr(it, "children", None))
+                if sub_c:
+                    _walk_media(sub_c)
         acc = getattr(node, "accessory", None)
         if acc is not None:
             _walk_media(acc)
@@ -5898,7 +6107,21 @@ def flatten_v2_action_rows(msg: Any) -> list[Any]:
         ctype = getattr(node, "type", None)
         if ctype == discord.ComponentType.action_row or isinstance(node, discord.ui.ActionRow):
             kids = getattr(node, "children", None) or getattr(node, "components", None) or []
-            rows.append(types.SimpleNamespace(children=list(kids)))
+            flat_kids: list[Any] = []
+            for k in kids:
+                k_raw = getattr(k, "_raw_data", None)
+                if isinstance(k_raw, dict) and k_raw.get("type") == 25:
+                    for grp in (k_raw.get("groups") or []):
+                        if isinstance(grp, dict) and isinstance(grp.get("components"), list):
+                            flat_kids.extend(_dict_comp_to_ns(c) for c in grp["components"] if isinstance(c, dict))
+                elif isinstance(k, dict) and k.get("type") == 25:
+                    for grp in (k.get("groups") or []):
+                        if isinstance(grp, dict) and isinstance(grp.get("components"), list):
+                            flat_kids.extend(_dict_comp_to_ns(c) for c in grp["components"] if isinstance(c, dict))
+                else:
+                    flat_kids.append(k)
+            if flat_kids:
+                rows.append(types.SimpleNamespace(children=flat_kids))
             return
         acc = getattr(node, "accessory", None)
         if acc is not None and _is_interactive_node(acc):
@@ -5922,12 +6145,19 @@ def flatten_v2_action_rows(msg: Any) -> list[Any]:
             for o in (d.get("options") or [])
             if isinstance(o, dict)
         ]
+        raw_style = d.get("style")
+        norm_style = raw_style
+        if isinstance(raw_style, int) and not isinstance(raw_style, bool):
+            try:
+                norm_style = discord.ButtonStyle(raw_style)
+            except Exception:
+                norm_style = raw_style
         return types.SimpleNamespace(
             type=d.get("type"),
             custom_id=d.get("custom_id", ""),
             label=d.get("label", ""),
             disabled=bool(d.get("disabled", False)),
-            style=d.get("style"),
+            style=norm_style,
             options=opts,
         )
 
@@ -6160,7 +6390,7 @@ class SafeModal(discord.ui.Modal):
                 lbl_text = raw_lbl[:45] or "입력"
                 cid = str(inner.get("custom_id") or "")
                 attr_name = cid_to_attr.get(cid, "")
-                inner["label"] = None
+                inner.pop("label", None)
                 cp_cfg = (cp_map.get(attr_name) or cp_map.get(cid)) if cp_enabled else None
                 if isinstance(cp_cfg, dict):
                     cp_node: dict[str, Any] = {
@@ -6168,11 +6398,13 @@ class SafeModal(discord.ui.Modal):
                         "custom_id": cid[:100],
                         "required": bool(cp_cfg.get("required", inner.get("required", False))),
                     }
-                    raw_def = cp_cfg.get("default")
-                    if raw_def is None and inner.get("value"):
+                    raw_def = None
+                    if inner.get("value"):
                         parsed_hex = _parse_hex_color_str(inner.get("value"))
                         if parsed_hex:
                             raw_def = int(parsed_hex[1:], 16)
+                    if raw_def is None:
+                        raw_def = cp_cfg.get("default")
                     if isinstance(raw_def, str):
                         parsed_hex = _parse_hex_color_str(raw_def)
                         raw_def = int(parsed_hex[1:], 16) if parsed_hex else None
@@ -6205,11 +6437,13 @@ class SafeModal(discord.ui.Modal):
                             "custom_id": cid[:100],
                             "required": bool(cp_cfg.get("required", inner.get("required", False))),
                         }
-                        raw_def = cp_cfg.get("default")
-                        if raw_def is None and inner.get("value"):
+                        raw_def = None
+                        if inner.get("value"):
                             parsed_hex = _parse_hex_color_str(inner.get("value"))
                             if parsed_hex:
                                 raw_def = int(parsed_hex[1:], 16)
+                        if raw_def is None:
+                            raw_def = cp_cfg.get("default")
                         if isinstance(raw_def, str):
                             parsed_hex = _parse_hex_color_str(raw_def)
                             raw_def = int(parsed_hex[1:], 16) if parsed_hex else None
@@ -8278,49 +8512,6 @@ def _get_grid_font(size: int, bold: bool = True):
     return loaded
 
 
-def _get_rainbow_tile_frame(tile_w: int, tile_h: int, radius: int = 12, border_w: int = 5):
-    """★4 카드 슬롯용 부드러운 안티앨리어싱 무지개 그라데이션 테두리 RGBA 이미지를 생성·캐시합니다."""
-    key = (tile_w, tile_h, radius, border_w)
-    with _FONT_CACHE_LOCK:
-        cached = _RAINBOW_FRAME_CACHE.get(key)
-        if cached is not None:
-            return cached
-
-    # 대각선 무지개 그라데이션 RGBA 픽셀 생성
-    buf = bytearray(tile_w * tile_h * 4)
-    pos = 0
-    for py in range(tile_h):
-        ny = (py / max(1, tile_h - 1)) * 0.35
-        for px in range(tile_w):
-            hue = ((px / max(1, tile_w - 1)) * 0.65 + ny) % 1.0
-            r, g, b = colorsys.hsv_to_rgb(hue, 0.88, 1.0)
-            buf[pos] = int(r * 255)
-            buf[pos + 1] = int(g * 255)
-            buf[pos + 2] = int(b * 255)
-            buf[pos + 3] = 255
-            pos += 4
-
-    rainbow_img = Image.frombytes("RGBA", (tile_w, tile_h), bytes(buf))
-
-    # 2x 슈퍼샘플링으로 둥근 테두리 링 마스크 생성 (매끄러운 곡선)
-    scale = 2
-    mw, mh = tile_w * scale, tile_h * scale
-    mask_hi = Image.new("L", (mw, mh), 0)
-    mdraw = ImageDraw.Draw(mask_hi)
-    mdraw.rounded_rectangle([0, 0, mw - 1, mh - 1], radius=radius * scale, fill=255)
-    bw = border_w * scale
-    inner_r = max(2, (radius - border_w) * scale)
-    mdraw.rounded_rectangle([bw, bw, mw - 1 - bw, mh - 1 - bw], radius=inner_r, fill=0)
-    mask = mask_hi.resize((tile_w, tile_h), Image.Resampling.LANCZOS)
-
-    frame = Image.new("RGBA", (tile_w, tile_h), (0, 0, 0, 0))
-    frame.paste(rainbow_img, (0, 0), mask)
-
-    with _FONT_CACHE_LOCK:
-        _RAINBOW_FRAME_CACHE[key] = frame
-    return frame
-
-
 def fetch_proseka_card_thumbnail_bytes(card: dict) -> bytes | None:
     """10연차 5x2 격자 시트용 경량 캐릭터 썸네일 바이트를 LRU 캐시 기반으로 빠르게 가져옵니다."""
     if not card:
@@ -8437,8 +8628,6 @@ def build_10pull_grid_image_bytes(
             left_title = left_title[:-4] + "..."
     draw.text((pad_x, 11), left_title, fill=(242, 246, 255, 255), font=font_header)
 
-    rainbow_frame = None
-
     for idx, c in enumerate(cards):
         col = idx % cols
         row = idx // cols
@@ -8447,7 +8636,6 @@ def build_10pull_grid_image_bytes(
 
         s_num = int(c.get("star_num", 2))
         r_type = c.get("rarity_type", "")
-        is_rainbow_4 = False  # ★4는 분홍 테두리로 통일 (★3 노랑과 대비)
         if r_type == "rarity_birthday":
             outer_col, inner_col, label_bg = (255, 118, 185, 255), (255, 212, 235, 255), (74, 26, 56, 255)
             star_str = "♥BD"
@@ -8464,17 +8652,9 @@ def build_10pull_grid_image_bytes(
             outer_col, inner_col, label_bg = (110, 120, 148, 255), (150, 160, 185, 255), (32, 36, 54, 255)
             star_str = "★1"
 
-        # 카드 슬롯 배경 & 테두리 (★4는 무지개 그라데이션 테두리 적용)
-        if is_rainbow_4:
-            if rainbow_frame is None:
-                rainbow_frame = _get_rainbow_tile_frame(tile_w, tile_h, radius=12, border_w=5)
-            draw.rounded_rectangle([x + 3, y + 3, x + tile_w - 3, y + tile_h - 3], radius=10, fill=(25, 30, 52, 255))
-            canvas.paste(rainbow_frame, (x, y), rainbow_frame)
-            draw.rounded_rectangle([x + 5, y + 5, x + tile_w - 5, y + tile_h - 5], radius=8, outline=inner_col, width=1)
-        else:
-            draw.rounded_rectangle([x, y, x + tile_w, y + tile_h], radius=12, fill=(25, 30, 52, 255), outline=outer_col, width=4)
-            if s_num >= 4:
-                draw.rounded_rectangle([x + 4, y + 4, x + tile_w - 4, y + tile_h - 4], radius=9, outline=inner_col, width=2)
+        draw.rounded_rectangle([x, y, x + tile_w, y + tile_h], radius=12, fill=(25, 30, 52, 255), outline=outer_col, width=4)
+        if s_num >= 4:
+            draw.rounded_rectangle([x + 4, y + 4, x + tile_w - 4, y + tile_h - 4], radius=9, outline=inner_col, width=2)
 
         art_size = 176
         art_x = x + (tile_w - art_size) // 2
@@ -11192,6 +11372,12 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
         "guild_events",
         "welcome_configs",
         "countdown_timers",
+        "chat_archive_configs",
+        "github_webhook_configs",
+        "guild_settings",
+        "guild_music_prefs",
+        "fishing_tournaments",
+        "fishing_boss_raids",
     ):
         merged_sub = ensure_dict_path(merged, preserve_key)
         for k_s, v_cfg in as_dict(local_norm.get(preserve_key)).items():
@@ -11217,6 +11403,48 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
                         rs_up = str(rem_sub_v.get("updated_at") or "")
                         if ls_up and ls_up > rs_up:
                             rem_cfg[sub_k] = copy.deepcopy(sub_v)
+
+    # guild_feature_toggles (리스트/딕셔너리 모두 지원)
+    merged_toggles = ensure_dict_path(merged, "guild_feature_toggles")
+    for g_key, l_tog in as_dict(local_norm.get("guild_feature_toggles")).items():
+        if g_key not in merged_toggles or not merged_toggles.get(g_key):
+            merged_toggles[g_key] = copy.deepcopy(l_tog)
+
+    # blacklist (users / guilds 병합)
+    l_bl = as_dict(local_norm.get("blacklist"))
+    if l_bl:
+        r_bl = ensure_dict_path(merged, "blacklist")
+        for bl_k in ("users", "guilds"):
+            l_map = as_dict(l_bl.get(bl_k))
+            r_map = ensure_dict_path(r_bl, bl_k)
+            for eid, info in l_map.items():
+                if eid not in r_map:
+                    r_map[eid] = copy.deepcopy(info)
+
+    # ops_metrics (로컬에 더 최신/풍부한 일자별 사용량·오류 지표가 있으면 병합)
+    l_ops = as_dict(local_norm.get("ops_metrics"))
+    if l_ops:
+        r_ops = ensure_dict_path(merged, "ops_metrics")
+        r_usage = ensure_dict_path(r_ops, "usage")
+        for dk, l_day in as_dict(l_ops.get("usage")).items():
+            if not isinstance(l_day, dict):
+                continue
+            r_day = ensure_dict_path(r_usage, dk)
+            for fname, cnt in l_day.items():
+                if int(cnt or 0) > int(r_day.get(fname, 0) or 0):
+                    r_day[fname] = int(cnt or 0)
+        r_users = ensure_dict_path(r_ops, "active_users")
+        for dk, l_ulist in as_dict(l_ops.get("active_users")).items():
+            if isinstance(l_ulist, list):
+                cur_set = set(r_users.get(dk) or [])
+                cur_set.update(int(u) for u in l_ulist if str(u).isdigit())
+                r_users[dk] = sorted(cur_set)[:5000]
+        r_errs = ensure_dict_path(r_ops, "errors")
+        for dk, cnt in as_dict(l_ops.get("errors")).items():
+            if int(cnt or 0) > int(r_errs.get(dk, 0) or 0):
+                r_errs[dk] = int(cnt or 0)
+        if not r_ops.get("recent_errors") and isinstance(l_ops.get("recent_errors"), list):
+            r_ops["recent_errors"] = copy.deepcopy(l_ops["recent_errors"][:15])
 
     l_lot = as_dict(local_norm.get("lottery_state"))
     r_lot = ensure_dict_path(merged, "lottery_state")
@@ -11339,33 +11567,47 @@ def load_data():
         if _DATA_CACHE is not None:
             return _DATA_CACHE
 
-        local_data = _load_local_file_safely()
-        fb_url, fb_headers = get_firebase_request_target()
+    # 원격 Firebase GET은 15~30초 걸릴 수 있으므로 _DATA_LOCK 밖에서 수행합니다.
+    local_data = _load_local_file_safely()
+    fb_url, fb_headers = get_firebase_request_target()
+    fb_data = None
+    fb_loaded_ok = False
+    fb_is_empty_remote = False
 
-        if fb_url:
-            try:
-                res = requests.get(fb_url, headers=fb_headers, timeout=15)
-                if res.status_code == 401 and "Authorization" in fb_headers:
-                    fb_url2, fb_headers2 = get_firebase_request_target(force_refresh_token=True)
-                    if fb_url2:
-                        res = requests.get(fb_url2, headers=fb_headers2, timeout=15)
-                if res.status_code == 200:
-                    fb_data = res.json()
-                    if isinstance(fb_data, dict):
-                        _DATA_CACHE = _merge_local_and_remote(local_data, fb_data)
-                        _save_local_file_safely(_DATA_CACHE)
-                        return _DATA_CACHE
-                    elif fb_data is None:
-                        base_data = local_data if local_data else normalize_data(copy.deepcopy(DEFAULT_CONFIG))
-                        _DATA_CACHE = base_data
-                        save_data(_DATA_CACHE)
-                        return _DATA_CACHE
-                elif res.status_code in (401, 403, 404):
-                    print(f"ℹ️ Firebase 엔드포인트 비활성 (HTTP {res.status_code}) — 로컬 저장소 모드로 동작합니다.", flush=True)
-                    _FIREBASE_DISABLED_UNTIL = time.time() + 3600
-            except Exception as e:
-                print(f"⚠️ Firebase 연결 실패 (로컬 백업 사용): {redact_secrets(str(e))}", flush=True)
-                _FIREBASE_DISABLED_UNTIL = time.time() + 300
+    if fb_url:
+        try:
+            res = requests.get(fb_url, headers=fb_headers, timeout=15)
+            if res.status_code == 401 and "Authorization" in fb_headers:
+                fb_url2, fb_headers2 = get_firebase_request_target(force_refresh_token=True)
+                if fb_url2:
+                    res = requests.get(fb_url2, headers=fb_headers2, timeout=15)
+            if res.status_code == 200:
+                parsed_fb = res.json()
+                if isinstance(parsed_fb, dict):
+                    fb_data = parsed_fb
+                    fb_loaded_ok = True
+                elif parsed_fb is None:
+                    fb_is_empty_remote = True
+            elif res.status_code in (401, 403, 404):
+                print(f"ℹ️ Firebase 엔드포인트 비활성 (HTTP {res.status_code}) — 로컬 저장소 모드로 동작합니다.", flush=True)
+                _FIREBASE_DISABLED_UNTIL = time.time() + 3600
+        except Exception as e:
+            print(f"⚠️ Firebase 연결 실패 (로컬 백업 사용): {redact_secrets(str(e))}", flush=True)
+            _FIREBASE_DISABLED_UNTIL = time.time() + 300
+
+    with _DATA_LOCK:
+        if _DATA_CACHE is not None:
+            return _DATA_CACHE
+
+        if fb_loaded_ok and isinstance(fb_data, dict):
+            _DATA_CACHE = _merge_local_and_remote(local_data, fb_data)
+            _save_local_file_safely(_DATA_CACHE)
+            return _DATA_CACHE
+        if fb_is_empty_remote:
+            base_data = local_data if local_data else normalize_data(copy.deepcopy(DEFAULT_CONFIG))
+            _DATA_CACHE = base_data
+            save_data(_DATA_CACHE)
+            return _DATA_CACHE
 
         if local_data:
             _DATA_CACHE = local_data
@@ -11377,6 +11619,7 @@ def load_data():
 
 
 _PERSIST_Dirty = False
+_OPS_DIRTY = False
 _PERSIST_WORKER_RUNNING = False
 _PERSIST_THREAD: Optional[threading.Thread] = None
 _SAVE_GENERATION: int = 0
@@ -11399,18 +11642,21 @@ def _persist_worker():
     원자적 로컬 파일 저장 및 Firebase RTDB 동기화를 수행합니다.
     """
     global _PERSIST_Dirty, _PERSIST_WORKER_RUNNING, _PERSIST_THREAD, _LAST_FB_PUT_GEN
+    fail_streak = 0
     try:
         while True:
-            time.sleep(0.08)
+            time.sleep(0.08 if fail_streak == 0 else min(2.0, 0.25 * fail_streak))
             with _FIREBASE_SYNC_LOCK:
                 if not _PERSIST_Dirty:
                     _PERSIST_WORKER_RUNNING = False
                     _PERSIST_THREAD = None
                     return
-                _PERSIST_Dirty = False
+                cur_gen_snapshot = _SAVE_GENERATION
 
             with _DATA_LOCK:
                 if _DATA_CACHE is None:
+                    with _FIREBASE_SYNC_LOCK:
+                        _PERSIST_Dirty = False
                     continue
                 target_file = DATA_FILE
                 save_gen = _SAVE_GENERATION
@@ -11419,11 +11665,30 @@ def _persist_worker():
                     raw_json = json.dumps(_DATA_CACHE, ensure_ascii=False, separators=(",", ":"))
                 except Exception as e:
                     print(f"⚠️ 데이터 직렬화 오류: {e}", flush=True)
+                    fail_streak += 1
+                    if fail_streak >= 3:
+                        with _FIREBASE_SYNC_LOCK:
+                            _PERSIST_Dirty = False
+                            _PERSIST_WORKER_RUNNING = False
+                            _PERSIST_THREAD = None
+                            return
                     continue
 
-            _write_json_atomic(target_file, raw_json)
+            wrote_ok = _write_json_atomic(target_file, raw_json)
+            if not wrote_ok:
+                fail_streak += 1
+                if fail_streak >= 3:
+                    print("⚠️ 로컬 파일 저장 3회 연속 실패로 이번 저장 주기를 종료합니다.", flush=True)
+                    with _FIREBASE_SYNC_LOCK:
+                        _PERSIST_WORKER_RUNNING = False
+                        _PERSIST_THREAD = None
+                        return
+                continue
 
+            fail_streak = 0
             with _FIREBASE_SYNC_LOCK:
+                if _SAVE_GENERATION == save_gen and _SAVE_GENERATION == cur_gen_snapshot:
+                    _PERSIST_Dirty = False
                 if save_gen < _LAST_FB_PUT_GEN:
                     continue
                 _LAST_FB_PUT_GEN = save_gen
@@ -11437,7 +11702,7 @@ def _persist_worker():
 
 def flush_and_wait_persist(timeout: float = 5.0) -> None:
     """대기 중인 백그라운드 저장 워커 완료를 기다린 뒤 남은 변경사항을 즉시 동기 저장합니다."""
-    global _PERSIST_Dirty, _LAST_FB_PUT_GEN
+    global _PERSIST_Dirty, _LAST_FB_PUT_GEN, _OPS_DIRTY
     cur_thread = threading.current_thread()
     with _FIREBASE_SYNC_LOCK:
         worker = _PERSIST_THREAD
@@ -11447,7 +11712,9 @@ def flush_and_wait_persist(timeout: float = 5.0) -> None:
     with _FIREBASE_SYNC_LOCK:
         was_dirty = _PERSIST_Dirty
         _PERSIST_Dirty = False
-    if was_dirty or _OPS_USAGE_BUFFER or _OPS_ERROR_BUFFER or _OPS_RECENT_ERRORS:
+    with _OPS_LOCK:
+        ops_dirty = bool(_OPS_DIRTY)
+    if was_dirty or ops_dirty:
         raw_json = None
         target_file = DATA_FILE
         save_gen = 0
@@ -11480,12 +11747,15 @@ def flush_pending_saves():
 
 
 import atexit
-if getattr(atexit, "unregister", None):
+import builtins as _builtins
+_prev_atexit_fn = getattr(_builtins, "_norosi_atexit_flush_fn", None)
+if _prev_atexit_fn is not None and getattr(atexit, "unregister", None):
     try:
-        atexit.unregister(flush_pending_saves)
+        atexit.unregister(_prev_atexit_fn)
     except Exception:
         pass
 atexit.register(flush_pending_saves)
+setattr(_builtins, "_norosi_atexit_flush_fn", flush_pending_saves)
 
 
 def save_data(data):
@@ -11924,9 +12194,10 @@ def build_monthly_attendance_calendar(guild_id: int, guild_name: str, user_id: i
         ym_prefix = now.strftime("%Y-%m")
         days_in_month = calendar.monthrange(now.year, now.month)[1]
 
-        profile = ensure_user_profile(data, u_key, user_name)
-        g_att_map = data["guild_attendance"].setdefault(g_key, {})
-        guild_rec = g_att_map.get(u_key, {
+        profile = copy.deepcopy(safe_get_dict(data, "user_profiles", u_key))
+        g_att_map = safe_get_dict(data, "guild_attendance", g_key)
+        raw_guild_rec = g_att_map.get(u_key)
+        guild_rec = copy.deepcopy(raw_guild_rec) if isinstance(raw_guild_rec, dict) else {
             "total_days": 0,
             "streak": 0,
             "max_streak": 0,
@@ -11934,10 +12205,8 @@ def build_monthly_attendance_calendar(guild_id: int, guild_name: str, user_id: i
             "user_name": user_name,
             "monthly_dates": [],
             "claimed_milestones": {}
-        })
+        }
         monthly_dates, claimed_map = _ensure_guild_monthly_record(guild_rec, today_str)
-        g_att_map[u_key] = guild_rec
-        save_data(data)
 
         attended_days_set = set()
         for d_str in monthly_dates:
@@ -12105,15 +12374,23 @@ def ensure_user_todo_today(profile: dict, today_override: Optional[str] = None) 
     return todo
 
 
-def sync_todo_history_today(todo: dict):
+def sync_todo_history_today(todo: dict, *, cleared_done_delta: int = 0):
     today_str = get_today_str()
     raw_tasks = todo.get("tasks")
     tasks_list = raw_tasks if isinstance(raw_tasks, list) else []
     done_cnt = sum(1 for t in tasks_list if isinstance(t, dict) and t.get("done"))
     hist = ensure_dict_path(todo, "history")
     rec = dict(as_dict(hist.get(today_str)))
-    rec["done"] = done_cnt
-    rec["total"] = len(tasks_list)
+    prev_done = int(rec.get("done", 0) or 0)
+    prev_total = int(rec.get("total", 0) or 0)
+    cleared_done = max(0, int(rec.get("cleared_done", 0) or 0)) + max(0, int(cleared_done_delta or 0))
+    if cleared_done_delta == 0 and done_cnt < prev_done and len(tasks_list) < prev_total:
+        cleared_done = max(cleared_done, prev_done - done_cnt)
+    eff_done = done_cnt + cleared_done
+    eff_total = len(tasks_list) + cleared_done
+    rec["cleared_done"] = cleared_done
+    rec["done"] = eff_done
+    rec["total"] = max(eff_total, eff_done)
     hist[today_str] = rec
 
 
@@ -12127,10 +12404,16 @@ def get_todo_galaxy_grass(profile: dict) -> tuple[str, str]:
     old_date = todo.get("date")
     if old_date == today_str:
         done_cnt = sum(1 for t in tasks_list if isinstance(t, dict) and t.get("done"))
-        history[today_str] = {**as_dict(history.get(today_str)), "done": done_cnt, "total": len(tasks_list)}
+        prev_rec = as_dict(history.get(today_str))
+        cleared_done = max(0, int(prev_rec.get("cleared_done", 0) or 0))
+        eff_done = max(done_cnt + cleared_done, int(prev_rec.get("done", 0) or 0) if (not tasks_list and prev_rec.get("done")) else 0)
+        eff_total = max(len(tasks_list) + cleared_done, eff_done)
+        history[today_str] = {**prev_rec, "done": eff_done, "total": eff_total}
     elif old_date and tasks_list:
         done_cnt = sum(1 for t in tasks_list if isinstance(t, dict) and t.get("done"))
-        history[old_date] = {**as_dict(history.get(old_date)), "done": done_cnt, "total": len(tasks_list)}
+        prev_rec = as_dict(history.get(old_date))
+        cleared_done = max(0, int(prev_rec.get("cleared_done", 0) or 0))
+        history[old_date] = {**prev_rec, "done": done_cnt + cleared_done, "total": len(tasks_list) + cleared_done}
     today_date = datetime.datetime.now(KST).date()
 
     blocks = []
@@ -15766,21 +16049,17 @@ async def generate_korean_tts_audio_source(text: str) -> tuple[Optional[discord.
         if not data:
             return None, None
 
-        tf = tempfile.NamedTemporaryFile(suffix=".mp3", delete=False)
-        tf_path = tf.name
+        tf_path = ""
         try:
-            tf.write(data)
-            tf.close()
+            with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
+                tf_path = tf.name
+                tf.write(data)
             source = discord.FFmpegPCMAudio(
                 tf_path,
                 executable=get_ffmpeg_executable()
             )
             return source, tf_path
         except Exception:
-            try:
-                tf.close()
-            except Exception:
-                pass
             if tf_path and os.path.exists(tf_path):
                 try:
                     os.unlink(tf_path)
@@ -15837,11 +16116,11 @@ async def play_tts_voice_alert(vc: discord.VoiceClient, text: str):
 
 
 def get_github_webhook_configs(data: dict) -> dict:
-    return data.setdefault("github_webhook_configs", {})
+    return as_dict(data.get("github_webhook_configs")) if isinstance(data, dict) else {}
 
 
 def set_github_webhook_config(data: dict, guild_id: int, channel_id: int, role_id: Optional[int] = None) -> dict:
-    configs = get_github_webhook_configs(data)
+    configs = ensure_dict_path(data, "github_webhook_configs")
     cfg = {
         "channel_id": channel_id,
         "role_id": role_id,
@@ -16748,15 +17027,16 @@ def parse_natural_reminder_time(raw_input: str) -> tuple[datetime.datetime | Non
     if m_hm:
         day_kw = m_hm.group(1)
         hh, mm = int(m_hm.group(2)), int(m_hm.group(3))
-        if 0 <= hh <= 23 and 0 <= mm <= 59:
-            dt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-            if day_kw is not None:
-                dt += datetime.timedelta(days=day_offset_map[day_kw])
-                if dt <= now:
-                    return None, "이미 지난 시각입니다. 현재 시각 이후로 입력해 주세요."
-            elif dt <= now:
-                dt += datetime.timedelta(days=1)
-            return dt, dt.strftime("%Y-%m-%d %H:%M KST")
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            return None, "올바르지 않은 시각입니다. 시(0~23)와 분(0~59)을 확인해 주세요. (예: `15:30`)"
+        dt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if day_kw is not None:
+            dt += datetime.timedelta(days=day_offset_map[day_kw])
+            if dt <= now:
+                return None, "이미 지난 시각입니다. 현재 시각 이후로 입력해 주세요."
+        elif dt <= now:
+            dt += datetime.timedelta(days=1)
+        return dt, dt.strftime("%Y-%m-%d %H:%M KST")
 
     # 3. [오늘/내일/모레] [오전/오후] N시 [M분] 형식 (예: 오후 8시, 내일 오전 9시 30분)
     m_ampm = re.fullmatch(r"(?:(오늘|내일|모레)\s+)?(오전|오후)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?", s)
@@ -16773,15 +17053,20 @@ def parse_natural_reminder_time(raw_input: str) -> tuple[datetime.datetime | Non
                 hh += 12
             elif ampm == "오전" and hh == 12:
                 hh = 0
-        if valid_clock and 0 <= hh <= 23 and 0 <= mm <= 59:
-            dt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-            if day_kw is not None:
-                dt += datetime.timedelta(days=day_offset_map[day_kw])
-                if dt <= now:
-                    return None, "이미 지난 시각입니다. 현재 시각 이후로 입력해 주세요."
-            elif dt <= now:
-                dt += datetime.timedelta(days=1)
-            return dt, dt.strftime("%Y-%m-%d %H:%M KST")
+        if not (valid_clock and 0 <= hh <= 23 and 0 <= mm <= 59):
+            return None, "올바르지 않은 시각입니다. (예: `오후 8시 30분`, `15:30`)"
+        dt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if day_kw is not None:
+            dt += datetime.timedelta(days=day_offset_map[day_kw])
+            if dt <= now:
+                return None, "이미 지난 시각입니다. 현재 시각 이후로 입력해 주세요."
+        elif dt <= now:
+            dt += datetime.timedelta(days=1)
+        return dt, dt.strftime("%Y-%m-%d %H:%M KST")
+
+    # 날짜·시각 표현('12월 25일 9시', '오후 15시' 등)이 상대 시간(일/분)으로 오인되는 것을 차단
+    if re.search(r"\d+\s*월\s*\d+\s*일", s) or re.search(r"(?:오전|오후)\s*\d+", s) or (re.search(r"\d+\s*시(?!간)", s)):
+        return None, "지원하지 않는 날짜/시각 형식입니다. `YYYY-MM-DD HH:MM`, `15:30`, `오후 8시`, 또는 `30분 뒤` 형식으로 입력해 주세요."
 
     # 4. 상대 시간 (일, 시간/h, 분/m, 초/s)
     total_seconds = 0
@@ -19089,21 +19374,33 @@ def toggle_user_personal_notify_pref(user_id: int | str, notify_key: str, user_n
 
 
 def parse_dnd_window_text(raw: str) -> tuple[bool, dict | None, str]:
-    """방해금지 시간 문자열('23~08', 'OFF' 등)을 파싱합니다."""
+    """방해금지 시간 문자열('23~08', '22:30~08:00', 'OFF' 등)을 파싱합니다."""
     s = (raw or "").strip()
     if not s or s.lower() in ("off", "끔", "끄기", "해제", "none", "0", "없음"):
         return True, None, "해제"
-    cleaned = re.sub(r"\s*시\s*", "", s)
-    m = re.fullmatch(r"(\d{1,2})(?::00)?\s*[~\-–—]\s*(\d{1,2})(?::00)?", cleaned)
+    cleaned = re.sub(r"\s*시\s*", ":", s)
+    cleaned = re.sub(r"\s*분\s*", "", cleaned)
+    cleaned = re.sub(r":(?=\s*[~\-–—]|$)", "", cleaned)
+    m = re.fullmatch(r"(\d{1,2})(?::(\d{1,2}))?\s*[~\-–—]\s*(\d{1,2})(?::(\d{1,2}))?", cleaned)
     if not m:
-        return False, None, "형식이 올바르지 않습니다. `23~08` 또는 `OFF` 형태로 입력해 주세요."
+        return False, None, "형식이 올바르지 않습니다. `23~08`, `22:30~08:00` 또는 `OFF` 형태로 입력해 주세요."
     s_h = int(m.group(1))
-    e_h = int(m.group(2))
-    if not (0 <= s_h <= 23 and 0 <= e_h <= 23):
-        return False, None, "시각은 `0`부터 `23` 사이의 정수로 입력해 주세요. (예: `23~08`)"
-    if s_h == e_h:
+    s_m = int(m.group(2) or 0)
+    e_h = int(m.group(3))
+    e_m = int(m.group(4) or 0)
+    if not (0 <= s_h <= 23 and 0 <= e_h <= 23 and 0 <= s_m <= 59 and 0 <= e_m <= 59):
+        return False, None, "시각은 시(0~23), 분(0~59) 범위로 입력해 주세요. (예: `22:30~08:00`)"
+    if (s_h, s_m) == (e_h, e_m):
         return False, None, "시작 시각과 종료 시각은 서로 다르게 입력해 주세요. (예: `23~08`)"
-    return True, {"enabled": True, "start_hour": s_h, "end_hour": e_h}, f"{s_h:02d}:00 ~ {e_h:02d}:00 (KST)"
+    res_dict: dict[str, Any] = {"enabled": True, "start_hour": s_h, "end_hour": e_h}
+    if s_m != 0 or e_m != 0:
+        res_dict["start_minute"] = s_m
+        res_dict["end_minute"] = e_m
+    return (
+        True,
+        res_dict,
+        f"{s_h:02d}:{s_m:02d} ~ {e_h:02d}:{e_m:02d} (KST)",
+    )
 
 
 def get_user_notify_dnd(data: dict, user_id: int | str) -> dict[str, Any]:
@@ -19115,10 +19412,18 @@ def get_user_notify_dnd(data: dict, user_id: int | str) -> dict[str, Any]:
     except Exception:
         start_h = 23
     try:
+        start_m = max(0, min(59, int(raw.get("start_minute", 0))))
+    except Exception:
+        start_m = 0
+    try:
         end_h = max(0, min(23, int(raw.get("end_hour", 8))))
     except Exception:
         end_h = 8
-    return {"enabled": enabled, "start_hour": start_h, "end_hour": end_h}
+    try:
+        end_m = max(0, min(59, int(raw.get("end_minute", 0))))
+    except Exception:
+        end_m = 0
+    return {"enabled": enabled, "start_hour": start_h, "start_minute": start_m, "end_hour": end_h, "end_minute": end_m}
 
 
 def set_user_notify_dnd(
@@ -19127,13 +19432,24 @@ def set_user_notify_dnd(
     start_hour: int = 23,
     end_hour: int = 8,
     user_name: str = "유저",
+    *,
+    start_minute: int = 0,
+    end_minute: int = 0,
 ) -> dict[str, Any]:
     s_h = max(0, min(23, int(start_hour)))
+    s_m = max(0, min(59, int(start_minute)))
     e_h = max(0, min(23, int(end_hour)))
+    e_m = max(0, min(59, int(end_minute)))
     with _DATA_LOCK:
         data = load_data()
         prof = ensure_user_profile(data, str(user_id), user_name)
-        dnd_cfg = {"enabled": bool(enabled) and (s_h != e_h), "start_hour": s_h, "end_hour": e_h}
+        dnd_cfg = {
+            "enabled": bool(enabled) and ((s_h, s_m) != (e_h, e_m)),
+            "start_hour": s_h,
+            "start_minute": s_m,
+            "end_hour": e_h,
+            "end_minute": e_m,
+        }
         prof["notify_dnd"] = dnd_cfg
         save_data(data)
         return dict(dnd_cfg)
@@ -19144,24 +19460,29 @@ def format_user_notify_dnd(dnd: dict | None, compact: bool = False) -> str:
     if not cfg.get("enabled"):
         return "OFF" if compact else "꺼짐 (24시간 수신)"
     s_h = int(cfg.get("start_hour", 23) or 0)
+    s_m = int(cfg.get("start_minute", 0) or 0)
     e_h = int(cfg.get("end_hour", 8) or 0)
+    e_m = int(cfg.get("end_minute", 0) or 0)
     if compact:
-        return f"{s_h:02d}~{e_h:02d}"
-    return f"{s_h:02d}:00 ~ {e_h:02d}:00 (KST)"
+        if s_m == 0 and e_m == 0:
+            return f"{s_h:02d}~{e_h:02d}"
+        return f"{s_h:02d}:{s_m:02d}~{e_h:02d}:{e_m:02d}"
+    return f"{s_h:02d}:{s_m:02d} ~ {e_h:02d}:{e_m:02d} (KST)"
 
 
 def is_in_user_dnd_window(data: dict, user_id: int | str, now_kst: datetime.datetime | None = None) -> bool:
     cfg = get_user_notify_dnd(data, user_id)
     if not cfg.get("enabled"):
         return False
-    s_h = int(cfg.get("start_hour", 23))
-    e_h = int(cfg.get("end_hour", 8))
-    if s_h == e_h:
+    s_tot = int(cfg.get("start_hour", 23)) * 60 + int(cfg.get("start_minute", 0))
+    e_tot = int(cfg.get("end_hour", 8)) * 60 + int(cfg.get("end_minute", 0))
+    if s_tot == e_tot:
         return False
-    cur_h = (now_kst or datetime.datetime.now(KST)).hour
-    if s_h > e_h:
-        return cur_h >= s_h or cur_h < e_h
-    return s_h <= cur_h < e_h
+    now_dt = now_kst or datetime.datetime.now(KST)
+    cur_tot = now_dt.hour * 60 + now_dt.minute
+    if s_tot > e_tot:
+        return cur_tot >= s_tot or cur_tot < e_tot
+    return s_tot <= cur_tot < e_tot
 
 
 def get_user_banner_notify_subs(data: dict, user_id: int | str) -> list[str]:
@@ -19450,6 +19771,7 @@ def _hydrate_ops_metrics_from_data_unlocked(data: dict) -> None:
 
 def _sync_ops_metrics_into_data(data: dict) -> None:
     """인메모리 운영 지표(_OPS_USAGE_BUFFER 등)를 data['ops_metrics']에 동기화합니다."""
+    global _OPS_DIRTY
     if not isinstance(data, dict):
         return
     with _OPS_LOCK:
@@ -19472,11 +19794,12 @@ def _sync_ops_metrics_into_data(data: dict) -> None:
             "errors": err_out,
             "recent_errors": [dict(x) for x in _OPS_RECENT_ERRORS[:15]],
         }
+        _OPS_DIRTY = False
 
 
 def record_feature_usage(feature_name: str, user_id: int = 0) -> None:
     """7일 롤링 기능 사용량 카운터를 갱신하고 주기적으로 DB 저장 큐에 반영합니다."""
-    global _OPS_EVENT_COUNTER, _PERSIST_Dirty, _PERSIST_WORKER_RUNNING
+    global _OPS_EVENT_COUNTER, _PERSIST_Dirty, _PERSIST_WORKER_RUNNING, _OPS_DIRTY
     fname = str(feature_name or "").strip()[:60]
     if not fname:
         return
@@ -19488,6 +19811,7 @@ def record_feature_usage(feature_name: str, user_id: int = 0) -> None:
                 _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
             day_map = _OPS_USAGE_BUFFER.setdefault(today, {})
             day_map[fname] = day_map.get(fname, 0) + 1
+            _OPS_DIRTY = True
             if user_id:
                 _OPS_ACTIVE_USERS.setdefault(today, set()).add(int(user_id))
             if len(_OPS_USAGE_BUFFER) > 14:
@@ -19507,7 +19831,7 @@ def record_feature_usage(feature_name: str, user_id: int = 0) -> None:
 
 def record_runtime_error(where: str = "", error: Any = None) -> None:
     """런타임 오류 발생 건수 및 최근 오류 상세 요약(발생 위치·예외 종류·시각)을 기록합니다."""
-    global _PERSIST_Dirty
+    global _PERSIST_Dirty, _OPS_DIRTY
     today = get_today_str()
     now_str = datetime.datetime.now(KST).strftime("%m-%d %H:%M:%S")
     loc = str(where or "runtime").strip()[:60]
@@ -19523,6 +19847,7 @@ def record_runtime_error(where: str = "", error: Any = None) -> None:
             if isinstance(_DATA_CACHE, dict) and not _OPS_HYDRATED_FROM_DB:
                 _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
             _OPS_ERROR_BUFFER[today] = _OPS_ERROR_BUFFER.get(today, 0) + 1
+            _OPS_DIRTY = True
             if where or error is not None:
                 sig_key = f"{loc}:{err_type}:{err_msg[:40]}"
                 found = None
@@ -19818,7 +20143,11 @@ def build_owner_web_dashboard_payload(
         "maintenance": report["maintenance"],
         "snapshots": {
             "count": int(report["snapshot_count"]),
-            "latest": report["latest_snapshot"],
+            "latest": (
+                {k: v for k, v in report["latest_snapshot"].items() if k != "path"}
+                if isinstance(report.get("latest_snapshot"), dict)
+                else report.get("latest_snapshot")
+            ),
         },
         "recent_errors": safe_recent_errors,
     }
@@ -19969,9 +20298,14 @@ def restore_db_from_snapshot(filename: str) -> dict[str, Any]:
         pass
 
     with _DATA_LOCK:
-        global _DATA_CACHE, _OPS_HYDRATED_FROM_DB
+        global _DATA_CACHE, _OPS_HYDRATED_FROM_DB, _OPS_DIRTY
         _DATA_CACHE = normalize_data(parsed)
         with _OPS_LOCK:
+            _OPS_USAGE_BUFFER.clear()
+            _OPS_ERROR_BUFFER.clear()
+            _OPS_ACTIVE_USERS.clear()
+            _OPS_RECENT_ERRORS.clear()
+            _OPS_DIRTY = False
             _OPS_HYDRATED_FROM_DB = False
             _hydrate_ops_metrics_from_data_unlocked(_DATA_CACHE)
         save_data(_DATA_CACHE)

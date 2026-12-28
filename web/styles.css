@@ -60,13 +60,17 @@ html,
 body {
   margin: 0;
   padding: 0;
-  overflow-x: hidden;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+}
+
+body.sidebar-open-lock {
+  overflow: hidden;
 }
 
 code {
@@ -1332,10 +1336,26 @@ select:focus-visible {
     border: none;
     padding: 6px 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 8px 12px;
     text-align: right;
+  }
+
+  .data-table td.empty-cell {
+    display: block;
+    text-align: center;
+    padding: 18px 8px;
+  }
+
+  .data-table td.empty-cell::before {
+    display: none;
+  }
+
+  .data-table td .state-tag {
+    max-width: 100%;
+    white-space: normal;
   }
 
   .data-table td::before {

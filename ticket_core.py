@@ -147,6 +147,32 @@ def reserve_next_ticket_number(guild_id: int | str) -> int:
         return nxt
 
 
+def rollback_ticket_number(guild_id: int | str, expected_no: int) -> None:
+    """티켓 채널 생성 실패 시 직전에 예약한 티켓 번호를 안전하게 롤백합니다."""
+    g_key = str(guild_id or 0)
+    with core._DATA_LOCK:
+        data = core.load_data()
+        t_cfgs = core.ensure_dict_path(data, "ticket_configs")
+        cur = get_ticket_config(g_key, data=data)
+        if int(cur.get("counter", 0) or 0) == int(expected_no):
+            cur["counter"] = max(0, int(expected_no) - 1)
+            t_cfgs[g_key] = cur
+            core.save_data(data)
+
+
+def update_ticket_message_id(guild_id: int | str, channel_id: int | str, message_id: int) -> None:
+    """티켓 환영 카드의 메시지 ID를 저장합니다."""
+    g_key = str(guild_id or 0)
+    c_key = str(channel_id)
+    with core._DATA_LOCK:
+        data = core.load_data()
+        g_tickets = core.ensure_dict_path(data, "tickets", g_key)
+        rec = g_tickets.get(c_key)
+        if isinstance(rec, dict):
+            rec["message_id"] = int(message_id)
+            core.save_data(data)
+
+
 def register_ticket(
     guild_id: int | str,
     channel_id: int | str,
@@ -158,6 +184,10 @@ def register_ticket(
     ticket_no: int,
     mode: str = "channel",
     message_id: Optional[int] = None,
+    category_label: str = "",
+    staff_ping_text: str = "",
+    image_filenames: Optional[List[str]] = None,
+    file_filenames: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     g_key = str(guild_id or 0)
     c_key = str(channel_id)
@@ -180,6 +210,10 @@ def register_ticket(
         "closed_by": None,
         "closed_by_name": None,
         "message_id": int(message_id) if message_id else None,
+        "category_label": str(category_label or "").strip()[:80],
+        "staff_ping_text": str(staff_ping_text or "").strip()[:200],
+        "image_filenames": [str(x) for x in (image_filenames or []) if x][:10],
+        "file_filenames": [str(x) for x in (file_filenames or []) if x][:3],
     }
     with core._DATA_LOCK:
         data = core.load_data()
@@ -321,6 +355,9 @@ def format_ticket_transcript(
     ticket_rec: Dict[str, Any],
     guild_name: str,
     messages: List[Any],
+    *,
+    truncated: bool = False,
+    max_bytes: Optional[int] = None,
 ) -> Tuple[str, io.BytesIO]:
     """
     디스코드 메시지 목록(또는 dict 목록)을 받아 UTF-8 TXT 대화 기록 파일로 포맷팅합니다.
@@ -339,10 +376,13 @@ def format_ticket_transcript(
         f"개설 시각  : {ticket_rec.get('created_at', '-')}",
         f"상세 사유  : {ticket_rec.get('details', '-')}",
         "----------------------------------------------------------------",
-        f"총 메시지 수: {len(messages)}개",
+        f"총 메시지 수: {len(messages)}개" + (" (상한 도달로 일부 이후 메시지 생략됨)" if truncated else ""),
         "================================================================",
         "",
     ]
+    if truncated:
+        lines.append(f"⚠️ [안내] 채널 메시지가 최대 수집 한도({len(messages)}개)를 초과하여 이후 메시지는 생략되었습니다.")
+        lines.append("")
 
     for msg in messages:
         if isinstance(msg, dict):
@@ -364,6 +404,13 @@ def format_ticket_transcript(
             author_obj = getattr(msg, "author", None)
             author = f"{getattr(author_obj, 'display_name', '알 수 없음')} ({getattr(author_obj, 'id', '-')})"
             content = getattr(msg, "content", "") or ""
+            if not content.strip():
+                try:
+                    v2_txt = core.extract_message_text(msg)
+                    if v2_txt and v2_txt.strip():
+                        content = v2_txt.strip()
+                except Exception:
+                    pass
             atts = [getattr(a, "url", str(a)) for a in (getattr(msg, "attachments", None) or [])]
             emb_cnt = len(getattr(msg, "embeds", None) or [])
 
@@ -380,6 +427,11 @@ def format_ticket_transcript(
     lines.append("")
     lines.append("==================== END OF TRANSCRIPT ====================")
     payload = "\n".join(lines).encode("utf-8")
+    if max_bytes is not None and max_bytes > 0 and len(payload) > max_bytes:
+        notice = "\n\n... [파일 용량 제한으로 인해 뒷부분이 생략되었습니다] ...\n==================== END OF TRANSCRIPT ====================\n".encode("utf-8")
+        keep = max(0, max_bytes - len(notice))
+        trimmed = payload[:keep].decode("utf-8", errors="ignore").encode("utf-8")
+        payload = trimmed + notice
     buf = io.BytesIO(payload)
     buf.seek(0)
     return filename, buf

@@ -66,11 +66,28 @@ class DailyRoutineHubView(core.SafeView):
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.status_msg = ""
-        self.status = status or routine_core.get_daily_routine_status(
-            self.guild_id,
-            user.id if user else 0,
-            user.display_name if user else "유저",
-        )
+        if status is not None:
+            self.status = status
+        elif user is None:
+            self.status = {
+                "today": core.get_today_str(),
+                "user_name": "유저",
+                "crystals": 0,
+                "gold": 0,
+                "items": [],
+                "completed_cnt": 0,
+                "total_cnt": 0,
+                "bonus_claimed": False,
+                "bonus_eligible": False,
+                "partner_id": None,
+                "partner_watered": False,
+            }
+        else:
+            self.status = routine_core.get_daily_routine_status(
+                self.guild_id,
+                user.id,
+                user.display_name,
+            )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -194,13 +211,19 @@ class DailyRoutineHubView(core.SafeView):
     @discord.ui.button(label="🎯 주간미션", style=discord.ButtonStyle.primary, row=1)
     async def btn_weekly(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        v = WeeklyMissionView(interaction.user, self.guild_id)
+        st = await asyncio.to_thread(
+            routine_core.get_weekly_mission_status, self.guild_id, interaction.user.id, interaction.user.display_name
+        )
+        v = WeeklyMissionView(interaction.user, self.guild_id, state=st)
         await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="💱 환전소", style=discord.ButtonStyle.primary, row=2)
     async def btn_exchange(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        v = CurrencyExchangeView(interaction.user, self.guild_id)
+        st = await asyncio.to_thread(
+            routine_core.get_exchange_state, self.guild_id, interaction.user.id, interaction.user.display_name
+        )
+        v = CurrencyExchangeView(interaction.user, self.guild_id, state=st)
         await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="🌱 오늘목표", style=discord.ButtonStyle.secondary, row=2)
@@ -239,7 +262,12 @@ class DailyRoutineHubView(core.SafeView):
     @discord.ui.button(label="🏆 쇼케이스", style=discord.ButtonStyle.secondary, row=3)
     async def btn_showcase(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        v = ShowcaseView(interaction.user, self.guild_id)
+        def _load_sc():
+            sc = routine_core.build_showcase_data(self.guild_id, interaction.user.id, interaction.user.display_name)
+            ach = economy_core.evaluate_user_achievements(core.get_cached_data_ro(), self.guild_id, interaction.user.id, interaction.user.display_name)
+            return sc, ach
+        sc, ach = await asyncio.to_thread(_load_sc)
+        v = ShowcaseView(interaction.user, self.guild_id, sc=sc, ach=ach)
         await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
 
     @discord.ui.button(label="🔔 알림", style=discord.ButtonStyle.secondary, row=3)
@@ -267,24 +295,39 @@ class CurrencyExchangeView(core.SafeView):
         {
             'row': 0,
             'groups': (
-                ('🧭 바로가기', ('btn_goto_daily', 'btn_goto_weekly', 'btn_refresh')),
+                ('🧭 바로가기', ('btn_goto_daily', 'btn_goto_weekly')),
             ),
         },
     )
     _v2_overflow_descriptions = {
         'btn_goto_daily': '일일 루틴 허브로 이동합니다.',
         'btn_goto_weekly': '주간 미션 화면으로 이동합니다.',
-        'btn_refresh': '환전소 잔액을 새로고침합니다.',
     }
     _v2_hero_cta = ("btn_g2c",)
-    def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
+    def __init__(
+        self,
+        user: Optional[discord.abc.User] = None,
+        guild_id: int = 0,
+        state: Optional[Dict[str, Any]] = None,
+    ):
         super().__init__(timeout=300)
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.status_msg = ""
-        self.state = routine_core.get_exchange_state(
-            self.guild_id, user.id if user else 0, user.display_name if user else "유저"
-        )
+        if state is not None:
+            self.state = state
+        elif user is None:
+            self.state = {
+                "crystals": 0,
+                "gold": 0,
+                "g2c_used": 0,
+                "c2g_used": 0,
+                "limit": routine_core.EXCHANGE_DAILY_LIMIT,
+            }
+        else:
+            self.state = routine_core.get_exchange_state(
+                self.guild_id, user.id, user.display_name
+            )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -366,7 +409,10 @@ class CurrencyExchangeView(core.SafeView):
     @discord.ui.button(label="☀️ 일일 루틴", style=discord.ButtonStyle.secondary, row=1)
     async def btn_goto_daily(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        v = DailyRoutineHubView(interaction.client, interaction.user, self.guild_id)
+        st = await asyncio.to_thread(
+            routine_core.get_daily_routine_status, self.guild_id, interaction.user.id, interaction.user.display_name
+        )
+        v = DailyRoutineHubView(interaction.client, interaction.user, self.guild_id, status=st)
         edited = await core.safe_edit_response(interaction, embed=v.build_embed(), view=v)
         if edited is None and interaction.message is None:
             await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
@@ -374,7 +420,10 @@ class CurrencyExchangeView(core.SafeView):
     @discord.ui.button(label="🎯 주간 미션", style=discord.ButtonStyle.secondary, row=1)
     async def btn_goto_weekly(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
-        v = WeeklyMissionView(interaction.user, self.guild_id)
+        st = await asyncio.to_thread(
+            routine_core.get_weekly_mission_status, self.guild_id, interaction.user.id, interaction.user.display_name
+        )
+        v = WeeklyMissionView(interaction.user, self.guild_id, state=st)
         edited = await core.safe_edit_response(interaction, embed=v.build_embed(), view=v)
         if edited is None and interaction.message is None:
             await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, wait=True)
@@ -400,14 +449,32 @@ class WeeklyMissionView(core.SafeView):
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_claim",)
-    def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
+    def __init__(
+        self,
+        user: Optional[discord.abc.User] = None,
+        guild_id: int = 0,
+        state: Optional[Dict[str, Any]] = None,
+    ):
         super().__init__(timeout=300)
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.status_msg = ""
-        self.state = routine_core.get_weekly_mission_status(
-            self.guild_id, user.id if user else 0, user.display_name if user else "유저"
-        )
+        if state is not None:
+            self.state = state
+        elif user is None:
+            self.state = {
+                "week_key": routine_core.get_kst_week_key(),
+                "user_name": "유저",
+                "crystals": 0,
+                "gold": 0,
+                "missions": [],
+                "claimable_cnt": 0,
+                "done_cnt": 0,
+            }
+        else:
+            self.state = routine_core.get_weekly_mission_status(
+                self.guild_id, user.id, user.display_name
+            )
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):

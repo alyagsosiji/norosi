@@ -61,8 +61,8 @@ except Exception:
 
 import core
 
-TOKEN = core.TOKEN
-if not TOKEN or TOKEN == "여기에_디스코드_봇_토큰_입력":
+TOKEN = (core.TOKEN or "").strip()
+if not TOKEN or TOKEN.startswith(("여기에_", "your_", "CHANGE_ME")):
     print("❌ .env 파일에서 유효한 DISCORD_TOKEN을 찾을 수 없습니다. ~/norosi/.env 파일을 확인하세요.")
     sys.exit(1)
 
@@ -96,6 +96,7 @@ class ForceSyncBot(commands.Bot):
         intents.voice_states = True
         intents.guilds = True
         super().__init__(command_prefix="!", intents=intents, help_command=None)
+        self._resync_done = False
 
     async def is_bot_owner_user(self, user: discord.abc.User) -> bool:
         return await self.is_owner(user)
@@ -140,6 +141,9 @@ class ForceSyncBot(commands.Bot):
         print(f"   ✂️ 슬래시 명령어 통합 정리 완료: {pruned}개 제거 -> 핵심 {len(self.tree.get_commands())}개 유지", flush=True)
 
     async def on_ready(self):
+        if self._resync_done:
+            return
+        self._resync_done = True
         print(f"✅ [2/3] Discord 로그인 성공: {self.user} (ID: {self.user.id})", flush=True)
         print("🧹 [3/3] 슬래시 명령어 캐시 완전 초기화 및 핵심 명령어 재등록 시작...", flush=True)
 
@@ -152,6 +156,7 @@ class ForceSyncBot(commands.Bot):
                     self.tree.clear_commands(guild=guild)
                     await self.tree.sync(guild=guild)
                     cleared_guilds += 1
+                    await asyncio.sleep(0.5)
                 except Exception as ge:
                     print(f"   ⚠️ 길드({guild.name}) 캐시 정리 오류: {ge}")
 

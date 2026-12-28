@@ -11,6 +11,36 @@ from typing import Any
 VERSION_HISTORY: list[dict[str, Any]] = [
     {
         "commit": "HEAD",
+        "date": "2026-12-28",
+        "title": "전 영역 보안·안정성·Components V2·감사로그·게임/음악·웹·배포 일괄 개선",
+        "user_notes": {
+            "fixed": [
+                "프로세카 `/카드교환`·`/내프로필`·마이세카이 드롭다운 조회 오류 및 프로필카드 타인 전환 오류를 수정했어요.",
+                "감사로그·채팅 아카이브 카테고리 제외, 모바일 잘림, 스레드 고정메시지 유실, 티켓 접수 시 첨부 소실, 일괄 역할 진행률 덮어쓰기 오류를 해결했어요.",
+                "봇 재시작 후 버튼/탭 상태 복원, 24/7 음악 오너 잠금 우회, 낚시·원신·스타레일 재화 악용 및 투두 잔디 초기화 문제를 바로잡았어요.",
+            ],
+            "improved": [
+                "봇 주인 웹 대시보드 보안(로컬 외 토큰 필수·경로 비노출·레이트 리밋)과 모바일 스티키 헤더·접근성·오프라인 폴링 제어를 강화했어요.",
+                "이벤트루프 블로킹(동기 HTTP/DB 조회)을 백그라운드 스레드로 분리하고, 핫리로드·메모리 캐시·DB 병합 안정성을 전반적으로 높였어요.",
+                "도움말·대시보드 검색 동의어·모바일 버튼 배치를 다듬고 약관/개인정보처리방침을 채팅 아카이브 기능에 맞게 최신화했어요.",
+            ],
+        },
+        "security": [
+            "bot.py/core.py: 오너 웹 대시보드 비로컬 무인증 차단(403), 스냅샷 절대경로 제거, GitHub URL/SSRF(CGNAT) 검증 강화, chat_archive.sqlite3 0600 권한 및 LIKE 이스케이프",
+            "deploy/fix_ssh_key.sh & setup_deploy_key.sh: sudoers journalctl NOEXEC + visudo 검증 적용, GitHub Deploy Key / Actions SSH 키 경로 분리",
+        ],
+        "fixed": [
+            "core.py/bot.py: send_webhook_v2 V1 폴백 clear_v2_payload, flatten_v2_action_rows type 25·ButtonStyle 복원, reconstruct_compat_embed_from_v2 필드 중복 제거, Modal Color Picker 기본값 우선순위, _merge_local_and_remote 9개 키 누락 보완, 핫리로드 안정화",
+            "cogs/logger.py/roles.py/tickets.py/stats.py/dashboard.py/help.py: 카테고리 제외·아카이브 누락·감사로그 블록인용·일괄역할 진행률·티켓 첨부 보존·음성 XP 방어·권한 일치",
+            "cogs/gacha.py/genshin.py/hsr.py/economy.py/fishing.py/life.py/routine.py/other_life.py/community.py/dday.py/music.py/emoji_upscale.py: DB 키 오타·재화 복사·웹훅 충돌·24/7 잠금·FFmpeg 누수·동기 블로킹 일괄 수정",
+        ],
+        "improved": [
+            "web/index.html/styles.css/app.js & preview_server.cjs: 모바일 overflow-x: clip, 스냅샷 파일명 표시, 401 폴링 중지/로그아웃/접근성 보강",
+            "docs/PRIVACY_POLICY.md, docs/TERMS_OF_SERVICE.md, README.md: 채팅 아카이브 고지 및 최신 기능·구성 반영",
+        ],
+    },
+    {
+        "commit": "5fc3442",
         "date": "2026-12-23",
         "title": "모바일·태블릿 반응형 웹 인터페이스 개선 및 봇 주인 웹 대시보드 UI 추가",
         "user_notes": {

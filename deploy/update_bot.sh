@@ -21,10 +21,10 @@ CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "master")
 git reset --hard "origin/$CURRENT_BRANCH" 2>/dev/null || git reset --hard origin/master 2>/dev/null || git reset --hard origin/main
 
 echo "📦 [2/4] 가상환경 활성화 및 패키지 점검..."
-if [ -d "venv" ]; then
-    source venv/bin/activate
-elif [ -d ".venv" ]; then
-    source .venv/bin/activate
+if [ -d ".venv" ]; then
+    source ".venv/bin/activate"
+elif [ -d "venv" ]; then
+    source "venv/bin/activate"
 fi
 
 if [ -f "requirements.txt" ]; then
@@ -42,13 +42,21 @@ elif systemctl --user restart norosi 2>/dev/null; then
 else
     echo "ℹ️ 컨테이너/비-systemd 환경 감지됨 -> 24/7 백그라운드 데몬 모드로 재기동합니다."
     if [ -f "$BOT_DIR/.norosi_supervisor.pid" ]; then
-        kill -9 $(cat "$BOT_DIR/.norosi_supervisor.pid") 2>/dev/null || true
+        SUP_PID="$(tr -cd '0-9' < "$BOT_DIR/.norosi_supervisor.pid")"
+        if [ -n "$SUP_PID" ] && kill -0 "$SUP_PID" 2>/dev/null; then
+            kill -TERM "$SUP_PID" 2>/dev/null || true
+            sleep 1
+            kill -0 "$SUP_PID" 2>/dev/null && kill -KILL "$SUP_PID" 2>/dev/null || true
+        fi
         rm -f "$BOT_DIR/.norosi_supervisor.pid"
     fi
-    pkill -9 -f "[n]orosi_keepalive" 2>/dev/null || true
+    pkill -TERM -f "[n]orosi_keepalive" 2>/dev/null || true
 
     if [ -f "$BOT_DIR/.norosi.pid" ]; then
-        kill $(cat "$BOT_DIR/.norosi.pid") 2>/dev/null || true
+        BOT_PID="$(tr -cd '0-9' < "$BOT_DIR/.norosi.pid")"
+        if [ -n "$BOT_PID" ] && kill -0 "$BOT_PID" 2>/dev/null; then
+            kill -TERM "$BOT_PID" 2>/dev/null || true
+        fi
         rm -f "$BOT_DIR/.norosi.pid"
     fi
     pkill -TERM -f "[p]ython.*bot\.py" 2>/dev/null || true
@@ -58,7 +66,8 @@ else
         fi
         sleep 1
     done
-    pkill -9 -f "[p]ython.*bot\.py" 2>/dev/null || true
+    pkill -KILL -f "[n]orosi_keepalive" 2>/dev/null || true
+    pkill -KILL -f "[p]ython.*bot\.py" 2>/dev/null || true
 
     umask 077
     cat << 'DAEMON_EOF' > "$BOT_DIR/.norosi_keepalive.sh"
@@ -77,17 +86,17 @@ fi
 while true; do
   "$PY_BIN" -u "$WORK_DIR/bot.py" >> "$WORK_DIR/bot.log" 2>&1 &
   BOT_PID=$!
-  echo $BOT_PID > "$WORK_DIR/.norosi.pid"
-  wait $BOT_PID
+  echo "$BOT_PID" > "$WORK_DIR/.norosi.pid"
+  wait "$BOT_PID"
   EXIT_CODE=$?
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] ⚠️ bot.py 종료됨 (코드: $EXIT_CODE) - 5초 후 자동 재시작..." >> "$WORK_DIR/bot.log"
   sleep 5
 done
 DAEMON_EOF
     chmod 700 "$BOT_DIR/.norosi_keepalive.sh"
-    : > "$BOT_DIR/bot.log"
+    touch "$BOT_DIR/bot.log"
     chmod 600 "$BOT_DIR/bot.log"
-    setsid nohup bash -c "exec -a norosi_keepalive '$BOT_DIR/.norosi_keepalive.sh'" </dev/null >/dev/null 2>&1 &
+    setsid nohup bash -c 'exec -a norosi_keepalive "$1"' _ "$BOT_DIR/.norosi_keepalive.sh" </dev/null >/dev/null 2>&1 &
     sleep 3
     echo "✅ [4/4] 백그라운드 데몬 가동 상태 및 최근 로그:"
     pgrep -af "[p]ython.*bot\.py" || true

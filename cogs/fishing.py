@@ -7,8 +7,11 @@ cogs/fishing.py - /낚시 전용 명령어 그룹 Cog
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import datetime
+import hashlib
 import io
+import json
 import math
 import re
 import time
@@ -21,6 +24,10 @@ from discord.ext import commands
 
 import core
 import fishing_core
+
+_AQUARIUM_PNG_CACHE: "OrderedDict[str, bytes]" = OrderedDict()
+_AQUARIUM_PNG_CACHE_MAX = 32
+_POKEDEX_STATIC_SORT_CACHE: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
 
 
 # ==========================================
@@ -1331,12 +1338,13 @@ class FishingCastView(core.SafeView):
             if ok:
                 self._prune_last_catch({str(u) for u in rem_uids})
                 had_partial_remaining = (self.last_catch is not None)
-        await self.refresh_summary()
-        self.sync_controls(phase="idle")
-        upd_kw: Dict[str, Any] = {"view": self}
         if had_partial_remaining and isinstance(self.last_catch, dict):
-            upd_kw["embed"] = self.build_catch_embed(self.last_catch)
-        await _safe_update_message_or_interaction(interaction, interaction.message or self.message, **upd_kw)
+            self._catch_card_cache.clear()
+            await self._present_catch_result(interaction, interaction.message or self.message, self.last_catch, card_idx=self.catch_card_idx)
+        else:
+            await self.refresh_summary()
+            self.sync_controls(phase="idle")
+            await _safe_update_message_or_interaction(interaction, interaction.message or self.message, view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="수족관", style=discord.ButtonStyle.primary, disabled=True, row=3)
@@ -1365,12 +1373,13 @@ class FishingCastView(core.SafeView):
             if ok:
                 self._prune_last_catch({str(u) for u in rem_uids})
                 had_partial_remaining = (self.last_catch is not None)
-        await self.refresh_summary()
-        self.sync_controls(phase="idle")
-        upd_kw: Dict[str, Any] = {"view": self}
         if had_partial_remaining and isinstance(self.last_catch, dict):
-            upd_kw["embed"] = self.build_catch_embed(self.last_catch)
-        await _safe_update_message_or_interaction(interaction, interaction.message or self.message, **upd_kw)
+            self._catch_card_cache.clear()
+            await self._present_catch_result(interaction, interaction.message or self.message, self.last_catch, card_idx=self.catch_card_idx)
+        else:
+            await self.refresh_summary()
+            self.sync_controls(phase="idle")
+            await _safe_update_message_or_interaction(interaction, interaction.message or self.message, view=self)
         await interaction.followup.send(msg, ephemeral=True)
 
     @discord.ui.button(label="잠금", style=discord.ButtonStyle.secondary, disabled=True, row=3)
@@ -2513,6 +2522,8 @@ class FishingPokedexView(core.SafeView):
         self.sort_mode = sort_mode
         self.page = 0
         self.per_page = 10
+        self._list_cache_key: Optional[Tuple[Any, ...]] = None
+        self._list_cache: Optional[List[Dict[str, Any]]] = None
         self.stats = stats or fishing_core.get_fishing_pokedex_stats(self.guild_id, user.id)
         self.rarity_select = FishingPokedexRaritySelect(self)
         self.zone_select = FishingPokedexZoneSelect(self)
@@ -2570,21 +2581,63 @@ class FishingPokedexView(core.SafeView):
                     self.page = max(0, int(m.group(1).replace(",", "")) - 1)
         self.sync_buttons()
 
-    def _get_list(self) -> List[Dict[str, Any]]:
-        pd = core.as_dict(self.stats.get("pokedex"))
-        if self.tab == "owned":
-            items = [sp for sp in fishing_core.FISH_SPECIES_DB if sp["id"] in pd]
-        elif self.tab == "unowned":
-            items = [sp for sp in fishing_core.FISH_SPECIES_DB if sp["id"] not in pd]
-        elif self.tab == "all":
+    @staticmethod
+    def _get_static_sorted_base(base_tab: str, sort_mode: str) -> List[Dict[str, Any]]:
+        norm_sort = sort_mode if sort_mode in ("rarity_desc", "size_desc", "rarity_asc") else "hangul_base"
+        cache_key = (base_tab, norm_sort)
+        cached = _POKEDEX_STATIC_SORT_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+        if base_tab == "all":
             items = list(fishing_core.FISH_SPECIES_DB)
         else:
-            items = list(fishing_core.FISH_BY_HABITAT.get(self.tab, fishing_core.FISH_BY_HABITAT["lake"]))
+            items = list(fishing_core.FISH_BY_HABITAT.get(base_tab, fishing_core.FISH_BY_HABITAT["lake"]))
+        if norm_sort == "rarity_desc":
+            items.sort(key=lambda x: (-x["rarity"], -x["max_cm"], x["name"]))
+        elif norm_sort == "size_desc":
+            items.sort(key=lambda x: (-x["max_cm"], -x["rarity"], x["name"]))
+        elif norm_sort == "rarity_asc":
+            items.sort(key=lambda x: (x["rarity"], x["min_cm"], x["name"]))
+        else:
+            items.sort(key=lambda x: (
+                0 if fishing_core._IS_HANGUL_SP_CACHE.get(x["id"], False) else 1,
+                -x["rarity"],
+                x["min_cm"],
+                x["name"],
+            ))
+        _POKEDEX_STATIC_SORT_CACHE[cache_key] = items
+        return items
+
+    def _get_list(self) -> List[Dict[str, Any]]:
+        pd = core.as_dict(self.stats.get("pokedex"))
+        cache_key = (
+            self.tab,
+            self.rarity_filter,
+            self.zone_filter,
+            self.search_query,
+            self.sort_mode,
+            len(pd),
+            id(self.stats),
+        )
+        if self._list_cache_key == cache_key and self._list_cache is not None:
+            return self._list_cache
+
+        base_tab = "all" if self.tab in ("owned", "unowned", "all") else self.tab
+        base_sorted = self._get_static_sorted_base(base_tab, self.sort_mode)
+
+        if self.tab == "owned":
+            items = [sp for sp in base_sorted if sp["id"] in pd]
+        elif self.tab == "unowned":
+            items = [sp for sp in base_sorted if sp["id"] not in pd]
+        else:
+            items = base_sorted
 
         if self.rarity_filter > 0:
-            items = [sp for sp in items if sp["rarity"] == self.rarity_filter]
+            rf = self.rarity_filter
+            items = [sp for sp in items if sp["rarity"] == rf]
         if self.zone_filter != "all":
-            items = [sp for sp in items if sp.get("zone") == self.zone_filter]
+            zf = self.zone_filter
+            items = [sp for sp in items if sp.get("zone") == zf]
         if self.search_query:
             q = self.search_query.lower()
             items = [
@@ -2596,21 +2649,16 @@ class FishingPokedexView(core.SafeView):
                 or q in sp.get("desc", "").lower()
             ]
 
-        if self.sort_mode == "rarity_desc":
-            items.sort(key=lambda x: (-x["rarity"], -x["max_cm"], x["name"]))
-        elif self.sort_mode == "size_desc":
-            items.sort(key=lambda x: (-x["max_cm"], -x["rarity"], x["name"]))
-        elif self.sort_mode == "rarity_asc":
-            items.sort(key=lambda x: (x["rarity"], x["min_cm"], x["name"]))
-        else:
-            # 기본(owned_hangul): 보유 어종 우선 → 한국어 공식 명칭 우선 → 성급 높은순
-            items.sort(key=lambda x: (
-                0 if x["id"] in pd else 1,
-                0 if fishing_core._IS_HANGUL_SP_CACHE.get(x["id"], False) else 1,
-                -x["rarity"],
-                x["min_cm"],
-                x["name"],
-            ))
+        if self.sort_mode not in ("rarity_desc", "size_desc", "rarity_asc") and self.tab not in ("owned", "unowned"):
+            # 기본(owned_hangul): 정적 정렬 순서를 유지하면서 보유 어종만 앞으로 O(N) 분할
+            owned_part = [sp for sp in items if sp["id"] in pd]
+            unowned_part = [sp for sp in items if sp["id"] not in pd]
+            items = owned_part + unowned_part
+        elif items is base_sorted:
+            items = list(items)
+
+        self._list_cache_key = cache_key
+        self._list_cache = items
         return items
 
     def sync_buttons(self):
@@ -3007,13 +3055,56 @@ class FishingAquariumView(core.SafeView):
             self.caller = interaction.user
         return True
 
+    def _tank_png_cache_key(self) -> str:
+        u = self.summary.get("user") if isinstance(self.summary, dict) else {}
+        if not isinstance(u, dict):
+            u = {}
+        tank = [it for it in (u.get("tank") or []) if isinstance(it, dict)]
+        theme_obj = self.summary.get("tank_theme") if isinstance(self.summary, dict) else None
+        theme_id = theme_obj.get("id") if isinstance(theme_obj, dict) else u.get("tank_theme", "coral")
+        payload = {
+            "owner": getattr(self.target_user, "display_name", "낚시꾼"),
+            "theme": theme_id,
+            "slots": int(u.get("tank_slots", 4) or 4),
+            "pending": int(self.summary.get("tank_pending", 0) or 0) if isinstance(self.summary, dict) else 0,
+            "hourly": int(self.summary.get("tank_hourly", 0) or 0) if isinstance(self.summary, dict) else 0,
+            "feed": bool(self.summary.get("tank_feed_active", False)) if isinstance(self.summary, dict) else False,
+            "tank": [
+                (
+                    str(it.get("uid") or ""),
+                    str(it.get("fish_id") or ""),
+                    str(it.get("name") or ""),
+                    int(it.get("rarity", 1) or 1),
+                    round(float(it.get("length_cm", 0) or 0), 1),
+                    round(float(it.get("weight_kg", 0) or 0), 3),
+                    str(it.get("variant") or "normal"),
+                    bool(it.get("is_trophy", False)),
+                )
+                for it in tank
+            ],
+        }
+        raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
+
     async def _render_png_bytes(self) -> Optional[bytes]:
+        cache_key = self._tank_png_cache_key()
+        cached = _AQUARIUM_PNG_CACHE.get(cache_key)
+        if cached is not None:
+            _AQUARIUM_PNG_CACHE.move_to_end(cache_key)
+            return cached
         buf = await asyncio.to_thread(
             fishing_core.build_aquarium_card_bytes,
             self.summary,
             self.target_user.display_name,
         )
-        return buf.getvalue() if buf is not None else None
+        if buf is None:
+            return None
+        png_bytes = buf.getvalue()
+        _AQUARIUM_PNG_CACHE[cache_key] = png_bytes
+        _AQUARIUM_PNG_CACHE.move_to_end(cache_key)
+        while len(_AQUARIUM_PNG_CACHE) > _AQUARIUM_PNG_CACHE_MAX:
+            _AQUARIUM_PNG_CACHE.popitem(last=False)
+        return png_bytes
 
     async def send_initial(self, interaction: discord.Interaction, ephemeral: bool = False):
         png_bytes = await self._render_png_bytes()
@@ -3120,13 +3211,13 @@ class FishingAquariumView(core.SafeView):
 
     @discord.ui.button(label="👜 가방", style=discord.ButtonStyle.secondary, row=1)
     async def btn_open_bag(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
+        await core.safe_defer(interaction, ephemeral=True)
         gid = self.guild_id or (interaction.guild_id or 0)
         summary = await asyncio.to_thread(
             fishing_core.get_user_fishing_summary, gid, interaction.user.id, interaction.user.display_name
         )
         bag_view = FishingBagView(interaction.user, gid, summary=summary)
-        await core.send_v2(interaction.followup, embed=bag_view.build_embed(), view=bag_view, wait=True)
+        await core.send_v2(interaction.followup, embed=bag_view.build_embed(), view=bag_view, ephemeral=True, wait=True)
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -4406,11 +4497,28 @@ class FishingTournamentView(core.SafeView):
             )
             return
 
+        warn_extra = ""
+        if not active.get("is_auto_weekend"):
+            part_cnt = len(active.get("participants") or {}) if isinstance(active.get("participants"), dict) else 0
+            elapsed_sec = 0.0
+            try:
+                st_dt = datetime.datetime.fromisoformat(str(active.get("started_at")))
+                if st_dt.tzinfo is None:
+                    st_dt = st_dt.replace(tzinfo=core.KST)
+                elapsed_sec = (datetime.datetime.now(core.KST) - st_dt).total_seconds()
+            except Exception:
+                elapsed_sec = 0.0
+            if elapsed_sec < 600 or part_cnt < 3:
+                warn_extra = (
+                    f"\n> 🚨 **주의:** 커스텀 대회는 **최소 10분 경과** 및 **3인 이상 참가** 시에만 시상이 지급됩니다. "
+                    f"(현재 경과 `{int(max(0, elapsed_sec) // 60)}분` · 참가 `{part_cnt}명` — 지금 종료 시 **보상 미지급**)"
+                )
+
         if not await self.confirm_destructive_action(
             interaction,
             "settle_tournament",
             "⚠️ **진행 중인 서버 낚시 대회를 지금 즉시 조기 마감하고 시상합니다!**\n"
-            "정말 종료하시려면 **15초 이내에 `[🏅 대회 종료 및 시상]` 버튼을 한 번 더** 눌러주세요.",
+            f"정말 종료하시려면 **15초 이내에 `[🏅 대회 종료 및 시상]` 버튼을 한 번 더** 눌러주세요.{warn_extra}",
         ):
             return
         await core.safe_defer(interaction)

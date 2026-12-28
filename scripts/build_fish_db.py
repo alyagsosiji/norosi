@@ -448,13 +448,19 @@ def load_existing_preserved() -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
     """기존 fish_species_db.json의 전 어종(원본 140종 + 기존 sp_* 어종)과 ID 매핑을 100% 보존"""
     orig: List[Dict[str, Any]] = []
     sci_to_sp_id: Dict[str, str] = {}
+    import gzip
+    gz_path = os.path.join(ROOT_DIR, "fish_species_db.json.gz")
     db_path = os.path.join(ROOT_DIR, "fish_species_db.json")
     source_rows: List[Dict[str, Any]] = []
     seen_ids: set = set()
-    if os.path.isfile(db_path):
+    if os.path.isfile(gz_path) or os.path.isfile(db_path):
         try:
-            with open(db_path, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
+            if os.path.isfile(gz_path):
+                with gzip.open(gz_path, "rt", encoding="utf-8") as f:
+                    loaded = json.load(f)
+            else:
+                with open(db_path, "r", encoding="utf-8") as f:
+                    loaded = json.load(f)
             if isinstance(loaded, list):
                 for sp in loaded:
                     if not isinstance(sp, dict):
@@ -1179,12 +1185,13 @@ def main():
     hab_order = {"lake": 0, "river": 1, "sea": 2}
     all_species.sort(key=lambda x: (hab_order.get(x["habitat"], 9), x["rarity"], x["min_cm"], x["name"]))
 
+    import gzip
     out_paths = [
-        os.path.join(ROOT_DIR, "fish_species_db.json"),
+        os.path.join(ROOT_DIR, "fish_species_db.json.gz"),
     ]
     for opt_path in (
-        os.path.join(ROOT_DIR, "public", "data", "fish_species_db.json"),
-        os.path.join(ROOT_DIR, "public", "bot_files", "fish_species_db.json"),
+        os.path.join(ROOT_DIR, "public", "data", "fish_species_db.json.gz"),
+        os.path.join(ROOT_DIR, "public", "bot_files", "fish_species_db.json.gz"),
     ):
         if os.path.isfile(opt_path):
             out_paths.append(opt_path)
@@ -1192,7 +1199,7 @@ def main():
     payload = json.dumps(all_species, ensure_ascii=False, separators=(",", ":"))
     for p in out_paths:
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w", encoding="utf-8") as f:
+        with gzip.open(p, "wt", encoding="utf-8", compresslevel=6) as f:
             f.write(payload)
 
     by_h = {h: sum(1 for x in all_species if x["habitat"] == h) for h in ("lake", "river", "sea")}

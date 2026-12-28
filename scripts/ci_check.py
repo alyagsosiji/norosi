@@ -22,7 +22,10 @@ if str(BASE_DIR) not in sys.path:
 
 
 def check_syntax_and_ast() -> None:
+    skip_parts = {".venv", "venv", ".ci_venv", "node_modules", ".git"}
     for pycache_dir in BASE_DIR.rglob("__pycache__"):
+        if any(part in skip_parts for part in pycache_dir.parts):
+            continue
         shutil.rmtree(pycache_dir, ignore_errors=True)
     files = (
         sorted(BASE_DIR.glob("*.py"))
@@ -252,6 +255,7 @@ def check_safe_view_registry() -> None:
         importlib.import_module(f"cogs.{cog_path.stem}")
 
     import tempfile
+    core.flush_and_wait_persist(timeout=3.0)
     tmp_dir_ctx = tempfile.TemporaryDirectory(prefix="norosi_ci_")
     prev_data_file = core.DATA_FILE
     with core._DATA_LOCK:
@@ -304,6 +308,16 @@ def check_safe_view_registry() -> None:
             inter.message = msg
             inter.data = {}
 
+            dm_inter = MagicMock()
+            dm_inter.user = user
+            dm_inter.guild = None
+            dm_inter.guild_id = None
+            dm_inter.channel = channel
+            dm_inter.channel_id = channel.id
+            dm_inter.client = b
+            dm_inter.message = msg
+            dm_inter.data = {}
+
             checked = 0
             failed: list[str] = []
             seen: set[type] = set()
@@ -312,23 +326,24 @@ def check_safe_view_registry() -> None:
                     continue
                 seen.add(cls)
                 checked += 1
-                try:
-                    v = core.reconstruct_safe_view(cls, inter)
-                    if v is None:
-                        failed.append(f"{cls.__name__}: returned None")
-                        continue
-                    comps = v.to_components()
-                    if not isinstance(comps, list):
-                        failed.append(f"{cls.__name__}: to_components returned {type(comps).__name__}")
-                except Exception as exc:
-                    failed.append(f"{cls.__name__}: {type(exc).__name__}: {exc}")
+                for mode_tag, cur_inter in (("guild", inter), ("dm", dm_inter)):
+                    try:
+                        v = core.reconstruct_safe_view(cls, cur_inter)
+                        if v is None:
+                            failed.append(f"{cls.__name__}({mode_tag}): returned None")
+                            continue
+                        comps = v.to_components()
+                        if not isinstance(comps, list):
+                            failed.append(f"{cls.__name__}({mode_tag}): to_components returned {type(comps).__name__}")
+                    except Exception as exc:
+                        failed.append(f"{cls.__name__}({mode_tag}): {type(exc).__name__}: {exc}")
 
             assert not failed, "SafeView reconstruction failed:\n  " + "\n  ".join(failed[:20])
             assert checked >= 150, f"Expected >= 150 unique SafeView classes, got {checked}"
             return checked
 
         checked_cnt = asyncio.run(_verify_all())
-        print(f"[CI 5/5] SafeView registry reconstruction passed ({checked_cnt} views, 0 failures)")
+        print(f"[CI 5/5] SafeView registry reconstruction passed ({checked_cnt} views guild+DM, 0 failures)")
     finally:
         core.flush_and_wait_persist(timeout=3.0)
         with core._DATA_LOCK:

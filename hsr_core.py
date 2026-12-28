@@ -995,10 +995,11 @@ def fetch_hsr_detail_kr(item_id: str, kind: str = "char") -> dict:
     except Exception:
         pass
 
-    with _HSR_DETAIL_LOCK:
-        _HSR_DETAIL_CACHE[cache_key] = detail_info
-        while len(_HSR_DETAIL_CACHE) > 256:
-            _HSR_DETAIL_CACHE.popitem(last=False)
+    if detail_info:
+        with _HSR_DETAIL_LOCK:
+            _HSR_DETAIL_CACHE[cache_key] = detail_info
+            while len(_HSR_DETAIL_CACHE) > 256:
+                _HSR_DETAIL_CACHE.popitem(last=False)
     return detail_info
 
 
@@ -1129,15 +1130,17 @@ def fetch_hsr_thumb_bytes(item: dict) -> bytes | None:
     return raw
 
 
+_HSR_BG_LOCK = threading.Lock()
 _HSR_BG_CACHE: dict[tuple[int, int, int], Any] = {}
 _HSR_CARD_BG_CACHE: dict[tuple[int, int, int], Any] = {}
 
 
 def _get_hsr_base_canvas(width: int, height: int, seed_n: int):
     key = (width, height, seed_n)
-    base = _HSR_BG_CACHE.get(key)
-    if base is not None:
-        return base.copy()
+    with _HSR_BG_LOCK:
+        base = _HSR_BG_CACHE.get(key)
+        if base is not None:
+            return base.copy()
     canvas = Image.new("RGBA", (width, height), (14, 9, 30, 255))
     bg_draw = ImageDraw.Draw(canvas)
     for y in range(height):
@@ -1156,17 +1159,19 @@ def _get_hsr_base_canvas(width: int, height: int, seed_n: int):
 
     bg_draw.rectangle([0, 0, width, 4], fill=(248, 200, 92, 255))
     bg_draw.rectangle([0, height - 3, width, height], fill=(166, 108, 255, 210))
-    if len(_HSR_BG_CACHE) >= 32:
-        _HSR_BG_CACHE.pop(next(iter(_HSR_BG_CACHE)), None)
-    _HSR_BG_CACHE[key] = canvas
-    return canvas.copy()
+    with _HSR_BG_LOCK:
+        if len(_HSR_BG_CACHE) >= 32:
+            _HSR_BG_CACHE.pop(next(iter(_HSR_BG_CACHE)), None)
+        _HSR_BG_CACHE[key] = canvas
+        return canvas.copy()
 
 
 def _get_hsr_card_base(card_w: int, card_h: int, rank: int, card_top: tuple, card_bot: tuple):
     key = (card_w, card_h, rank)
-    base = _HSR_CARD_BG_CACHE.get(key)
-    if base is not None:
-        return base.copy()
+    with _HSR_BG_LOCK:
+        base = _HSR_CARD_BG_CACHE.get(key)
+        if base is not None:
+            return base.copy()
     card_im = Image.new("RGBA", (card_w, card_h), card_bot + (255,))
     cd = ImageDraw.Draw(card_im)
     for cy in range(card_h):
@@ -1175,10 +1180,11 @@ def _get_hsr_card_base(card_w: int, card_h: int, rank: int, card_top: tuple, car
         cg = int(card_top[1] + (card_bot[1] - card_top[1]) * t)
         cb = int(card_top[2] + (card_bot[2] - card_top[2]) * t)
         cd.line([(0, cy), (card_w, cy)], fill=(cr, cg, cb, 255))
-    if len(_HSR_CARD_BG_CACHE) >= 32:
-        _HSR_CARD_BG_CACHE.pop(next(iter(_HSR_CARD_BG_CACHE)), None)
-    _HSR_CARD_BG_CACHE[key] = card_im
-    return card_im.copy()
+    with _HSR_BG_LOCK:
+        if len(_HSR_CARD_BG_CACHE) >= 32:
+            _HSR_CARD_BG_CACHE.pop(next(iter(_HSR_CARD_BG_CACHE)), None)
+        _HSR_CARD_BG_CACHE[key] = card_im
+        return card_im.copy()
 
 
 # ==========================================
@@ -1869,7 +1875,7 @@ def _roll_single_hsr(
         return picked
 
 
-def _apply_hsr_item_to_account(u_data: dict, item: dict, now_iso: str) -> tuple[int, int]:
+def _apply_hsr_item_to_account(u_data: dict, item: dict, now_iso: str, grant_currency: bool = True) -> tuple[int, int]:
     """유저 스타레일 보관함에 캐릭터/광추/유물을 추가하고 성혼(E0~E6)/중첩(S1~S5)/강화(+3~+15) 및 별빛/잔재를 계산합니다."""
     items_map = core.ensure_dict_path(u_data, "items")
     i_key = item["item_key"]
@@ -1880,14 +1886,21 @@ def _apply_hsr_item_to_account(u_data: dict, item: dict, now_iso: str) -> tuple[
     if not isinstance(existing, dict):
         existing = None
     gained_starlight = 0
-    gained_embers = 20 if rank <= 3 else (30 if rank == 5 else 20)
+    gained_embers = (20 if rank <= 3 else (30 if rank == 5 else 20)) if grant_currency else 0
 
     if existing:
+        old_rank = int(existing.get("rank", 3))
+        old_lv = int(existing.get("level", 3 if kind == "relic" else 1))
+        old_locked = bool(existing.get("locked", False))
+        old_cv, old_rv = (0.0, 0.0)
+        if kind == "relic":
+            old_cv, old_rv, _ = compute_hsr_relic_score(existing)
+
         existing["count"] = int(existing.get("count", 1)) + 1
         existing["last_obtained_at"] = now_iso
         existing["name"] = item.get("name", existing.get("name", ""))
         item["is_new"] = False
-        if rank > int(existing.get("rank", 3)):
+        if rank > old_rank:
             existing["rank"] = rank
             existing["rarity_label"] = "★" * rank
         if kind == "char":
@@ -1895,37 +1908,46 @@ def _apply_hsr_item_to_account(u_data: dict, item: dict, now_iso: str) -> tuple[
             if cur_e < 6:
                 new_e = min(6, cur_e + 1)
                 existing["eidolon"] = new_e
-                gained_starlight = 40 if rank == 5 else 8
+                gained_starlight = (40 if rank == 5 else 8) if grant_currency else 0
             else:
                 new_e = 6
                 existing["eidolon"] = 6
-                gained_starlight = 100 if rank == 5 else 20
+                gained_starlight = (100 if rank == 5 else 20) if grant_currency else 0
             item["new_eidolon"] = new_e
         elif kind == "relic":
-            cur_lv = int(existing.get("level", 3))
-            new_lv = min(15, cur_lv + 3)
+            new_lv = min(15, old_lv + 3)
             existing["level"] = new_lv
             existing["superimposition"] = min(5, int(existing.get("superimposition", 1)) + 1)
-            if item.get("slot_name") and rank >= int(existing.get("rank", 5)):
+            new_cv, new_rv, _ = compute_hsr_relic_score(item)
+            new_item_lv = int(item.get("level", 3))
+            can_replace_stats = (
+                bool(item.get("slot_name"))
+                and rank >= old_rank
+                and not old_locked
+                and (rank > old_rank or (old_lv <= new_item_lv and (new_rv, new_cv) > (old_rv, old_cv)))
+            )
+            if can_replace_stats:
                 existing["slot_name"] = item["slot_name"]
                 existing["main_stat"] = item.get("main_stat", "")
                 existing["sub_stats"] = item.get("sub_stats", [])
                 existing["bonus_detail"] = item.get("bonus_detail", "")
             item["new_level"] = new_lv
             item["new_super"] = existing["superimposition"]
-            if rank == 5:
-                gained_starlight = 16
-            elif rank == 4:
-                gained_starlight = 4
+            if grant_currency:
+                if rank == 5:
+                    gained_starlight = 16
+                elif rank == 4:
+                    gained_starlight = 4
         else:
             cur_s = int(existing.get("superimposition", 1))
             new_s = min(5, cur_s + 1)
             existing["superimposition"] = new_s
             item["new_super"] = new_s
-            if rank == 5:
-                gained_starlight = 40
-            elif rank == 4:
-                gained_starlight = 8
+            if grant_currency:
+                if rank == 5:
+                    gained_starlight = 40
+                elif rank == 4:
+                    gained_starlight = 8
     else:
         item["is_new"] = True
         rec = {
@@ -1964,21 +1986,26 @@ def _apply_hsr_item_to_account(u_data: dict, item: dict, now_iso: str) -> tuple[
             rec["superimposition"] = 1
             item["new_level"] = 3
             item["new_super"] = 1
-            if rank == 5:
-                gained_starlight = 16
-            elif rank == 4:
-                gained_starlight = 4
+            if grant_currency:
+                if rank == 5:
+                    gained_starlight = 16
+                elif rank == 4:
+                    gained_starlight = 4
         else:
             rec["superimposition"] = 1
             item["new_super"] = 1
-            if rank == 5:
-                gained_starlight = 40
-            elif rank == 4:
-                gained_starlight = 8
+            if grant_currency:
+                if rank == 5:
+                    gained_starlight = 40
+                elif rank == 4:
+                    gained_starlight = 8
         items_map[i_key] = rec
 
-    u_data["starlight"] = int(u_data.get("starlight", 0)) + gained_starlight
-    u_data["embers"] = int(u_data.get("embers", 0)) + gained_embers
+    if grant_currency:
+        u_data["starlight"] = int(u_data.get("starlight", 0)) + gained_starlight
+        u_data["embers"] = int(u_data.get("embers", 0)) + gained_embers
+        if rank == 5 and kind != "relic":
+            u_data["gacha_5star_count"] = int(u_data.get("gacha_5star_count", 0)) + 1
     item["gained_starlight"] = gained_starlight
     item["gained_embers"] = gained_embers
     return gained_starlight, gained_embers
@@ -2015,17 +2042,38 @@ def execute_hsr_warp(guild_id: int, user_id: int, banner_key: str = "char1", cou
             drawn = []
             for _ in range(count):
                 it = _roll_single_hsr(sim_state, banner_key, eff_pickup, std_5_chars, std_4_chars, std_5_lcs, std_4_lcs, std_3_lcs, rng)
-                prev = owned_items.get(it["item_key"])
+                ik = it["item_key"]
+                prev = owned_items.get(ik)
                 if not isinstance(prev, dict):
                     prev = None
                 it["is_new"] = prev is None
                 if it["kind"] == "char":
-                    it["new_eidolon"] = min(6, int(prev.get("eidolon", 0)) + 1) if prev else 0
+                    new_e = min(6, int(prev.get("eidolon", 0)) + 1) if prev else 0
+                    it["new_eidolon"] = new_e
+                    if prev:
+                        prev["eidolon"] = new_e
+                        prev["count"] = int(prev.get("count", 1)) + 1
+                    else:
+                        owned_items[ik] = {"kind": "char", "eidolon": 0, "count": 1}
                 elif it["kind"] == "relic":
-                    it["new_level"] = min(15, int(prev.get("level", 3)) + 3) if prev else 3
-                    it["new_super"] = min(5, int(prev.get("superimposition", 1)) + 1) if prev else 1
+                    new_lv = min(15, int(prev.get("level", 3)) + 3) if prev else 3
+                    new_s = min(5, int(prev.get("superimposition", 1)) + 1) if prev else 1
+                    it["new_level"] = new_lv
+                    it["new_super"] = new_s
+                    if prev:
+                        prev["level"] = new_lv
+                        prev["superimposition"] = new_s
+                        prev["count"] = int(prev.get("count", 1)) + 1
+                    else:
+                        owned_items[ik] = {"kind": "relic", "level": 3, "superimposition": 1, "count": 1}
                 else:
-                    it["new_super"] = min(5, int(prev.get("superimposition", 1)) + 1) if prev else 1
+                    new_s = min(5, int(prev.get("superimposition", 1)) + 1) if prev else 1
+                    it["new_super"] = new_s
+                    if prev:
+                        prev["superimposition"] = new_s
+                        prev["count"] = int(prev.get("count", 1)) + 1
+                    else:
+                        owned_items[ik] = {"kind": it["kind"], "superimposition": 1, "count": 1}
                 it["gained_starlight"] = 0
                 it["gained_embers"] = 0
                 drawn.append(it)
@@ -2052,6 +2100,7 @@ def execute_hsr_warp(guild_id: int, user_id: int, banner_key: str = "char1", cou
             drawn.append(it)
 
         u_data["total_pulls"] = int(u_data.get("total_pulls", 0)) + count
+        u_data["last_gacha_date"] = core.get_today_str()
         if banner_key == "relic":
             u_data["relic_pulls"] = int(u_data.get("relic_pulls", 0)) + count
         if banner_key == "standard":
@@ -2167,7 +2216,7 @@ def claim_hsr_standard_300(guild_id: int, user_id: int, char_id: str) -> tuple[b
 
         now_iso = datetime.datetime.now(core.KST).isoformat()
         u_data["standard_300_claimed"] = True
-        _apply_hsr_item_to_account(u_data, dict(c_obj), now_iso)
+        _apply_hsr_item_to_account(u_data, dict(c_obj), now_iso, grant_currency=False)
         core.save_data(data)
         return True, f"🎊 **상시 300회 특별 초대 완료!** `★★★★★ {c_obj['name']}` ({c_obj['element_emoji']}{c_obj['path_name']})님이 은하열차에 합류했습니다!", copy.deepcopy(u_data)
 
@@ -2232,7 +2281,7 @@ def purchase_hsr_shop_item(guild_id: int, user_id: int, offer_id: str) -> tuple[
                 return False, f"꺼지지 않는 스타라이트가 부족합니다! (필요: `140` / 보유: `{u_data['starlight']}`)", copy.deepcopy(u_data)
             u_data["starlight"] -= 140
             bought.append(cid)
-            _apply_hsr_item_to_account(u_data, dict(c_obj), now_iso)
+            _apply_hsr_item_to_account(u_data, dict(c_obj), now_iso, grant_currency=False)
             core.save_data(data)
             return True, f"✨ **★★★★ {c_obj['name']}** 영입 완료! (`-140 꺼지지 않는 스타라이트`)", copy.deepcopy(u_data)
 
@@ -2244,7 +2293,7 @@ def purchase_hsr_shop_item(guild_id: int, user_id: int, offer_id: str) -> tuple[
             if u_data["starlight"] < 600:
                 return False, f"꺼지지 않는 스타라이트가 부족합니다! (필요: `600` / 보유: `{u_data['starlight']}`)", copy.deepcopy(u_data)
             u_data["starlight"] -= 600
-            _apply_hsr_item_to_account(u_data, dict(l_obj), now_iso)
+            _apply_hsr_item_to_account(u_data, dict(l_obj), now_iso, grant_currency=False)
             core.save_data(data)
             return True, f"🪩 **★★★★★ {l_obj['name']}** 광추 교환 완료! (`-600 꺼지지 않는 스타라이트`)", copy.deepcopy(u_data)
 
@@ -2253,10 +2302,15 @@ def purchase_hsr_shop_item(guild_id: int, user_id: int, offer_id: str) -> tuple[
             l_obj = next((l for l in cat["herta_lcs"] if l["id"] == lid), None)
             if not l_obj:
                 return False, "헤르타 상점 5성 광추가 아닙니다.", copy.deepcopy(u_data)
+            existing_herta = core.as_dict(u_data.get("items")).get(l_obj["item_key"])
+            if isinstance(existing_herta, dict) and (
+                int(existing_herta.get("superimposition", 1)) >= 5 or int(existing_herta.get("count", 0)) >= 5
+            ):
+                return False, f"**{l_obj['name']}** 광추는 이미 최대 중첩(`S5`) / 구매 한도(5회)에 도달했습니다.", copy.deepcopy(u_data)
             if u_data["herta_bond"] < 8:
                 return False, f"헤르타 채권이 부족합니다! (필요: `8` / 보유: `{u_data['herta_bond']}`)", copy.deepcopy(u_data)
             u_data["herta_bond"] -= 8
-            _apply_hsr_item_to_account(u_data, dict(l_obj), now_iso)
+            _apply_hsr_item_to_account(u_data, dict(l_obj), now_iso, grant_currency=False)
             core.save_data(data)
             return True, f"🧪 **헤르타 상점 ★★★★★ {l_obj['name']}** 교환 완료! (`-8 헤르타 채권`)", copy.deepcopy(u_data)
 
@@ -2285,7 +2339,7 @@ def purchase_hsr_shop_item(guild_id: int, user_id: int, offer_id: str) -> tuple[
             if u_data["embers"] < 160:
                 return False, f"꺼지지 않은 잔화가 부족합니다! (필요: `160` / 보유: `{u_data['embers']}`)", copy.deepcopy(u_data)
             u_data["embers"] -= 160
-            _apply_hsr_item_to_account(u_data, dict(l_obj), now_iso)
+            _apply_hsr_item_to_account(u_data, dict(l_obj), now_iso, grant_currency=False)
             core.save_data(data)
             return True, f"🪩 **★★★★ {l_obj['name']}** 교환 완료! (`-160 꺼지지 않은 잔화`)", copy.deepcopy(u_data)
 
@@ -2384,6 +2438,9 @@ def levelup_hsr_relic(guild_id: int, user_id: int, item_key: str) -> tuple[bool,
             if avail:
                 subs.append(random.choice(avail))
                 rel["sub_stats"] = subs
+                slot_label = rel.get("slot_name") or "유물"
+                main_stat = rel.get("main_stat") or ""
+                rel["bonus_detail"] = f"{slot_label} [{main_stat}] · 부옵: {', '.join(subs)}"
         core.save_data(data)
         return True, f"🔨 **{rel['name']}** 유물 강화 성공! `+{cur_lv}` ➔ **`+{new_lv}`** (`-20 꺼지지 않은 잔화`)", copy.deepcopy(u_data)
 
@@ -2511,10 +2568,13 @@ def get_hsr_pokedex_stats(guild_id: int, user_id: int) -> dict:
                 l3_own += 1
 
     r5_tot = len(relics)
-    r5_own = sum(1 for r in relics if r["item_key"] in owned_map)
+    r5_own = sum(
+        1 for r in relics
+        if isinstance(owned_map.get(r["item_key"]), dict) and int(owned_map[r["item_key"]].get("rank", 0)) >= 5
+    )
 
-    rate = (len(owned_all) / max(1, len(all_master))) * 100.0
-    bar = core.format_progress_bar(len(owned_all), max(1, len(all_master)), slots=10)
+    rate = (w_owned / max(1, w_total)) * 100.0
+    bar = core.format_progress_bar(w_owned, max(1, w_total), slots=10)
 
     return {
         "total_all": len(all_master),

@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
@@ -10,7 +11,8 @@ const PORT =
   (process.env.NODE_ENV === "production" && Number.isFinite(envPort) && envPort > 0 && envPort !== nginxPort
     ? envPort
     : defaultAppPort);
-const HOST = "0.0.0.0";
+const HOST = process.env.HOST || "0.0.0.0";
+const OWNER_TOKEN = String(process.env.OWNER_DASHBOARD_TOKEN || "").trim();
 const ROOT_DIR = __dirname;
 const WEB_DIR = path.join(ROOT_DIR, "web");
 const DATA_PATH = path.join(ROOT_DIR, "ddays_data.json");
@@ -260,13 +262,48 @@ const server = http.createServer((req, res) => {
   }
 
   if (urlPath === "/api/owner/dashboard") {
+    if (OWNER_TOKEN) {
+      const authHdr = String(req.headers.authorization || "").trim();
+      let provided = authHdr.toLowerCase().startsWith("bearer ") ? authHdr.slice(7).trim() : "";
+      if (!provided) provided = String(req.headers["x-owner-token"] || "").trim();
+      const a = Buffer.from(provided, "utf8");
+      const b = Buffer.from(OWNER_TOKEN, "utf8");
+      if (!provided || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        res.writeHead(401, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        });
+        res.end(JSON.stringify({ error: "Unauthorized", auth_required: true }));
+        return;
+      }
+    }
     const payload = buildPreviewDashboardPayload();
+    if (payload && payload.snapshots && payload.snapshots.latest && typeof payload.snapshots.latest === "object") {
+      delete payload.snapshots.latest.path;
+    }
+    let body = JSON.stringify(payload);
+    for (const envK of ["DISCORD_TOKEN", "OWNER_DASHBOARD_TOKEN", "FIREBASE_AUTH_SECRET", "GITHUB_WEBHOOK_SECRET"]) {
+      const secret = String(process.env[envK] || "").trim();
+      if (secret && secret.length >= 6) {
+        body = body.split(secret).join("[REDACTED]");
+      }
+    }
     res.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
     });
-    res.end(JSON.stringify(payload));
+    res.end(body);
+    return;
+  }
+
+  if (urlPath === "/cdn") {
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.end("<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><title>norosi Emote CDN Preview</title></head><body><h1>norosi Emote CDN (Preview)</h1><p><a href=\"/dashboard\">봇 주인 대시보드로 이동</a></p></body></html>");
     return;
   }
 

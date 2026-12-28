@@ -968,10 +968,11 @@ def fetch_genshin_detail_kr(item_id: str, kind: str = "char") -> dict:
     except Exception:
         pass
 
-    with _GENSHIN_DETAIL_LOCK:
-        _GENSHIN_DETAIL_CACHE[cache_key] = detail_info
-        while len(_GENSHIN_DETAIL_CACHE) > 256:
-            _GENSHIN_DETAIL_CACHE.popitem(last=False)
+    if detail_info:
+        with _GENSHIN_DETAIL_LOCK:
+            _GENSHIN_DETAIL_CACHE[cache_key] = detail_info
+            while len(_GENSHIN_DETAIL_CACHE) > 256:
+                _GENSHIN_DETAIL_CACHE.popitem(last=False)
     return detail_info
 
 
@@ -1085,15 +1086,17 @@ def fetch_genshin_thumb_bytes(item: dict) -> bytes | None:
     return None
 
 
+_GENSHIN_BG_LOCK = threading.Lock()
 _GENSHIN_BG_CACHE: dict[tuple[int, int, int], Any] = {}
 _GENSHIN_TILE_BG_CACHE: dict[tuple[int, int, int], Any] = {}
 
 
 def _get_genshin_base_canvas(canvas_w: int, canvas_h: int, seed_n: int):
     key = (canvas_w, canvas_h, seed_n)
-    base = _GENSHIN_BG_CACHE.get(key)
-    if base is not None:
-        return base.copy()
+    with _GENSHIN_BG_LOCK:
+        base = _GENSHIN_BG_CACHE.get(key)
+        if base is not None:
+            return base.copy()
     canvas = Image.new("RGBA", (canvas_w, canvas_h), (11, 16, 38, 255))
     draw = ImageDraw.Draw(canvas)
     for y in range(canvas_h):
@@ -1111,17 +1114,19 @@ def _get_genshin_base_canvas(canvas_w: int, canvas_h: int, seed_n: int):
         alpha = rng.randint(90, 220)
         col = (245, 212, 130, alpha) if rng.random() < 0.35 else (195, 220, 255, alpha)
         draw.ellipse([sx - sr, sy - sr, sx + sr, sy + sr], fill=col)
-    if len(_GENSHIN_BG_CACHE) >= 32:
-        _GENSHIN_BG_CACHE.pop(next(iter(_GENSHIN_BG_CACHE)), None)
-    _GENSHIN_BG_CACHE[key] = canvas
-    return canvas.copy()
+    with _GENSHIN_BG_LOCK:
+        if len(_GENSHIN_BG_CACHE) >= 32:
+            _GENSHIN_BG_CACHE.pop(next(iter(_GENSHIN_BG_CACHE)), None)
+        _GENSHIN_BG_CACHE[key] = canvas
+        return canvas.copy()
 
 
 def _get_genshin_tile_base(tile_w: int, tile_h: int, rank: int, bg_top: tuple, bg_bot: tuple):
     key = (tile_w, tile_h, rank)
-    base = _GENSHIN_TILE_BG_CACHE.get(key)
-    if base is not None:
-        return base.copy()
+    with _GENSHIN_BG_LOCK:
+        base = _GENSHIN_TILE_BG_CACHE.get(key)
+        if base is not None:
+            return base.copy()
     tile = Image.new("RGBA", (tile_w, tile_h), (0, 0, 0, 0))
     tdraw = ImageDraw.Draw(tile)
     tdraw.rounded_rectangle([0, 0, tile_w - 1, tile_h - 1], radius=18, fill=(*bg_bot, 250))
@@ -1131,10 +1136,11 @@ def _get_genshin_tile_base(tile_w: int, tile_h: int, rank: int, bg_top: tuple, b
         gc = int(bg_bot[1] + (bg_top[1] - bg_bot[1]) * alpha_f)
         bc = int(bg_bot[2] + (bg_top[2] - bg_bot[2]) * alpha_f)
         tdraw.line([(6, ly), (tile_w - 7, ly)], fill=(rc, gc, bc, 245))
-    if len(_GENSHIN_TILE_BG_CACHE) >= 32:
-        _GENSHIN_TILE_BG_CACHE.pop(next(iter(_GENSHIN_TILE_BG_CACHE)), None)
-    _GENSHIN_TILE_BG_CACHE[key] = tile
-    return tile.copy()
+    with _GENSHIN_BG_LOCK:
+        if len(_GENSHIN_TILE_BG_CACHE) >= 32:
+            _GENSHIN_TILE_BG_CACHE.pop(next(iter(_GENSHIN_TILE_BG_CACHE)), None)
+        _GENSHIN_TILE_BG_CACHE[key] = tile
+        return tile.copy()
 
 
 # ==========================================
@@ -1855,7 +1861,7 @@ def _roll_single_genshin(
         return picked
 
 
-def _apply_gi_item_to_account(u_data: dict, item: dict, now_iso: str) -> tuple[int, int]:
+def _apply_gi_item_to_account(u_data: dict, item: dict, now_iso: str, grant_currency: bool = True) -> tuple[int, int]:
     """유저 원신 보관함에 캐릭터/무기/성유물을 추가하고 운명의 자리/재련/성유물(+4~+20) 및 스타라이트/스타더스트 획득량을 계산합니다."""
     items_map = core.ensure_dict_path(u_data, "items")
     i_key = item["item_key"]
@@ -1866,14 +1872,21 @@ def _apply_gi_item_to_account(u_data: dict, item: dict, now_iso: str) -> tuple[i
     if not isinstance(existing, dict):
         existing = None
     gained_glitter = 0
-    gained_dust = 15 if rank <= 3 else (25 if rank == 5 else 15)
+    gained_dust = (15 if rank <= 3 else (25 if rank == 5 else 15)) if grant_currency else 0
 
     if existing:
+        old_rank = int(existing.get("rank", 3))
+        old_lv = int(existing.get("level", 4 if kind == "artifact" else 1))
+        old_locked = bool(existing.get("locked", False))
+        old_cv, old_rv = (0.0, 0.0)
+        if kind == "artifact":
+            old_cv, old_rv, _ = compute_genshin_artifact_score(existing)
+
         existing["count"] = int(existing.get("count", 1)) + 1
         existing["last_obtained_at"] = now_iso
         existing["icon"] = item.get("icon", existing.get("icon", ""))
         existing["name"] = item.get("name", existing.get("name", ""))
-        if rank > int(existing.get("rank", 3)):
+        if rank > old_rank:
             existing["rank"] = rank
             existing["rarity_label"] = "★" * rank
         item["is_new"] = False
@@ -1882,18 +1895,25 @@ def _apply_gi_item_to_account(u_data: dict, item: dict, now_iso: str) -> tuple[i
             if cur_c < 6:
                 new_c = min(6, cur_c + 1)
                 existing["constellation"] = new_c
-                gained_glitter = 10 if rank == 5 else 2
+                gained_glitter = (10 if rank == 5 else 2) if grant_currency else 0
             else:
                 new_c = 6
                 existing["constellation"] = 6
-                gained_glitter = 25 if rank == 5 else 5
+                gained_glitter = (25 if rank == 5 else 5) if grant_currency else 0
             item["new_constellation"] = new_c
         elif kind == "artifact":
-            cur_lv = int(existing.get("level", 4))
-            new_lv = min(20, cur_lv + 4)
+            new_lv = min(20, old_lv + 4)
             existing["level"] = new_lv
             existing["refinement"] = min(5, int(existing.get("refinement", 1)) + 1)
-            if item.get("slot_name") and rank >= int(existing.get("rank", 5)):
+            new_cv, new_rv, _ = compute_genshin_artifact_score(item)
+            new_item_lv = int(item.get("level", 4))
+            can_replace_stats = (
+                bool(item.get("slot_name"))
+                and rank >= old_rank
+                and not old_locked
+                and (rank > old_rank or (old_lv <= new_item_lv and (new_rv, new_cv) > (old_rv, old_cv)))
+            )
+            if can_replace_stats:
                 existing["slot_name"] = item["slot_name"]
                 existing["main_stat"] = item.get("main_stat", "")
                 existing["sub_stats"] = item.get("sub_stats", [])
@@ -1906,19 +1926,21 @@ def _apply_gi_item_to_account(u_data: dict, item: dict, now_iso: str) -> tuple[i
             existing["bonus_4p"] = item.get("bonus_4p") or item.get("set_4p") or existing.get("bonus_4p", "")
             item["new_level"] = new_lv
             item["new_refinement"] = existing["refinement"]
-            if rank == 5:
-                gained_glitter = 10
-            elif rank == 4:
-                gained_glitter = 2
+            if grant_currency:
+                if rank == 5:
+                    gained_glitter = 10
+                elif rank == 4:
+                    gained_glitter = 2
         else:
             cur_r = int(existing.get("refinement", 1))
             new_r = min(5, cur_r + 1)
             existing["refinement"] = new_r
             item["new_refinement"] = new_r
-            if rank == 5:
-                gained_glitter = 10
-            elif rank == 4:
-                gained_glitter = 2
+            if grant_currency:
+                if rank == 5:
+                    gained_glitter = 10
+                elif rank == 4:
+                    gained_glitter = 2
     else:
         item["is_new"] = True
         rec = {
@@ -1961,21 +1983,26 @@ def _apply_gi_item_to_account(u_data: dict, item: dict, now_iso: str) -> tuple[i
             rec["refinement"] = 1
             item["new_level"] = 4
             item["new_refinement"] = 1
-            if rank == 5:
-                gained_glitter = 10
-            elif rank == 4:
-                gained_glitter = 2
+            if grant_currency:
+                if rank == 5:
+                    gained_glitter = 10
+                elif rank == 4:
+                    gained_glitter = 2
         else:
             rec["refinement"] = 1
             item["new_refinement"] = 1
-            if rank == 5:
-                gained_glitter = 10
-            elif rank == 4:
-                gained_glitter = 2
+            if grant_currency:
+                if rank == 5:
+                    gained_glitter = 10
+                elif rank == 4:
+                    gained_glitter = 2
         items_map[i_key] = rec
 
-    u_data["starglitter"] = int(u_data.get("starglitter", 0)) + gained_glitter
-    u_data["stardust"] = int(u_data.get("stardust", 0)) + gained_dust
+    if grant_currency:
+        u_data["starglitter"] = int(u_data.get("starglitter", 0)) + gained_glitter
+        u_data["stardust"] = int(u_data.get("stardust", 0)) + gained_dust
+        if rank == 5 and kind != "artifact":
+            u_data["gacha_5star_count"] = int(u_data.get("gacha_5star_count", 0)) + 1
     item["gained_starglitter"] = gained_glitter
     item["gained_stardust"] = gained_dust
     return gained_glitter, gained_dust
@@ -2013,17 +2040,38 @@ def execute_genshin_pull(guild_id: int, user_id: int, banner_key: str = "char1",
             drawn = []
             for _ in range(count):
                 it = _roll_single_genshin(sim_state, banner_key, eff_pickup, std_5_chars, std_4_chars, all_std_4_incl, std_5_wps, gacha_4_wps_std, std_3_wps, rng)
-                prev = owned_items.get(it["item_key"])
+                ik = it["item_key"]
+                prev = owned_items.get(ik)
                 if not isinstance(prev, dict):
                     prev = None
                 it["is_new"] = prev is None
                 if it["kind"] == "char":
-                    it["new_constellation"] = min(6, int(prev.get("constellation", 0)) + 1) if prev else 0
+                    new_c = min(6, int(prev.get("constellation", 0)) + 1) if prev else 0
+                    it["new_constellation"] = new_c
+                    if prev:
+                        prev["constellation"] = new_c
+                        prev["count"] = int(prev.get("count", 1)) + 1
+                    else:
+                        owned_items[ik] = {"kind": "char", "constellation": 0, "count": 1}
                 elif it["kind"] == "artifact":
-                    it["new_level"] = min(20, int(prev.get("level", 4)) + 4) if prev else 4
-                    it["new_refinement"] = min(5, int(prev.get("refinement", 1)) + 1) if prev else 1
+                    new_lv = min(20, int(prev.get("level", 4)) + 4) if prev else 4
+                    new_r = min(5, int(prev.get("refinement", 1)) + 1) if prev else 1
+                    it["new_level"] = new_lv
+                    it["new_refinement"] = new_r
+                    if prev:
+                        prev["level"] = new_lv
+                        prev["refinement"] = new_r
+                        prev["count"] = int(prev.get("count", 1)) + 1
+                    else:
+                        owned_items[ik] = {"kind": "artifact", "level": 4, "refinement": 1, "count": 1}
                 else:
-                    it["new_refinement"] = min(5, int(prev.get("refinement", 1)) + 1) if prev else 1
+                    new_r = min(5, int(prev.get("refinement", 1)) + 1) if prev else 1
+                    it["new_refinement"] = new_r
+                    if prev:
+                        prev["refinement"] = new_r
+                        prev["count"] = int(prev.get("count", 1)) + 1
+                    else:
+                        owned_items[ik] = {"kind": it["kind"], "refinement": 1, "count": 1}
                 it["gained_starglitter"] = 0
                 it["gained_stardust"] = 0
                 drawn.append(it)
@@ -2049,6 +2097,7 @@ def execute_genshin_pull(guild_id: int, user_id: int, banner_key: str = "char1",
             drawn.append(it)
 
         u_data["total_pulls"] = int(u_data.get("total_pulls", 0)) + count
+        u_data["last_gacha_date"] = core.get_today_str()
         if banner_key == "artifact":
             u_data["artifact_pulls"] = int(u_data.get("artifact_pulls", 0)) + count
 
@@ -2222,7 +2271,7 @@ def purchase_genshin_shop_item(guild_id: int, user_id: int, offer_id: str) -> tu
                 return False, f"주인 없는 스타라이트가 부족합니다! (필요: `34` / 보유: `{u_data['starglitter']}`)", copy.deepcopy(u_data)
             u_data["starglitter"] -= 34
             bought.append(cid)
-            _apply_gi_item_to_account(u_data, dict(c_obj), now_iso)
+            _apply_gi_item_to_account(u_data, dict(c_obj), now_iso, grant_currency=False)
             core.save_data(data)
             return True, f"✨ **★★★★ {c_obj['name']}** 영입 완료! (`-34 스타라이트`)", copy.deepcopy(u_data)
 
@@ -2234,7 +2283,7 @@ def purchase_genshin_shop_item(guild_id: int, user_id: int, offer_id: str) -> tu
             if u_data["starglitter"] < 24:
                 return False, f"주인 없는 스타라이트가 부족합니다! (필요: `24` / 보유: `{u_data['starglitter']}`)", copy.deepcopy(u_data)
             u_data["starglitter"] -= 24
-            _apply_gi_item_to_account(u_data, dict(w_obj), now_iso)
+            _apply_gi_item_to_account(u_data, dict(w_obj), now_iso, grant_currency=False)
             core.save_data(data)
             return True, f"⚔️ **★★★★ {w_obj['name']}** 구매 완료! (`-24 스타라이트`)", copy.deepcopy(u_data)
 
@@ -2334,6 +2383,9 @@ def levelup_genshin_artifact(guild_id: int, user_id: int, item_key: str) -> tupl
                 subs.append(random.choice(avail))
                 art["sub_stats"] = subs
                 art["artifact_sub_stats"] = subs
+                slot_label = art.get("slot_name") or art.get("artifact_piece") or "성유물"
+                main_stat = art.get("main_stat") or art.get("artifact_main_stat") or ""
+                art["special_prop_name"] = f"{slot_label} [{main_stat}] · {' / '.join(subs[:2])}"
         core.save_data(data)
         return True, f"🔨 **{art['name']}** 성유물 강화 성공! `+{cur_lv}` ➔ **`+{new_lv}`** (`-20 스타더스트`)", copy.deepcopy(u_data)
 
@@ -2459,22 +2511,23 @@ def get_genshin_pokedex_stats(guild_id: int, user_id: int) -> dict:
     a5_tot = a5_own = a4_tot = a4_own = a3_tot = a3_own = 0
     for a in artifacts:
         rk = a["rank"]
-        own = a["item_key"] in owned_map
+        own_rec = owned_map.get(a["item_key"])
+        own_rk = int(own_rec.get("rank", 0)) if isinstance(own_rec, dict) else 0
         if rk == 5:
             a5_tot += 1
-            if own:
+            if own_rk >= 5:
                 a5_own += 1
         elif rk == 4:
             a4_tot += 1
-            if own:
+            if own_rk >= 4:
                 a4_own += 1
         elif rk == 3:
             a3_tot += 1
-            if own:
+            if own_rk >= 3:
                 a3_own += 1
 
-    rate = (len(owned_all) / max(1, len(all_master))) * 100.0
-    bar = core.format_progress_bar(len(owned_all), max(1, len(all_master)), slots=10)
+    rate = (w_owned / max(1, w_total)) * 100.0
+    bar = core.format_progress_bar(w_owned, max(1, w_total), slots=10)
 
     return {
         "total_all": len(all_master),

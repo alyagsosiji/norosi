@@ -357,13 +357,15 @@ async def send_hsr_warp_result(
         view.last_res = result
     if hasattr(view, "last_file_specs"):
         view.last_file_specs = list(file_specs)
-    files = [discord.File(io.BytesIO(b), filename=fn) for b, fn in file_specs]
+    def _make_files():
+        return [discord.File(io.BytesIO(b), filename=fn) for b, fn in file_specs]
+
     if edit_in_place or in_place_edited:
         try:
             await core.safe_edit_response(
                 interaction,
                 embeds=embeds,
-                attachments=files,
+                attachments=_make_files(),
                 view=view,
                 raise_on_error=True,
             )
@@ -388,7 +390,7 @@ async def send_hsr_warp_result(
 
     if intro_msg is not None:
         try:
-            await core.edit_v2(intro_msg, embeds=embeds, attachments=files, view=view)
+            await core.edit_v2(intro_msg, embeds=embeds, attachments=_make_files(), view=view)
             return
         except Exception:
             try:
@@ -397,8 +399,8 @@ async def send_hsr_warp_result(
                 pass
 
     try:
-        if files:
-            await core.send_v2(interaction.followup, embeds=embeds, files=files, view=view, wait=True)
+        if file_specs:
+            await core.send_v2(interaction.followup, embeds=embeds, files=_make_files(), view=view, wait=True)
         else:
             await core.send_v2(interaction.followup, embeds=embeds, view=view, wait=True)
     except discord.HTTPException:
@@ -1310,7 +1312,9 @@ class HSRItemDetailView(core.SafeView):
         self.add_item(b_gacha)
 
     async def _on_back_to_inv(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction)
@@ -1329,7 +1333,9 @@ class HSRItemDetailView(core.SafeView):
         )
 
     async def _on_back_to_gacha(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인만 조작할 수 있습니다.", ephemeral=True)
         await core.safe_defer(interaction)
@@ -1400,47 +1406,65 @@ class HSRItemDetailView(core.SafeView):
         return emb, file_obj
 
     async def _on_lock(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인 항목만 잠금할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        self.user = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        await asyncio.to_thread(hsr_core.toggle_hsr_item_lock, gid, interaction.user.id, self.item_key)
-        self._build()
-        emb, f = await self.build_embed_and_file()
-        await core.safe_edit_response(interaction, embed=emb, view=self, attachments=[f] if f else [])
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 항목만 잠금할 수 있습니다.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            self.user = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            await asyncio.to_thread(hsr_core.toggle_hsr_item_lock, gid, interaction.user.id, self.item_key)
+            self._build()
+            emb, f = await self.build_embed_and_file()
+            await core.safe_edit_response(interaction, embed=emb, view=self, attachments=[f] if f else [])
 
     async def _on_lvup(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인 캐릭터만 레벨업할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        self.user = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        ok, msg, _ = await asyncio.to_thread(hsr_core.levelup_hsr_char, gid, interaction.user.id, self.item_key)
-        if not ok:
-            return await core.safe_send_response(interaction, msg, ephemeral=True)
-        self._build()
-        emb, f = await self.build_embed_and_file()
-        await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 캐릭터만 레벨업할 수 있습니다.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            self.user = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            ok, msg, _ = await asyncio.to_thread(hsr_core.levelup_hsr_char, gid, interaction.user.id, self.item_key)
+            if not ok:
+                return await core.safe_send_response(interaction, msg, ephemeral=True)
+            self._build()
+            emb, f = await self.build_embed_and_file()
+            await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
 
     async def _on_rel_lvup(self, interaction: discord.Interaction):
-        self._restore_from_message(interaction)
         if self.user and interaction.user.id != self.user.id:
             return await core.safe_send_response(interaction, "❌ 본인 유물만 강화할 수 있습니다.", ephemeral=True)
-        await core.safe_defer(interaction)
-        self.user = self.user or interaction.user
-        gid = self.guild_id or (interaction.guild_id or 0)
-        self.guild_id = gid
-        ok, msg, _ = await asyncio.to_thread(hsr_core.levelup_hsr_relic, gid, interaction.user.id, self.item_key)
-        if not ok:
-            return await core.safe_send_response(interaction, msg, ephemeral=True)
-        self._build()
-        emb, f = await self.build_embed_and_file()
-        await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
+        self._restore_from_message(core.wrap_v2_compat_interaction(interaction))
+        if self.user and interaction.user.id != self.user.id:
+            return await core.safe_send_response(interaction, "❌ 본인 유물만 강화할 수 있습니다.", ephemeral=True)
+        lock = self.get_action_lock()
+        if lock.locked():
+            return await core.safe_send_response(interaction, "⏳ 이전 요청을 처리 중입니다. 잠시 후 다시 시도해 주세요!", ephemeral=True)
+        async with lock:
+            await core.safe_defer(interaction)
+            self.user = self.user or interaction.user
+            gid = self.guild_id or (interaction.guild_id or 0)
+            self.guild_id = gid
+            ok, msg, _ = await asyncio.to_thread(hsr_core.levelup_hsr_relic, gid, interaction.user.id, self.item_key)
+            if not ok:
+                return await core.safe_send_response(interaction, msg, ephemeral=True)
+            self._build()
+            emb, f = await self.build_embed_and_file()
+            await core.safe_edit_response(interaction, content=msg, embed=emb, view=self, attachments=[f] if f else [])
 
 
 class HSRPokedexSearchModal(core.SafeModal, title="🔍 스타레일 도감 이름 검색"):
@@ -1766,11 +1790,11 @@ class HSRPokedexView(core.SafeView):
         return discord.Embed(
             title=f"📖 {owner_n}님의 스타레일 은하 아카이브 (공식 DB 전체 동기화)",
             description=(
-                f"• **워프 도감 수집률:** `{stats['warpable_owned']}/{stats['warpable_total']}` (**`{stats['rate']:.1f}%`**)\n"
+                f"• **워프 도감 수집률:** `{stats['warpable_owned']}/{stats['warpable_total']}` (**`{stats['rate']:.1f}%`** · 전체 `{stats['owned_total']}/{stats['total_all']}`)\n"
                 f"  {stats['bar']}\n"
                 f"• **캐릭터 (5★·4★):** ★5 `{stats['c5'][0]}/{stats['c5'][1]}` · ★4 `{stats['c4'][0]}/{stats['c4'][1]}`\n"
                 f"• **광추 (5★·4★·3★):** ★5 `{stats['l5'][0]}/{stats['l5'][1]}` · ★4 `{stats['l4'][0]}/{stats['l4'][1]}` · ★3 `{l3_own}/{l3_tot}`\n"
-                f"• **유물 & 장신구 세트:** 전체 `{r5_own}/{r5_tot}세트` (터널 유물 40 · 차원 장신구 24 · ★5~★3 드랍)\n"
+                f"• **유물 & 장신구 세트 (★5):** `{r5_own}/{r5_tot}세트` (터널 유물 40 · 차원 장신구 24 · ★5 기준)\n"
                 f"{search_line}\n"
                 f"{list_body}"
             )[:4050],
@@ -2217,7 +2241,7 @@ class HSRRankingView(core.SafeView):
                 self.guild_id = self.guild_id or (interaction.guild_id or 0)
                 self.mode = target_m
                 self._build()
-                await core.safe_edit_response(interaction, embed=self.build_embed(interaction.guild), view=self)
+                await core.safe_edit_response(interaction, embed=self.build_embed(interaction.guild, bot=interaction.client), view=self)
 
             b.callback = _cb
             self.add_item(b)
@@ -2231,16 +2255,25 @@ class HSRRankingView(core.SafeView):
 
         async def _ref_cb(interaction: discord.Interaction):
             self.guild_id = self.guild_id or (interaction.guild_id or 0)
-            await core.safe_edit_response(interaction, embed=self.build_embed(interaction.guild), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(interaction.guild, bot=interaction.client), view=self)
 
         ref.callback = _ref_cb
         self.add_item(ref)
 
-    def build_embed(self, guild: discord.Guild | None = None) -> discord.Embed:
+    def build_embed(self, guild: discord.Guild | None = None, bot: discord.Client | None = None) -> discord.Embed:
         with core._DATA_LOCK:
             data = core.get_cached_data_ro()
             g_users = copy.deepcopy(core.safe_get_dict(data, "hsr_users", core.GLOBAL_GACHA_BUCKET))
             hof = copy.deepcopy(hsr_core.get_hsr_hall_of_fame(data, self.guild_id)) if self.mode in ("hof", "recent") else None
+
+        def _resolve_name(uid_i: int) -> str:
+            mem = guild.get_member(uid_i) if guild else None
+            if mem is not None:
+                return mem.display_name
+            usr = bot.get_user(uid_i) if bot else None
+            if usr is not None:
+                return usr.display_name
+            return f"개척자({uid_i})"
 
         if self.mode == "hof" and hof is not None:
             recs = hof["top_records"]
@@ -2249,8 +2282,7 @@ class HSRRankingView(core.SafeView):
                 if not isinstance(r, dict) or not str(r.get("uid", "")).isdigit():
                     continue
                 uid_i = int(r["uid"])
-                mem = guild.get_member(uid_i) if guild else None
-                uname = mem.display_name if mem else f"개척자({uid_i})"
+                uname = _resolve_name(uid_i)
                 lines.append(f"**#{idx}** **{uname}** — ★5 **`{r['r5_count']}회`** (픽업 {r['pickup_count']} · 최소 {r['min_pity']}스택)\n└ {' / '.join(r['items'][:4])}")
             desc = "\n".join(lines) if lines else "*(아직 10연 워프 ★5 명예의 전당 기록이 없습니다)*"
             emb = discord.Embed(title="🌟 스타레일 10연 워프 명예의 전당", description=desc, color=discord.Color.gold(), timestamp=datetime.datetime.now(core.KST))
@@ -2263,8 +2295,7 @@ class HSRRankingView(core.SafeView):
                 if not isinstance(r, dict) or not str(r.get("uid", "")).isdigit():
                     continue
                 uid_i = int(r["uid"])
-                mem = guild.get_member(uid_i) if guild else None
-                uname = mem.display_name if mem else f"개척자({uid_i})"
+                uname = _resolve_name(uid_i)
                 pk = "🎯픽업 " if r.get("is_pickup") else ""
                 lines.append(f"• **{uname}**: {pk}**★★★★★ {r['name']}** (`{r.get('pity', '?')}스택` · {r.get('banner', '')})")
             desc = "\n".join(lines) if lines else "*(최근 ★5 도약 로그가 없습니다)*"
@@ -2286,8 +2317,7 @@ class HSRRankingView(core.SafeView):
         rows.sort(key=lambda x: (-x[0], -x[1], -x[2], -x[3]))
         lines = []
         for idx, (r5, e6, uq, pl, uid_s) in enumerate(rows[:15], start=1):
-            mem = guild.get_member(int(uid_s)) if guild else None
-            uname = mem.display_name if mem else f"개척자({uid_s})"
+            uname = _resolve_name(int(uid_s))
             medal = ["🥇", "🥈", "🥉"][idx - 1] if idx <= 3 else f"**#{idx}**"
             lines.append(f"{medal} **{uname}** — ★5 `{r5}종` (성혼6 `{e6}`) · 도감 `{uq}종` · 워프 `{pl:,}회`")
         desc = "\n".join(lines) if lines else "*(아직 스타레일 워프 기록이 있는 유저가 없습니다)*"
@@ -2454,7 +2484,7 @@ async def _fallback_hsr_relic_autocomplete(interaction: discord.Interaction, cur
     load_fn = getattr(hsr_core, "load_hsr_kr_db", None)
     if callable(load_fn):
         try:
-            load_fn()
+            await asyncio.to_thread(load_fn)
         except Exception:
             pass
     relics = getattr(hsr_core, "HSR_RELICS", []) or []
@@ -2600,8 +2630,14 @@ class HSRProfileEditModal(core.SafeModal, title="✏️ 스타레일 개척자 �
                         changed = True
                     else:
                         warn = f"⚠️ 보유 중인 스타레일 캐릭터에서 `{fav_raw}` 항목을 찾지 못해 대표 캐릭터는 유지되었습니다."
+                elif u_data.get("profile_char"):
+                    u_data["profile_char"] = ""
+                    changed = True
                 if bio_raw:
                     u_data["profile_note"] = bio_raw[:80]
+                    changed = True
+                elif u_data.get("profile_note"):
+                    u_data["profile_note"] = ""
                     changed = True
                 if changed:
                     core.save_data(data)
@@ -2696,6 +2732,14 @@ class HSRProfileView(core.SafeView):
                     ) or interaction.user
                 elif interaction.guild and not isinstance(picked, discord.Member):
                     picked = interaction.guild.get_member(picked.id) or picked
+                is_bystander = bool(self.target_user and interaction.user.id != self.target_user.id)
+                if is_bystander:
+                    await core.safe_defer(interaction, ephemeral=True)
+                    gid = self.guild_id or (interaction.guild_id or 0)
+                    _, u_data = await asyncio.to_thread(_get_hsr_cached_state, gid, picked.id)
+                    emb = _build_hsr_profile_embed(picked, u_data)
+                    await core.send_v2(interaction.followup, embed=emb, view=HSRProfileView(gid, picked), ephemeral=True)
+                    return
                 await core.safe_defer(interaction)
                 await self._render_for(interaction, picked)
         except Exception as e:
@@ -2704,6 +2748,9 @@ class HSRProfileView(core.SafeView):
     @discord.ui.button(label="✏️ 프로필편집", style=discord.ButtonStyle.primary, row=1, custom_id="norosi:HSRProfileView:edit")
     async def edit_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         try:
+            if self.target_user and interaction.user.id != self.target_user.id:
+                await core.safe_send_response(interaction, "❌ 본인 프로필 카드에서만 편집할 수 있습니다.", ephemeral=True)
+                return
             gid = self.guild_id or (interaction.guild_id or 0)
             _, u_data = _get_hsr_cached_state(gid, interaction.user.id)
             u_items = core.as_dict(u_data.get("items"))
@@ -2778,27 +2825,32 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         banner_key: str = "char1",
         count: int = 10,
         practice_mode: bool = False,
-        skip_animation: bool = False,
+        skip_animation: Optional[bool] = None,
     ):
+        effective_skip = (
+            bool(skip_animation)
+            if skip_animation is not None
+            else bool(core.get_user_ui_pref(interaction.user.id, "hsr_skip_anim", False))
+        )
         if not practice_mode:
-            ok, rem = core.check_and_update_gacha_cooldown(interaction.user.id, skip_anim=skip_animation)
+            ok, rem = core.check_and_update_gacha_cooldown(interaction.user.id, skip_anim=effective_skip)
             if not ok:
                 return await core.safe_send_response(
                     interaction,
-                    f"⏳ 가챠 쿨타임 중입니다! **`{rem:.1f}초`** 후 다시 워프해 주세요. ({'스킵 5.0초' if skip_animation else '기본 3.5초'})",
+                    f"⏳ 가챠 쿨타임 중입니다! **`{rem:.1f}초`** 후 다시 워프해 주세요. ({'스킵 5.0초' if effective_skip else '기본 3.5초'})",
                     ephemeral=True,
                 )
         await core.safe_defer(interaction)
         res = await asyncio.to_thread(hsr_core.execute_hsr_warp, interaction.guild_id or 0, interaction.user.id, banner_key, count, practice_mode)
-        v = HSRWarpAgainView(interaction.user, banner_key=banner_key, skip_anim=skip_animation, practice=practice_mode, last_count=count)
-        await send_hsr_warp_result(interaction, res, view=v, skip_anim=skip_animation)
+        v = HSRWarpAgainView(interaction.user, banner_key=banner_key, skip_anim=effective_skip, practice=practice_mode, last_count=count)
+        await send_hsr_warp_result(interaction, res, view=v, skip_anim=effective_skip)
 
     @app_commands.command(name="워프", description="🚄 스타레일 워프 (캐릭터·광추·유물·상시 · 시각별 로테이션 · 3.5초 승차권 연출)")
     @app_commands.describe(
         배너="워프를 진행할 배너 종류를 선택하세요 (캐릭터/광추/유물/상시)",
         횟수="10회 또는 1회 워프",
         연습모드="True 선택 시 쿨타임 없이 가상 워프만 테스트합니다 (보관함/천장 미저장)",
-        연출스킵="True 선택 시 3.5초 연출을 건너뛰고 바로 결과판을 출력합니다 (쿨타임 5.0초)",
+        연출스킵="True 선택 시 3.5초 연출을 건너뛰고 바로 결과판을 출력합니다 (미입력 시 저장된 설정 적용)",
     )
     @app_commands.choices(
         배너=[
@@ -2819,14 +2871,16 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         배너: str = "char1",
         횟수: int = 10,
         연습모드: bool = False,
-        연출스킵: bool = False,
+        연출스킵: Optional[bool] = None,
     ):
         await self._handle_warp(interaction, banner_key=배너, count=횟수, practice_mode=연습모드, skip_animation=연출스킵)
 
     @app_commands.command(name="상시300선택", description="🎁 뭇별의 워프 300회 달성 시 상시 5성 캐릭터 1명을 직접 선택 영입합니다")
     async def standard_300_cmd(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction, ephemeral=True)
+        await asyncio.to_thread(hsr_core.load_hsr_kr_db)
         v = HSRStandard300View(interaction.guild_id or 0, interaction.user)
-        await core.safe_send_response(interaction, embed=v.build_embed(), view=v, ephemeral=True)
+        await core.send_v2(interaction.followup, embed=v.build_embed(), view=v, ephemeral=True)
 
     @app_commands.command(name="확률", description="📊 현재 스타레일 시각별 픽업 배너와 캐릭터·광추·유물 천장 확률을 확인합니다")
     @app_commands.describe(배너="확률표를 확인할 스타레일 워프 배너")
@@ -2838,8 +2892,10 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         app_commands.Choice(name="🌌 뭇별의 워프 (상시)", value="standard"),
     ])
     async def rate_cmd(self, interaction: discord.Interaction, 배너: str = "char1"):
+        await core.safe_defer(interaction)
+        await asyncio.to_thread(hsr_core.load_hsr_kr_db)
         v = HSRRateView(배너)
-        await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
+        await core.send_v2(interaction.followup, embed=v.build_embed(), view=v)
 
     @app_commands.command(name="보관함", description="🎒 보유 중인 스타레일 캐릭터(성혼 E0~E6) · 광추(중첩 S1~S5) · 유물(+15) · 잠금 관리")
     @app_commands.describe(필터="표시할 보유 항목 분류")
@@ -2865,13 +2921,17 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
         app_commands.Choice(name="전체 도감", value="all"),
     ])
     async def pokedex_cmd(self, interaction: discord.Interaction, 탭: str = "owned"):
+        await core.safe_defer(interaction)
+        await asyncio.to_thread(hsr_core.load_hsr_kr_db)
         v = HSRPokedexView(interaction.guild_id or 0, interaction.user, tab=탭)
-        await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
+        await core.send_v2(interaction.followup, embed=v.build_embed(), view=v)
 
     @app_commands.command(name="상점", description="🛍️ 스타레일 스타라이트 교환 (600 스타라이트 5★ 광추) · 헤르타 상점 (채권) · 꺼지지 않은 잔화")
     async def shop_cmd(self, interaction: discord.Interaction):
+        await core.safe_defer(interaction)
+        await asyncio.to_thread(hsr_core.load_hsr_kr_db)
         v = HSRShopView(interaction.guild_id or 0, interaction.user)
-        await core.safe_send_response(interaction, embed=v.build_embed(), view=v)
+        await core.send_v2(interaction.followup, embed=v.build_embed(), view=v)
 
     @app_commands.command(name="파티편성", description="⚔️ 보유 스타레일 동료 4명 편대 구성 및 운명의 길·약점 격파 시너지 계산")
     @app_commands.describe(
@@ -2914,7 +2974,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
 
     @app_commands.command(name="프로필", description="🪪 나 또는 다른 개척자의 스타레일 쇼케이스 카드(천장 · 대표캐릭터 · 편대)를 봅니다")
     @app_commands.describe(
-        대상="조회할 멤버 (비우면 본인 프로필)",
+        대상="조회할 멤버 또는 유저 (비우면 본인 프로필)",
         대표캐릭터="본인 카드에 표시할 대표 보유 캐릭터",
         상태문구="본인 프로필 카드 하단 상태 문구",
     )
@@ -2922,11 +2982,13 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
     async def profile_cmd(
         self,
         interaction: discord.Interaction,
-        대상: Optional[discord.Member] = None,
+        대상: Optional[discord.User] = None,
         대표캐릭터: Optional[str] = None,
         상태문구: Optional[str] = None,
     ):
         target = 대상 or interaction.user
+        if interaction.guild is not None and not isinstance(target, discord.Member):
+            target = interaction.guild.get_member(target.id) or target
         if (대표캐릭터 or 상태문구 is not None) and target.id != interaction.user.id:
             return await core.safe_send_response(interaction, "❌ 대표 캐릭터와 상태 문구는 본인 프로필에서만 수정 가능합니다.", ephemeral=True)
 
@@ -2965,7 +3027,7 @@ class HSRCog(commands.GroupCog, group_name="스타레일", group_description="�
     @app_commands.command(name="랭킹", description="🏆 전 서버 통합 스타레일 수집 랭킹 · 10연 명예의 전당 · 최근 ★5 속보를 확인합니다")
     async def ranking_cmd(self, interaction: discord.Interaction):
         v = HSRRankingView(interaction.guild_id or 0, mode="ranking")
-        await core.safe_send_response(interaction, embed=v.build_embed(interaction.guild), view=v)
+        await core.safe_send_response(interaction, embed=v.build_embed(interaction.guild, bot=interaction.client), view=v)
 
     @app_commands.command(name="픽업설정", description="🔒 [봇 주인 전용] 스타레일 이벤트 워프 픽업(5성/4성/광추/유물/시각 로테이션)을 변경합니다")
     @app_commands.choices(프리셋=[

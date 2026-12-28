@@ -4,7 +4,7 @@
 # ==============================================================================
 set -e
 
-KEY_PATH="$HOME/.ssh/id_ed25519_deploy"
+KEY_PATH="$HOME/.ssh/id_ed25519_github_deploy"
 PUB_PATH="${KEY_PATH}.pub"
 CONFIG_PATH="$HOME/.ssh/config"
 
@@ -54,11 +54,18 @@ echo "🛡️ [3/4] GitHub Actions 무중단 배포를 위한 systemctl 권한 �
 echo "===================================================================="
 
 SUDOERS_FILE="/etc/sudoers.d/norosi-restart"
+SUDOERS_TMP=$(mktemp)
 CURRENT_USER=$(whoami)
 
 echo "비밀번호 없이 GitHub Actions가 norosi 봇 서비스를 재시작할 수 있도록 권한을 부여합니다..."
-echo "$CURRENT_USER ALL=(ALL) NOPASSWD: /bin/systemctl restart norosi, /bin/systemctl status norosi, /bin/systemctl is-active norosi, /usr/bin/systemctl restart norosi, /usr/bin/systemctl status norosi, /usr/bin/systemctl is-active norosi, /bin/journalctl -u norosi *, /usr/bin/journalctl -u norosi *" | sudo tee "$SUDOERS_FILE" > /dev/null
-sudo chmod 0440 "$SUDOERS_FILE"
+cat <<SUDO_EOF > "$SUDOERS_TMP"
+$CURRENT_USER ALL=(ALL) NOPASSWD: /bin/systemctl restart norosi, /bin/systemctl status norosi, /bin/systemctl is-active norosi, /usr/bin/systemctl restart norosi, /usr/bin/systemctl status norosi, /usr/bin/systemctl is-active norosi
+$CURRENT_USER ALL=(ALL) NOPASSWD: NOEXEC: /bin/journalctl -u norosi *, /usr/bin/journalctl -u norosi *
+SUDO_EOF
+chmod 0440 "$SUDOERS_TMP"
+sudo visudo -cf "$SUDOERS_TMP"
+sudo install -m 0440 "$SUDOERS_TMP" "$SUDOERS_FILE"
+rm -f "$SUDOERS_TMP"
 echo "✅ sudoers 권한 설정 완료!"
 
 

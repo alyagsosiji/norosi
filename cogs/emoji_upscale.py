@@ -67,6 +67,7 @@ WEBHOOK_NAME = "norosi-emoji-upscale"
 USER_AGENT = "emoji-resizer/0.1 (+https://example.local) reqwest/0.12"
 CACHE_TTL_SECONDS = 24 * 3600  # 24시간 TTL (emote-cdn-rust 동일)
 CACHE_MAX_CAPACITY = 50000     # 인메모리 WebP 바이트 캐시 엔트리 상한 (emote-cdn-rust 동일)
+CACHE_MAX_BYTES = 128 * 1024 * 1024  # 인메모리 WebP 캐시 총 바이트 상한 (128MB)
 RESAMPLE_LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.LANCZOS)
 
 # 트레일러(0x3B)가 누락되거나 마지막 프레임이 미세하게 잘린 사용자 업로드 GIF도 안전하게 디코드
@@ -452,12 +453,19 @@ def process_emote_bytes_to_webp(
 # 3. 24시간 TTL 인메모리 캐시 (emote-cdn-rust moka::Cache 대응)
 # ==========================================
 class EmoteMemoryCache:
-    """24시간 TTL과 최대 용량 제한을 지원하는 스레드 안전 인메모리 WebP 캐시."""
+    """24시간 TTL과 최대 엔트리/바이트 용량 제한을 지원하는 스레드 안전 인메모리 WebP 캐시."""
 
-    def __init__(self, max_capacity: int = CACHE_MAX_CAPACITY, ttl_seconds: int = CACHE_TTL_SECONDS):
+    def __init__(
+        self,
+        max_capacity: int = CACHE_MAX_CAPACITY,
+        ttl_seconds: int = CACHE_TTL_SECONDS,
+        max_bytes: int = CACHE_MAX_BYTES,
+    ):
         self.max_capacity = max_capacity
         self.ttl_seconds = ttl_seconds
+        self.max_bytes = max_bytes
         self._store: OrderedDict[str, tuple[float, bytes, str]] = OrderedDict()
+        self._total_bytes: int = 0
         self._lock = threading.Lock()
 
     def get(self, key: str) -> Optional[tuple[bytes, str]]:
@@ -468,19 +476,30 @@ class EmoteMemoryCache:
                 return None
             expires_at, data, actual_src = entry
             if now >= expires_at:
-                self._store.pop(key, None)
+                removed = self._store.pop(key, None)
+                if removed is not None:
+                    self._total_bytes = max(0, self._total_bytes - len(removed[1]))
                 return None
             self._store.move_to_end(key)
             return data, actual_src
 
     def insert(self, key: str, data: bytes, actual_src: str = "") -> None:
+        item_size = len(data)
+        if item_size > self.max_bytes:
+            return
         now = time.monotonic()
         with self._lock:
-            if key in self._store:
-                self._store.pop(key, None)
+            old = self._store.pop(key, None)
+            if old is not None:
+                self._total_bytes = max(0, self._total_bytes - len(old[1]))
             self._store[key] = (now + self.ttl_seconds, data, actual_src)
-            while len(self._store) > self.max_capacity:
-                self._store.popitem(last=False)
+            self._total_bytes += item_size
+            while len(self._store) > self.max_capacity or self._total_bytes > self.max_bytes:
+                if not self._store:
+                    self._total_bytes = 0
+                    break
+                _, evicted = self._store.popitem(last=False)
+                self._total_bytes = max(0, self._total_bytes - len(evicted[1]))
 
 
 GLOBAL_EMOTE_CACHE = EmoteMemoryCache()
@@ -955,10 +974,12 @@ def compose_upscaled_content(
 
 def sanitize_webhook_username(display_name: str | None) -> str:
     """
-    디스코드 웹훅 username 제약(1~80자, 'discord'/'clyde' 금지어 회피)을 안전하게 준수합니다.
+    디스코드 웹훅 username 제약(1~80자, 'discord'/'clyde'/'everyone'/'here'/``` 금지어 회피)을 안전하게 준수합니다.
     """
     name = (display_name or "").strip()
-    for banned in ("discord", "clyde"):
+    if "```" in name:
+        name = name.replace("```", "`\u200b`\u200b`")
+    for banned in ("discord", "clyde", "everyone", "here"):
         pattern = re.compile(re.escape(banned), re.IGNORECASE)
         if pattern.search(name):
             name = pattern.sub(lambda m: m.group(0)[0] + "\u200b" + m.group(0)[1:], name)
@@ -1338,6 +1359,14 @@ async def prewarm_webhook_avatar_cache(
         pass
 
 
+def _get_webhook_avatar_lock(wh_id: int) -> asyncio.Lock:
+    if len(_WEBHOOK_AVATAR_EDIT_LOCKS) > 500:
+        for k in list(_WEBHOOK_AVATAR_EDIT_LOCKS.keys())[:100]:
+            if not _WEBHOOK_AVATAR_EDIT_LOCKS[k].locked():
+                _WEBHOOK_AVATAR_EDIT_LOCKS.pop(k, None)
+    return _WEBHOOK_AVATAR_EDIT_LOCKS.setdefault(wh_id, asyncio.Lock())
+
+
 async def _sync_webhook_avatar_in_place(
     webhook: discord.Webhook,
     author: object,
@@ -1346,6 +1375,7 @@ async def _sync_webhook_avatar_in_place(
     *,
     session: Optional[aiohttp.ClientSession] = None,
     on_webhook_updated: Optional[Callable[[discord.Webhook], None]] = None,
+    _already_locked: bool = False,
 ) -> bool:
     """
     메시지를 삭제하거나 재전송하지 않고 웹훅 자체의 기본 아바타만 작성자의 PNG로 동기화합니다.
@@ -1363,12 +1393,7 @@ async def _sync_webhook_avatar_in_place(
     if not png_bytes:
         return False
 
-    if len(_WEBHOOK_AVATAR_EDIT_LOCKS) > 500:
-        for k in list(_WEBHOOK_AVATAR_EDIT_LOCKS.keys())[:100]:
-            if not _WEBHOOK_AVATAR_EDIT_LOCKS[k].locked():
-                _WEBHOOK_AVATAR_EDIT_LOCKS.pop(k, None)
-    lock = _WEBHOOK_AVATAR_EDIT_LOCKS.setdefault(wh_id, asyncio.Lock())
-    async with lock:
+    async def _do_edit() -> bool:
         if wh_id and author_id is not None:
             prev = _WEBHOOK_UPLOADED_AVATAR_STATE.get(wh_id)
             if prev is not None and prev[0] == int(author_id) and prev[1] == avatar_sig:
@@ -1389,6 +1414,13 @@ async def _sync_webhook_avatar_in_place(
             return True
         except Exception:
             return False
+
+    if _already_locked:
+        return await _do_edit()
+
+    lock = _get_webhook_avatar_lock(wh_id)
+    async with lock:
+        return await _do_edit()
 
 
 def _is_webhook_avatar_dropped(
@@ -1590,8 +1622,27 @@ async def send_webhook_with_verified_avatar(
         웹훅 기본 아바타를 즉시 동기화하여 채팅 깜빡임이 전혀 발생하지 않도록 처리합니다.
     """
     candidates, has_custom_avatar = build_webhook_avatar_candidates(author)
+    wh_id = int(getattr(webhook, "id", 0) or 0)
     if not has_custom_avatar:
-        return await send_fn(webhook, candidates[0] if candidates else None)
+        default_url = candidates[0] if candidates else None
+        if wh_id and wh_id in _WEBHOOK_UPLOADED_AVATAR_STATE and hasattr(webhook, "edit"):
+            lock = _get_webhook_avatar_lock(wh_id)
+            async with lock:
+                active_wh = webhook
+                if wh_id in _WEBHOOK_UPLOADED_AVATAR_STATE:
+                    try:
+                        edited_wh = await webhook.edit(avatar=None)
+                        active_wh = edited_wh if edited_wh is not None else webhook
+                        if on_webhook_updated is not None and edited_wh is not None:
+                            try:
+                                on_webhook_updated(edited_wh)
+                            except Exception:
+                                pass
+                        _WEBHOOK_UPLOADED_AVATAR_STATE.pop(wh_id, None)
+                    except Exception:
+                        pass
+                return await send_fn(active_wh, default_url)
+        return await send_fn(webhook, default_url)
 
     author_id = getattr(author, "id", None)
     avatar_sig = _get_author_avatar_sig(author)
@@ -1611,21 +1662,7 @@ async def send_webhook_with_verified_avatar(
         if direct_msg is not None:
             return direct_msg
 
-    # 2) 웹훅에 직전 다른 유저의 기본 아바타가 남아 있는 경우, avatar_url이 드롭되더라도 타 유저 프사가 뜨지 않도록 사전 동기화
-    wh_id = int(getattr(webhook, "id", 0) or 0)
-    if wh_id and author_id is not None and avatar_sig:
-        prev_st = _WEBHOOK_UPLOADED_AVATAR_STATE.get(wh_id)
-        if prev_st is not None and prev_st[0] != int(author_id):
-            await _sync_webhook_avatar_in_place(
-                webhook,
-                author,
-                author_id,
-                avatar_sig,
-                session=session,
-                on_webhook_updated=on_webhook_updated,
-            )
-
-    # 3) 현재 전략에 맞는 최적 URL 1개로 단 1회 전송 (절대 삭제 후 재전송하지 않음)
+    # 2) 현재 전략에 맞는 최적 URL 1개로 단 1회 전송 (절대 삭제 후 재전송하지 않음)
     clean_url = avatar_sig or (candidates[0] if candidates else None)
     wsrv_url = _build_wsrv_avatar_url(clean_url) if (clean_url and "/embed/avatars/" not in clean_url) else None
     if strategy == "wsrv" and wsrv_url:
@@ -1633,18 +1670,41 @@ async def send_webhook_with_verified_avatar(
     else:
         first_url = clean_url or (candidates[0] if candidates else None)
 
-    sent_msg = await send_fn(webhook, first_url)
+    # 웹훅에 직전 다른 유저의 기본 아바타가 남아 있는 경우, avatar_url이 드롭되더라도 타 유저 프사가 뜨지 않도록
+    # 동일 락 구간 내에서 사전 동기화 + 전송을 원자적으로 수행합니다.
+    need_sync = False
+    if wh_id and author_id is not None and avatar_sig:
+        prev_st = _WEBHOOK_UPLOADED_AVATAR_STATE.get(wh_id)
+        if prev_st is not None and prev_st[0] != int(author_id):
+            need_sync = True
+
+    if need_sync:
+        lock = _get_webhook_avatar_lock(wh_id)
+        async with lock:
+            await _sync_webhook_avatar_in_place(
+                webhook,
+                author,
+                author_id,
+                avatar_sig,
+                session=session,
+                on_webhook_updated=on_webhook_updated,
+                _already_locked=True,
+            )
+            sent_msg = await send_fn(webhook, first_url)
+    else:
+        sent_msg = await send_fn(webhook, first_url)
+
     if sent_msg is None:
         return None
 
-    # 4) 전송된 메시지의 avatar_url 드롭 여부를 확인하되, 드롭 시 메시지를 재전송하지 않고 조용히 direct_upload 전략으로 전환
+    # 3) 전송된 메시지의 avatar_url 드롭 여부를 확인하되, 드롭 시 메시지를 재전송하지 않고 조용히 해당 유저에 한해 direct_upload 전략으로 전환
     if _is_webhook_avatar_dropped(sent_msg, webhook, author_id):
         async def _quiet_learn_and_sync() -> None:
             try:
                 fresh_author = await resolve_fresh_author(guild, author, force_refresh=True) if guild is not None else author
                 fresh_sig = _get_author_avatar_sig(fresh_author) or avatar_sig
                 if fresh_sig:
-                    _record_avatar_strategy("direct_upload", author_id, fresh_sig, promote_global=True)
+                    _record_avatar_strategy("direct_upload", author_id, fresh_sig, promote_global=False)
                     await _sync_webhook_avatar_in_place(
                         webhook,
                         fresh_author,
@@ -1656,10 +1716,7 @@ async def send_webhook_with_verified_avatar(
             except Exception:
                 pass
 
-        try:
-            asyncio.get_running_loop().create_task(_quiet_learn_and_sync())
-        except RuntimeError:
-            pass
+        core.spawn_background_task(_quiet_learn_and_sync(), name="emoji_upscale_avatar_sync")
 
     return sent_msg
 
@@ -1895,7 +1952,7 @@ async def fetch_and_resize_cdn_item(
     if not validate_id(clean_id):
         return None
 
-    cache_key = f"{content_type}:{clean_id}"
+    cache_key = f"{content_type}:{clean_id}:{'a' if animated else 's'}"
     cached = GLOBAL_EMOTE_CACHE.get(cache_key)
     if cached is not None:
         return cached
@@ -1985,11 +2042,40 @@ async def handle_emote_favicon_http_request(_request: web.Request) -> web.Respon
     return web.Response(status=204)
 
 
+_CDN_IP_RATE_BUCKETS: OrderedDict[str, tuple[float, int]] = OrderedDict()
+_CDN_IP_RATE_WINDOW_SEC = 10.0
+_CDN_IP_RATE_MAX_REQ = 60
+_CDN_IP_RATE_MAX_KEYS = 2000
+
+
+def _check_cdn_ip_rate_limit(ip: str) -> bool:
+    """경량 IP별 고정 윈도우 레이트 리미터(10초당 60회). 허용 시 True, 초과 시 False."""
+    now = time.monotonic()
+    key = ip or "unknown"
+    entry = _CDN_IP_RATE_BUCKETS.get(key)
+    if entry is None or (now - entry[0]) >= _CDN_IP_RATE_WINDOW_SEC:
+        _CDN_IP_RATE_BUCKETS[key] = (now, 1)
+        _CDN_IP_RATE_BUCKETS.move_to_end(key)
+        while len(_CDN_IP_RATE_BUCKETS) > _CDN_IP_RATE_MAX_KEYS:
+            _CDN_IP_RATE_BUCKETS.popitem(last=False)
+        return True
+    win_start, cnt = entry
+    if cnt >= _CDN_IP_RATE_MAX_REQ:
+        return False
+    _CDN_IP_RATE_BUCKETS[key] = (win_start, cnt + 1)
+    _CDN_IP_RATE_BUCKETS.move_to_end(key)
+    return True
+
+
 async def handle_emote_cdn_http_request(request: web.Request, content_type: str = "emoji") -> web.Response:
     """
     aiohttp 웹 서버에서 /emoji/{id}, /e/{id}, /sticker/{id}, /s/{id}, /{name} 요청을 처리합니다
     (emote-cdn-rust handlers::emoji_handler / sticker_handler / legacy_handler).
     """
+    client_ip = (request.remote or "unknown").strip()
+    if not _check_cdn_ip_rate_limit(client_ip):
+        return web.Response(status=429, text="Too Many Requests")
+
     raw_id = request.match_info.get("id") or request.match_info.get("name") or ""
     clean_id = clean_id_from_path(raw_id)
     if not validate_id(clean_id):
@@ -2002,9 +2088,19 @@ async def handle_emote_cdn_http_request(request: web.Request, content_type: str 
         if not verify_signature(clean_id, ex_param, hm_param, signing_key):
             return web.Response(status=401, text="Unauthorized")
 
+    animated_param = (
+        (request.query.get("animated") or "").strip().lower() in ("1", "true", "yes")
+        or raw_id.lower().endswith(".gif")
+    )
+
     async with _get_cdn_semaphore():
         session = await _get_cdn_shared_session()
-        res = await fetch_and_resize_cdn_item(session, clean_id, content_type=content_type)
+        res = await fetch_and_resize_cdn_item(
+            session,
+            clean_id,
+            content_type=content_type,
+            animated=animated_param,
+        )
 
     if res is None:
         return web.Response(status=404, text="Not Found")
@@ -2495,11 +2591,6 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
                 webhooks = await base_channel.webhooks()
                 existing = next((w for w in webhooks if w.name == WEBHOOK_NAME and w.token), None)
                 if not existing:
-                    existing = next(
-                        (w for w in webhooks if w.user and self.bot.user and w.user.id == self.bot.user.id and w.token),
-                        None,
-                    )
-                if not existing:
                     existing = await base_channel.create_webhook(name=WEBHOOK_NAME, reason="이모지 업스케일 대리 전송용 웹훅")
                 if len(self._webhook_cache) >= 500:
                     self._webhook_cache.pop(next(iter(self._webhook_cache)), None)
@@ -2528,10 +2619,7 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
                     await asyncio.to_thread(rec_fn, webhook_msg_id, author_id)
                 except Exception:
                     pass
-            try:
-                asyncio.create_task(_persist())
-            except Exception:
-                pass
+            core.spawn_background_task(_persist(), name="emoji_upscale_record_msg")
 
     def _get_upscaled_author_id(self, message_id: int) -> Optional[int]:
         if message_id in self._upscaled_messages:
@@ -2556,10 +2644,7 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
                     await asyncio.to_thread(rem_fn, message_id)
                 except Exception:
                     pass
-            try:
-                asyncio.create_task(_cleanup())
-            except Exception:
-                pass
+            core.spawn_background_task(_cleanup(), name="emoji_upscale_forget_msg")
 
     async def _is_upscale_webhook_message(
         self,
@@ -2575,7 +2660,7 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
             webhooks = await base_channel.webhooks()
             for w in webhooks:
                 if w.id == webhook_id:
-                    if w.name == WEBHOOK_NAME or (self.bot.user and w.user and w.user.id == self.bot.user.id):
+                    if w.name == WEBHOOK_NAME:
                         if w.token:
                             self._webhook_cache[base_channel.id] = w
                         return True
@@ -2725,23 +2810,26 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
         if webhook is not None:
             await prewarm_webhook_avatar_cache(fresh_author, session=http_session)
 
-        # 3. 원본 메시지 삭제 (이모지 업스케일 치환 삭제에 한해 서버 삭제 로그 억제)
-        core.mark_suppressed_delete_log(message.id)
-        try:
-            await message.delete()
-        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            core.consume_suppressed_delete_log(message.id)
-            return
-
         sent_msg = None
+        orig_mentions = list(getattr(message, "mentions", None) or ())
+        safe_user_mentions = (
+            discord.AllowedMentions(everyone=False, roles=False, users=orig_mentions)
+            if orig_mentions
+            else discord.AllowedMentions.none()
+        )
 
-        # 4-A. 웹훅 전송 (일반 메시지 + 답장 메시지 모두 보낸 사람 실제 프사 & 서버 닉네임으로 전송)
+        # 3-A. 웹훅 전송 우선 (전송 성공 후에만 원본 메시지 삭제하여 유실 원천 차단)
         if webhook is not None:
             sender_name = sanitize_webhook_username(
                 getattr(fresh_author, "display_name", None) or message.author.display_name
             )
             thread_obj = channel if isinstance(channel, discord.Thread) else None
-            wh_allowed = reply_quote_allowed if is_reply else discord.AllowedMentions.none()
+            if is_reply and orig_mentions:
+                wh_allowed = safe_user_mentions
+            elif is_reply:
+                wh_allowed = reply_quote_allowed
+            else:
+                wh_allowed = safe_user_mentions
 
             async def _send_via_webhook(wh: discord.Webhook, avatar_url: Optional[str]):
                 kw: dict = {
@@ -2798,7 +2886,7 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
             except Exception as send_err:
                 print(f"⚠️ [이모지 업스케일 웹훅 전송 실패] {send_err}", flush=True)
 
-            # 웹훅 일시 장애로 전송 실패 시 일반 채팅 본문 및 이모지 유실 방지 안전 복구
+            # 웹훅 일시 장애로 전송 실패 시 can_send 가능할 때만 일반 채널 전송 폴백
             if sent_msg is None and can_send:
                 try:
                     fb_text = compose_upscaled_content(
@@ -2809,7 +2897,7 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
                     if fb_text and len(fb_text) > 2000:
                         fb_text = compose_upscaled_content(chat_text, masked_content, header="")[:2000]
                     if fb_text:
-                        fb_kw: dict = {"allowed_mentions": discord.AllowedMentions.none()}
+                        fb_kw: dict = {"allowed_mentions": safe_user_mentions}
                         if is_silent:
                             fb_kw["silent"] = True
                         if masked_content:
@@ -2822,7 +2910,7 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
                                 **fb_kw,
                             )
                     elif fallback_payload is not None:
-                        fb_kw = {"allowed_mentions": discord.AllowedMentions.none()}
+                        fb_kw = {"allowed_mentions": safe_user_mentions}
                         if is_silent:
                             fb_kw["silent"] = True
                         out_bytes, filename = fallback_payload
@@ -2834,12 +2922,8 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
                 except Exception as fb_err:
                     print(f"⚠️ [이모지 업스케일 채팅 복구 전송 실패] {fb_err}", flush=True)
 
-            if sent_msg and getattr(sent_msg, "id", None):
-                self._record_upscaled_message(int(sent_msg.id), int(message.author.id))
-            return
-
-        # 4-B. 웹훅 권한 부재 시 답장 폴백: 앱(봇) 네이티브 답장 전송
-        if is_reply:
+        # 3-B. 웹훅 권한 부재 시 답장 폴백: 앱(봇) 네이티브 답장 전송
+        elif is_reply and can_send:
             reply_ref = discord.MessageReference(
                 message_id=message.reference.message_id,
                 channel_id=message.reference.channel_id or channel.id,
@@ -2852,15 +2936,15 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
                 if isinstance(resolved_ref, discord.Message)
                 else None
             )
-            mentioned_ids = {getattr(u, "id", None) for u in (getattr(message, "mentions", None) or ())}
+            mentioned_ids = {getattr(u, "id", None) for u in orig_mentions}
             if ref_author_id is not None:
                 mention_target = ref_author_id in mentioned_ids
             else:
-                mention_target = bool(message.mentions) and not chat_text
+                mention_target = bool(orig_mentions) and not chat_text
             reply_allowed = discord.AllowedMentions(
                 everyone=False,
                 roles=False,
-                users=False,
+                users=orig_mentions if orig_mentions else False,
                 replied_user=mention_target,
             )
             send_kw: dict = {
@@ -2884,8 +2968,18 @@ class EmojiUpscaleCog(commands.Cog, name="이모지업스케일"):
             except Exception as reply_err:
                 print(f"⚠️ [이모지 업스케일 앱 답장 전송 실패] {reply_err}", flush=True)
 
-            if sent_msg and getattr(sent_msg, "id", None):
-                self._record_upscaled_message(int(sent_msg.id), int(message.author.id))
+        if sent_msg is None:
+            return
+
+        if getattr(sent_msg, "id", None):
+            self._record_upscaled_message(int(sent_msg.id), int(message.author.id))
+
+        # 4. 대리 전송 성공 후 원본 메시지 삭제 (이모지 업스케일 치환 삭제에 한해 서버 삭제 로그 억제)
+        core.mark_suppressed_delete_log(message.id)
+        try:
+            await message.delete()
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            core.consume_suppressed_delete_log(message.id)
 
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):

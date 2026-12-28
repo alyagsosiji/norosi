@@ -5,9 +5,33 @@
   const THEME_KEY = "norosi_owner_dashboard_theme";
   const GUILDS_PER_PAGE = 8;
 
+  function safeStorageGet(store, key) {
+    try {
+      return store.getItem(key) || "";
+    } catch (_e) {
+      return "";
+    }
+  }
+
+  function safeStorageSet(store, key, val) {
+    try {
+      store.setItem(key, val);
+    } catch (_e) {
+      /* ignore private-mode quota/security errors */
+    }
+  }
+
+  function safeStorageRemove(store, key) {
+    try {
+      store.removeItem(key);
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+
   const state = {
     data: null,
-    token: sessionStorage.getItem(TOKEN_KEY) || "",
+    token: safeStorageGet(window.sessionStorage, TOKEN_KEY),
     refreshMs: 30000,
     refreshTimer: null,
     uptimeTimer: null,
@@ -18,6 +42,7 @@
     guildSort: "attendance",
     commandQuery: "",
     loading: false,
+    authBlocked: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -65,7 +90,7 @@
   function applyTheme(theme) {
     const next = theme === "dark" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", next);
-    localStorage.setItem(THEME_KEY, next);
+    safeStorageSet(window.localStorage, THEME_KEY, next);
     const icon = $("theme-icon");
     const label = $("theme-label");
     if (icon) icon.textContent = next === "dark" ? "☀️" : "🌙";
@@ -73,7 +98,7 @@
   }
 
   function initTheme() {
-    const saved = localStorage.getItem(THEME_KEY);
+    const saved = safeStorageGet(window.localStorage, THEME_KEY);
     if (saved === "dark" || saved === "light") {
       applyTheme(saved);
     } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
@@ -84,7 +109,15 @@
   }
 
   /* Drawer navigation */
-  function setSidebarOpen(open) {
+  function syncSidebarInert() {
+    const sb = $("sidebar");
+    if (!sb) return;
+    const isMobile = window.innerWidth <= 1023;
+    const isOpen = sb.classList.contains("is-open");
+    sb.inert = isMobile && !isOpen;
+  }
+
+  function setSidebarOpen(open, restoreFocus = false) {
     const sb = $("sidebar");
     const bd = $("sidebar-backdrop");
     const btn = $("menu-toggle-btn");
@@ -92,6 +125,14 @@
     sb.classList.toggle("is-open", open);
     bd.hidden = !open;
     btn.setAttribute("aria-expanded", String(open));
+    document.body.classList.toggle("sidebar-open-lock", open && window.innerWidth <= 1023);
+    syncSidebarInert();
+    if (open) {
+      const closeBtn = $("sidebar-close-btn");
+      if (closeBtn) closeBtn.focus();
+    } else if (restoreFocus) {
+      btn.focus();
+    }
   }
 
   /* Status formatting */
@@ -173,7 +214,7 @@
     $("rt-voice").textContent = `${fmtNum(rt.voice_connections)}곳`;
     $("rt-attendance-total").textContent = `누적 출석 유저 ${fmtNum(rt.total_attendance_users)}명`;
     $("rt-maint").textContent = maint.enabled ? "점검 활성화" : "정상 운영 중";
-    const latestSnap = snaps.latest && snaps.latest.name ? snaps.latest.name : "없음";
+    const latestSnap = (snaps.latest && (snaps.latest.filename || snaps.latest.name)) ? (snaps.latest.filename || snaps.latest.name) : "없음";
     $("rt-snapshots").textContent = `스냅샷 ${fmtNum(snaps.count)}건 · ${latestSnap}`;
 
     $("rt-version-sha").textContent = rt.version_sha || "dev";
@@ -195,7 +236,7 @@
 
     const svgW = 600;
     const svgH = 230;
-    const padL = 44;
+    const padL = 58;
     const padR = 16;
     const padT = 18;
     const padB = 34;
@@ -209,7 +250,7 @@
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", `0 0 ${svgW} ${svgH}`);
     svg.setAttribute("class", "usage-svg");
-    svg.setAttribute("role", "img");
+    svg.setAttribute("role", "group");
     svg.setAttribute("aria-label", "최근 7일간 명령어 호출 수 및 활성 유저 추이 그래프");
 
     // Grid lines
@@ -287,9 +328,13 @@
       const dot = document.createElementNS(ns, "circle");
       dot.setAttribute("cx", String(cx));
       dot.setAttribute("cy", String(cy));
-      dot.setAttribute("r", "4");
+      dot.setAttribute("r", "5");
       dot.setAttribute("class", "chart-dot");
+      dot.setAttribute("tabindex", "0");
+      dot.setAttribute("aria-label", `${d.date}: 활성 유저 ${d.active_users}명`);
       dot.addEventListener("mouseenter", () => showTip(d));
+      dot.addEventListener("focus", () => showTip(d));
+      dot.addEventListener("click", () => showTip(d));
       svg.appendChild(dot);
     });
 
@@ -303,7 +348,10 @@
     const usage = (state.data && state.data.usage) || {};
     $("today-usage-summary").textContent = `오늘 호출 ${fmtNum(usage.today_calls)}건 · 활성 ${fmtNum(usage.today_active_users)}명`;
 
-    const allTop = Array.isArray(usage.top_features) ? usage.top_features : [];
+    const allTop = (Array.isArray(usage.top_features) ? usage.top_features : []).map((it, idx) => ({
+      ...it,
+      _origRank: idx + 1,
+    }));
     const q = state.commandQuery.trim().toLowerCase();
     const filtered = q ? allTop.filter((it) => String(it.name || "").toLowerCase().includes(q)) : allTop;
 
@@ -315,11 +363,11 @@
     const total = Math.max(1, allTop.reduce((acc, it) => acc + Number(it.count || 0), 0));
     const maxCnt = Math.max(1, Number(allTop[0].count || 1));
 
-    filtered.forEach((it, idx) => {
+    filtered.forEach((it) => {
       const row = makeEl("div", "cmd-row");
       const meta = makeEl("div", "cmd-meta");
       const left = makeEl("div", "cmd-name-wrap");
-      left.appendChild(makeEl("span", "cmd-rank", String(idx + 1).padStart(2, "0")));
+      left.appendChild(makeEl("span", "cmd-rank", String(it._origRank).padStart(2, "0")));
       left.appendChild(makeEl("span", "cmd-name", it.name));
 
       const cnt = Number(it.count || 0);
@@ -405,6 +453,10 @@
         img.src = g.icon_url;
         img.alt = "";
         img.loading = "lazy";
+        img.onerror = () => {
+          img.remove();
+          iconBox.textContent = String(g.name || "S").slice(0, 1).toUpperCase();
+        };
         iconBox.appendChild(img);
       } else {
         iconBox.textContent = String(g.name || "S").slice(0, 1).toUpperCase();
@@ -446,13 +498,24 @@
       const copyBtn = makeEl("button", "btn-secondary btn-sm", "ID 복사");
       copyBtn.type = "button";
       copyBtn.addEventListener("click", async () => {
+        const idStr = String(g.id);
         try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(String(g.id));
+          if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+            await navigator.clipboard.writeText(idStr);
+            showToast(`서버 ID(${idStr})를 복사했습니다.`);
+            return;
           }
-          showToast(`서버 ID(${g.id})를 복사했습니다.`);
+          const ta = document.createElement("textarea");
+          ta.value = idStr;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          const copied = document.execCommand && document.execCommand("copy");
+          document.body.removeChild(ta);
+          showToast(copied ? `서버 ID(${idStr})를 복사했습니다.` : `클립보드 미지원 — 서버 ID: ${idStr}`);
         } catch (_e) {
-          showToast(`서버 ID: ${g.id}`);
+          showToast(`복사 실패 — 서버 ID: ${idStr}`);
         }
       });
       tdAct.appendChild(copyBtn);
@@ -503,16 +566,35 @@
     const refreshBtn = $("refresh-btn");
     if (!silent && refreshBtn) refreshBtn.disabled = true;
 
+    const mobileRefreshBtn = $("mobile-refresh-btn");
+    if (mobileRefreshBtn && !silent) mobileRefreshBtn.disabled = true;
+
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 12000) : null;
+
     try {
       const headers = { Accept: "application/json" };
       if (state.token) headers.Authorization = `Bearer ${state.token}`;
-      const res = await fetch("/api/owner/dashboard", { headers, cache: "no-store" });
+      const fetchOpts = { headers, cache: "no-store" };
+      if (controller) fetchOpts.signal = controller.signal;
+      const res = await fetch("/api/owner/dashboard", fetchOpts);
 
-      if (res.status === 401) {
+      if (res.status === 401 || res.status === 403) {
+        state.authBlocked = true;
+        state.data = null;
+        if (state.refreshTimer) {
+          clearInterval(state.refreshTimer);
+          state.refreshTimer = null;
+        }
         $("auth-panel").hidden = false;
         $("auth-btn").hidden = false;
+        const logoutBtn = $("logout-btn");
+        if (logoutBtn) logoutBtn.hidden = true;
         $("error-banner").hidden = true;
-        if (state.token) {
+        if (res.status === 403) {
+          $("auth-error").textContent = "외부 접속은 OWNER_DASHBOARD_TOKEN 설정 및 인증이 필요합니다.";
+          $("auth-error").hidden = false;
+        } else if (state.token) {
           $("auth-error").textContent = "인증 토큰이 올바르지 않습니다. 다시 확인해 주세요.";
           $("auth-error").hidden = false;
         }
@@ -525,24 +607,33 @@
       }
 
       const payload = await res.json();
+      state.authBlocked = false;
       $("auth-panel").hidden = true;
       $("auth-error").hidden = true;
       $("error-banner").hidden = true;
+      const logoutBtn = $("logout-btn");
+      if (logoutBtn) logoutBtn.hidden = !state.token;
       renderAll(payload);
+      if (!state.refreshTimer && state.refreshMs > 0) restartAutoRefresh();
     } catch (err) {
-      $("error-banner-text").textContent = `대시보드 데이터를 불러오지 못했습니다 (${err.message || "네트워크 오류"}).`;
+      const msg = err && err.name === "AbortError" ? "응답 시간 초과" : (err && err.message) || "네트워크 오류";
+      $("error-banner-text").textContent = `대시보드 데이터를 불러오지 못했습니다 (${msg}).`;
       $("error-banner").hidden = false;
     } finally {
+      if (timeoutId) clearTimeout(timeoutId);
       state.loading = false;
       if (refreshBtn) refreshBtn.disabled = false;
+      if (mobileRefreshBtn) mobileRefreshBtn.disabled = false;
     }
   }
 
   function restartAutoRefresh() {
     if (state.refreshTimer) clearInterval(state.refreshTimer);
     state.refreshTimer = null;
-    if (state.refreshMs > 0) {
-      state.refreshTimer = setInterval(() => loadDashboard({ silent: true }), state.refreshMs);
+    if (state.refreshMs > 0 && !state.authBlocked && !document.hidden) {
+      state.refreshTimer = setInterval(() => {
+        if (!document.hidden && !state.authBlocked) loadDashboard({ silent: true });
+      }, state.refreshMs);
     }
   }
 
@@ -564,12 +655,25 @@
 
     $("menu-toggle-btn").addEventListener("click", () => {
       const isOpen = $("sidebar").classList.contains("is-open");
-      setSidebarOpen(!isOpen);
+      setSidebarOpen(!isOpen, isOpen);
     });
-    $("sidebar-close-btn").addEventListener("click", () => setSidebarOpen(false));
-    $("sidebar-backdrop").addEventListener("click", () => setSidebarOpen(false));
+    $("sidebar-close-btn").addEventListener("click", () => setSidebarOpen(false, true));
+    $("sidebar-backdrop").addEventListener("click", () => setSidebarOpen(false, true));
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") setSidebarOpen(false);
+      if (e.key === "Escape" && $("sidebar").classList.contains("is-open")) {
+        setSidebarOpen(false, true);
+      }
+    });
+    window.addEventListener("resize", syncSidebarInert);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (state.refreshTimer) {
+          clearInterval(state.refreshTimer);
+          state.refreshTimer = null;
+        }
+      } else if (!state.authBlocked) {
+        restartAutoRefresh();
+      }
     });
 
     document.querySelectorAll(".nav-link").forEach((link) => {
@@ -595,12 +699,32 @@
       if (!panel.hidden) $("token-input").focus();
     });
 
+    const logoutBtn = $("logout-btn");
+    if (logoutBtn) {
+      logoutBtn.addEventListener("click", () => {
+        state.token = "";
+        state.data = null;
+        state.authBlocked = true;
+        safeStorageRemove(window.sessionStorage, TOKEN_KEY);
+        if (state.refreshTimer) {
+          clearInterval(state.refreshTimer);
+          state.refreshTimer = null;
+        }
+        logoutBtn.hidden = true;
+        $("auth-panel").hidden = false;
+        $("auth-btn").hidden = false;
+        $("mode-indicator").textContent = "로그아웃됨";
+        showToast("세션 토큰이 삭제되었습니다.");
+      });
+    }
+
     $("auth-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const val = $("token-input").value.trim();
       if (!val) return;
       state.token = val;
-      sessionStorage.setItem(TOKEN_KEY, val);
+      state.authBlocked = false;
+      safeStorageSet(window.sessionStorage, TOKEN_KEY, val);
       $("token-input").value = "";
       loadDashboard();
     });
@@ -635,6 +759,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     initTheme();
+    syncSidebarInert();
     bindEvents();
     loadDashboard();
     restartAutoRefresh();

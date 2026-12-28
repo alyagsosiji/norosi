@@ -24,7 +24,6 @@ from typing import Optional, Any
 from collections import OrderedDict, deque
 from aiohttp import web
 import core
-from cogs.music import MusicRecommendView
 
 
 # ==========================================
@@ -241,11 +240,47 @@ class NorosiBot(commands.Bot):
         import pathlib
         return pathlib.Path(__file__).resolve().parent / "web"
 
+    def _check_web_rate_limit(self, request: Any, bucket_name: str, limit: int = 60, window_sec: float = 60.0) -> bool:
+        """경량 IP별 슬라이딩 윈도우 레이트 리미터 (초과 시 False 반환)."""
+        now_m = time.monotonic()
+        ip_key = str(getattr(request, "remote", None) or "local")
+        buckets = getattr(self, "_web_rl_buckets", None)
+        if buckets is None:
+            buckets = {}
+            self._web_rl_buckets = buckets
+        if len(buckets) > 2048:
+            buckets.clear()
+        dq = buckets.setdefault((bucket_name, ip_key), deque())
+        cutoff = now_m - window_sec
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if len(dq) >= limit:
+            return False
+        dq.append(now_m)
+        return True
+
+    @staticmethod
+    def _is_loopback_request(request: Any) -> bool:
+        """원격 프록시 헤더 및 remote IP를 검사해 순수 로컬(loopback) 요청인지 판별합니다."""
+        loopback_addrs = {"127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"}
+        headers = getattr(request, "headers", None) or {}
+        for hdr in ("X-Forwarded-For", "Forwarded", "CF-Connecting-IP", "X-Real-IP"):
+            val = str(headers.get(hdr) or "").strip()
+            if val:
+                first = val.split(",")[0].strip().lower()
+                if first not in loopback_addrs:
+                    return False
+        remote = getattr(request, "remote", None)
+        if remote is None or str(remote).strip() == "":
+            # 단위 테스트(SimpleNamespace) 등 remote 미지정 로컬 호출 허용
+            return True
+        return str(remote).strip().lower() in loopback_addrs
+
     async def handle_owner_dashboard_page(self, request: web.Request) -> web.Response:
         index_path = self._web_asset_dir() / "index.html"
         if not index_path.is_file():
             return web.Response(text="norosi Bot is running 24/7!")
-        html_text = index_path.read_text(encoding="utf-8")
+        html_text = await asyncio.to_thread(index_path.read_text, encoding="utf-8")
         return web.Response(
             text=html_text,
             content_type="text/html",
@@ -265,14 +300,21 @@ class NorosiBot(commands.Bot):
         asset_path = self._web_asset_dir() / filename
         if not asset_path.is_file():
             return web.Response(text="Not Found", status=404)
+        asset_text = await asyncio.to_thread(asset_path.read_text, encoding="utf-8")
         return web.Response(
-            text=asset_path.read_text(encoding="utf-8"),
+            text=asset_text,
             content_type=ctype,
             charset="utf-8",
             headers={"Cache-Control": "no-cache"},
         )
 
     async def handle_owner_dashboard_api(self, request: web.Request) -> web.Response:
+        if not self._check_web_rate_limit(request, "owner_dashboard", limit=60, window_sec=60.0):
+            return web.json_response(
+                {"error": "Too Many Requests"},
+                status=429,
+                headers={"Cache-Control": "no-store", "Retry-After": "60"},
+            )
         expected_tok = (os.getenv("OWNER_DASHBOARD_TOKEN") or "").strip()
         if expected_tok:
             auth_hdr = str(request.headers.get("Authorization") or "").strip()
@@ -287,26 +329,38 @@ class NorosiBot(commands.Bot):
                     status=401,
                     headers={"Cache-Control": "no-store"},
                 )
+        else:
+            allow_open = (os.getenv("OWNER_DASHBOARD_ALLOW_OPEN") or "").strip().lower() in ("1", "true", "yes")
+            if not allow_open and not self._is_loopback_request(request):
+                return web.json_response(
+                    {"error": "Forbidden: OWNER_DASHBOARD_TOKEN is required for non-local access", "auth_required": True},
+                    status=403,
+                    headers={"Cache-Control": "no-store"},
+                )
 
-        ver_sha = ""
-        ver_title = ""
-        try:
-            ver_sha = get_local_head_short_sha() or ""
-        except Exception:
+        def _build_payload_sync() -> dict[str, Any]:
             ver_sha = ""
-        try:
-            import version_info
-            if version_info.VERSION_HISTORY:
-                ver_title = str(version_info.VERSION_HISTORY[0].get("title") or "")
-        except Exception:
             ver_title = ""
+            try:
+                ver_sha = get_local_head_short_sha() or ""
+            except Exception:
+                ver_sha = ""
+            try:
+                import version_info
+                if version_info.VERSION_HISTORY:
+                    ver_title = str(version_info.VERSION_HISTORY[0].get("title") or "")
+            except Exception:
+                ver_title = ""
+            with core._DATA_LOCK:
+                data_snap = copy.deepcopy(core.get_cached_data_ro())
+            return core.build_owner_web_dashboard_payload(
+                data_snap,
+                bot=self,
+                version_sha=ver_sha,
+                version_title=ver_title,
+            )
 
-        payload = core.build_owner_web_dashboard_payload(
-            core.get_cached_data_ro(),
-            bot=self,
-            version_sha=ver_sha,
-            version_title=ver_title,
-        )
+        payload = await asyncio.to_thread(_build_payload_sync)
         return web.json_response(payload, headers={"Cache-Control": "no-store"})
 
     async def handle_health_check(self, request):
@@ -317,9 +371,21 @@ class NorosiBot(commands.Bot):
 
     @staticmethod
     def _sanitize_github_url(url: Any, default: str = "https://github.com") -> str:
+        import urllib.parse
         s = str(url or "").strip()
-        if s.startswith(("https://github.com/", "https://github.com", "https://avatars.githubusercontent.com/", "https://github.githubassets.com/")):
-            return s
+        if not s:
+            return default
+        try:
+            parsed = urllib.parse.urlparse(s)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme == "https" and host in {
+                "github.com",
+                "avatars.githubusercontent.com",
+                "github.githubassets.com",
+            }:
+                return s
+        except Exception:
+            pass
         return default
 
     async def handle_github_webhook(self, request: web.Request):
@@ -327,6 +393,8 @@ class NorosiBot(commands.Bot):
         GitHub 저장소 Push 및 GitHub Actions 배포 성공/실패 이벤트를 수신하여
         설정된 디스코드 채널에 '🚀 업데이트 완료: [커밋 메시지]' 임베드를 실시간으로 전송합니다.
         """
+        if not self._check_web_rate_limit(request, "github_webhook", limit=30, window_sec=60.0):
+            return web.Response(text="Too Many Requests", status=429)
         try:
             cl_hdr = getattr(request, "content_length", None)
             if isinstance(cl_hdr, int) and cl_hdr > 2 * 1024 * 1024:
@@ -559,10 +627,21 @@ class NorosiBot(commands.Bot):
         try:
             @web.middleware
             async def _security_headers_mw(req: web.Request, handler):
-                resp = await handler(req)
-                resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-                resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
-                resp.headers.setdefault("Referrer-Policy", "no-referrer")
+                def _apply_sec_headers(target_resp: web.StreamResponse) -> None:
+                    target_resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+                    target_resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+                    target_resp.headers.setdefault("Referrer-Policy", "no-referrer")
+                    target_resp.headers.setdefault(
+                        "Content-Security-Policy",
+                        "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'",
+                    )
+
+                try:
+                    resp = await handler(req)
+                except web.HTTPException as ex:
+                    _apply_sec_headers(ex)
+                    raise
+                _apply_sec_headers(resp)
                 return resp
 
             app = web.Application(client_max_size=2 * 1024 * 1024, middlewares=[_security_headers_mw])
@@ -857,11 +936,19 @@ class NorosiBot(commands.Bot):
         except Exception as e:
             print(f"ℹ️ 생일 전광판 지속 View 등록 건너뜀: {e}", flush=True)
 
+        try:
+            from cogs.tickets import TicketPanelV2View, TicketWelcomeV2View, TicketCloseSummaryV2View
+            self.add_view(TicketPanelV2View({}))
+            self.add_view(TicketWelcomeV2View({"channel_id": 0, "opener_id": 0, "number": 0, "status": "open"}, {}))
+            self.add_view(TicketCloseSummaryV2View({"channel_id": 0, "opener_id": 0, "number": 0, "status": "closed"}, {}))
+        except Exception as e:
+            print(f"ℹ️ 티켓 V2 지속 View 등록 건너뜀: {e}", flush=True)
+
         print("📚 [3/4] 프로세카 · 원신 · 스타레일 한국어 DB 백그라운드 캐시 워밍 시작...", flush=True)
-        asyncio.create_task(asyncio.to_thread(core.load_proseka_kr_db))
+        core.spawn_background_task(asyncio.to_thread(core.load_proseka_kr_db), name="warmup-proseka")
         import genshin_core, hsr_core
-        asyncio.create_task(asyncio.to_thread(genshin_core.load_genshin_kr_db))
-        asyncio.create_task(asyncio.to_thread(hsr_core.load_hsr_kr_db))
+        core.spawn_background_task(asyncio.to_thread(genshin_core.load_genshin_kr_db), name="warmup-genshin")
+        core.spawn_background_task(asyncio.to_thread(hsr_core.load_hsr_kr_db), name="warmup-hsr")
 
         print("⏰ [4/4] 상주 스케줄러 및 VM 터미널 로그 브릿지 루프 활성화...", flush=True)
         if not self.midnight_tasks.is_running():
@@ -1351,6 +1438,20 @@ class NorosiBot(commands.Bot):
         except Exception as e:
             print(f"ℹ️ 생일 전광판 지속 View 재등록 건너뜀: {e}", flush=True)
 
+        try:
+            from cogs.roles import PersistentReactionRoleView
+            self.add_view(PersistentReactionRoleView())
+        except Exception as e:
+            print(f"ℹ️ 반응역할 지속 View 재등록 건너뜀: {e}", flush=True)
+
+        try:
+            from cogs.tickets import TicketPanelV2View, TicketWelcomeV2View, TicketCloseSummaryV2View
+            self.add_view(TicketPanelV2View({}))
+            self.add_view(TicketWelcomeV2View({"channel_id": 0, "opener_id": 0, "number": 0, "status": "open"}, {}))
+            self.add_view(TicketCloseSummaryV2View({"channel_id": 0, "opener_id": 0, "number": 0, "status": "closed"}, {}))
+        except Exception as e:
+            print(f"ℹ️ 티켓 V2 지속 View 재등록 건너뜀: {e}", flush=True)
+
         return purged
 
     async def on_interaction(self, interaction: discord.Interaction):
@@ -1690,6 +1791,8 @@ class NorosiBot(commands.Bot):
 
             # 3-1. 음성채널 자동재생 대시보드 (리모컨)
             if "순차 자동재생 대시보드" in embed_text or "실시간 스트리밍 중" in embed_text or "실시간 리모컨" in embed_text:
+                if interaction.guild is None:
+                    return
                 try:
                     import cogs.music
                     player = cogs.music.get_voice_player(self, interaction.guild)
@@ -1868,6 +1971,8 @@ class NorosiBot(commands.Bot):
                 or "서버 종합 통계" in embed_text
                 or "서버 통계" in embed_text
             ):
+                if interaction.guild is None:
+                    return
                 try:
                     from cogs.stats import ServerStatsDashboardView
                     data = core.get_cached_data()
@@ -1970,6 +2075,9 @@ class NorosiBot(commands.Bot):
 
     async def prepare_for_shutdown_or_restart(self, close_web: bool = True):
         """종료·재시작 직전에 통계·랭크 버퍼·스터디 음소거·공용 HTTP/웹서버·DB 저장을 안전하게 정리합니다."""
+        if getattr(self, "_shutdown_prep_done", False):
+            return
+        self._shutdown_prep_done = True
         try:
             stats_cog = self.get_cog("StatsCog")
             if stats_cog is not None and hasattr(stats_cog, "_flush_msg_stats"):
@@ -2039,7 +2147,7 @@ class NorosiBot(commands.Bot):
 
         if not self._commands_synced:
             self._commands_synced = True
-            asyncio.create_task(self._safe_startup_sync())
+            core.spawn_background_task(self._safe_startup_sync(), name="startup-slash-sync")
 
         def _migrate_legacy_bdays():
             with core._DATA_LOCK:
@@ -2056,7 +2164,7 @@ class NorosiBot(commands.Bot):
         except Exception as e:
             print(f"⚠️ [생일 레거시 이관 오류] {e}", flush=True)
 
-        asyncio.create_task(self.update_all_dday_channels())
+        core.spawn_background_task(self.update_all_dday_channels(), name="startup-dday-sync")
 
     async def on_guild_join(self, guild: discord.Guild):
         """새 디스코드 서버에 초대되었을 때 블랙리스트 확인 → 길드 명령어 캐시 정리 → 온보딩 안내 발송"""
@@ -2126,6 +2234,12 @@ class NorosiBot(commands.Bot):
             if last_renames is None:
                 last_renames = {}
                 self._dday_last_rename_ts = last_renames
+            if len(last_renames) > 500:
+                cutoff_ts = time.monotonic() - 86400.0
+                for old_cid in [k for k, v in last_renames.items() if v < cutoff_ts]:
+                    last_renames.pop(old_cid, None)
+                if len(last_renames) > 2000:
+                    last_renames.clear()
 
             alert_ch_id = core.as_dict(data.get("settings")).get("dday_alert_channel_id")
             alert_channel = await self.resolve_channel(alert_ch_id) if alert_ch_id else None
@@ -2211,7 +2325,8 @@ class NorosiBot(commands.Bot):
         if track_info.get("image"):
             embed.set_thumbnail(url=track_info["image"])
 
-        view = MusicRecommendView(track_info, self, prefs, is_morning=is_morning)
+        import cogs.music as _music_mod
+        view = _music_mod.MusicRecommendView(track_info, self, prefs, is_morning=is_morning)
         return embed, view
 
     @tasks.loop(time=datetime.time(hour=0, minute=0, tzinfo=core.KST))
@@ -2608,15 +2723,16 @@ class NorosiBot(commands.Bot):
                 raw_reminders = data.get("reminders")
                 reminders_snap = copy.deepcopy(raw_reminders) if isinstance(raw_reminders, list) else []
                 base_prefs_snap = copy.deepcopy(core.as_dict(data.get("music_prefs")) or core.DEFAULT_CONFIG["music_prefs"])
+                guild_prefs_snap = copy.deepcopy(core.as_dict(data.get("guild_music_prefs")))
                 dm_prefs_snap: dict[str, bool] = {}
                 for r in reminders_snap:
                     if isinstance(r, dict) and r.get("user_id"):
                         uk = str(r["user_id"])
                         if uk not in dm_prefs_snap:
                             dm_prefs_snap[uk] = core.is_user_personal_notify_enabled(data, uk, "dday")
-                return schedules_snap, reminders_snap, base_prefs_snap, dm_prefs_snap
+                return schedules_snap, reminders_snap, base_prefs_snap, guild_prefs_snap, dm_prefs_snap
 
-        schedules, reminders, base_prefs, dm_prefs_snap = await asyncio.to_thread(_snapshot_schedules)
+        schedules, reminders, base_prefs, guild_prefs_map, dm_prefs_snap = await asyncio.to_thread(_snapshot_schedules)
         if not schedules and not reminders:
             return
 
@@ -2629,7 +2745,13 @@ class NorosiBot(commands.Bot):
                 ch_id = sched.get("channel_id")
                 channel = await self.resolve_channel(ch_id) if ch_id else None
                 if channel:
+                    gid_s = str(getattr(getattr(channel, "guild", None), "id", 0) or sched.get("guild_id") or "")
+                    g_pref = guild_prefs_map.get(gid_s) if gid_s and isinstance(guild_prefs_map.get(gid_s), dict) else None
                     custom_prefs = copy.deepcopy(base_prefs)
+                    if g_pref:
+                        for pk in ("genre", "playlist_url", "platform"):
+                            if g_pref.get(pk) is not None:
+                                custom_prefs[pk] = g_pref[pk]
                     if sched.get("genre"):
                         custom_prefs["genre"] = sched["genre"]
                         custom_prefs["playlist_url"] = None
@@ -3404,16 +3526,18 @@ class NorosiBot(commands.Bot):
             m, s = divmod(rem, 60)
             lat = getattr(self, "latency", 0.0) or 0.0
             ping_ms = round(lat * 1000) if lat == lat else 0
-            rss_mb = "알 수 없음"
-            try:
-                with open("/proc/self/status", "r", encoding="utf-8") as sf:
-                    for ln in sf:
-                        if ln.startswith("VmRSS:"):
-                            kb = int(ln.split()[1])
-                            rss_mb = f"{kb / 1024:.1f} MB"
-                            break
-            except Exception:
-                pass
+            def _read_rss_mb_sync() -> str:
+                try:
+                    with open("/proc/self/status", "r", encoding="utf-8") as sf:
+                        for ln in sf:
+                            if ln.startswith("VmRSS:"):
+                                kb = int(ln.split()[1])
+                                return f"{kb / 1024:.1f} MB"
+                except Exception:
+                    pass
+                return "알 수 없음"
+
+            rss_mb = await asyncio.to_thread(_read_rss_mb_sync)
             cached = core.get_cached_data_ro()
             maint = core.get_maintenance_mode(cached)
             loops_info = (
@@ -4368,7 +4492,8 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
 
     changed_files: list[str] = pull_info["changed_files"]
     reqs_touched = "requirements.txt" in changed_files
-    bot_py_touched = ("bot.py" in changed_files) or reqs_touched
+    bot_py_touched = ("bot.py" in changed_files) or ("core.py" in changed_files) or reqs_touched
+    need_restart = force_restart or bot_py_touched
     pip_status_line = ""
     if reqs_touched:
         def _pip_install_sync() -> tuple[int, str]:
@@ -4397,12 +4522,15 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
     except Exception:
         pass
     bot._hot_reload_in_progress = True
+    global _VERSION_ENTRIES_CACHE
+    _VERSION_ENTRIES_CACHE = None
     reloaded_cores: list[str] = []
     reloaded_cogs: list[str] = []
     failed_cogs: list[str] = []
     try:
         for mod_name in (
             "core",
+            "chat_archive_core",
             "rank_core",
             "economy_core",
             "genshin_core",
@@ -4418,7 +4546,11 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
             "community_core",
             "version_info",
         ):
-            if mod_name in sys.modules and (not changed_files or f"{mod_name}.py" in changed_files or mod_name != "core"):
+            should_reload_mod = (
+                mod_name in sys.modules
+                and (not changed_files or f"{mod_name}.py" in changed_files or ("core.py" in changed_files and mod_name != "core"))
+            )
+            if should_reload_mod:
                 try:
                     if mod_name == "core":
                         if hasattr(core, "flush_and_wait_persist"):
@@ -4437,7 +4569,17 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
                             "_OPS_ACTIVE_USERS",
                             "_OPS_RECENT_ERRORS",
                             "_OPS_HYDRATED_FROM_DB",
+                            "_OPS_DIRTY",
                             "_OPS_LOCK",
+                            "_PERSIST_Dirty",
+                            "_PERSIST_WORKER_RUNNING",
+                            "_PERSIST_THREAD",
+                            "_SAVE_GENERATION",
+                            "_LAST_FB_PUT_GEN",
+                            "_VOICE_STREAM_CACHE",
+                            "_VOICE_STREAM_CACHE_LOCK",
+                            "PROSEKA_KR_CARDS",
+                            "PROSEKA_KR_COSTUMES",
                             "ACTIVE_POMODORO_TASKS",
                             "ACTIVE_HARDCORE_STUDY_TASKS",
                             "GACHA_GLOBAL_COOLDOWN",
@@ -4449,15 +4591,31 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
                         saved_owner_id = getattr(core, "BOT_OWNER_ID", 0)
                         saved_runtime_owners = set(getattr(core, "_RUNTIME_OWNER_IDS", set()))
                         importlib.reload(sys.modules[mod_name])
+                        new_pool = getattr(core, "_THUMB_FETCH_POOL", None)
+                        old_pool = saved_map.get("_THUMB_FETCH_POOL")
+                        if new_pool is not None and old_pool is not None and new_pool is not old_pool:
+                            try:
+                                new_pool.shutdown(wait=False)
+                            except Exception:
+                                pass
                         for attr_name, attr_val in saved_map.items():
                             setattr(core, attr_name, attr_val)
                         if saved_registry:
-                            core.SAFE_VIEW_REGISTRY.update(saved_registry)
+                            for r_k, r_cls in saved_registry.items():
+                                core.SAFE_VIEW_REGISTRY.setdefault(r_k, r_cls)
                         if saved_owner_id:
                             core.register_bot_owner_ids(saved_owner_id)
                         if saved_runtime_owners:
                             core.register_bot_owner_ids(*saved_runtime_owners)
                     else:
+                        if mod_name == "sns_embed_core":
+                            old_sns = sys.modules.get("sns_embed_core")
+                            close_fn = getattr(old_sns, "close_sns_http_session", None)
+                            if callable(close_fn):
+                                try:
+                                    await close_fn()
+                                except Exception:
+                                    pass
                         importlib.reload(sys.modules[mod_name])
                     if f"{mod_name}.py" in changed_files:
                         reloaded_cores.append(mod_name)
@@ -4479,7 +4637,8 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
         except Exception:
             pass
     finally:
-        bot._hot_reload_in_progress = False
+        if not need_restart:
+            bot._hot_reload_in_progress = False
 
     # 핫리로드 후 기존 ViewStore(_views 및 _synced_message_views)에 남은 구버전 View를 정리하고 전역 지속 View를 최신 클래스로 재등록
     bot.refresh_views_after_reload()
@@ -4510,9 +4669,8 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
     if failed_cogs:
         desc_lines.append("⚠️ **일부 모듈 리로드 오류:**\n" + "\n".join(failed_cogs[:5]))
 
-    need_restart = force_restart or bot_py_touched
     if need_restart:
-        desc_lines.append("\n🔄 **`bot.py` 본체 변경(또는 재시작 옵션)이 감지되어 잠시 후 봇 프로세스를 자동 재기동합니다.**")
+        desc_lines.append("\n🔄 **`bot.py`/`core.py` 본체 변경(또는 재시작 옵션)이 감지되어 잠시 후 봇 프로세스를 자동 재기동합니다.**")
 
     embed = discord.Embed(
         title="🚀 norosi GitHub 업데이트 반영 완료",
@@ -4766,7 +4924,7 @@ class OwnerVersionChangelogView(core.SafeView):
             "━━━━━━━━━━━━━━━━",
         ]
         added = cur.get("added") or []
-        changed = cur.get("changed") or []
+        changed = list(cur.get("changed") or []) + list(cur.get("improved") or [])
         fixed = cur.get("fixed") or []
         sec = cur.get("security") or []
         if added:
@@ -4936,7 +5094,7 @@ def build_user_update_notice_text(entries: list[dict], count: int | None = 1) ->
                 _push(user_added, seen_added, x)
             for x in (u_notes.get("fixed") or []):
                 _push(user_fixed, seen_fixed, x)
-            for x in (u_notes.get("changed") or []):
+            for x in list(u_notes.get("changed") or []) + list(u_notes.get("improved") or []):
                 _push(user_changed, seen_changed, x)
             continue
         if isinstance(u_notes, list) and u_notes:
@@ -4949,7 +5107,7 @@ def build_user_update_notice_text(entries: list[dict], count: int | None = 1) ->
             _push(user_added, seen_added, _humanize_changelog_line(x))
         for x in (ent.get("fixed") or []):
             _push(user_fixed, seen_fixed, _humanize_changelog_line(x))
-        for x in (ent.get("changed") or []):
+        for x in list(ent.get("changed") or []) + list(ent.get("improved") or []):
             _push(user_changed, seen_changed, _humanize_changelog_line(x))
 
     lines: list[str] = ["## 📢 norosi 업데이트 안내"]
@@ -6925,12 +7083,16 @@ async def on_guild_remove(guild: discord.Guild):
                 if isinstance(lot, dict) and isinstance(lot.get("announce_channels"), dict) and gid_str in lot["announce_channels"]:
                     lot["announce_channels"].pop(gid_str, None)
                     changed = True
+                arch_cfg = core.as_dict(d.get("chat_archive_configs")).get(gid_str)
+                if isinstance(arch_cfg, dict) and arch_cfg.get("enabled"):
+                    arch_cfg["enabled"] = False
+                    changed = True
                 if changed:
                     core.save_data(d)
 
         await asyncio.to_thread(_deactivate_removed_guild)
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"⚠️ [on_guild_remove 정리 예외] {getattr(guild, 'id', 0)}: {e}", flush=True)
 
 
 # ==========================================
@@ -7115,14 +7277,11 @@ async def main():
             return
         stop_requested = True
         print(f"🛑 [{sig_name}] 종료 시그널 수신 — 안전 종료 및 데이터 플러시를 시작합니다...", flush=True)
-        try:
-            loop.create_task(bot.prepare_for_shutdown_or_restart(close_web=True))
-        except Exception:
-            pass
-        try:
-            loop.create_task(bot.close())
-        except Exception:
-            pass
+        async def _graceful_stop():
+            await bot.prepare_for_shutdown_or_restart(close_web=True)
+            await bot.close()
+
+        core.spawn_background_task(_graceful_stop(), name=f"shutdown-{sig_name}")
 
     for _sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None)):
         if _sig is None:
@@ -7237,7 +7396,7 @@ async def main():
         if not cleaned_for_exit:
             await _cleanup_bot_session(recreate_session=False)
         try:
-            core.flush_and_wait_persist(timeout=5.0)
+            await asyncio.to_thread(core.flush_and_wait_persist, 5.0)
         except Exception:
             pass
         if getattr(bot, "_web_runner", None) is not None:

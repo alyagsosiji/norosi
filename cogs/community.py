@@ -475,6 +475,33 @@ async def _send_sticky_via_webhook(
     return None, mode
 
 
+_STICKY_CHANNEL_LOCKS: dict[int, asyncio.Lock] = {}
+_STICKY_DELAY_TASKS: dict[int, asyncio.Task] = {}
+_TEMP_VOICE_GUILD_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+def _get_sticky_channel_lock(channel_id: int) -> asyncio.Lock:
+    lock = _STICKY_CHANNEL_LOCKS.get(channel_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _STICKY_CHANNEL_LOCKS[channel_id] = lock
+    return lock
+
+
+def _cancel_sticky_delay_task(channel_id: int) -> None:
+    prev = _STICKY_DELAY_TASKS.pop(channel_id, None)
+    if prev and not prev.done():
+        prev.cancel()
+
+
+def _get_temp_voice_guild_lock(guild_id: int) -> asyncio.Lock:
+    lock = _TEMP_VOICE_GUILD_LOCKS.get(guild_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _TEMP_VOICE_GUILD_LOCKS[guild_id] = lock
+    return lock
+
+
 async def _delete_sticky_message(
     channel: discord.abc.Messageable,
     message_id: int,
@@ -721,74 +748,78 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
         elif parsed_dl == 0 and eff_mode in ("delay", "both"):
             eff_mode = "count"
 
-        def _get_prev_id():
-            with core._DATA_LOCK:
-                d = core.load_data()
-                prev = community_core.get_sticky_config(d, guild_id, channel_id)
-                return prev.get("last_message_id") if prev else None
+        _cancel_sticky_delay_task(channel_id)
+        async with _get_sticky_channel_lock(channel_id):
+            _cancel_sticky_delay_task(channel_id)
 
-        prev_msg_id = await asyncio.to_thread(_get_prev_id)
+            def _get_prev_id():
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    prev = community_core.get_sticky_config(d, guild_id, channel_id)
+                    return prev.get("last_message_id") if prev else None
 
-        preview_cfg = {
-            "title": (title_val or "").strip()[:120],
-            "content": (content_val or "").strip()[:1800],
-            "color": self.color if self.color in community_core.STICKY_COLOR_MAP else "gold",
-            "use_embed": self.use_embed,
-            "interval": parsed_iv,
-            "delay_sec": parsed_dl,
-            "trigger_mode": eff_mode,
-        }
-        posted, delivery_mode = await _send_sticky_via_webhook(
-            self.channel,
-            preview_cfg,
-            guild=interaction.guild,
-            bot=getattr(interaction, "client", None),
-            emit_perm_notice=False,
-        )
-        if posted is None:
-            if delivery_mode == "blocked_permission":
-                err_msg = (
-                    f"❌ {self.channel.mention} 채널에서 전용 웹훅 **무로시** 명의로 고정 메시지를 보낼 수 없습니다.\n"
-                    "• 자동 고정 메시지는 봇 기본 계정으로 대체 전송하지 않습니다.\n"
-                    "• 해당 채널(또는 서버 역할)에서 봇에게 **웹훅 관리** (`Manage Webhooks`) 권한을 부여한 뒤 다시 시도해 주세요."
-                )
-            else:
-                err_msg = f"❌ {self.channel.mention} 채널의 **무로시** 웹훅으로 고정 메시지를 전송하지 못했습니다. 잠시 후 다시 시도해 주세요."
-            await interaction.followup.send(err_msg, ephemeral=True)
-            return
+            prev_msg_id = await asyncio.to_thread(_get_prev_id)
 
-        if prev_msg_id and int(prev_msg_id) != int(posted.id):
-            await _delete_sticky_message(
+            preview_cfg = {
+                "title": (title_val or "").strip()[:120],
+                "content": (content_val or "").strip()[:1800],
+                "color": self.color if self.color in community_core.STICKY_COLOR_MAP else "gold",
+                "use_embed": self.use_embed,
+                "interval": parsed_iv,
+                "delay_sec": parsed_dl,
+                "trigger_mode": eff_mode,
+            }
+            posted, delivery_mode = await _send_sticky_via_webhook(
                 self.channel,
-                int(prev_msg_id),
+                preview_cfg,
                 guild=interaction.guild,
                 bot=getattr(interaction, "client", None),
+                emit_perm_notice=False,
             )
+            if posted is None:
+                if delivery_mode == "blocked_permission":
+                    err_msg = (
+                        f"❌ {self.channel.mention} 채널에서 전용 웹훅 **무로시** 명의로 고정 메시지를 보낼 수 없습니다.\n"
+                        "• 자동 고정 메시지는 봇 기본 계정으로 대체 전송하지 않습니다.\n"
+                        "• 해당 채널(또는 서버 역할)에서 봇에게 **웹훅 관리** (`Manage Webhooks`) 권한을 부여한 뒤 다시 시도해 주세요."
+                    )
+                else:
+                    err_msg = f"❌ {self.channel.mention} 채널의 **무로시** 웹훅으로 고정 메시지를 전송하지 못했습니다. 잠시 후 다시 시도해 주세요."
+                await interaction.followup.send(err_msg, ephemeral=True)
+                return
 
-        def _save_sticky():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                cfg = community_core.set_sticky_config(
-                    data,
-                    guild_id,
-                    channel_id,
-                    title_val,
-                    content_val,
-                    color=self.color,
-                    use_embed=self.use_embed,
-                    interval=parsed_iv,
-                    delay_sec=parsed_dl,
-                    trigger_mode=eff_mode,
-                    cooldown_sec=self.cooldown_sec,
-                    updated_by=interaction.user.id,
-                    last_message_id=posted.id,
+            if prev_msg_id and int(prev_msg_id) != int(posted.id):
+                await _delete_sticky_message(
+                    self.channel,
+                    int(prev_msg_id),
+                    guild=interaction.guild,
+                    bot=getattr(interaction, "client", None),
                 )
-                cfg["last_posted_ts"] = time.time()
-                cfg["enabled"] = True
-                core.save_data(data)
-                return dict(cfg)
 
-        cfg = await asyncio.to_thread(_save_sticky)
+            def _save_sticky():
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    cfg = community_core.set_sticky_config(
+                        data,
+                        guild_id,
+                        channel_id,
+                        title_val,
+                        content_val,
+                        color=self.color,
+                        use_embed=self.use_embed,
+                        interval=parsed_iv,
+                        delay_sec=parsed_dl,
+                        trigger_mode=eff_mode,
+                        cooldown_sec=self.cooldown_sec,
+                        updated_by=interaction.user.id,
+                        last_message_id=posted.id,
+                    )
+                    cfg["last_posted_ts"] = time.time()
+                    cfg["enabled"] = True
+                    core.save_data(data)
+                    return dict(cfg)
+
+            cfg = await asyncio.to_thread(_save_sticky)
         fmt_badge = (
             f"🪪 임베드 (`{community_core.STICKY_COLOR_LABELS.get(cfg['color'], cfg['color'])}`)"
             if cfg.get("use_embed", True)
@@ -849,9 +880,33 @@ class StickyDetailConfigView(core.SafeView):
         self.cfg: dict = dict(cfg) if isinstance(cfg, dict) else {}
         self._refresh_components()
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        self._ensure_context(interaction)
+        self._refresh_components()
+
     def _ensure_context(self, interaction: discord.Interaction) -> bool:
         if self.guild is None:
             self.guild = interaction.guild
+        if self.channel is None and self.guild is not None:
+            try:
+                compat = core.wrap_v2_compat_interaction(interaction)
+                msg = getattr(compat, "message", None)
+                text_blobs: list[str] = []
+                if msg is not None:
+                    if getattr(msg, "content", None):
+                        text_blobs.append(str(msg.content))
+                    for emb in getattr(msg, "embeds", None) or []:
+                        if getattr(emb, "description", None):
+                            text_blobs.append(str(emb.description))
+                for blob in text_blobs:
+                    m = re.search(r"대상 채널:\*\*\s*<#(\d+)>", blob) or re.search(r"<#(\d+)>", blob)
+                    if m:
+                        found_ch = self.guild.get_channel_or_thread(int(m.group(1)))
+                        if isinstance(found_ch, (discord.TextChannel, discord.Thread)):
+                            self.channel = found_ch
+                            break
+            except Exception:
+                pass
         if self.channel is None and isinstance(interaction.channel, (discord.TextChannel, discord.Thread)):
             self.channel = interaction.channel
         if not self.cfg and self.guild and self.channel:
@@ -1001,45 +1056,82 @@ class StickyDetailConfigView(core.SafeView):
         guild_id = self.guild.id
         channel_id = self.channel.id
 
-        def _mutate():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                cur = community_core.get_sticky_config(data, guild_id, channel_id)
-                if not cur:
-                    return None
+        _cancel_sticky_delay_task(channel_id)
+        async with _get_sticky_channel_lock(channel_id):
+            _cancel_sticky_delay_task(channel_id)
+
+            def _mutate():
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    cur = community_core.get_sticky_config(data, guild_id, channel_id)
+                    if not cur:
+                        return None, False
+                    prev_use_embed = bool(cur.get("use_embed", True))
+                    for k, v in updates.items():
+                        cur[k] = v
+                    if cur.get("trigger_mode") in ("delay", "both") and int(cur.get("delay_sec", 0) or 0) <= 0:
+                        cur["delay_sec"] = 5
+                    cur["updated_by"] = interaction.user.id
+                    cur["updated_at"] = datetime.datetime.now(core.KST).isoformat()
+                    core.save_data(data)
+                    return dict(cur), (prev_use_embed != bool(cur.get("use_embed", True)))
+
+            updated, flipped_embed = await asyncio.to_thread(_mutate)
+            if not updated:
                 for k, v in updates.items():
-                    cur[k] = v
-                if cur.get("trigger_mode") in ("delay", "both") and int(cur.get("delay_sec", 0) or 0) <= 0:
-                    cur["delay_sec"] = 5
-                cur["updated_by"] = interaction.user.id
-                cur["updated_at"] = datetime.datetime.now(core.KST).isoformat()
-                core.save_data(data)
-                return dict(cur)
+                    self.cfg[k] = v
+                self._refresh_components()
+                await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+                await core.safe_send_response(
+                    interaction,
+                    "ℹ️ 설정값을 미리 반영했습니다! `[내용작성]` 버튼을 눌러 고정 메시지 본문을 등록해 주세요.",
+                    ephemeral=True,
+                )
+                return
 
-        updated = await asyncio.to_thread(_mutate)
-        if not updated:
-            for k, v in updates.items():
-                self.cfg[k] = v
+            self.cfg = updated
             self._refresh_components()
-            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
-            await core.safe_send_response(
-                interaction,
-                "ℹ️ 설정값을 미리 반영했습니다! `[내용작성]` 버튼을 눌러 고정 메시지 본문을 등록해 주세요.",
-                ephemeral=True,
-            )
-            return
+            # V2 <-> 일반 텍스트 전환 시 Discord는 인플레이스 편집을 거부하므로 삭제 후 재게시
+            if flipped_embed and self.channel:
+                old_mid = updated.get("last_message_id")
+                posted, _mode = await _send_sticky_via_webhook(
+                    self.channel,
+                    updated,
+                    guild=self.guild,
+                    bot=getattr(interaction, "client", None),
+                    emit_perm_notice=False,
+                )
+                if posted is not None:
+                    if old_mid and int(old_mid) != int(posted.id):
+                        await _delete_sticky_message(
+                            self.channel,
+                            int(old_mid),
+                            guild=self.guild,
+                            bot=getattr(interaction, "client", None),
+                        )
 
-        self.cfg = updated
-        self._refresh_components()
-        # 색상 또는 임베드 사용 여부 변경 시 채널에 게시된 현재 고정 메시지도 즉시 갱신 (웹훅 우선)
-        if ("color" in updates or "use_embed" in updates) and updated.get("last_message_id") and self.channel:
-            await _edit_sticky_message(
-                self.channel,
-                int(updated["last_message_id"]),
-                updated,
-                guild=self.guild,
-                bot=getattr(interaction, "client", None),
-            )
+                    def _save_new_mid():
+                        with core._DATA_LOCK:
+                            d = core.load_data()
+                            c = community_core.get_sticky_config(d, guild_id, channel_id)
+                            if c:
+                                c["last_message_id"] = posted.id
+                                c["last_posted_ts"] = time.time()
+                                core.save_data(d)
+                                return dict(c)
+                            return None
+
+                    refreshed = await asyncio.to_thread(_save_new_mid)
+                    if refreshed:
+                        self.cfg = refreshed
+            elif "color" in updates and updated.get("last_message_id") and self.channel:
+                await _edit_sticky_message(
+                    self.channel,
+                    int(updated["last_message_id"]),
+                    updated,
+                    guild=self.guild,
+                    bot=getattr(interaction, "client", None),
+                )
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
     @discord.ui.select(placeholder="⚙️ 갱신 작동 방식 선택 (개수 기준 / 초 뒤 대기 / 복합)...", row=0)
@@ -1124,22 +1216,26 @@ class StickyDetailConfigView(core.SafeView):
         guild_id = self.guild.id
         channel_id = self.channel.id
 
-        def _rem():
-            with core._DATA_LOCK:
-                d = core.load_data()
-                removed = community_core.remove_sticky_config(d, guild_id, channel_id)
-                if removed:
-                    core.save_data(d)
-                return removed
+        _cancel_sticky_delay_task(channel_id)
+        async with _get_sticky_channel_lock(channel_id):
+            _cancel_sticky_delay_task(channel_id)
 
-        removed = await asyncio.to_thread(_rem)
-        if removed and removed.get("last_message_id"):
-            await _delete_sticky_message(
-                self.channel,
-                int(removed["last_message_id"]),
-                guild=self.guild,
-                bot=getattr(interaction, "client", None),
-            )
+            def _rem():
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    removed = community_core.remove_sticky_config(d, guild_id, channel_id)
+                    if removed:
+                        core.save_data(d)
+                    return removed
+
+            removed = await asyncio.to_thread(_rem)
+            if removed and removed.get("last_message_id"):
+                await _delete_sticky_message(
+                    self.channel,
+                    int(removed["last_message_id"]),
+                    guild=self.guild,
+                    bot=getattr(interaction, "client", None),
+                )
         self.cfg = {}
         self._refresh_components()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
@@ -2046,7 +2142,8 @@ def _build_temp_voice_panel_embed(
         color=discord.Color.from_rgb(88, 101, 242),
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text="방장 전용 리모컨")
+    ch_id_tag = f" · VC:{channel.id}" if channel is not None else ""
+    embed.set_footer(text=f"방장 전용 리모컨{ch_id_tag}")
     return embed
 
 
@@ -2273,6 +2370,33 @@ class TempVoiceControlView(core.SafeView):
     def __init__(self, channel_id: int = 0):
         super().__init__(timeout=None)
         self.channel_id = int(channel_id or 0)
+
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if self.channel_id:
+            return
+        if isinstance(interaction.channel, discord.VoiceChannel):
+            self.channel_id = interaction.channel.id
+            return
+        try:
+            compat = core.wrap_v2_compat_interaction(interaction)
+            msg = getattr(compat, "message", None)
+            blobs: list[str] = []
+            if msg is not None:
+                if getattr(msg, "content", None):
+                    blobs.append(str(msg.content))
+                for emb in getattr(msg, "embeds", None) or []:
+                    ft = getattr(getattr(emb, "footer", None), "text", "") or ""
+                    if ft:
+                        blobs.append(str(ft))
+                    if getattr(emb, "description", None):
+                        blobs.append(str(emb.description))
+            for blob in blobs:
+                m = re.search(r"VC:(\d{15,22})", blob)
+                if m:
+                    self.channel_id = int(m.group(1))
+                    return
+        except Exception:
+            pass
 
     async def _check_owner_or_admin(
         self,
@@ -2940,35 +3064,36 @@ class TempVoiceSetupView(core.SafeView):
         await core.safe_defer(interaction)
         guild = interaction.guild
         guild_id = guild.id
-        data = await asyncio.to_thread(core.load_data)
-        cfg = community_core.get_temp_voice_config(data, guild_id)
-        active_rooms = dict(cfg.get("active_rooms") or {})
         cleaned_ids: list[int] = []
+        async with _get_temp_voice_guild_lock(guild_id):
+            data = await asyncio.to_thread(core.load_data)
+            cfg = community_core.get_temp_voice_config(data, guild_id)
+            active_rooms = dict(cfg.get("active_rooms") or {})
 
-        for ch_id_s in list(active_rooms.keys()):
-            ch_id = int(ch_id_s)
-            ch = guild.get_channel(ch_id)
-            if not isinstance(ch, discord.VoiceChannel):
-                cleaned_ids.append(ch_id)
-                continue
-            non_bots = [m for m in ch.members if not m.bot]
-            if len(non_bots) == 0 and not community_core.is_temp_voice_generator_channel(cfg, ch_id):
-                try:
-                    await ch.delete(reason="빈 임시 음성방 수동 정리")
-                except Exception:
-                    pass
-                cleaned_ids.append(ch_id)
+            for ch_id_s in list(active_rooms.keys()):
+                ch_id = int(ch_id_s)
+                ch = guild.get_channel(ch_id)
+                if not isinstance(ch, discord.VoiceChannel):
+                    cleaned_ids.append(ch_id)
+                    continue
+                non_bots = [m for m in ch.members if not m.bot]
+                if len(non_bots) == 0 and not community_core.is_temp_voice_generator_channel(cfg, ch_id):
+                    try:
+                        await ch.delete(reason="빈 임시 음성방 수동 정리")
+                    except Exception:
+                        pass
+                    cleaned_ids.append(ch_id)
 
-        def _commit_cleanup():
-            with core._DATA_LOCK:
-                d = core.load_data()
-                for cid in cleaned_ids:
-                    community_core.remove_temp_voice_room(d, guild_id, cid)
-                fresh = community_core.get_temp_voice_config(d, guild_id)
-                core.save_data(d)
-                return fresh
+            def _commit_cleanup():
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    for cid in cleaned_ids:
+                        community_core.remove_temp_voice_room(d, guild_id, cid)
+                    fresh = community_core.get_temp_voice_config(d, guild_id)
+                    core.save_data(d)
+                    return fresh
 
-        self.cfg = await asyncio.to_thread(_commit_cleanup)
+            self.cfg = await asyncio.to_thread(_commit_cleanup)
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         await interaction.followup.send(f"🧹 빈 임시 음성방 `{len(cleaned_ids)}개`를 정리했습니다.", ephemeral=True)
 
@@ -3192,6 +3317,20 @@ class EventRSVPView(core.SafeView):
         b_ping.callback = self._on_ping_going
         self.add_item(b_ping)
 
+    def _restore_from_message(self, interaction: discord.Interaction):
+        if not self.guild_id and interaction.guild is not None:
+            self.guild_id = interaction.guild.id
+        if not self.event_id and self.guild_id:
+            try:
+                d = core.get_cached_data_ro()
+                ev = self._resolve_event_sync(d, interaction)
+                if ev:
+                    self.event_id = str(ev.get("id") or "")
+                    self.disabled_rsvp = (str(ev.get("status") or "open") != "open")
+                    self._build_buttons()
+            except Exception:
+                pass
+
     def _resolve_event_sync(self, data: dict, interaction: discord.Interaction) -> Optional[dict]:
         gid = self.guild_id or (interaction.guild.id if interaction.guild else 0)
         if not gid:
@@ -3206,14 +3345,24 @@ class EventRSVPView(core.SafeView):
             if ev:
                 self.event_id = str(ev.get("id") or "")
                 return ev
-            for emb in getattr(msg, "embeds", []) or []:
-                ft = getattr(getattr(emb, "footer", None), "text", "") or ""
-                m = _EVENT_ID_FOOTER_RE.search(ft)
-                if m:
-                    ev = community_core.get_guild_event(data, gid, m.group(1))
-                    if ev:
-                        self.event_id = str(ev.get("id") or "")
-                        return ev
+            compat_msg = getattr(core.wrap_v2_compat_interaction(interaction), "message", msg) or msg
+            for candidate_msg in (msg, compat_msg):
+                for emb in getattr(candidate_msg, "embeds", []) or []:
+                    ft = getattr(getattr(emb, "footer", None), "text", "") or ""
+                    m = _EVENT_ID_FOOTER_RE.search(ft)
+                    if m:
+                        ev = community_core.get_guild_event(data, gid, m.group(1))
+                        if ev:
+                            self.event_id = str(ev.get("id") or "")
+                            return ev
+                raw_content = getattr(candidate_msg, "content", "") or ""
+                if raw_content:
+                    m = _EVENT_ID_FOOTER_RE.search(str(raw_content))
+                    if m:
+                        ev = community_core.get_guild_event(data, gid, m.group(1))
+                        if ev:
+                            self.event_id = str(ev.get("id") or "")
+                            return ev
         return None
 
     def _make_rsvp_cb(self, action: str):
@@ -3449,6 +3598,13 @@ class EventCreateModal(core.SafeModal, title="🗓️ 새 예약 이벤트 생�
         try:
             sent_msg = await core.send_v2(self.target_channel, embed=rsvp_embed, view=rsvp_view)
         except Exception as e:
+            def _rollback():
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    if community_core.delete_guild_event(d, interaction.guild.id, ev["id"]):
+                        core.save_data(d)
+
+            await asyncio.to_thread(_rollback)
             await interaction.followup.send(core.format_user_error(e, action="이벤트 신청표 게시"), ephemeral=True)
             return
 
@@ -4348,13 +4504,14 @@ def _build_countdown_card_embed(timer: dict) -> discord.Embed:
         title = f"⏳ {title_raw}"
         color = 0x5865F2
         now_ts = int(time.time())
-        start_ts = 0
-        raw_created = str(timer.get("created_at") or "")
-        if raw_created:
-            try:
-                start_ts = int(datetime.datetime.fromisoformat(raw_created).timestamp())
-            except Exception:
-                start_ts = 0
+        start_ts = int(timer.get("created_ts") or 0)
+        if start_ts <= 0:
+            raw_created = str(timer.get("created_at") or "")
+            if raw_created:
+                try:
+                    start_ts = int(datetime.datetime.fromisoformat(raw_created).timestamp())
+                except Exception:
+                    start_ts = 0
         if start_ts <= 0 or start_ts >= target_ts:
             start_ts = max(1, target_ts - 3600)
         total_span = max(1, target_ts - start_ts)
@@ -5058,11 +5215,12 @@ class CommunityCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
-        self._sticky_locks: dict[int, asyncio.Lock] = {}
-        self._sticky_delay_tasks: dict[int, asyncio.Task] = {}
+        self._sticky_locks: dict[int, asyncio.Lock] = _STICKY_CHANNEL_LOCKS
+        self._sticky_delay_tasks: dict[int, asyncio.Task] = _STICKY_DELAY_TASKS
         self._raid_locks: dict[int, asyncio.Lock] = {}
-        self._temp_voice_locks: dict[int, asyncio.Lock] = {}
+        self._temp_voice_locks: dict[int, asyncio.Lock] = _TEMP_VOICE_GUILD_LOCKS
         self._temp_voice_user_cd: dict[tuple[int, int], float] = {}
+        self._temp_voice_swept_on_ready: bool = False
         self._last_sticky_post_ts: dict[int, float] = {}
         self._sticky_msg_counts: dict[int, int] = {}
         self._last_raid_alert_ts: dict[int, float] = {}
@@ -5071,6 +5229,47 @@ class CommunityCog(commands.Cog):
         self._processed_link_msgs: OrderedDict[int, float] = OrderedDict()
         self._clean_link_messages: OrderedDict[int, int] = OrderedDict()
         self._deleting_clean_link_msgs: set[int] = set()
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        if self._temp_voice_swept_on_ready:
+            return
+        self._temp_voice_swept_on_ready = True
+        try:
+            data = await asyncio.to_thread(core.load_data)
+            for guild in list(self.bot.guilds):
+                cfg = community_core.get_temp_voice_config(data, guild.id)
+                active_rooms = dict(cfg.get("active_rooms") or {})
+                if not active_rooms:
+                    continue
+                async with self._get_temp_voice_lock(guild.id):
+                    cleaned_ids: list[int] = []
+                    for ch_id_s in list(active_rooms.keys()):
+                        if not str(ch_id_s).isdigit():
+                            continue
+                        ch_id = int(ch_id_s)
+                        ch = guild.get_channel(ch_id)
+                        if not isinstance(ch, discord.VoiceChannel):
+                            cleaned_ids.append(ch_id)
+                            continue
+                        non_bots = [m for m in ch.members if not m.bot]
+                        if len(non_bots) == 0 and not community_core.is_temp_voice_generator_channel(cfg, ch_id):
+                            try:
+                                await ch.delete(reason="봇 재시작 후 빈 임시 음성방 자동 정리")
+                            except Exception:
+                                pass
+                            cleaned_ids.append(ch_id)
+                    if cleaned_ids:
+                        def _commit_ready_sweep(gid=guild.id, cids=cleaned_ids):
+                            with core._DATA_LOCK:
+                                d = core.load_data()
+                                for cid in cids:
+                                    community_core.remove_temp_voice_room(d, gid, cid)
+                                core.save_data(d)
+
+                        await asyncio.to_thread(_commit_ready_sweep)
+        except Exception:
+            pass
 
     async def cog_load(self):
         if not self.event_reminder_loop.is_running():
@@ -5185,8 +5384,19 @@ class CommunityCog(commands.Cog):
 
             due_list = await asyncio.to_thread(_collect)
             for ev, kind in due_list:
-                ch = self.bot.get_channel(int(ev.get("channel_id") or 0))
-                if not ch:
+                cid = int(ev.get("channel_id") or 0)
+                gid = int(ev.get("guild_id") or 0)
+                ch = self.bot.get_channel(cid) if cid else None
+                if ch is None and gid and cid:
+                    g = self.bot.get_guild(gid)
+                    if g is not None:
+                        ch = g.get_channel_or_thread(cid)
+                if ch is None and cid:
+                    try:
+                        ch = await self.bot.fetch_channel(cid)
+                    except Exception:
+                        ch = None
+                if not ch or not hasattr(ch, "send"):
                     continue
                 going = community_core._normalize_uid_list(ev.get("going"))
                 mentions = " ".join(f"<@{u}>" for u in going[:25]) if going else f"<@{ev.get('host_id')}>"
@@ -5211,7 +5421,14 @@ class CommunityCog(commands.Cog):
     async def _before_event_reminder_loop(self):
         await self.bot.wait_until_ready()
 
-    async def _execute_sticky_repost(self, channel: discord.abc.Messageable, guild_id: int, channel_id: int):
+    async def _execute_sticky_repost(
+        self,
+        channel: discord.abc.Messageable,
+        guild_id: int,
+        channel_id: int,
+        *,
+        from_delay: bool = False,
+    ):
         lock = self._get_sticky_lock(channel_id)
         async with lock:
             def _prepare():
@@ -5225,6 +5442,21 @@ class CommunityCog(commands.Cog):
             cfg_snapshot, old_msg_id = await asyncio.to_thread(_prepare)
             if not cfg_snapshot:
                 return
+
+            # 락 내부에서 쿨다운/카운트 재검증 (동시 메시지 레이스로 인한 중복 게시 방지)
+            mode = str(cfg_snapshot.get("trigger_mode") or "count")
+            interval = max(1, int(cfg_snapshot.get("interval", 1) or 1))
+            cd = max(2, int(cfg_snapshot.get("cooldown_sec", 3) or 3))
+            now_m = time.monotonic()
+            last_m = self._last_sticky_post_ts.get(channel_id, 0.0)
+            if last_m and (now_m - last_m) < cd:
+                rem = max(0.5, cd - (now_m - last_m))
+                self._schedule_delayed_sticky(channel, guild_id, channel_id, rem)
+                return
+            if not from_delay and channel_id in self._sticky_msg_counts:
+                need_cnt = 1 if mode == "delay" else interval
+                if self._sticky_msg_counts.get(channel_id, 0) < need_cnt:
+                    return
 
             posted, _mode = await _send_sticky_via_webhook(
                 channel,
@@ -5251,29 +5483,38 @@ class CommunityCog(commands.Cog):
                     data = core.load_data()
                     cfg = community_core.get_sticky_config(data, guild_id, channel_id)
                     if not cfg or not cfg.get("enabled", True):
-                        return
+                        return False
                     cfg["last_message_id"] = posted.id
                     cfg["msg_count"] = 0
                     cfg["last_posted_ts"] = time.time()
                     core.save_data(data)
+                    return True
 
-            await asyncio.to_thread(_commit)
+            committed = await asyncio.to_thread(_commit)
+            if not committed:
+                # 전송 도중 고정 메시지가 해제 또는 비활성화되었다면 방금 올린 메시지를 즉시 정리
+                await _delete_sticky_message(
+                    channel,
+                    int(posted.id),
+                    guild=getattr(channel, "guild", None),
+                    bot=self.bot,
+                )
 
     def _schedule_delayed_sticky(self, channel: discord.abc.Messageable, guild_id: int, channel_id: int, wait_sec: float):
-        prev_task = self._sticky_delay_tasks.pop(channel_id, None)
-        if prev_task and not prev_task.done():
-            prev_task.cancel()
+        _cancel_sticky_delay_task(channel_id)
 
         async def _runner():
             try:
                 await asyncio.sleep(max(0.5, float(wait_sec)))
-                await self._execute_sticky_repost(channel, guild_id, channel_id)
+                await self._execute_sticky_repost(channel, guild_id, channel_id, from_delay=True)
             except asyncio.CancelledError:
                 pass
             except Exception:
                 pass
 
-        self._sticky_delay_tasks[channel_id] = asyncio.create_task(_runner())
+        self._sticky_delay_tasks[channel_id] = core.spawn_background_task(
+            _runner(), name=f"sticky_delay:{channel_id}"
+        )
 
     def _get_sticky_lock(self, channel_id: int) -> asyncio.Lock:
         lock = self._sticky_locks.get(channel_id)
@@ -5373,76 +5614,80 @@ class CommunityCog(commands.Cog):
         guild_id = interaction.guild.id
         channel_id = target_ch.id
 
-        def _get_prev_state():
-            with core._DATA_LOCK:
-                d = core.load_data()
-                prev = community_core.get_sticky_config(d, guild_id, channel_id)
-                if not prev:
-                    return None, True
-                return prev.get("last_message_id"), bool(prev.get("use_embed", True))
+        _cancel_sticky_delay_task(channel_id)
+        async with self._get_sticky_lock(channel_id):
+            _cancel_sticky_delay_task(channel_id)
 
-        prev_msg_id, prev_use_embed = await asyncio.to_thread(_get_prev_state)
-        eff_use_embed = use_embed_opt if use_embed_opt is not None else prev_use_embed
+            def _get_prev_state():
+                with core._DATA_LOCK:
+                    d = core.load_data()
+                    prev = community_core.get_sticky_config(d, guild_id, channel_id)
+                    if not prev:
+                        return None, True
+                    return prev.get("last_message_id"), bool(prev.get("use_embed", True))
 
-        preview_cfg = {
-            "title": (제목 or "").strip()[:120],
-            "content": (내용 or "").strip()[:1800],
-            "color": color_val if color_val in community_core.STICKY_COLOR_MAP else "gold",
-            "use_embed": eff_use_embed,
-            "interval": max(1, min(100, int(interval_val or 1))),
-        }
-        posted, delivery_mode = await _send_sticky_via_webhook(
-            target_ch,
-            preview_cfg,
-            guild=interaction.guild,
-            bot=self.bot,
-            emit_perm_notice=False,
-        )
-        if posted is None:
-            if delivery_mode == "blocked_permission":
-                err_msg = (
-                    f"❌ {target_ch.mention} 채널에서 전용 웹훅 **무로시** 명의로 고정 메시지를 보낼 수 없습니다.\n"
-                    "• 자동 고정 메시지는 봇 기본 계정으로 대체 전송하지 않습니다.\n"
-                    "• 해당 채널(또는 서버 역할)에서 봇에게 **웹훅 관리** (`Manage Webhooks`) 권한을 부여한 뒤 다시 시도해 주세요."
-                )
-            else:
-                err_msg = f"❌ {target_ch.mention} 채널의 **무로시** 웹훅으로 고정 메시지를 전송하지 못했습니다. 잠시 후 다시 시도해 주세요."
-            await interaction.followup.send(err_msg, ephemeral=True)
-            return
+            prev_msg_id, prev_use_embed = await asyncio.to_thread(_get_prev_state)
+            eff_use_embed = use_embed_opt if use_embed_opt is not None else prev_use_embed
 
-        if prev_msg_id and int(prev_msg_id) != int(posted.id):
-            await _delete_sticky_message(
+            preview_cfg = {
+                "title": (제목 or "").strip()[:120],
+                "content": (내용 or "").strip()[:1800],
+                "color": color_val if color_val in community_core.STICKY_COLOR_MAP else "gold",
+                "use_embed": eff_use_embed,
+                "interval": max(1, min(100, int(interval_val or 1))),
+            }
+            posted, delivery_mode = await _send_sticky_via_webhook(
                 target_ch,
-                int(prev_msg_id),
+                preview_cfg,
                 guild=interaction.guild,
                 bot=self.bot,
+                emit_perm_notice=False,
             )
+            if posted is None:
+                if delivery_mode == "blocked_permission":
+                    err_msg = (
+                        f"❌ {target_ch.mention} 채널에서 전용 웹훅 **무로시** 명의로 고정 메시지를 보낼 수 없습니다.\n"
+                        "• 자동 고정 메시지는 봇 기본 계정으로 대체 전송하지 않습니다.\n"
+                        "• 해당 채널(또는 서버 역할)에서 봇에게 **웹훅 관리** (`Manage Webhooks`) 권한을 부여한 뒤 다시 시도해 주세요."
+                    )
+                else:
+                    err_msg = f"❌ {target_ch.mention} 채널의 **무로시** 웹훅으로 고정 메시지를 전송하지 못했습니다. 잠시 후 다시 시도해 주세요."
+                await interaction.followup.send(err_msg, ephemeral=True)
+                return
 
-        self._last_sticky_post_ts[target_ch.id] = time.monotonic()
-        self._sticky_msg_counts[target_ch.id] = 0
-
-        def _save_sticky():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                cfg = community_core.set_sticky_config(
-                    data,
-                    guild_id,
-                    channel_id,
-                    제목 or "",
-                    내용,
-                    color=color_val,
-                    use_embed=eff_use_embed,
-                    interval=interval_val,
-                    delay_sec=delay_val,
-                    trigger_mode=mode_val,
-                    updated_by=interaction.user.id,
-                    last_message_id=posted.id,
+            if prev_msg_id and int(prev_msg_id) != int(posted.id):
+                await _delete_sticky_message(
+                    target_ch,
+                    int(prev_msg_id),
+                    guild=interaction.guild,
+                    bot=self.bot,
                 )
-                cfg["last_posted_ts"] = time.time()
-                core.save_data(data)
-                return cfg
 
-        cfg = await asyncio.to_thread(_save_sticky)
+            self._last_sticky_post_ts[target_ch.id] = time.monotonic()
+            self._sticky_msg_counts[target_ch.id] = 0
+
+            def _save_sticky():
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    cfg = community_core.set_sticky_config(
+                        data,
+                        guild_id,
+                        channel_id,
+                        제목 or "",
+                        내용,
+                        color=color_val,
+                        use_embed=eff_use_embed,
+                        interval=interval_val,
+                        delay_sec=delay_val,
+                        trigger_mode=mode_val,
+                        updated_by=interaction.user.id,
+                        last_message_id=posted.id,
+                    )
+                    cfg["last_posted_ts"] = time.time()
+                    core.save_data(data)
+                    return cfg
+
+            cfg = await asyncio.to_thread(_save_sticky)
         fmt_str = "🪪 임베드 사용" if cfg.get("use_embed", True) else "📝 일반 텍스트(임베드 미사용)"
         await interaction.followup.send(
             f"✅ {target_ch.mention} 채널에 전용 웹훅 **무로시** 명의로 **자동 고정 메시지**가 등록되었습니다! (`{fmt_str}` · `{cfg['interval']}개` 메시지마다 갱신)",
@@ -5473,16 +5718,20 @@ class CommunityCog(commands.Cog):
         channel_id = target_ch.id
         enabled_val = (상태.value == "on")
 
-        def _toggle_sticky():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                cfg = community_core.toggle_sticky_config(data, guild_id, channel_id, enabled_val)
-                if not cfg:
-                    return None
-                core.save_data(data)
-                return cfg
+        _cancel_sticky_delay_task(channel_id)
+        async with self._get_sticky_lock(channel_id):
+            _cancel_sticky_delay_task(channel_id)
 
-        cfg = await asyncio.to_thread(_toggle_sticky)
+            def _toggle_sticky():
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    cfg = community_core.toggle_sticky_config(data, guild_id, channel_id, enabled_val)
+                    if not cfg:
+                        return None
+                    core.save_data(data)
+                    return cfg
+
+            cfg = await asyncio.to_thread(_toggle_sticky)
         if not cfg:
             await interaction.followup.send(f"ℹ️ {target_ch.mention} 채널에 등록된 고정 메시지가 없습니다.", ephemeral=True)
             return
@@ -5507,26 +5756,30 @@ class CommunityCog(commands.Cog):
         guild_id = interaction.guild.id
         channel_id = target_ch.id
 
-        def _remove_sticky():
-            with core._DATA_LOCK:
-                data = core.load_data()
-                removed = community_core.remove_sticky_config(data, guild_id, channel_id)
-                if not removed:
-                    return None
-                core.save_data(data)
-                return removed
+        _cancel_sticky_delay_task(channel_id)
+        async with self._get_sticky_lock(channel_id):
+            _cancel_sticky_delay_task(channel_id)
 
-        removed = await asyncio.to_thread(_remove_sticky)
-        if not removed:
-            await interaction.followup.send(f"ℹ️ {target_ch.mention} 채널에 등록된 고정 메시지가 없습니다.", ephemeral=True)
-            return
-        if removed.get("last_message_id"):
-            await _delete_sticky_message(
-                target_ch,
-                int(removed["last_message_id"]),
-                guild=interaction.guild,
-                bot=self.bot,
-            )
+            def _remove_sticky():
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    removed = community_core.remove_sticky_config(data, guild_id, channel_id)
+                    if not removed:
+                        return None
+                    core.save_data(data)
+                    return removed
+
+            removed = await asyncio.to_thread(_remove_sticky)
+            if not removed:
+                await interaction.followup.send(f"ℹ️ {target_ch.mention} 채널에 등록된 고정 메시지가 없습니다.", ephemeral=True)
+                return
+            if removed.get("last_message_id"):
+                await _delete_sticky_message(
+                    target_ch,
+                    int(removed["last_message_id"]),
+                    guild=interaction.guild,
+                    bot=self.bot,
+                )
         await interaction.followup.send(f"🗑️ {target_ch.mention} 채널의 자동 고정 메시지가 완전히 해제되었습니다.", ephemeral=True)
 
     @sticky_group.command(name="목록", description="[관리자] 서버에 등록된 모든 자동 고정 메시지 목록을 확인합니다.")
@@ -5538,23 +5791,42 @@ class CommunityCog(commands.Cog):
         guild = interaction.guild
         guild_id = guild.id
 
-        def _load_and_clean_stickies():
+        def _load_stickies_ro():
             with core._DATA_LOCK:
                 d = core.load_data()
-                raw_stickies = dict(community_core.get_guild_stickies(d, guild_id))
-                ghost_cids: list[int] = []
-                for ch_id_s in list(raw_stickies.keys()):
-                    if not str(ch_id_s).isdigit() or guild.get_channel(int(ch_id_s)) is None:
-                        if str(ch_id_s).isdigit():
-                            ghost_cids.append(int(ch_id_s))
-                        raw_stickies.pop(ch_id_s, None)
-                if ghost_cids:
+                return dict(community_core.get_guild_stickies(d, guild_id))
+
+        raw_stickies = await asyncio.to_thread(_load_stickies_ro)
+        ghost_cids: list[int] = []
+        for ch_id_s in list(raw_stickies.keys()):
+            if not str(ch_id_s).isdigit():
+                raw_stickies.pop(ch_id_s, None)
+                continue
+            cid = int(ch_id_s)
+            found_ch = guild.get_channel_or_thread(cid)
+            if found_ch is None:
+                try:
+                    found_ch = await guild.fetch_channel(cid)
+                except discord.NotFound:
+                    found_ch = None
+                except Exception:
+                    # 일시 오류/권한 부족 시 스레드·채널을 유령으로 오인해 삭제하지 않음
+                    found_ch = object()
+            if found_ch is None:
+                ghost_cids.append(cid)
+                raw_stickies.pop(ch_id_s, None)
+
+        if ghost_cids:
+            def _clean_ghosts():
+                with core._DATA_LOCK:
+                    d = core.load_data()
                     for gcid in ghost_cids:
                         community_core.remove_sticky_config(d, guild_id, gcid)
                     core.save_data(d)
-                return raw_stickies, len(ghost_cids)
 
-        g_stickies, cleaned_cnt = await asyncio.to_thread(_load_and_clean_stickies)
+            await asyncio.to_thread(_clean_ghosts)
+
+        g_stickies, cleaned_cnt = raw_stickies, len(ghost_cids)
         if not g_stickies:
             clean_note = f" *(삭제된 채널의 유령 설정 `{cleaned_cnt}건` 자동 정리됨)*" if cleaned_cnt else ""
             await interaction.followup.send(
@@ -5958,6 +6230,22 @@ class CommunityCog(commands.Cog):
             if q_role and q_role < me.top_role:
                 try:
                     await member.add_roles(q_role, reason=reason)
+                    # 이미 자동 역할(auto_role_ids)이 부여된 경우 격리 시 함께 회수
+                    try:
+                        w_cfg = community_core.get_welcome_config(core.get_cached_data_ro(), guild.id)
+                        auto_ids = list(w_cfg.get("auto_role_ids") or [])
+                        if w_cfg.get("auto_role_id") and w_cfg["auto_role_id"] not in auto_ids:
+                            auto_ids.append(w_cfg["auto_role_id"])
+                        roles_to_strip = [
+                            r for r in member.roles
+                            if r.id in {int(x) for x in auto_ids if str(x or "").isdigit()}
+                            and r.id != q_role.id
+                            and r < me.top_role
+                        ]
+                        if roles_to_strip:
+                            await member.remove_roles(*roles_to_strip, reason=f"{reason} (자동 역할 회수)")
+                    except Exception:
+                        pass
                     return f"격리 역할({q_role.name})"
                 except Exception:
                     pass
@@ -5990,11 +6278,6 @@ class CommunityCog(commands.Cog):
             try:
                 webhooks = await base_channel.webhooks()
                 existing = next((w for w in webhooks if w.name == CLEAN_LINK_WEBHOOK_NAME and w.token), None)
-                if not existing:
-                    existing = next(
-                        (w for w in webhooks if w.user and self.bot.user and w.user.id == self.bot.user.id and w.token),
-                        None,
-                    )
                 if not existing:
                     existing = await base_channel.create_webhook(
                         name=CLEAN_LINK_WEBHOOK_NAME,
@@ -6174,12 +6457,6 @@ class CommunityCog(commands.Cog):
         if can_replace_now and can_safely_fallback and (use_webhook or (is_reply and can_send)):
             if use_webhook and webhook is not None:
                 await prewarm_webhook_avatar_cache(fresh_author)
-            core.mark_suppressed_delete_log(message.id)
-            try:
-                await message.delete()
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                core.consume_suppressed_delete_log(message.id)
-                return
 
             sent_msg = None
             if use_webhook and webhook is not None:
@@ -6276,14 +6553,33 @@ class CommunityCog(commands.Cog):
                             pass
                 except Exception:
                     pass
-            elif is_reply:
+
+                # 웹훅 전송 실패 시 channel.send 안전 폴백
+                if sent_msg is None and can_send:
+                    try:
+                        fb_kw: dict = {"allowed_mentions": discord.AllowedMentions.none()}
+                        if clean_embed is not None:
+                            fb_kw["embed"] = clean_embed
+                        else:
+                            fb_kw["content"] = f"-# {safe_sender}\n{replaced_masked}{stripped_note}"[:2000]
+                        if open_view is not None:
+                            fb_kw["view"] = open_view
+                        sent_msg = await channel.send(**fb_kw)
+                    except Exception:
+                        sent_msg = None
+            elif is_reply and can_send:
                 reply_ref = discord.MessageReference(
                     message_id=message.reference.message_id,
                     channel_id=message.reference.channel_id or channel.id,
                     guild_id=message.reference.guild_id or message.guild.id,
                     fail_if_not_exists=False,
                 )
-                mention_target = bool(message.mentions)
+                resolved_ref = getattr(message.reference, "resolved", None)
+                if isinstance(resolved_ref, discord.Message):
+                    ref_author = getattr(resolved_ref, "author", None)
+                    mention_target = bool(ref_author and ref_author in (message.mentions or ()))
+                else:
+                    mention_target = False
                 reply_allowed = discord.AllowedMentions(
                     everyone=False,
                     roles=False,
@@ -6344,9 +6640,15 @@ class CommunityCog(commands.Cog):
                     except Exception:
                         pass
 
-            if sent_msg and getattr(sent_msg, "id", None):
-                self._record_clean_link_message(int(sent_msg.id), int(message.author.id))
-            return
+            if sent_msg is not None:
+                if getattr(sent_msg, "id", None):
+                    self._record_clean_link_message(int(sent_msg.id), int(message.author.id))
+                core.mark_suppressed_delete_log(message.id)
+                try:
+                    await message.delete()
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                    core.consume_suppressed_delete_log(message.id)
+                return
 
         # 폴백 (첨부파일/스티커 포함, 치환 옵션 OFF, 또는 웹훅/삭제 권한 부재 시): 원본 보존 + 깔끔 답글
         if link_cfg.get("suppress_original", True) and perms.manage_messages:
@@ -6916,7 +7218,32 @@ class CommunityCog(commands.Cog):
         lock = self._get_temp_voice_lock(guild_id)
         async with lock:
             fresh_leave_cfg = community_core.get_temp_voice_config(core.get_cached_data_ro(), guild_id)
-            is_leaving_temp_now = str(before_id) in (fresh_leave_cfg.get("active_rooms") or {})
+            active_rooms_map = fresh_leave_cfg.get("active_rooms") or {}
+            is_leaving_temp_now = str(before_id) in active_rooms_map
+            cd_key = (guild_id, member.id)
+            now_m = time.monotonic()
+
+            # 방금 생성된 본인 소유 임시방에서 4초 쿨타임 내에 곧바로 생성기 채널로 재클릭한 경우,
+            # 기존 방을 삭제하고 생성기 채널에 고립시키지 않고 기존 임시방으로 되돌려 보냅니다.
+            if (
+                is_leaving_temp_now
+                and is_joining_gen
+                and isinstance(before.channel, discord.VoiceChannel)
+                and (now_m - self._temp_voice_user_cd.get(cd_key, 0.0)) < 4.0
+            ):
+                room_info = active_rooms_map.get(str(before_id))
+                old_vc_keep = guild.get_channel(before_id)
+                if (
+                    isinstance(room_info, dict)
+                    and int(room_info.get("owner_id") or 0) == member.id
+                    and isinstance(old_vc_keep, discord.VoiceChannel)
+                ):
+                    try:
+                        await member.move_to(old_vc_keep, reason="임시 음성방 생성 쿨타임 중 기존 방 유지")
+                        return
+                    except Exception:
+                        pass
+
             # 1) 기존 임시 음성방에서 퇴장 시 빈 방 자동 삭제 또는 방장 퇴장 시 인계 안내
             if is_leaving_temp_now and isinstance(before.channel, discord.VoiceChannel):
                 old_vc = guild.get_channel(before_id)
@@ -6935,7 +7262,7 @@ class CommunityCog(commands.Cog):
                         except Exception:
                             pass
                     elif len(non_bot_members) > 0:
-                        room_info = (fresh_leave_cfg.get("active_rooms") or {}).get(str(before_id))
+                        room_info = active_rooms_map.get(str(before_id))
                         if isinstance(room_info, dict) and int(room_info.get("owner_id") or 0) == member.id:
                             try:
                                 await old_vc.send(
@@ -6959,7 +7286,6 @@ class CommunityCog(commands.Cog):
             # 2) 생성기 음성채널(Join-to-Create) 입장 시 새 임시 음성방 생성 & 이동
             if is_joining_gen and isinstance(after.channel, discord.VoiceChannel):
                 now_m = time.monotonic()
-                cd_key = (guild_id, member.id)
                 if now_m - self._temp_voice_user_cd.get(cd_key, 0.0) < 4.0:
                     return
                 if len(self._temp_voice_user_cd) >= 2000 and cd_key not in self._temp_voice_user_cd:

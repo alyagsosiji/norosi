@@ -113,7 +113,13 @@ WantedBy=multi-user.target
 EOF
     sudo systemctl daemon-reload
     sudo systemctl enable norosi.service
-    sudo systemctl restart norosi.service
+    if grep -qE '^DISCORD_TOKEN=.+' "$APP_DIR/.env" 2>/dev/null && ! grep -qE '^DISCORD_TOKEN=(여기에_|your_|CHANGE_ME|""|\x27\x27|$)' "$APP_DIR/.env" 2>/dev/null; then
+        sudo systemctl restart norosi.service
+        echo "✅ systemd 서비스 등록 및 자동 시작 완료!"
+    else
+        echo "ℹ️ .env에 유효한 DISCORD_TOKEN이 아직 설정되지 않아 서비스 자동 시작을 보류했습니다."
+        echo "👉 'nano $APP_DIR/.env'로 토큰을 입력한 뒤 'sudo systemctl start norosi.service'를 실행하세요."
+    fi
 else
     bash "$APP_DIR/deploy/update_bot.sh"
 fi

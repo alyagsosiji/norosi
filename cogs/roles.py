@@ -13,7 +13,7 @@ import asyncio
 import datetime
 import re
 import time
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 import discord
 from discord import app_commands
@@ -32,6 +32,22 @@ def _is_admin_user(user: discord.abc.User, guild: Optional[discord.Guild], bot: 
     if core.BOT_OWNER_ID and user.id == core.BOT_OWNER_ID:
         return True
     return False
+
+
+def _rr_emoji_key(entry_or_id: Any, emoji_name: str = "", emoji_disp: str = "") -> str:
+    """커스텀 이모지 ID 또는 변형 선택자(\ufe0f)를 제거한 유니코드 이모지 키를 반환합니다."""
+    if isinstance(entry_or_id, dict):
+        eid = entry_or_id.get("emoji_id")
+        ename = str(entry_or_id.get("emoji_name") or "")
+        edisp = str(entry_or_id.get("emoji") or "")
+    else:
+        eid = entry_or_id
+        ename = str(emoji_name or "")
+        edisp = str(emoji_disp or "")
+    if eid:
+        return f"id:{int(eid)}"
+    raw = (edisp or ename).strip().replace("\ufe0f", "")
+    return f"u:{raw}" if raw else ""
 
 
 def _save_rr_entry_locked(**kwargs) -> None:
@@ -240,7 +256,10 @@ class PersistentRoleButton(discord.ui.Button):
                     int(r["role_id"]) for r in panel_roles
                     if isinstance(r, dict) and int(r.get("role_id", 0) or 0) != self.role_id
                 ]
-                roles_to_remove = [r for r in member.roles if r.id in other_role_ids]
+                roles_to_remove = [
+                    r for r in member.roles
+                    if r.id in other_role_ids and core.check_role_assignable(bot_member, r)[0]
+                ]
                 if roles_to_remove:
                     try:
                         await member.remove_roles(*roles_to_remove, reason="단일 선택 모드: 다른 역할 선택으로 자동 회수")
@@ -558,7 +577,9 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
         if any(r["role_id"] == target_role.id for r in self.builder_view.roles_list):
             await core.safe_send_response(interaction, f"⚠️ 이미 목록에 등록된 역할입니다: `{target_role.name}`", ephemeral=True)
             return
-        if emoji_disp and any(r["emoji"] == emoji_disp for r in self.builder_view.roles_list):
+        new_emoji_name = emoji_obj.name if hasattr(emoji_obj, "name") else str(emoji_obj or "")
+        new_emoji_key = _rr_emoji_key(emoji_id, new_emoji_name, emoji_disp)
+        if new_emoji_key and any(_rr_emoji_key(r) == new_emoji_key for r in self.builder_view.roles_list):
             await core.safe_send_response(interaction, f"⚠️ 이미 사용 중인 이모지입니다: {emoji_disp}", ephemeral=True)
             return
 
@@ -723,14 +744,7 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패�
             await core.safe_send_response(interaction, core.format_user_error(e, action="메시지 발행"), ephemeral=True)
             return
 
-        # 이모지가 입력된 경우 리액션도 추가
-        if emoji_obj:
-            try:
-                await panel_msg.add_reaction(emoji_obj)
-            except Exception:
-                pass
-
-        # DB 저장
+        # DB 저장 (리액션 추가 중 실패/재시작 시에도 매핑 유실 방지)
         await asyncio.to_thread(
             _save_rr_entry_locked,
             message_id=panel_msg.id,
@@ -742,6 +756,13 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패�
             mode="multiple",
             creator_id=interaction.user.id,
         )
+
+        # 이모지가 입력된 경우 리액션도 추가
+        if emoji_obj:
+            try:
+                await panel_msg.add_reaction(emoji_obj)
+            except Exception:
+                pass
 
         await core.safe_send_response(
             interaction,
@@ -801,7 +822,10 @@ class ReactionRoleBuilderView(core.SafeView):
             for idx, r in enumerate(self.roles_list, start=1):
                 desc_p = f" ({r['description']})" if r.get('description') else ""
                 lines.append(f"`#{idx}` {r['emoji']} ➔ <@&{r['role_id']}> (`{r['role_name']}`){desc_p}")
-            embed.add_field(name=f"📋 등록된 역할 매핑 ({len(self.roles_list)}개)", value="\n".join(lines), inline=False)
+            val_txt = "\n".join(lines)
+            if len(val_txt) > 1020:
+                val_txt = val_txt[:1017] + "..."
+            embed.add_field(name=f"📋 등록된 역할 매핑 ({len(self.roles_list)}개)", value=val_txt, inline=False)
         else:
             embed.add_field(name="📋 등록된 역할 매핑", value="*(등록된 역할 매핑이 없습니다)*", inline=False)
 
@@ -889,19 +913,7 @@ class ReactionRoleBuilderView(core.SafeView):
             await core.safe_edit_response(interaction, content=f"❌ 메시지 발행 실패: `{e}`")
             return
 
-        # 2. 봇이 이모지 자동 리액션 추가
-        failed_emojis = []
-        for r_entry in self.roles_list:
-            emoji_input = r_entry.get("emoji")
-            emoji_obj, _, _ = core.parse_emoji_for_reaction(emoji_input, guild)
-            try:
-                if emoji_obj:
-                    await panel_msg.add_reaction(emoji_obj)
-                    await asyncio.sleep(0.3)  # 디스코드 속도 제한(Rate Limit) 방어 딜레이
-            except Exception as e:
-                failed_emojis.append(f"{emoji_input}: {e}")
-
-        # 3. DB에 안전하게 저장
+        # 2. DB에 먼저 안전하게 저장 (리액션 추가 중 실패/재시작 시에도 매핑 유실 방지)
         await asyncio.to_thread(
             _save_rr_entry_locked,
             message_id=panel_msg.id,
@@ -913,6 +925,18 @@ class ReactionRoleBuilderView(core.SafeView):
             mode=self.mode,
             creator_id=interaction.user.id,
         )
+
+        # 3. 봇이 이모지 자동 리액션 추가
+        failed_emojis = []
+        for r_entry in self.roles_list:
+            emoji_input = r_entry.get("emoji")
+            emoji_obj, _, _ = core.parse_emoji_for_reaction(emoji_input, guild)
+            try:
+                if emoji_obj:
+                    await panel_msg.add_reaction(emoji_obj)
+                    await asyncio.sleep(0.3)  # 디스코드 속도 제한(Rate Limit) 방어 딜레이
+            except Exception as e:
+                failed_emojis.append(f"{emoji_input}: {e}")
 
         jump_url = panel_msg.jump_url
         warn_msg = f"\n⚠️ 일부 이모지 반응 실패: `{', '.join(failed_emojis)}`" if failed_emojis else ""
@@ -1068,14 +1092,19 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
                     return False, -1
                 if any(r["role_id"] == target_role.id for r in cfg_local["roles"]):
                     return False, len(cfg_local["roles"])
+                new_ekey = _rr_emoji_key(role_payload)
+                if new_ekey and any(_rr_emoji_key(r) == new_ekey for r in cfg_local["roles"]):
+                    return False, -2
                 cfg_local["roles"].append(role_payload)
                 core.save_data(data)
                 return True, len(cfg_local["roles"])
 
         attached_ok, total_roles_cnt = await asyncio.to_thread(_attach_existing_locked)
         if not attached_ok:
-            if total_roles_cnt < 0:
+            if total_roles_cnt == -1:
                 await core.safe_edit_response(interaction, content="❌ 다른 서버에 등록된 반응역할 메시지는 수정할 수 없습니다.")
+            elif total_roles_cnt == -2:
+                await core.safe_edit_response(interaction, content=f"⚠️ 이미 해당 메시지에 바인딩된 이모지입니다: {emoji_disp}")
             else:
                 await core.safe_edit_response(interaction, content=f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`")
             return
@@ -1218,14 +1247,17 @@ class ReactionRoleListView(core.SafeView):
             roles_text = " • ".join(roles_p) if roles_p else "*(역할 없음)*"
 
             jump_link = f"https://discord.com/channels/{self.guild_id}/{ch_id}/{mid}"
+            field_val = (
+                f"• **채널:** <#{ch_id}> ([🔗 메시지 바로가기]({jump_link}))\n"
+                f"• **모드:** `{'단일 선택' if cfg.get('mode') == 'unique' else '다중 선택'}`\n"
+                f"• **배정 역할:** {roles_text}\n"
+                f"• **등록일:** `{cfg.get('created_at', '-')}`"
+            )
+            if len(field_val) > 1020:
+                field_val = field_val[:1017] + "..."
             embed.add_field(
-                name=f"`#{idx:02d}` 🎭 {cfg.get('title', '반응역할')} (메시지 ID: `{mid}`)",
-                value=(
-                    f"• **채널:** <#{ch_id}> ([🔗 메시지 바로가기]({jump_link}))\n"
-                    f"• **모드:** `{'단일 선택' if cfg.get('mode') == 'unique' else '다중 선택'}`\n"
-                    f"• **배정 역할:** {roles_text}\n"
-                    f"• **등록일:** `{cfg.get('created_at', '-')}`"
-                ),
+                name=f"`#{idx:02d}` 🎭 {cfg.get('title', '반응역할')} (메시지 ID: `{mid}`)"[:256],
+                value=field_val,
                 inline=False
             )
 
@@ -1270,8 +1302,8 @@ class ReactionRoleListView(core.SafeView):
 
     @discord.ui.button(label="🧹 죽은 연결 정리", style=discord.ButtonStyle.danger, row=1)
     async def cleanup_dead_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not interaction.guild or not interaction.user.guild_permissions.manage_roles:
-            await core.safe_send_response(interaction, "❌ 역할 관리 권한이 필요합니다.", ephemeral=True)
+        if not interaction.guild or not _is_admin_user(interaction.user, interaction.guild, interaction.client):
+            await core.safe_send_response(interaction, "❌ 서버 관리자 또는 역할 관리 권한이 필요합니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
         dead_mids: list[str] = []
@@ -1339,14 +1371,7 @@ class ReactionRoleStudioView(core.SafeView):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
-        is_admin = False
-        if interaction.guild and isinstance(interaction.user, discord.Member):
-            is_admin = (
-                interaction.user.guild_permissions.administrator
-                or interaction.user.guild_permissions.manage_roles
-                or interaction.user.guild_permissions.manage_guild
-            )
-        if not is_admin and not await interaction.client.is_bot_owner_user(interaction.user):
+        if not _is_admin_user(interaction.user, interaction.guild, interaction.client):
             await core.safe_send_response(interaction, "❌ 관리자 또는 역할 관리 권한이 있는 멤버만 반응역할 스튜디오를 조작할 수 있습니다.", ephemeral=True)
             return False
         return True
@@ -1777,10 +1802,17 @@ async def _execute_bulk_role_job(
                 timestamp=datetime.datetime.now(core.KST),
             )
 
+        progress_msg = None
         if edit_original:
             await core.safe_edit_response(interaction, content=None, embed=_build_progress_embed(0, finished=False), view=progress_view)
         else:
-            await core.safe_send_response(interaction, embed=_build_progress_embed(0, finished=False), view=progress_view, ephemeral=True)
+            progress_msg = await core.send_v2(
+                interaction.followup,
+                embed=_build_progress_embed(0, finished=False),
+                view=progress_view,
+                ephemeral=True,
+                wait=True,
+            )
 
         last_update_ts = time.monotonic()
         reason_txt = f"{act_title} (실행자: {getattr(actor, 'display_name', getattr(actor, 'name', '관리자'))})"
@@ -1809,7 +1841,10 @@ async def _execute_bulk_role_job(
             if idx < total_targets and (idx % 10 == 0 or (now_ts - last_update_ts) >= 2.5):
                 last_update_ts = now_ts
                 try:
-                    await core.safe_edit_response(interaction, embed=_build_progress_embed(idx, finished=False), view=progress_view)
+                    if edit_original:
+                        await core.safe_edit_response(interaction, embed=_build_progress_embed(idx, finished=False), view=progress_view)
+                    elif progress_msg is not None:
+                        await core.edit_v2(progress_msg, embed=_build_progress_embed(idx, finished=False), view=progress_view)
                 except Exception:
                     pass
 
@@ -1818,7 +1853,12 @@ async def _execute_bulk_role_job(
 
         done_final = success_cnt + failed_cnt
         final_embed = _build_progress_embed(done_final, finished=True)
-        await core.safe_edit_response(interaction, content=None, embed=final_embed, view=None)
+        if edit_original:
+            await core.safe_edit_response(interaction, content=None, embed=final_embed, view=None)
+        elif progress_msg is not None:
+            await core.edit_v2(progress_msg, content=None, embed=final_embed, view=None)
+        else:
+            await core.send_v2(interaction.followup, embed=final_embed, ephemeral=True)
         return {
             "ok": not aborted_forbidden,
             "success": success_cnt,
@@ -1965,14 +2005,13 @@ class BulkRoleManageView(core.SafeView):
         {
             'row': 1,
             'groups': (
-                ('⚙️ 작업 관리', ('scope_toggle_btn', 'refresh_btn')),
+                ('⚙️ 작업 관리', ('scope_toggle_btn',)),
                 ('⚠️ 중지', ('stop_active_btn',)),
             ),
         },
     )
     _v2_overflow_descriptions = {
         'scope_toggle_btn': '일괄 지급·제거 대상 범위를 전환합니다.',
-        'refresh_btn': '관리 패널 상태를 새로고침합니다.',
         'stop_active_btn': '진행 중인 대량 역할 작업을 중지합니다.',
     }
     _v2_collapsible_mode = "all"
@@ -2753,6 +2792,7 @@ class Roles(commands.Cog, name="역할"):
 
         roles_list = []
         seen_rids: set[int] = set()
+        seen_emojis: set[str] = set()
         is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
         for r_obj, b_label, b_emo, b_style in items:
             if not r_obj or r_obj.id in seen_rids:
@@ -2765,11 +2805,19 @@ class Roles(commands.Cog, name="역할"):
             if not can_assign:
                 await core.safe_edit_response(interaction, content=f"⚠️ `{r_obj.name}` 검증 실패: {reason}")
                 return
-            seen_rids.add(r_obj.id)
 
             emoji_obj, emoji_disp, emoji_id = None, "", None
             if b_emo:
                 emoji_obj, emoji_disp, emoji_id = core.parse_emoji_for_reaction(b_emo, guild)
+                e_name_tmp = emoji_obj.name if hasattr(emoji_obj, "name") else str(emoji_obj or "")
+                ekey = _rr_emoji_key(emoji_id, e_name_tmp, emoji_disp)
+                if ekey and ekey in seen_emojis:
+                    await core.safe_edit_response(interaction, content=f"⚠️ 중복된 이모지({emoji_disp})는 하나의 패널에 중복 등록할 수 없습니다.")
+                    return
+                if ekey:
+                    seen_emojis.add(ekey)
+
+            seen_rids.add(r_obj.id)
 
             clean_label = (b_label or "").strip() or r_obj.name
 
@@ -2807,18 +2855,7 @@ class Roles(commands.Cog, name="역할"):
             await core.safe_edit_response(interaction, content=f"❌ 메시지 발행 실패: `{e}`")
             return
 
-        # 이모지가 지정된 경우 리액션 추가
-        for r_entry in roles_list:
-            if r_entry.get("emoji"):
-                e_obj, _, _ = core.parse_emoji_for_reaction(r_entry["emoji"], guild)
-                try:
-                    if e_obj:
-                        await panel_msg.add_reaction(e_obj)
-                        await asyncio.sleep(0.3)
-                except Exception:
-                    pass
-
-        # DB 저장
+        # DB 저장 (리액션 추가 중 실패/재시작 시에도 매핑 유실 방지)
         await asyncio.to_thread(
             _save_rr_entry_locked,
             message_id=panel_msg.id,
@@ -2830,6 +2867,17 @@ class Roles(commands.Cog, name="역할"):
             mode=mode_val,
             creator_id=interaction.user.id,
         )
+
+        # 이모지가 지정된 경우 리액션 추가
+        for r_entry in roles_list:
+            if r_entry.get("emoji"):
+                e_obj, _, _ = core.parse_emoji_for_reaction(r_entry["emoji"], guild)
+                try:
+                    if e_obj:
+                        await panel_msg.add_reaction(e_obj)
+                        await asyncio.sleep(0.3)
+                except Exception:
+                    pass
 
         await core.safe_edit_response(interaction, content=(
                 f"✅ **역할 버튼 패널을 발행했습니다.**\n"
@@ -2910,6 +2958,7 @@ class Roles(commands.Cog, name="역할"):
 
         roles_list = []
         seen_rids: set[int] = set()
+        seen_emojis: set[str] = set()
         is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
         for r_obj, e_str, b_lbl in pairs:
             if not r_obj or not e_str or r_obj.id in seen_rids:
@@ -2926,10 +2975,17 @@ class Roles(commands.Cog, name="역할"):
             if not e_obj:
                 await core.safe_edit_response(interaction, content=f"⚠️ `{e_str}` 이모지를 인식하지 못했습니다.")
                 return
+            e_name_tmp = e_obj.name if hasattr(e_obj, "name") else str(e_obj)
+            ekey = _rr_emoji_key(e_id, e_name_tmp, e_disp)
+            if ekey and ekey in seen_emojis:
+                await core.safe_edit_response(interaction, content=f"⚠️ 중복된 이모지({e_disp})는 하나의 패널에 중복 등록할 수 없습니다.")
+                return
+            if ekey:
+                seen_emojis.add(ekey)
             seen_rids.add(r_obj.id)
             roles_list.append({
                 "emoji": e_disp,
-                "emoji_name": e_obj.name if hasattr(e_obj, "name") else str(e_obj),
+                "emoji_name": e_name_tmp,
                 "emoji_id": e_id,
                 "button_emoji": e_disp,
                 "button_label": (b_lbl or "").strip() or r_obj.name,
@@ -2961,15 +3017,6 @@ class Roles(commands.Cog, name="역할"):
             await core.safe_edit_response(interaction, content=f"❌ 메시지 발행 실패: `{e}`")
             return
 
-        for r_entry in roles_list:
-            e_obj, _, _ = core.parse_emoji_for_reaction(r_entry["emoji"], guild)
-            try:
-                if e_obj:
-                    await panel_msg.add_reaction(e_obj)
-                    await asyncio.sleep(0.3)
-            except Exception:
-                pass
-
         await asyncio.to_thread(
             _save_rr_entry_locked,
             message_id=panel_msg.id,
@@ -2981,6 +3028,15 @@ class Roles(commands.Cog, name="역할"):
             mode=mode_val,
             creator_id=interaction.user.id,
         )
+
+        for r_entry in roles_list:
+            e_obj, _, _ = core.parse_emoji_for_reaction(r_entry["emoji"], guild)
+            try:
+                if e_obj:
+                    await panel_msg.add_reaction(e_obj)
+                    await asyncio.sleep(0.3)
+            except Exception:
+                pass
 
         await core.safe_edit_response(interaction, content=(
                 f"✅ **반응역할 패널을 발행했습니다.**\n"
@@ -3115,7 +3171,10 @@ class Roles(commands.Cog, name="역할"):
         if config.get("mode") == "unique":
             # 이 패널에 속한 다른 역할들을 멤버에게서 회수
             other_role_ids = [r["role_id"] for r in roles_list if r["role_id"] != role_id]
-            roles_to_remove = [r for r in member.roles if r.id in other_role_ids]
+            roles_to_remove = [
+                r for r in member.roles
+                if r.id in other_role_ids and core.check_role_assignable(bot_member, r)[0]
+            ]
             removed_role_ids = {r.id for r in roles_to_remove}
             if roles_to_remove:
                 try:
@@ -3234,7 +3293,7 @@ class Roles(commands.Cog, name="역할"):
                         print(f"🧹 [반응역할 자동정리] 메시지({payload.message_id}) 삭제 감지 -> DB 정리 완료", flush=True)
                 except Exception as ex:
                     print(f"⚠️ [반응역할 정리 예외]: {ex}", flush=True)
-            asyncio.create_task(_bg_clean())
+            core.spawn_background_task(_bg_clean(), name=f"rr_clean_msg_{payload.message_id}")
 
     # ====================================================
     # 🎧 서버 역할 삭제 시 매핑 자동 정리
@@ -3273,7 +3332,7 @@ class Roles(commands.Cog, name="역할"):
                     print(f"🧹 [반응역할 자동정리] 역할({role.name}) 삭제 감지 -> 매핑 정리 완료", flush=True)
                 except Exception as ex:
                     print(f"⚠️ [반응역할 정리 예외]: {ex}", flush=True)
-            asyncio.create_task(_bg_save_role_del())
+            core.spawn_background_task(_bg_save_role_del(), name=f"rr_clean_role_{role.id}")
 
 
 async def setup(bot: commands.Bot):
