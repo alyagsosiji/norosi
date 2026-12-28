@@ -1600,9 +1600,7 @@ class GuildVoicePlaylistPlayer:
                 except Exception as e:
                     print(f"⚠️ [24/7 저장 예외] guild={gid}: {e}", flush=True)
 
-        try:
-            asyncio.get_running_loop().create_task(_save_job())
-        except RuntimeError:
+        if core.spawn_background_task(_save_job(), name=f"music_247_save:{gid}") is None:
             try:
                 core.set_voice_247_config(gid, snap)
             except Exception:
@@ -1666,10 +1664,12 @@ class GuildVoicePlaylistPlayer:
         if self.stay_247:
             self.stay_247 = False
             self._persist_247_seq += 1
-            try:
-                asyncio.get_running_loop().create_task(self._clear_247_persisted())
-            except Exception:
-                pass
+            gid = self.guild.id if self.guild else 0
+            if core.spawn_background_task(self._clear_247_persisted(), name=f"music_247_clear:{gid}") is None and gid:
+                try:
+                    core.clear_voice_247_config(gid)
+                except Exception:
+                    pass
         self.sleep_until_ts = time.time() + (minutes * 60)
 
         async def _timer_job():

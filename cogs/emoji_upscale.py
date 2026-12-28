@@ -1086,11 +1086,10 @@ def _record_avatar_strategy(
             except Exception:
                 pass
 
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(asyncio.to_thread(_persist_strategy))
-        except RuntimeError:
-            pass
+        core.spawn_background_task(
+            asyncio.to_thread(_persist_strategy),
+            name="emoji_upscale_avatar_strategy",
+        )
 
 
 async def resolve_fresh_author(

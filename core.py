@@ -3548,23 +3548,22 @@ def extract_message_text(msg: Any) -> str:
             if ntype == 10 and node.get("content"):
                 collected.append(str(node["content"]))
             elif ntype == 24 and isinstance(node.get("items"), list):
+                def _collect_item_txt(sub_n: Any, out: list[str]) -> None:
+                    if isinstance(sub_n, (list, tuple)):
+                        for it2 in sub_n:
+                            _collect_item_txt(it2, out)
+                    elif isinstance(sub_n, dict):
+                        if sub_n.get("type") == 10 and sub_n.get("content"):
+                            out.append(str(sub_n["content"]))
+                        if sub_n.get("components"):
+                            _collect_item_txt(sub_n["components"], out)
+
                 for item in node["items"]:
                     if not isinstance(item, dict):
                         continue
                     lbl = str(item.get("label") or "").strip()
                     sub_parts: list[str] = []
-
-                    def _collect_item_txt(sub_n: Any) -> None:
-                        if isinstance(sub_n, (list, tuple)):
-                            for it2 in sub_n:
-                                _collect_item_txt(it2)
-                        elif isinstance(sub_n, dict):
-                            if sub_n.get("type") == 10 and sub_n.get("content"):
-                                sub_parts.append(str(sub_n["content"]))
-                            if sub_n.get("components"):
-                                _collect_item_txt(sub_n["components"])
-
-                    _collect_item_txt(item.get("components") or [])
+                    _collect_item_txt(item.get("components") or [], sub_parts)
                     body_joined = "\n\n".join(p for p in sub_parts if p).strip()
                     if lbl and body_joined:
                         collected.append(f"### {lbl}\n{body_joined}")
@@ -11754,7 +11753,7 @@ if _prev_atexit_fn is not None and getattr(atexit, "unregister", None):
     except Exception:
         pass
 atexit.register(flush_pending_saves)
-setattr(_builtins, "_norosi_atexit_flush_fn", flush_pending_saves)
+_builtins._norosi_atexit_flush_fn = flush_pending_saves
 
 
 def save_data(data):

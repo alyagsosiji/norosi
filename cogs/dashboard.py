@@ -4363,15 +4363,12 @@ class MasterDashboardView(core.SafeView):
         uname = getattr(u_obj, "display_name", "유저") or "유저"
         if isinstance(self.data, dict):
             core.record_user_recent_dashboard_feature_in_data(self.data, uid, cb_name, uname, limit=5)
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(
-                core.async_mutate_data(
-                    lambda d: core.record_user_recent_dashboard_feature_in_data(d, uid, cb_name, uname, limit=5)
-                )
-            )
-        except RuntimeError:
-            pass
+        core.spawn_background_task(
+            core.async_mutate_data(
+                lambda d: core.record_user_recent_dashboard_feature_in_data(d, uid, cb_name, uname, limit=5)
+            ),
+            name=f"dashboard_recent:{uid}",
+        )
 
     def _wrap_feature_guard(
         self,

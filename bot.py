@@ -3966,37 +3966,40 @@ def _is_valid_banner_image_bytes(raw_bytes: bytes, content_type: str = "", filen
 
 
 async def _download_banner_bytes_from_url(url: str) -> bytes:
+    import urllib.parse
+
     clean_url = (url or "").strip()
     if not clean_url.startswith(("http://", "https://")):
         raise ValueError("이미지 URL은 `http://` 또는 `https://`로 시작해야 합니다.")
     if not await asyncio.to_thread(core.is_safe_external_url, clean_url):
         raise ValueError("내부 네트워크 또는 안전하지 않은 주소의 URL은 사용할 수 없습니다.")
     timeout = aiohttp.ClientTimeout(total=20)
+    max_redirects = 3
+    cur_url = clean_url
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(clean_url, allow_redirects=False) as resp:
-            if resp.status in (301, 302, 303, 307, 308):
-                loc = resp.headers.get("Location", "")
-                if not loc or not await asyncio.to_thread(core.is_safe_external_url, loc):
-                    raise ValueError("안전하지 않은 리다이렉트 URL입니다.")
-                async with session.get(loc, allow_redirects=False) as resp2:
-                    resp = resp2
-                    if resp.status != 200:
-                        raise ValueError(f"이미지 다운로드 실패 (HTTP {resp.status})")
-                    if resp.content_length and resp.content_length > MAX_BOT_BANNER_BYTES:
-                        raise ValueError("이미지 용량이 20MB를 초과합니다.")
-                    raw_bytes = await resp.content.read(MAX_BOT_BANNER_BYTES + 1)
-            else:
+        for hop in range(max_redirects + 1):
+            async with session.get(cur_url, allow_redirects=False) as resp:
+                if resp.status in (301, 302, 303, 307, 308):
+                    loc = (resp.headers.get("Location") or "").strip()
+                    next_url = urllib.parse.urljoin(cur_url, loc) if loc else ""
+                    if not next_url or not await asyncio.to_thread(core.is_safe_external_url, next_url):
+                        raise ValueError("안전하지 않은 리다이렉트 URL입니다.")
+                    if hop >= max_redirects:
+                        raise ValueError("리다이렉트 횟수가 너무 많습니다.")
+                    cur_url = next_url
+                    continue
                 if resp.status != 200:
                     raise ValueError(f"이미지 다운로드 실패 (HTTP {resp.status})")
                 if resp.content_length and resp.content_length > MAX_BOT_BANNER_BYTES:
                     raise ValueError("이미지 용량이 20MB를 초과합니다.")
                 raw_bytes = await resp.content.read(MAX_BOT_BANNER_BYTES + 1)
-            if len(raw_bytes) > MAX_BOT_BANNER_BYTES:
-                raise ValueError("이미지 용량이 20MB를 초과합니다.")
-            ct = resp.headers.get("Content-Type", "")
-            if not _is_valid_banner_image_bytes(raw_bytes, content_type=ct, filename=clean_url.split("?")[0]):
-                raise ValueError("지원되는 이미지 형식(PNG, JPG, GIF, WEBP)이 아닙니다.")
-            return raw_bytes
+                if len(raw_bytes) > MAX_BOT_BANNER_BYTES:
+                    raise ValueError("이미지 용량이 20MB를 초과합니다.")
+                ct = resp.headers.get("Content-Type", "")
+                if not _is_valid_banner_image_bytes(raw_bytes, content_type=ct, filename=cur_url.split("?")[0]):
+                    raise ValueError("지원되는 이미지 형식(PNG, JPG, GIF, WEBP)이 아닙니다.")
+                return raw_bytes
+    raise ValueError("리다이렉트 횟수가 너무 많습니다.")
 
 
 async def set_bot_banner_slash(
