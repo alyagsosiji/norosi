@@ -12968,6 +12968,156 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
         self.assertEqual(res["final_rankings"][0]["reward_gold"], 0)
         self.assertEqual(res["final_rankings"][0]["reward_crystals"], 0)
 
+    def test_ci_ruff_banner_redirects_and_background_task_tracking(self):
+        import ast
+        import builtins
+        import pathlib
+        import types
+        from unittest.mock import MagicMock, patch
+        import bot as bot_mod
+        from cogs import music as music_mod
+
+        # 1) Direct assignment keeps atexit flush hook registered
+        self.assertIs(getattr(builtins, "_norosi_atexit_flush_fn", None), core.flush_pending_saves)
+
+        # 2) extract_message_text handles multi-item type-24 collapsible without leaking between items
+        msg = types.SimpleNamespace(
+            embeds=[],
+            components=[
+                {
+                    "type": 24,
+                    "items": [
+                        {
+                            "label": "섹션 A",
+                            "components": [{"type": 10, "content": "본문 A"}],
+                        },
+                        {
+                            "label": "섹션 B",
+                            "components": [{"components": [{"type": 10, "content": "본문 B"}]}],
+                        },
+                    ],
+                }
+            ],
+        )
+        extracted = core.extract_message_text(msg)
+        self.assertEqual(extracted, "### 섹션 A\n본문 A\n\n### 섹션 B\n본문 B")
+
+        # 3) _download_banner_bytes_from_url: relative multi-hop redirect, unsafe target, too many redirects
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+
+        class _FakeContent:
+            def __init__(self, payload: bytes):
+                self._payload = payload
+
+            async def read(self, n: int = -1) -> bytes:
+                return self._payload if n < 0 else self._payload[:n]
+
+        class _FakeResp:
+            def __init__(self, status: int, headers: dict[str, str], payload: bytes = b""):
+                self.status = status
+                self.headers = headers
+                self.content_length = len(payload)
+                self.content = _FakeContent(payload)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+        class _FakeSession:
+            def __init__(self, routes: dict[str, _FakeResp]):
+                self._routes = routes
+                self.requested_urls: list[str] = []
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            def get(self, url: str, allow_redirects: bool = False):
+                if allow_redirects:
+                    raise AssertionError("allow_redirects must be False")
+                self.requested_urls.append(url)
+                return self._routes[url]
+
+        checked_urls: list[str] = []
+
+        def _check_safe(u: str) -> bool:
+            checked_urls.append(u)
+            return "127.0.0.1" not in u
+
+        # 3a) Relative redirect -> final .png with octet-stream header succeeds
+        routes_ok = {
+            "https://example.com/start": _FakeResp(302, {"Location": "/cdn/step2"}),
+            "https://example.com/cdn/step2": _FakeResp(302, {"Location": "https://cdn.example/final.png"}),
+            "https://cdn.example/final.png": _FakeResp(200, {"Content-Type": "application/octet-stream"}, png_bytes),
+        }
+        sess_ok = _FakeSession(routes_ok)
+        with (
+            patch.object(core, "is_safe_external_url", side_effect=_check_safe),
+            patch.object(bot_mod.aiohttp, "ClientSession", return_value=sess_ok),
+        ):
+            got = asyncio.run(bot_mod._download_banner_bytes_from_url("https://example.com/start"))
+        self.assertEqual(got, png_bytes)
+        self.assertEqual(
+            checked_urls,
+            [
+                "https://example.com/start",
+                "https://example.com/cdn/step2",
+                "https://cdn.example/final.png",
+            ],
+        )
+
+        # 3b) Unsafe redirect target is blocked
+        routes_unsafe = {
+            "https://example.com/start": _FakeResp(302, {"Location": "http://127.0.0.1/secret"}),
+        }
+        sess_unsafe = _FakeSession(routes_unsafe)
+        with (
+            patch.object(core, "is_safe_external_url", side_effect=_check_safe),
+            patch.object(bot_mod.aiohttp, "ClientSession", return_value=sess_unsafe),
+        ):
+            with self.assertRaisesRegex(ValueError, "안전하지 않은 리다이렉트 URL"):
+                asyncio.run(bot_mod._download_banner_bytes_from_url("https://example.com/start"))
+
+        # 3c) Redirect loop exceeding 3 hops is rejected
+        routes_loop = {
+            f"https://example.com/hop{i}": _FakeResp(302, {"Location": f"https://example.com/hop{i + 1}"})
+            for i in range(5)
+        }
+        sess_loop = _FakeSession(routes_loop)
+        with (
+            patch.object(core, "is_safe_external_url", return_value=True),
+            patch.object(bot_mod.aiohttp, "ClientSession", return_value=sess_loop),
+        ):
+            with self.assertRaisesRegex(ValueError, "리다이렉트 횟수가 너무 많습니다"):
+                asyncio.run(bot_mod._download_banner_bytes_from_url("https://example.com/hop0"))
+
+        # 4) AST check: no bare expression-statement create_task(...) calls in bot.py, core.py, cogs/*.py
+        repo_root = pathlib.Path(__file__).resolve().parent.parent
+        py_files = [repo_root / "bot.py", repo_root / "core.py", *sorted((repo_root / "cogs").glob("*.py"))]
+        bare_calls: list[str] = []
+        for path in py_files:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+                    fn = node.value.func
+                    fn_name = fn.attr if isinstance(fn, ast.Attribute) else (fn.id if isinstance(fn, ast.Name) else "")
+                    if fn_name == "create_task":
+                        bare_calls.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(bare_calls, [], f"Unreferenced create_task calls found: {bare_calls}")
+
+        # 5) GuildVoicePlaylistPlayer.set_sleep_timer falls back synchronously when no loop is running
+        fake_guild = types.SimpleNamespace(id=424242)
+        player = music_mod.GuildVoicePlaylistPlayer(bot=MagicMock(), guild=fake_guild)
+        player.stay_247 = True
+        with patch.object(core, "clear_voice_247_config") as mock_clear:
+            player.set_sleep_timer(5)
+        self.assertFalse(player.stay_247)
+        mock_clear.assert_called_once_with(424242)
+
 
 if __name__ == "__main__":
     unittest.main()
