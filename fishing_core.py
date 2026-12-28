@@ -5147,6 +5147,14 @@ def _settle_tournament_unlocked(data: Dict[str, Any], guild_id: int | str, tourn
                 badge = f"{badge} (오늘 커스텀 대회 보상 수령 완료)"
             else:
                 prof["last_custom_tourney_prize_date"] = today_str
+        # 주말 정규 대회 글로벌 1주말 1회 보상 상한 (다중 서버/DM 중복 정산 파밍 차단)
+        elif is_auto_wk and (g_gain > 0 or c_gain > 0 or t_gain > 0):
+            wk_id = str(tourney.get("id") or f"weekend_{today_str}")
+            if prof.get("last_weekend_tourney_prize_id") == wk_id:
+                g_gain, c_gain, t_gain = 0, 0, 0
+                badge = f"{badge} (이번 주말 대회 보상 수령 완료)"
+            else:
+                prof["last_weekend_tourney_prize_id"] = wk_id
 
         u_fish["gold"] = _safe_int(u_fish.get("gold"), 0) + g_gain
         u_fish["total_gold_earned"] = _safe_int(u_fish.get("total_gold_earned"), 0) + g_gain
