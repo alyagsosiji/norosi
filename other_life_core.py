@@ -634,12 +634,26 @@ def _finalize_ending(data: Dict[str, Any], u: Dict[str, Any], user_id: int | str
     crystal_gain = 0
     reward_note = ""
     if beats_played >= MIN_BEATS_FOR_REWARD:
-        if u["daily_rewards"] < DAILY_CRYSTAL_REWARD_LIMIT:
-            crystal_gain = int(meta["base_crystal"]) + (80 if is_first_unlock else 0)
-            u["daily_rewards"] += 1
-            prof = core.ensure_user_profile(data, str(user_id), user_name or u.get("user_name", ""))
+        prof = core.ensure_user_profile(data, str(user_id), user_name or u.get("user_name", ""))
+        if prof.get("other_life_reward_date") != today_str:
+            prof["other_life_reward_date"] = today_str
+            prof["other_life_daily_rewards"] = 0
+        u_daily = _safe_int(u.get("daily_rewards"), 0)
+        global_daily = _safe_int(prof.get("other_life_daily_rewards"), 0)
+        effective_daily = max(u_daily, global_daily)
+        global_awarded_raw = prof.get("other_life_first_unlock_awarded")
+        if not isinstance(global_awarded_raw, list):
+            global_awarded_raw = []
+            prof["other_life_first_unlock_awarded"] = global_awarded_raw
+        is_global_first_unlock = is_first_unlock and (eid not in global_awarded_raw)
+        if effective_daily < DAILY_CRYSTAL_REWARD_LIMIT:
+            crystal_gain = int(meta["base_crystal"]) + (80 if is_global_first_unlock else 0)
+            u["daily_rewards"] = u_daily + 1
+            prof["other_life_daily_rewards"] = effective_daily + 1
+            if is_global_first_unlock:
+                global_awarded_raw.append(eid)
             prof["crystals"] = _safe_int(prof.get("crystals"), 0) + crystal_gain
-            first_tag = " (🆕 신규 엔딩 초회 보너스 +80💎 포함!)" if is_first_unlock else ""
+            first_tag = " (🆕 신규 엔딩 초회 보너스 +80💎 포함!)" if is_global_first_unlock else ""
             reward_note = f"+{crystal_gain:,}💎 지급 완료{first_tag}"
         else:
             reward_note = f"오늘 💎 보상 한도({DAILY_CRYSTAL_REWARD_LIMIT}회/일) 도달 — 도감·기록은 정상 등록!"
@@ -908,7 +922,13 @@ def get_season_challenge_status(
         d = data if isinstance(data, dict) else core.get_cached_data_ro()
         u_raw = core.safe_get_dict(d, "other_life_users", str(guild_id or 0), str(user_id))
         u = copy.deepcopy(u_raw) if isinstance(u_raw, dict) else {}
-    claimed_set = set(str(x) for x in (u.get("season_challenges_claimed") or []))
+        p_raw = core.safe_get_dict(d, "user_profiles", str(user_id))
+        g_claimed_raw = p_raw.get("other_life_season_challenges_claimed") if isinstance(p_raw, dict) else []
+        g_claimed_list = list(g_claimed_raw) if isinstance(g_claimed_raw, list) else []
+    u_claimed_raw = u.get("season_challenges_claimed")
+    u_claimed_set = {str(x) for x in u_claimed_raw} if isinstance(u_claimed_raw, list) else set()
+    global_claimed_set = {str(x) for x in g_claimed_list}
+    claimed_set = u_claimed_set | global_claimed_set
     rows: List[Dict[str, Any]] = []
     claimable_cnt = 0
     for ch in SEASON_CHALLENGES:
@@ -921,7 +941,7 @@ def get_season_challenge_status(
     return {
         "challenges": rows,
         "claimable_count": claimable_cnt,
-        "claimed_count": len(claimed_set),
+        "claimed_count": sum(1 for row in rows if row["claimed"]),
         "total_count": len(SEASON_CHALLENGES),
     }
 
@@ -936,21 +956,28 @@ def claim_season_challenges(
         data = core.load_data()
         u = ensure_other_life_user(data, guild_id, user_id, user_name)
         prof = core.ensure_user_profile(data, str(user_id), user_name or "유저")
-        claimed = list(u.get("season_challenges_claimed") or [])
-        claimed_set = set(str(x) for x in claimed)
+        raw_claimed = u.get("season_challenges_claimed")
+        claimed = list(raw_claimed) if isinstance(raw_claimed, list) else []
+        raw_global_claimed = prof.get("other_life_season_challenges_claimed")
+        global_claimed = list(raw_global_claimed) if isinstance(raw_global_claimed, list) else []
+        claimed_set = {str(x) for x in claimed} | {str(x) for x in global_claimed}
         gained = 0
         newly = 0
         for ch in SEASON_CHALLENGES:
             if ch["id"] in claimed_set:
                 continue
             if _check_challenge_done(u, ch):
-                claimed.append(ch["id"])
+                if ch["id"] not in claimed:
+                    claimed.append(ch["id"])
+                if ch["id"] not in global_claimed:
+                    global_claimed.append(ch["id"])
                 claimed_set.add(ch["id"])
                 gained += int(ch["crystals"])
                 newly += 1
         if newly == 0:
             return False, "ℹ️ 현재 수령 가능한 시즌 도전과제 보상이 없습니다!", 0
         u["season_challenges_claimed"] = claimed
+        prof["other_life_season_challenges_claimed"] = global_claimed
         prof["crystals"] = _safe_int(prof.get("crystals"), 0) + gained
         core.save_data(data)
         return True, f"🎉 **시즌 도전과제 {newly}건 보상 수령 완료!** ➔ 💎 **`+{gained:,}💎`** 지급!", gained

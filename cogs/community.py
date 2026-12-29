@@ -133,6 +133,26 @@ def _is_strict_server_admin(member: discord.abc.User) -> bool:
     return _is_guild_admin(member, need_admin=True)
 
 
+def _check_caller_can_manage_role(
+    user: discord.abc.User,
+    role: discord.Role,
+    guild: Optional[discord.Guild] = None,
+) -> bool:
+    """호출자가 본인보다 높거나 같은 서열의 역할을 지정해 권한 상승하는 것을 차단합니다."""
+    if core.BOT_OWNER_ID and getattr(user, "id", 0) == core.BOT_OWNER_ID:
+        return True
+    g = guild or getattr(user, "guild", None)
+    if g and getattr(g, "owner_id", None) == getattr(user, "id", 0):
+        return True
+    top_role = getattr(user, "top_role", None)
+    if top_role is None:
+        return False
+    try:
+        return bool(role < top_role)
+    except Exception:
+        return int(getattr(role, "position", 0) or 0) < int(getattr(top_role, "position", 0) or 0)
+
+
 def _resolve_raid_alert_channel(guild: discord.Guild, cfg: dict, data: dict) -> Optional[discord.TextChannel]:
     cid = cfg.get("alert_channel_id")
     if cid:
@@ -1620,8 +1640,19 @@ class RaidQuarantineRoleSelect(discord.ui.RoleSelect):
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 설정할 수 있습니다.", ephemeral=True)
             return
         role = self.values[0]
-        if role.is_default() or role.managed or role.permissions.administrator or role.permissions.manage_guild or role.permissions.manage_roles:
-            await core.safe_send_response(interaction, "❌ 관리자/서버관리 권한이 포함된 역할이나 봇 전용 역할은 격리 역할로 지정할 수 없습니다.", ephemeral=True)
+        if role.is_default() or role.managed or community_core.has_dangerous_role_permissions(role):
+            await core.safe_send_response(
+                interaction,
+                "❌ 관리자·관리 권한(관리자/서버관리/역할관리/추방·차단/채널·웹훅관리)이 포함된 역할이나 기본·봇 전용 역할은 격리 역할로 지정할 수 없습니다.",
+                ephemeral=True,
+            )
+            return
+        if not _check_caller_can_manage_role(interaction.user, role, guild=interaction.guild):
+            await core.safe_send_response(
+                interaction,
+                "❌ 본인의 최고 역할보다 높거나 같은 서열의 역할은 격리 역할로 지정할 수 없습니다.",
+                ephemeral=True,
+            )
             return
         if interaction.guild.me and role >= interaction.guild.me.top_role:
             await core.safe_send_response(interaction, "❌ 봇의 최고 역할보다 높거나 같은 역할은 부여할 수 없습니다.", ephemeral=True)
@@ -3937,10 +3968,18 @@ class WelcomeAutoRoleSelect(discord.ui.RoleSelect):
             return
         valid_roles: list[discord.Role] = []
         skipped_default_or_managed: list[str] = []
+        skipped_dangerous: list[str] = []
+        skipped_caller_hier: list[str] = []
         skipped_high: list[str] = []
         for role in self.values:
             if role.is_default() or role.managed:
                 skipped_default_or_managed.append(role.name)
+                continue
+            if community_core.has_dangerous_role_permissions(role):
+                skipped_dangerous.append(role.name)
+                continue
+            if not _check_caller_can_manage_role(interaction.user, role, guild=interaction.guild):
+                skipped_caller_hier.append(role.name)
                 continue
             if interaction.guild.me and role >= interaction.guild.me.top_role:
                 skipped_high.append(role.name)
@@ -3951,6 +3990,10 @@ class WelcomeAutoRoleSelect(discord.ui.RoleSelect):
             reasons: list[str] = []
             if skipped_default_or_managed:
                 reasons.append("기본 역할(`@everyone`)이나 봇·연동 전용 역할은 지정할 수 없습니다.")
+            if skipped_dangerous:
+                reasons.append(f"**{', '.join(skipped_dangerous)}** 역할은 관리자·관리 권한(관리자/서버관리/역할관리/추방·차단/채널·웹훅관리)이 포함되어 자동 부여할 수 없습니다.")
+            if skipped_caller_hier:
+                reasons.append(f"**{', '.join(skipped_caller_hier)}** 역할은 본인의 최고 역할보다 높거나 같아 자동 역할로 지정할 수 없습니다.")
             if skipped_high:
                 reasons.append(f"**{', '.join(skipped_high)}** 역할이 봇의 최상위 역할보다 높거나 같아 자동 부여할 수 없습니다. 서버 설정에서 봇 역할을 더 위로 올려주세요.")
             await core.safe_send_response(interaction, "❌ " + "\n⚠️ ".join(reasons), ephemeral=True)
@@ -3985,6 +4028,10 @@ class WelcomeAutoRoleSelect(discord.ui.RoleSelect):
         notes.append(f"📌 **현재 자동 부여 역할 (`{len(all_ids)}개`):** {total_mentions}")
         if skipped_high:
             notes.append(f"⚠️ 봇 역할보다 높은 역할 제외됨: `{', '.join(skipped_high)}`")
+        if skipped_caller_hier:
+            notes.append(f"⚠️ 본인 역할보다 높거나 같은 역할 제외됨: `{', '.join(skipped_caller_hier)}`")
+        if skipped_dangerous:
+            notes.append(f"⚠️ 관리/위험 권한 포함 역할 제외됨: `{', '.join(skipped_dangerous)}`")
         if skipped_default_or_managed:
             notes.append(f"⚠️ 기본/연동 전용 역할 제외됨: `{', '.join(skipped_default_or_managed)}`")
         await interaction.followup.send("\n".join(notes), ephemeral=True)
@@ -6227,7 +6274,13 @@ class CommunityCog(commands.Cog):
 
         if action == "quarantine" and cfg.get("quarantine_role_id") and me.guild_permissions.manage_roles:
             q_role = guild.get_role(int(cfg["quarantine_role_id"]))
-            if q_role and q_role < me.top_role:
+            if (
+                q_role
+                and not q_role.is_default()
+                and not q_role.managed
+                and not community_core.has_dangerous_role_permissions(q_role)
+                and q_role < me.top_role
+            ):
                 try:
                     await member.add_roles(q_role, reason=reason)
                     # 이미 자동 역할(auto_role_ids)이 부여된 경우 격리 시 함께 회수
@@ -6870,6 +6923,7 @@ class CommunityCog(commands.Cog):
                 role_obj
                 and not role_obj.is_default()
                 and not role_obj.managed
+                and not community_core.has_dangerous_role_permissions(role_obj)
                 and role_obj < guild.me.top_role
                 and role_obj not in roles_to_add
             ):

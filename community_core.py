@@ -1313,6 +1313,25 @@ def hex_to_rgb_tuple(raw_hex: str, default_rgb: tuple[int, int, int] = (88, 101,
     return default_rgb
 
 
+DANGEROUS_AUTO_ROLE_PERMISSIONS: tuple[str, ...] = (
+    "administrator",
+    "manage_guild",
+    "manage_roles",
+    "ban_members",
+    "kick_members",
+    "manage_channels",
+    "manage_webhooks",
+)
+
+
+def has_dangerous_role_permissions(role: object) -> bool:
+    """자동 역할·격리 역할로 자동 부여하면 권한 상승 위험이 있는 권한 포함 여부를 반환합니다."""
+    perms = getattr(role, "permissions", None)
+    if perms is None:
+        return False
+    return any(getattr(perms, attr, False) is True for attr in DANGEROUS_AUTO_ROLE_PERMISSIONS)
+
+
 def _normalize_welcome_auto_role_ids(raw: dict) -> list[int]:
     result: list[int] = []
     raw_list = raw.get("auto_role_ids")

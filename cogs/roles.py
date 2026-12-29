@@ -2215,6 +2215,9 @@ class AutoRoleMultiSelect(discord.ui.RoleSelect):
             if not ok_hier:
                 blocked_msgs.append(f"`@{role.name}` (본인 권한 초과)")
                 continue
+            if community_core.has_dangerous_role_permissions(role):
+                blocked_msgs.append(f"`@{role.name}` (관리/위험 권한 포함)")
+                continue
             if bot_member:
                 can_assign, bot_reason = core.check_role_assignable(bot_member, role)
                 if not can_assign:
