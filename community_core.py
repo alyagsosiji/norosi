@@ -1396,6 +1396,65 @@ def clear_welcome_auto_roles(cfg: dict) -> None:
     cfg["auto_role_id"] = None
 
 
+def compute_auto_role_sync_plan(
+    member_roles: list,
+    auto_role_ids: list,
+    guild_roles_lookup,
+    bot_top_role,
+) -> tuple[str, list]:
+    """
+    다른 역할 부여 시 자동 역할 회수 · 무역할 시 자동 역할 재지급 동작 계획을 계산합니다.
+    반환값: ("remove" | "add" | "noop", 대상_역할_목록)
+    """
+    auto_id_set = {
+        int(rid)
+        for rid in (auto_role_ids or [])
+        if str(rid or "").isdigit() and int(rid) > 0
+    }
+    if not auto_id_set:
+        return "noop", []
+
+    roles_seq = list(member_roles or [])
+    current_ids = {int(getattr(r, "id", 0) or 0) for r in roles_seq}
+    has_other_role = any(
+        (not getattr(r, "is_default", lambda: False)())
+        and (not getattr(r, "managed", False))
+        and (int(getattr(r, "id", 0) or 0) not in auto_id_set)
+        for r in roles_seq
+    )
+
+    if has_other_role:
+        to_remove = [
+            r
+            for r in roles_seq
+            if int(getattr(r, "id", 0) or 0) in auto_id_set
+            and not getattr(r, "is_default", lambda: False)()
+            and not getattr(r, "managed", False)
+            and (bot_top_role is None or r < bot_top_role)
+        ]
+        return ("remove", to_remove) if to_remove else ("noop", [])
+
+    to_add: list = []
+    queued_ids: set[int] = set()
+    for raw_rid in auto_role_ids or []:
+        if not str(raw_rid or "").isdigit():
+            continue
+        rid_int = int(raw_rid)
+        if rid_int <= 0 or rid_int in current_ids or rid_int in queued_ids:
+            continue
+        role_obj = guild_roles_lookup(rid_int)
+        if (
+            role_obj is not None
+            and not getattr(role_obj, "is_default", lambda: False)()
+            and not getattr(role_obj, "managed", False)
+            and not has_dangerous_role_permissions(role_obj)
+            and (bot_top_role is None or role_obj < bot_top_role)
+        ):
+            to_add.append(role_obj)
+            queued_ids.add(rid_int)
+    return ("add", to_add) if to_add else ("noop", [])
+
+
 def get_welcome_config(data: dict, guild_id: int) -> dict:
     root = core.as_dict(data.get("welcome_configs"))
     raw = core.as_dict(root.get(str(guild_id)))
@@ -1412,6 +1471,7 @@ def get_welcome_config(data: dict, guild_id: int) -> dict:
         "banner_enabled": bool(raw.get("banner_enabled", True)),
         "auto_role_enabled": bool(raw.get("auto_role_enabled", True)),
         "auto_role_include_bots": bool(raw.get("auto_role_include_bots", False)),
+        "auto_role_revoke_on_other_role": bool(raw.get("auto_role_revoke_on_other_role", False)),
         "welcome_channel_id": int(w_ch) if str(w_ch or "").isdigit() else None,
         "goodbye_channel_id": int(g_ch) if str(g_ch or "").isdigit() else None,
         "auto_role_id": role_ids[0] if role_ids else None,
@@ -1445,6 +1505,7 @@ def save_welcome_config(data: dict, guild_id: int, cfg: dict) -> dict:
         "banner_enabled": bool(cfg.get("banner_enabled", True)),
         "auto_role_enabled": bool(cfg.get("auto_role_enabled", True)),
         "auto_role_include_bots": bool(cfg.get("auto_role_include_bots", False)),
+        "auto_role_revoke_on_other_role": bool(cfg.get("auto_role_revoke_on_other_role", False)),
         "welcome_channel_id": int(w_ch) if str(w_ch or "").isdigit() else None,
         "goodbye_channel_id": int(g_ch) if str(g_ch or "").isdigit() else None,
         "auto_role_id": role_ids[0] if role_ids else None,

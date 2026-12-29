@@ -3822,6 +3822,8 @@ def build_guild_health_check_embed(
                 ar_st = f" · 🟢 자동역할(`{ok_names[0]}`)"
             else:
                 ar_st = f" · 🟢 자동역할(`{len(ok_names)}개`)"
+            if ar_on and not has_err and ok_names and w_cfg.get("auto_role_revoke_on_other_role"):
+                ar_st += " · 타역할회수"
         feat_lines.append(f"• 🎨 **환영 배너 & 자동역할:** {w_st}{ar_st}")
     else:
         feat_lines.append("• 🎨 **환영 배너 & 자동역할:** ⚪ OFF")
@@ -4612,7 +4614,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "✨",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_ADMIN,
-                            "desc": "신규 멤버 입장 시 자동 역할 부여(최대 10개) ON/OFF · 봇 포함 여부 · 기존 멤버 일괄 지급 (/자동역할)",
+                            "desc": "신규 멤버 입장 시 자동 역할 부여(최대 10개) · 타역할 시 자동 회수/무역할 시 재지급 · 봇 포함 · 일괄 지급 (/자동역할)",
                             "cb": self._act_admin_auto_role,
                         },
                         {

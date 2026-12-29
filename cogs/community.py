@@ -4292,13 +4292,14 @@ class WelcomeConfigView(core.SafeView):
             ("이미지", "배너 카드 문구·색상 꾸미기"),
             ("채널통일", "작별 채널을 환영 채널과 동일하게"),
         )
+        revoke_note = " · 🔄 타역할 회수/무역할 재지급 ON" if (c.get("auto_role_revoke_on_other_role") and role_ids) else ""
         embed = discord.Embed(
             title=f"👋 [{gname}] 환영 / 작별 배너 카드 & 자동 역할 설정",
             description=(
                 f"• **입장 환영 알림:** {'🟢 **ON**' if c.get('welcome_enabled') else '🔴 **OFF**'} (채널: {w_ch})\n"
                 f"• **퇴장 작별 알림:** {'🟢 **ON**' if c.get('goodbye_enabled') else '🔴 **OFF**'} (채널: {g_ch})\n"
                 f"• **고해상도 PNG 배너 카드:** {'🖼️ **사용함 (ON)**' if c.get('banner_enabled', True) else '📝 **텍스트 임베드만 (OFF)**'}\n"
-                f"• **입장 시 자동 부여 역할:** {'🟢 **ON**' if (c.get('auto_role_enabled', True) and role_ids) else ('🔴 **OFF**' if role_ids else '⚪ **미설정**')} ({r_str})\n"
+                f"• **입장 시 자동 부여 역할:** {'🟢 **ON**' if (c.get('auto_role_enabled', True) and role_ids) else ('🔴 **OFF**' if role_ids else '⚪ **미설정**')} ({r_str}){revoke_note}\n"
                 f"• **배너 포인트 색상:** `{c.get('accent_color', '#5865F2')}` *(프리셋: 블루·그린·골드·핑크·퍼플·레드·민트·하늘·주황)*\n\n"
                 f"📌 **[임베드 제목 설정]** *(비우거나 `없음` 입력 시 제목 제거)*\n"
                 f"• **환영 임베드 제목:** {w_title_disp} · **작별 임베드 제목:** {g_title_disp}\n\n"
@@ -5265,6 +5266,7 @@ class CommunityCog(commands.Cog):
         self._sticky_locks: dict[int, asyncio.Lock] = _STICKY_CHANNEL_LOCKS
         self._sticky_delay_tasks: dict[int, asyncio.Task] = _STICKY_DELAY_TASKS
         self._raid_locks: dict[int, asyncio.Lock] = {}
+        self._auto_role_sync_locks: dict[tuple[int, int], asyncio.Lock] = {}
         self._temp_voice_locks: dict[int, asyncio.Lock] = _TEMP_VOICE_GUILD_LOCKS
         self._temp_voice_user_cd: dict[tuple[int, int], float] = {}
         self._temp_voice_swept_on_ready: bool = False
@@ -5582,6 +5584,22 @@ class CommunityCog(commands.Cog):
         if lock is None:
             lock = asyncio.Lock()
             self._temp_voice_locks[guild_id] = lock
+        return lock
+
+    def _get_auto_role_sync_lock(self, guild_id: int, user_id: int) -> asyncio.Lock:
+        locks = getattr(self, "_auto_role_sync_locks", None)
+        if locks is None:
+            locks = {}
+            self._auto_role_sync_locks = locks
+        if len(locks) > 256:
+            stale = [k for k, lk in locks.items() if not lk.locked()]
+            for k in stale:
+                locks.pop(k, None)
+        key = (int(guild_id), int(user_id))
+        lock = locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            locks[key] = lock
         return lock
 
 
@@ -6899,7 +6917,7 @@ class CommunityCog(commands.Cog):
     # ------------------------------------------
     async def _apply_member_auto_roles(self, member: discord.Member, w_cfg: Optional[dict] = None) -> list[discord.Role]:
         """신규 멤버 입장 시 설정된 자동 역할을 부여합니다 (auto_role_enabled · auto_role_include_bots 준수)."""
-        if not member.guild:
+        if not member.guild or getattr(member, "pending", False):
             return []
         guild = member.guild
         if w_cfg is None:
@@ -6914,20 +6932,30 @@ class CommunityCog(commands.Cog):
         if not role_ids or not guild.me or not guild.me.guild_permissions.manage_roles:
             return []
 
-        roles_to_add: list[discord.Role] = []
-        for rid in role_ids:
-            if not str(rid or "").isdigit():
-                continue
-            role_obj = guild.get_role(int(rid))
-            if (
-                role_obj
-                and not role_obj.is_default()
-                and not role_obj.managed
-                and not community_core.has_dangerous_role_permissions(role_obj)
-                and role_obj < guild.me.top_role
-                and role_obj not in roles_to_add
-            ):
-                roles_to_add.append(role_obj)
+        if w_cfg.get("auto_role_revoke_on_other_role", False):
+            action, roles_to_add = community_core.compute_auto_role_sync_plan(
+                getattr(member, "roles", None) or [],
+                role_ids,
+                guild.get_role,
+                guild.me.top_role,
+            )
+            if action != "add" or not roles_to_add:
+                return []
+        else:
+            roles_to_add = []
+            for rid in role_ids:
+                if not str(rid or "").isdigit():
+                    continue
+                role_obj = guild.get_role(int(rid))
+                if (
+                    role_obj
+                    and not role_obj.is_default()
+                    and not role_obj.managed
+                    and not community_core.has_dangerous_role_permissions(role_obj)
+                    and role_obj < guild.me.top_role
+                    and role_obj not in roles_to_add
+                ):
+                    roles_to_add.append(role_obj)
         if roles_to_add:
             try:
                 await member.add_roles(*roles_to_add, reason="신규 멤버 입장 자동 역할 부여")
@@ -6935,6 +6963,48 @@ class CommunityCog(commands.Cog):
             except Exception:
                 return []
         return []
+
+    async def _sync_member_auto_roles(
+        self,
+        member: discord.Member,
+        w_cfg: Optional[dict] = None,
+    ) -> tuple[str, list[discord.Role]]:
+        """타역할 부여 시 자동 역할을 회수하고, 아무 역할이 없을 때 자동 역할을 재지급합니다."""
+        if not member.guild or getattr(member, "pending", False):
+            return "noop", []
+        guild = member.guild
+        if w_cfg is None:
+            cached = core.get_cached_data_ro()
+            w_cfg = community_core.get_welcome_config(cached, guild.id)
+        if not w_cfg.get("auto_role_enabled", True) or not w_cfg.get("auto_role_revoke_on_other_role", False):
+            return "noop", []
+        if member.bot and not w_cfg.get("auto_role_include_bots", False):
+            return "noop", []
+
+        role_ids = w_cfg.get("auto_role_ids") or ([w_cfg["auto_role_id"]] if w_cfg.get("auto_role_id") else [])
+        if not role_ids or not guild.me or not guild.me.guild_permissions.manage_roles:
+            return "noop", []
+
+        async with self._get_auto_role_sync_lock(guild.id, member.id):
+            action, target_roles = community_core.compute_auto_role_sync_plan(
+                getattr(member, "roles", None) or [],
+                role_ids,
+                guild.get_role,
+                guild.me.top_role,
+            )
+            if action == "remove" and target_roles:
+                try:
+                    await member.remove_roles(*target_roles, reason="다른 역할 부여로 인한 자동 역할 자동 회수")
+                    return "remove", target_roles
+                except Exception:
+                    return "noop", []
+            if action == "add" and target_roles:
+                try:
+                    await member.add_roles(*target_roles, reason="보유 역할 없음으로 인한 자동 역할 재지급")
+                    return "add", target_roles
+                except Exception:
+                    return "noop", []
+        return "noop", []
 
     async def _handle_member_welcome(self, member: discord.Member):
         if not member.guild:
@@ -7052,6 +7122,17 @@ class CommunityCog(commands.Cog):
         if not member.guild or member.bot:
             return
         await self._handle_member_goodbye(member)
+
+    @commands.Cog.listener()
+    async def on_member_update(self, before: discord.Member, after: discord.Member):
+        if not after.guild:
+            return
+        before_ids = {int(getattr(r, "id", 0) or 0) for r in (getattr(before, "roles", None) or [])}
+        after_ids = {int(getattr(r, "id", 0) or 0) for r in (getattr(after, "roles", None) or [])}
+        screening_done = bool(getattr(before, "pending", False)) and not bool(getattr(after, "pending", False))
+        if before_ids == after_ids and not screening_done:
+            return
+        await self._sync_member_auto_roles(after)
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):

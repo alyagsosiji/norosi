@@ -1647,10 +1647,11 @@ async def _execute_bulk_role_job(
     target_scope: str = "humans",
     delay_sec: float = 0.35,
     edit_original: bool = True,
+    only_roleless: bool = False,
 ) -> dict:
     """서버 멤버 전체를 대상으로 역할을 일괄 지급하거나 일괄 제거합니다."""
     act = "remove" if str(action).lower() == "remove" else "add"
-    act_title = "역할 전체 제거" if act == "remove" else "역할 전체 지급"
+    act_title = "역할 전체 제거" if act == "remove" else ("무역할 멤버 자동 역할 지급" if only_roleless else "역할 전체 지급")
     act_emoji = "🗑️" if act == "remove" else "✅"
     scope_label = format_bulk_role_scope_label(target_scope)
 
@@ -1701,12 +1702,29 @@ async def _execute_bulk_role_job(
         work_items: list[tuple[discord.Member, list[discord.Role]]] = []
         skipped_already = 0
         skipped_scope = 0
+        valid_id_set = {r.id for r in valid_roles}
+
+        def _has_other_normal_role(member_obj: discord.Member) -> bool:
+            return any(
+                (not getattr(r, "is_default", lambda: False)())
+                and (not getattr(r, "managed", False))
+                and (int(getattr(r, "id", 0) or 0) not in valid_id_set)
+                for r in (getattr(member_obj, "roles", None) or [])
+            )
 
         if len(valid_roles) == 1:
             single_role = valid_roles[0]
             targets, skipped_already, skipped_scope = filter_bulk_role_targets(
                 members, single_role, act, target_scope=target_scope
             )
+            if only_roleless and act == "add":
+                filtered_targets: list[discord.Member] = []
+                for m in targets:
+                    if _has_other_normal_role(m):
+                        skipped_already += 1
+                    else:
+                        filtered_targets.append(m)
+                targets = filtered_targets
             work_items = [(m, [single_role]) for m in targets]
         else:
             scope = target_scope if target_scope in BULK_ROLE_SCOPE_META else "humans"
@@ -1717,6 +1735,9 @@ async def _execute_bulk_role_job(
                     continue
                 if scope == "bots" and not is_bot:
                     skipped_scope += 1
+                    continue
+                if only_roleless and act == "add" and _has_other_normal_role(m):
+                    skipped_already += 1
                     continue
                 m_rids = {int(getattr(r, "id", 0) or 0) for r in (getattr(m, "roles", None) or [])}
                 delta = [r for r in valid_roles if (r.id in m_rids if act == "remove" else r.id not in m_rids)]
@@ -2313,12 +2334,16 @@ class AutoRoleConfigView(core.SafeView):
     def _sync_components(self):
         enabled = bool(self.cfg.get("auto_role_enabled", True))
         include_bots = bool(self.cfg.get("auto_role_include_bots", False))
+        revoke_on_other = bool(self.cfg.get("auto_role_revoke_on_other_role", False))
         has_roles = bool(self._get_role_ids())
 
         self.toggle_enabled_btn.label = "🟢 자동 지급: ON" if enabled else "🔴 자동 지급: OFF"
         self.toggle_enabled_btn.style = discord.ButtonStyle.success if enabled else discord.ButtonStyle.secondary
         self.toggle_bots_btn.label = "🤖 봇도 지급: ON" if include_bots else "👤 일반 멤버만"
         self.toggle_bots_btn.style = discord.ButtonStyle.primary if include_bots else discord.ButtonStyle.secondary
+        self.toggle_revoke_on_other_btn.label = "🔄 타역할 회수: ON" if revoke_on_other else "🔄 타역할 회수: OFF"
+        self.toggle_revoke_on_other_btn.style = discord.ButtonStyle.success if revoke_on_other else discord.ButtonStyle.secondary
+        self.backfill_all_btn.label = "👥 무역할 멤버 지급" if revoke_on_other else "👥 기존 멤버 전체 지급"
         self.backfill_all_btn.disabled = not has_roles
         self.clear_all_btn.disabled = not has_roles
 
@@ -2344,6 +2369,7 @@ class AutoRoleConfigView(core.SafeView):
         gname = self.guild.name if self.guild else "서버"
         enabled = bool(self.cfg.get("auto_role_enabled", True))
         include_bots = bool(self.cfg.get("auto_role_include_bots", False))
+        revoke_on_other = bool(self.cfg.get("auto_role_revoke_on_other_role", False))
         role_ids = self._get_role_ids()
 
         bot_me = getattr(self.guild, "me", None) if self.guild else None
@@ -2365,11 +2391,17 @@ class AutoRoleConfigView(core.SafeView):
 
         roles_block = "\n".join(role_lines) if role_lines else "• *(등록된 자동 역할이 없습니다 — 아래 드롭다운에서 역할을 선택하세요)*"
         status_str = "🟢 **활성 (ON)**" if (enabled and role_ids) else ("🔴 **일시 중지 (OFF)**" if role_ids else "⚪ **역할 미지정**")
+        revoke_str = (
+            "🟢 **ON** — 다른 역할 보유 시 자동 회수 · 아무 역할 없으면 자동 재지급"
+            if revoke_on_other
+            else "⚪ **OFF** — 입장 시 1회만 지급"
+        )
         perm_str = "✅ 정상 (`역할 관리` 권한 보유)" if bot_can_manage else "🚨 **봇에 `역할 관리` 권한이 없어 지급할 수 없습니다!**"
 
         desc_parts = [
             f"• **자동 역할 지급 상태:** {status_str}",
             f"• **입장 적용 대상:** {'🤖 **전체 (봇 포함)**' if include_bots else '👤 **일반 멤버만 (봇 제외)**'}",
+            f"• **타역할 부여 시 회수 · 무역할 시 재지급:** {revoke_str}",
             f"• **봇 권한 상태:** {perm_str}",
             "",
             f"✨ **등록된 자동 지급 역할 (`{len(role_ids)} / 10개`)**",
@@ -2381,6 +2413,7 @@ class AutoRoleConfigView(core.SafeView):
         btn_guide = core.build_button_guide(
             ("역할 선택", "추가 등록 (이미 등록된 1개 재선택 시 해제)"),
             ("자동 지급 ON/OFF", "설정을 유지한 채 자동 지급만 켜기/끄기"),
+            ("타역할 회수", "다른 역할 받으면 자동 회수 · 아무 역할 없으면 다시 지급"),
             ("기존 멤버 전체 지급", "이미 서버에 있는 멤버에게도 지금 바로 지급"),
         )
         desc_parts.append(f"\n{btn_guide}")
@@ -2436,6 +2469,28 @@ class AutoRoleConfigView(core.SafeView):
         self._sync_components()
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
+    @discord.ui.button(label="🔄 타역할 회수: OFF", style=discord.ButtonStyle.secondary, row=2)
+    async def toggle_revoke_on_other_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = self.guild or interaction.guild
+        if not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction)
+        gid = guild.id
+
+        def _toggle():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                cfg = community_core.get_welcome_config(d, gid)
+                cfg["auto_role_revoke_on_other_role"] = not bool(cfg.get("auto_role_revoke_on_other_role", False))
+                saved = community_core.save_welcome_config(d, gid, cfg)
+                core.save_data(d)
+                return saved
+
+        self.cfg = await asyncio.to_thread(_toggle)
+        self._sync_components()
+        await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
+
     @discord.ui.button(label="👥 기존 멤버 전체 지급", style=discord.ButtonStyle.primary, row=2)
     async def backfill_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = self.guild or interaction.guild
@@ -2449,13 +2504,19 @@ class AutoRoleConfigView(core.SafeView):
             await core.safe_send_response(interaction, "⚠️ 먼저 자동 지급할 역할을 1개 이상 선택해 주세요!", ephemeral=True)
             return
         scope = "all" if self.cfg.get("auto_role_include_bots") else "humans"
+        only_roleless = bool(self.cfg.get("auto_role_revoke_on_other_role", False))
         role_names = ", ".join(f"`@{r.name}`" for r in roles_objs[:5])
         if len(roles_objs) > 5:
             role_names += f" 외 {len(roles_objs) - 5}개"
+        confirm_desc = (
+            f"등록된 자동 역할({role_names})을 다른 역할이 없는 기존 **{format_bulk_role_scope_label(scope)}** 대상에게만 일괄 지급합니다."
+            if only_roleless
+            else f"등록된 자동 역할({role_names})을 기존 **{format_bulk_role_scope_label(scope)}** 전원에게 일괄 지급합니다."
+        )
         if not await core.confirm_destructive_action(
             interaction,
             f"auto_role_backfill:{guild.id}",
-            f"등록된 자동 역할({role_names})을 기존 **{format_bulk_role_scope_label(scope)}** 전원에게 일괄 지급합니다.",
+            confirm_desc,
         ):
             return
         await core.safe_defer(interaction, ephemeral=True)
@@ -2467,6 +2528,7 @@ class AutoRoleConfigView(core.SafeView):
             action="add",
             target_scope=scope,
             edit_original=False,
+            only_roleless=only_roleless,
         )
 
     @discord.ui.button(label="🗑️ 역할 전체 해제", style=discord.ButtonStyle.danger, row=2)

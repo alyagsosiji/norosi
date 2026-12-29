@@ -417,6 +417,326 @@ class RoleSecurityAndRewardCapsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(data["fishing_users"][core.GLOBAL_GACHA_BUCKET][uid]["tournament_wins"], 2)
             self.assertGreater(data["user_profiles"][uid]["crystals"], cry_after_1)
 
+    async def test_auto_role_revoke_on_other_role_and_reassign_when_roleless(self):
+        mem_db: dict = {}
+
+        def _load():
+            return copy.deepcopy(mem_db)
+
+        def _save(d):
+            mem_db.clear()
+            mem_db.update(copy.deepcopy(d))
+
+        role_everyone = _FakeRole(1, "@everyone", 0, is_default=True)
+        role_bot_top = _FakeRole(99, "BotTop", 50)
+        role_auto1 = _FakeRole(10, "신입1", 5)
+        role_auto2 = _FakeRole(11, "신입2", 6)
+        role_other_x = _FakeRole(20, "정회원", 7)
+        role_other_y = _FakeRole(21, "이벤트", 8)
+        role_managed = _FakeRole(30, "서버부스트", 9, managed=True)
+        role_danger = _FakeRole(40, "위험역할", 4, permissions=discord.Permissions(manage_roles=True))
+
+        roles_map = {
+            r.id: r
+            for r in (
+                role_everyone,
+                role_bot_top,
+                role_auto1,
+                role_auto2,
+                role_other_x,
+                role_other_y,
+                role_managed,
+                role_danger,
+            )
+        }
+        bot_me = SimpleNamespace(
+            top_role=role_bot_top,
+            guild_permissions=discord.Permissions(manage_roles=True),
+        )
+        guild = SimpleNamespace(
+            id=3001,
+            name="테스트서버",
+            me=bot_me,
+            get_role=lambda rid: roles_map.get(int(rid)),
+        )
+
+        class _MutableMember:
+            def __init__(self, uid: int, roles: list, *, bot: bool = False, pending: bool = False):
+                self.id = uid
+                self.name = f"u{uid}"
+                self.display_name = f"u{uid}"
+                self.bot = bot
+                self.pending = pending
+                self.guild = guild
+                self.roles = list(roles)
+                self.add_calls: list[list] = []
+                self.remove_calls: list[list] = []
+
+            async def add_roles(self, *to_add, reason=None):
+                self.add_calls.append(list(to_add))
+                for r in to_add:
+                    if r not in self.roles:
+                        self.roles.append(r)
+
+            async def remove_roles(self, *to_rem, reason=None):
+                self.remove_calls.append(list(to_rem))
+                self.roles = [r for r in self.roles if r not in to_rem]
+
+        cog = community_cog.CommunityCog(MagicMock())
+
+        with (
+            patch.object(core, "load_data", side_effect=_load),
+            patch.object(core, "save_data", side_effect=_save),
+            patch.object(core, "get_cached_data_ro", side_effect=_load),
+        ):
+            # Default is False
+            d0 = core.load_data()
+            cfg0 = community_core.get_welcome_config(d0, guild.id)
+            self.assertFalse(cfg0["auto_role_revoke_on_other_role"])
+
+            # Save auto-roles with toggle OFF -> on_member_update is no-op
+            cfg0["auto_role_enabled"] = True
+            cfg0["auto_role_ids"] = [role_auto1.id, role_auto2.id]
+            cfg0["auto_role_revoke_on_other_role"] = False
+            community_core.save_welcome_config(d0, guild.id, cfg0)
+            core.save_data(d0)
+
+            m_off_b = _MutableMember(501, [role_everyone, role_auto1, role_auto2])
+            m_off_a = _MutableMember(501, [role_everyone, role_auto1, role_auto2, role_other_x])
+            await cog.on_member_update(m_off_b, m_off_a)
+            self.assertEqual(m_off_a.remove_calls, [])
+            self.assertEqual(m_off_a.add_calls, [])
+
+            # Enable auto_role_revoke_on_other_role
+            d1 = core.load_data()
+            cfg1 = community_core.get_welcome_config(d1, guild.id)
+            cfg1["auto_role_revoke_on_other_role"] = True
+            community_core.save_welcome_config(d1, guild.id, cfg1)
+            core.save_data(d1)
+            self.assertTrue(community_core.get_welcome_config(core.load_data(), guild.id)["auto_role_revoke_on_other_role"])
+
+            # Join with no other role -> gets [R1, R2]
+            m_join = _MutableMember(502, [role_everyone])
+            await cog._apply_member_auto_roles(m_join)
+            self.assertEqual(m_join.add_calls, [[role_auto1, role_auto2]])
+
+            # Join already holding another role -> gets nothing
+            m_join_other = _MutableMember(503, [role_everyone, role_other_x])
+            await cog._apply_member_auto_roles(m_join_other)
+            self.assertEqual(m_join_other.add_calls, [])
+
+            # Receive RoleX -> auto roles revoked
+            m_b1 = _MutableMember(504, [role_everyone, role_auto1, role_auto2])
+            m_a1 = _MutableMember(504, [role_everyone, role_auto1, role_auto2, role_other_x])
+            await cog.on_member_update(m_b1, m_a1)
+            self.assertEqual(m_a1.remove_calls, [[role_auto1, role_auto2]])
+            self.assertNotIn(role_auto1, m_a1.roles)
+            self.assertNotIn(role_auto2, m_a1.roles)
+
+            # Follow-up update after removal -> no-op
+            m_a1_prev = _MutableMember(504, [role_everyone, role_auto1, role_auto2, role_other_x])
+            m_a1_now = _MutableMember(504, [role_everyone, role_other_x])
+            await cog.on_member_update(m_a1_prev, m_a1_now)
+            self.assertEqual(m_a1_now.add_calls, [])
+            self.assertEqual(m_a1_now.remove_calls, [])
+
+            # Add RoleY and remove RoleY while keeping RoleX -> no-op
+            m_b2 = _MutableMember(504, [role_everyone, role_other_x, role_other_y])
+            m_a2 = _MutableMember(504, [role_everyone, role_other_x])
+            await cog.on_member_update(m_b2, m_a2)
+            self.assertEqual(m_a2.add_calls, [])
+            self.assertEqual(m_a2.remove_calls, [])
+
+            # Lose RoleX (only @everyone left) -> re-assign [R1, R2]
+            m_b3 = _MutableMember(504, [role_everyone, role_other_x])
+            m_a3 = _MutableMember(504, [role_everyone])
+            await cog.on_member_update(m_b3, m_a3)
+            self.assertEqual(m_a3.add_calls, [[role_auto1, role_auto2]])
+
+            # Follow-up update after re-assign -> no-op (no infinite loop)
+            m_b4 = _MutableMember(504, [role_everyone])
+            m_a4 = _MutableMember(504, [role_everyone, role_auto1, role_auto2])
+            await cog.on_member_update(m_b4, m_a4)
+            self.assertEqual(m_a4.add_calls, [])
+            self.assertEqual(m_a4.remove_calls, [])
+
+            # Managed role does NOT count as "other role"
+            m_b_mg = _MutableMember(505, [role_everyone])
+            m_a_mg = _MutableMember(505, [role_everyone, role_managed])
+            await cog.on_member_update(m_b_mg, m_a_mg)
+            self.assertEqual(m_a_mg.add_calls, [[role_auto1, role_auto2]])
+            m_b_mg2 = _MutableMember(505, [role_everyone, role_auto1, role_auto2])
+            m_a_mg2 = _MutableMember(505, [role_everyone, role_auto1, role_auto2, role_managed])
+            await cog.on_member_update(m_b_mg2, m_a_mg2)
+            self.assertEqual(m_a_mg2.remove_calls, [])
+
+            # pending=True skipped; screening completion triggers assignment
+            m_pend_join = _MutableMember(506, [role_everyone], pending=True)
+            await cog._apply_member_auto_roles(m_pend_join)
+            self.assertEqual(m_pend_join.add_calls, [])
+            m_pend_b = _MutableMember(506, [role_everyone], pending=True)
+            m_pend_a = _MutableMember(506, [role_everyone], pending=False)
+            await cog.on_member_update(m_pend_b, m_pend_a)
+            self.assertEqual(m_pend_a.add_calls, [[role_auto1, role_auto2]])
+
+            # Bot member respects auto_role_include_bots
+            m_bot_b = _MutableMember(507, [role_everyone, role_other_x], bot=True)
+            m_bot_a = _MutableMember(507, [role_everyone], bot=True)
+            await cog.on_member_update(m_bot_b, m_bot_a)
+            self.assertEqual(m_bot_a.add_calls, [])
+
+            d2 = core.load_data()
+            cfg2 = community_core.get_welcome_config(d2, guild.id)
+            cfg2["auto_role_include_bots"] = True
+            community_core.save_welcome_config(d2, guild.id, cfg2)
+            core.save_data(d2)
+            m_bot_a2 = _MutableMember(507, [role_everyone], bot=True)
+            await cog.on_member_update(m_bot_b, m_bot_a2)
+            self.assertEqual(m_bot_a2.add_calls, [[role_auto1, role_auto2]])
+
+            # Security invariant: dangerous auto-role is never re-assigned when roleless,
+            # while revoking an already-held dangerous auto-role still works.
+            d3 = core.load_data()
+            cfg3 = community_core.get_welcome_config(d3, guild.id)
+            cfg3["auto_role_ids"] = [role_auto1.id, role_danger.id]
+            community_core.save_welcome_config(d3, guild.id, cfg3)
+            core.save_data(d3)
+
+            m_sec_add_b = _MutableMember(508, [role_everyone, role_other_x])
+            m_sec_add_a = _MutableMember(508, [role_everyone])
+            await cog.on_member_update(m_sec_add_b, m_sec_add_a)
+            self.assertEqual(m_sec_add_a.add_calls, [[role_auto1]])
+            self.assertNotIn(role_danger, m_sec_add_a.roles)
+
+            m_sec_rem_b = _MutableMember(509, [role_everyone, role_auto1, role_danger])
+            m_sec_rem_a = _MutableMember(509, [role_everyone, role_auto1, role_danger, role_other_x])
+            await cog.on_member_update(m_sec_rem_b, m_sec_rem_a)
+            self.assertEqual(m_sec_rem_a.remove_calls, [[role_auto1, role_danger]])
+
+    async def test_auto_role_config_view_revoke_toggle_and_roleless_backfill(self):
+        mem_db: dict = {}
+
+        def _load():
+            return copy.deepcopy(mem_db)
+
+        def _save(d):
+            mem_db.clear()
+            mem_db.update(copy.deepcopy(d))
+
+        role_everyone = _FakeRole(1, "@everyone", 0, is_default=True)
+        role_bot_top = _FakeRole(99, "BotTop", 50)
+        role_admin_top = _FakeRole(98, "AdminTop", 40, permissions=discord.Permissions(administrator=True))
+        role_auto = _FakeRole(10, "신입", 5)
+        role_other = _FakeRole(20, "정회원", 6)
+        role_managed = _FakeRole(30, "부스터", 7, managed=True)
+
+        class _BackfillMember:
+            def __init__(self, uid: int, name: str, roles: list, *, bot: bool = False):
+                self.id = uid
+                self.name = name
+                self.display_name = name
+                self.bot = bot
+                self.roles = list(roles)
+                self.top_role = roles[-1]
+                self.guild_permissions = discord.Permissions.none()
+                self.add_calls: list[list] = []
+
+            async def add_roles(self, *to_add, reason=None):
+                self.add_calls.append(list(to_add))
+                for r in to_add:
+                    if r not in self.roles:
+                        self.roles.append(r)
+
+        m_roleless = _BackfillMember(1, "무역할", [role_everyone])
+        m_managed_only = _BackfillMember(2, "부스터만", [role_everyone, role_managed])
+        m_has_other = _BackfillMember(3, "정회원", [role_everyone, role_other])
+        m_has_auto = _BackfillMember(4, "이미신입", [role_everyone, role_auto])
+        m_bot = _BackfillMember(5, "봇", [role_everyone], bot=True)
+
+        bot_me = SimpleNamespace(
+            id=999,
+            top_role=role_bot_top,
+            guild_permissions=discord.Permissions(manage_roles=True),
+        )
+        guild = SimpleNamespace(
+            id=4001,
+            name="뷰테스트서버",
+            owner_id=777,
+            me=bot_me,
+            members=[m_roleless, m_managed_only, m_has_other, m_has_auto, m_bot],
+            chunked=True,
+            get_member=lambda uid: bot_me if uid == 999 else None,
+            get_role=lambda rid: {1: role_everyone, 10: role_auto, 20: role_other, 30: role_managed}.get(int(rid)),
+        )
+        admin_user = MagicMock(spec=discord.Member)
+        admin_user.id = 777
+        admin_user.top_role = role_admin_top
+        admin_user.guild_permissions = discord.Permissions(administrator=True, manage_roles=True)
+        admin_user.guild = guild
+        guild.owner = admin_user
+
+        with (
+            patch.object(core, "load_data", side_effect=_load),
+            patch.object(core, "save_data", side_effect=_save),
+            patch.object(core, "get_cached_data_ro", side_effect=_load),
+            patch.object(core, "safe_defer", new=AsyncMock()),
+            patch.object(core, "safe_edit_response", new=AsyncMock()) as mock_edit,
+            patch.object(core, "safe_send_response", new=AsyncMock()),
+        ):
+            d = core.load_data()
+            cfg = community_core.get_welcome_config(d, guild.id)
+            cfg["auto_role_enabled"] = True
+            cfg["auto_role_ids"] = [role_auto.id]
+            community_core.save_welcome_config(d, guild.id, cfg)
+            core.save_data(d)
+
+            ar_view = roles_cog.AutoRoleConfigView(admin_user.id, guild, cfg)
+            self.assertEqual(ar_view.toggle_revoke_on_other_btn.label, "🔄 타역할 회수: OFF")
+            self.assertEqual(ar_view.backfill_all_btn.label, "👥 기존 멤버 전체 지급")
+
+            inter_toggle = SimpleNamespace(
+                guild=guild,
+                user=admin_user,
+                client=SimpleNamespace(user=SimpleNamespace(id=999)),
+                response=SimpleNamespace(is_done=lambda: False),
+                followup=SimpleNamespace(send=AsyncMock()),
+            )
+            await ar_view.toggle_revoke_on_other_btn.callback(inter_toggle)
+            self.assertTrue(community_core.get_welcome_config(core.load_data(), guild.id)["auto_role_revoke_on_other_role"])
+            self.assertEqual(ar_view.toggle_revoke_on_other_btn.label, "🔄 타역할 회수: ON")
+            self.assertEqual(ar_view.toggle_revoke_on_other_btn.style, discord.ButtonStyle.success)
+            self.assertEqual(ar_view.backfill_all_btn.label, "👥 무역할 멤버 지급")
+            self.assertIn("타역할 부여 시 회수", ar_view.build_embed().description)
+            self.assertIn("자동 회수", ar_view.build_embed().description)
+            mock_edit.assert_awaited()
+
+            # Roleless backfill assigns ONLY to members with no other normal roles
+            inter_job = SimpleNamespace(
+                guild=guild,
+                user=admin_user,
+                client=SimpleNamespace(user=SimpleNamespace(id=999)),
+                response=SimpleNamespace(is_done=lambda: True),
+                followup=SimpleNamespace(send=AsyncMock()),
+            )
+            res = await roles_cog._execute_bulk_role_job(
+                inter_job,
+                guild=guild,
+                actor=admin_user,
+                roles_list=[role_auto],
+                action="add",
+                target_scope="humans",
+                delay_sec=0.0,
+                edit_original=False,
+                only_roleless=True,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["success"], 2)  # m_roleless + m_managed_only
+            self.assertEqual(res["skipped"], 2)  # m_has_other + m_has_auto
+            self.assertIn(role_auto, m_roleless.roles)
+            self.assertIn(role_auto, m_managed_only.roles)
+            self.assertNotIn(role_auto, m_has_other.roles)
+            self.assertNotIn(role_auto, m_bot.roles)
+
 
 if __name__ == "__main__":
     unittest.main()
