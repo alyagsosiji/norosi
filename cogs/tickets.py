@@ -1468,9 +1468,16 @@ class TicketPanelEditModal(core.SafeModal, title="✏️ 문의 티켓 설정 �
             if self.manager_view is not None:
                 self.manager_view.selected_panel_id = str(created.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
                 self.manager_view.refresh_options()
-                if getattr(self.manager_view, "message", None) is not None:
+                m_emb = _build_ticket_manager_embed(gid, self.manager_view.selected_panel_id, guild)
+                updated_mgr = False
+                if getattr(interaction, "message", None) is not None and hasattr(interaction, "edit_original_response"):
                     try:
-                        m_emb = _build_ticket_manager_embed(gid, self.manager_view.selected_panel_id, guild)
+                        res_edit = await core.safe_edit_response(interaction, embed=m_emb, view=self.manager_view)
+                        updated_mgr = res_edit is not None
+                    except Exception:
+                        updated_mgr = False
+                if not updated_mgr and getattr(self.manager_view, "message", None) is not None:
+                    try:
                         await core.edit_v2(self.manager_view.message, embed=m_emb, view=self.manager_view)
                     except Exception:
                         pass
@@ -1501,9 +1508,16 @@ class TicketPanelEditModal(core.SafeModal, title="✏️ 문의 티켓 설정 �
                 pass
         if self.manager_view is not None:
             self.manager_view.refresh_options()
-            if getattr(self.manager_view, "message", None) is not None:
+            m_emb = _build_ticket_manager_embed(gid, self.manager_view.selected_panel_id, guild)
+            updated_mgr = False
+            if getattr(interaction, "message", None) is not None and hasattr(interaction, "edit_original_response"):
                 try:
-                    m_emb = _build_ticket_manager_embed(gid, self.manager_view.selected_panel_id, guild)
+                    res_edit = await core.safe_edit_response(interaction, embed=m_emb, view=self.manager_view)
+                    updated_mgr = res_edit is not None
+                except Exception:
+                    updated_mgr = False
+            if not updated_mgr and getattr(self.manager_view, "message", None) is not None:
+                try:
                     await core.edit_v2(self.manager_view.message, embed=m_emb, view=self.manager_view)
                 except Exception:
                     pass
@@ -2056,6 +2070,38 @@ class TicketPanelManagerView(core.SafeView):
         if hasattr(self, "btn_delete_panel"):
             self.btn_delete_panel.disabled = (self.selected_panel_id == ticket_core.DEFAULT_TICKET_PANEL_ID)
 
+    def _restore_from_message(self, interaction: discord.Interaction) -> None:
+        msg = getattr(interaction, "message", None)
+        if not msg:
+            self.refresh_options()
+            return
+        restored_id: Optional[str] = None
+        rows = core.flatten_v2_action_rows(msg) or (getattr(msg, "components", None) or [])
+        for row_comp in rows:
+            for child in (getattr(row_comp, "children", None) or []):
+                cid = str(getattr(child, "custom_id", "") or "")
+                if cid == "norosi:TicketPanelManagerView:panel_select" or getattr(child, "options", None):
+                    for opt in (getattr(child, "options", None) or []):
+                        if getattr(opt, "default", False) and getattr(opt, "value", None):
+                            restored_id = str(opt.value)
+                            break
+                if restored_id:
+                    break
+            if restored_id:
+                break
+        if not restored_id:
+            msg_text = core.extract_message_text(msg)
+            m = re.search(r"▶️\s*선택된 티켓:\s*(.+)", msg_text)
+            if m:
+                target_name = m.group(1).strip()
+                for p in ticket_core.list_ticket_panels(self.guild_id):
+                    if str(p.get("name") or "").replace("`", "").strip() == target_name:
+                        restored_id = str(p.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
+                        break
+        if restored_id:
+            self.selected_panel_id = ticket_core.normalize_panel_id(restored_id)
+        self.refresh_options()
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
             return False
@@ -2180,9 +2226,16 @@ class TicketPanelManagerView(core.SafeView):
             panel_message_id=getattr(sent_panel, "id", None),
         )
         self.refresh_options()
-        if getattr(self, "message", None) is not None:
+        m_emb = _build_ticket_manager_embed(gid, self.selected_panel_id, guild)
+        updated_mgr = False
+        if getattr(interaction, "message", None) is not None and hasattr(interaction, "edit_original_response"):
             try:
-                m_emb = _build_ticket_manager_embed(gid, self.selected_panel_id, guild)
+                res_edit = await core.safe_edit_response(interaction, embed=m_emb, view=self)
+                updated_mgr = res_edit is not None
+            except Exception:
+                updated_mgr = False
+        if not updated_mgr and getattr(self, "message", None) is not None:
+            try:
                 await core.edit_v2(self.message, embed=m_emb, view=self)
             except Exception:
                 pass
@@ -2224,6 +2277,19 @@ class TicketPanelManagerView(core.SafeView):
             view=confirm_view,
             ephemeral=True,
         )
+
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=3)
+    async def btn_refresh_panels(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        gid = self.guild_id or (guild.id if guild else 0)
+        if not gid:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
+        self.guild_id = gid
+        self.refresh_options()
+        await core.safe_defer(interaction, ephemeral=True)
+        embed = _build_ticket_manager_embed(gid, self.selected_panel_id, guild)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
 
 
 class TicketConfigRoleView(core.SafeView):
@@ -2573,6 +2639,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             return
 
         await core.safe_defer(interaction, ephemeral=True)
+        panel_is_explicit = 티켓 is not None and str(티켓).strip() != ""
         panel_id = ticket_core.normalize_panel_id(티켓)
         cfg = ticket_core.get_ticket_config(interaction.guild.id, panel_id=panel_id)
         target_ch = 채널 or (interaction.guild.get_channel(int(cfg["panel_channel_id"])) if cfg.get("panel_channel_id") else None) or interaction.channel
@@ -2580,6 +2647,11 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             await interaction.followup.send("❌ 패널을 게시할 텍스트 채널을 찾을 수 없습니다.", ephemeral=True)
             return
 
+        has_custom_override = bool(
+            (제목 and 제목.strip())
+            or (설명 and 설명.strip())
+            or (버튼이름 is not None and 버튼이름.strip())
+        )
         eff_title = 제목.strip()[:120] if (제목 and 제목.strip()) else cfg["panel_title"]
         eff_desc = 설명.strip()[:1500] if (설명 and 설명.strip()) else cfg["panel_desc"]
         eff_btn_label = (
@@ -2587,6 +2659,38 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             if (버튼이름 is not None and 버튼이름.strip())
             else cfg["button_label"]
         )
+
+        is_different_channel = bool(
+            cfg.get("panel_channel_id")
+            and target_ch
+            and int(cfg["panel_channel_id"]) != int(target_ch.id)
+        )
+        created_panel_id: Optional[str] = None
+        if (
+            not panel_is_explicit
+            and cfg.get("id") == ticket_core.DEFAULT_TICKET_PANEL_ID
+            and cfg.get("panel_message_id")
+            and (has_custom_override or is_different_channel)
+        ):
+            ok_create, create_msg, created_cfg = await asyncio.to_thread(
+                ticket_core.create_ticket_panel,
+                interaction.guild.id,
+                name=ticket_core.sanitize_ticket_panel_name(eff_title, fallback="새 티켓"),
+                panel_title=eff_title,
+                panel_desc=eff_desc,
+                button_label=eff_btn_label,
+                panel_channel_id=target_ch.id,
+                staff_role_id=cfg.get("staff_role_id"),
+                category_id=cfg.get("category_id"),
+                log_channel_id=cfg.get("log_channel_id"),
+                mode=cfg.get("mode", "channel"),
+                max_per_user=int(cfg.get("max_per_user", 2) or 2),
+            )
+            if not ok_create or not created_cfg:
+                await interaction.followup.send(create_msg, ephemeral=True)
+                return
+            cfg = created_cfg
+            created_panel_id = str(created_cfg["id"])
 
         g_icon_url = getattr(getattr(interaction.guild, "icon", None), "url", None)
         view = TicketPanelV2View(
@@ -2602,12 +2706,16 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         try:
             msg = await target_ch.send(view=view)
         except discord.Forbidden:
+            if created_panel_id:
+                await asyncio.to_thread(ticket_core.delete_ticket_panel, interaction.guild.id, created_panel_id)
             await interaction.followup.send(
                 f"🚨 <#{target_ch.id}> 채널에 티켓 패널을 보낼 권한(`메시지 보내기` / `임베드 링크`)이 없습니다.",
                 ephemeral=True,
             )
             return
         except Exception as send_err:
+            if created_panel_id:
+                await asyncio.to_thread(ticket_core.delete_ticket_panel, interaction.guild.id, created_panel_id)
             await interaction.followup.send(f"⚠️ 티켓 패널 전송 중 오류가 발생했습니다: `{send_err}`", ephemeral=True)
             return
         view.message = msg
@@ -2616,16 +2724,28 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             "panel_channel_id": target_ch.id,
             "panel_message_id": getattr(msg, "id", None),
         }
-        if 제목 and 제목.strip():
-            updates["panel_title"] = eff_title
-        if 설명 and 설명.strip():
-            updates["panel_desc"] = eff_desc
-        if 버튼이름 is not None and 버튼이름.strip():
-            updates["button_label"] = eff_btn_label
-        await asyncio.to_thread(ticket_core.update_ticket_config, interaction.guild.id, cfg["id"], **updates)
-        p_label = str(cfg.get("name") or ticket_core.DEFAULT_TICKET_PANEL_NAME).replace("`", "")
+        if not created_panel_id:
+            if 제목 and 제목.strip():
+                updates["panel_title"] = eff_title
+                if (
+                    not panel_is_explicit
+                    and cfg.get("id") == ticket_core.DEFAULT_TICKET_PANEL_ID
+                    and not cfg.get("panel_message_id")
+                    and str(cfg.get("name") or "") == ticket_core.DEFAULT_TICKET_PANEL_NAME
+                ):
+                    updates["name"] = ticket_core.sanitize_ticket_panel_name(
+                        eff_title,
+                        fallback=ticket_core.DEFAULT_TICKET_PANEL_NAME,
+                    )
+            if 설명 and 설명.strip():
+                updates["panel_desc"] = eff_desc
+            if 버튼이름 is not None and 버튼이름.strip():
+                updates["button_label"] = eff_btn_label
+        updated_cfg = await asyncio.to_thread(ticket_core.update_ticket_config, interaction.guild.id, cfg["id"], **updates)
+        p_label = str((updated_cfg or cfg).get("name") or ticket_core.DEFAULT_TICKET_PANEL_NAME).replace("`", "")
+        new_note = " *(새 티켓 설정으로 자동 등록됨)*" if created_panel_id else ""
         await interaction.followup.send(
-            f"✅ <#{target_ch.id}> 채널에 **`{p_label}`** 티켓 패널을 생성했습니다. (버튼: `{eff_btn_label.replace('`', '')}`)",
+            f"✅ <#{target_ch.id}> 채널에 **`{p_label}`** 티켓 패널을 생성했습니다.{new_note} (버튼: `{eff_btn_label.replace('`', '')}`)",
             ephemeral=True,
         )
 

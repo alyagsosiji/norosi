@@ -3786,10 +3786,22 @@ def build_guild_health_check_embed(
         feat_lines.append("• 📌 **자동 고정메시지:** ⚪ 활성 채널 없음")
 
     # ③ 1:1 문의 티켓
-    t_cfg = core.as_dict(core.as_dict(d.get("ticket_configs")).get(gid_str))
-    if t_cfg.get("panel_channel_id") or t_cfg.get("category_id") or t_cfg.get("log_channel_id"):
-        p_st = _check_channel(t_cfg.get("panel_channel_id"), "티켓 패널") if t_cfg.get("panel_channel_id") else "패널 미지정"
-        feat_lines.append(f"• 🎫 **1:1 문의 티켓:** 🟢 설정됨 ({p_st})")
+    import ticket_core as _ticket_core
+    t_panels = _ticket_core.list_ticket_panels(guild.id, data=d)
+    configured_panels = [
+        p for p in t_panels
+        if p.get("panel_channel_id") or p.get("category_id") or p.get("log_channel_id") or p.get("panel_message_id")
+    ]
+    if len(t_panels) > 1 or configured_panels:
+        posted_cnt = sum(1 for p in t_panels if p.get("panel_message_id"))
+        if len(t_panels) > 1:
+            feat_lines.append(
+                f"• 🎫 **1:1 문의 티켓:** 🟢 `{len(t_panels)}개 설정됨` (게시 `{posted_cnt}개`)"
+            )
+        else:
+            t_cfg = configured_panels[0] if configured_panels else t_panels[0]
+            p_st = _check_channel(t_cfg.get("panel_channel_id"), "티켓 패널") if t_cfg.get("panel_channel_id") else "패널 미지정"
+            feat_lines.append(f"• 🎫 **1:1 문의 티켓:** 🟢 설정됨 ({p_st})")
     else:
         feat_lines.append("• 🎫 **1:1 문의 티켓:** ⚪ 미설정")
 
@@ -6595,8 +6607,7 @@ class MasterDashboardView(core.SafeView):
             self.data = await asyncio.to_thread(core.load_data)
             self.refresh_components()
             try:
-                if interaction.message:
-                    await core.edit_v2(interaction.message, embed=self.build_current_embed(), view=self)
+                await core.safe_edit_response(interaction, embed=self.build_current_embed(), view=self)
             except Exception:
                 pass
             if file:
@@ -6629,7 +6640,13 @@ class MasterDashboardView(core.SafeView):
             data = await asyncio.to_thread(core.load_data)
             init_scope = "guild" if interaction.guild else "global"
             view = dday.AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
-            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(
+                interaction.followup,
+                embed=view.build_embed(),
+                view=view,
+                allowed_mentions=discord.AllowedMentions.none(),
+                wait=True,
+            )
         except Exception as e:
             await core.safe_send_response(interaction, core.format_user_error(e, action="출석 랭킹 조회"), ephemeral=True)
 

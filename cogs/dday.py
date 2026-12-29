@@ -56,6 +56,8 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
         else:
             ms_summary_lines.append(f"{m['emoji']} **{m['title']} (`{m['days']}일`)** — ⏳ `+{m['reward']:,}💎` *(남은 출석 `{m['remaining_days']}일`)*")
 
+    avatar_url = getattr(getattr(interaction.user, "display_avatar", None), "url", None)
+
     # 현재 서버에서 오늘(00:00 이후) 이미 출석한 경우
     if res["already_checked"]:
         rem_time_str = core.get_time_until_midnight_str()
@@ -76,10 +78,11 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
             color=discord.Color.orange(),
             timestamp=datetime.datetime.now(core.KST)
         )
-        dup_embed.set_thumbnail(url=interaction.user.display_avatar.url)
+        if avatar_url:
+            dup_embed.set_thumbnail(url=avatar_url)
         dup_embed.add_field(
             name=f"🗓️ {cal_info['year']}년 {cal_info['month']}월 출석 캘린더 (🌟오늘 · ✅출석 · ·미출석)",
-            value=f"```text\n{cal_info['calendar_text']}\n```",
+            value=f"```text\n{cal_info['calendar_text']}\n```\n└ {cal_info['month_bar']}",
             inline=False
         )
         dup_embed.add_field(
@@ -101,18 +104,6 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
         l_reasons = ", ".join(life_bonus_reasons) if life_bonus_reasons else "동반 펫·공동농장·요리 버프"
         milestone_banner += f"\n🐾 **생활 활동 출석 보너스:** **`+{life_bonus:,}💎`** ({l_reasons})"
 
-    embed = discord.Embed(
-        title=f"✅ {user_name}님, [{guild_name}] 오늘의 출석체크 완료! (+{gained_crystals:,} 💎)",
-        description=f"오늘도 출석 도장을 찍었습니다!{milestone_banner}",
-        color=discord.Color.from_rgb(0, 204, 221),
-        timestamp=datetime.datetime.now(core.KST)
-    )
-    embed.set_thumbnail(url=interaction.user.display_avatar.url)
-    embed.add_field(
-        name=f"🏠 {guild_name} 서버 출석",
-        value=f"누적 **`{guild_stats.get('total_days', 1):,}일`** · 연속 **`{guild_stats.get('streak', 1):,}일 🔥`**\n*(최고 연속 `{guild_stats.get('max_streak', 1):,}일`)*",
-        inline=True
-    )
     breakdown_parts = ["기본 100"]
     if my_sekai_bonus > 0:
         breakdown_parts.append(f"보너스 {my_sekai_bonus}")
@@ -121,11 +112,20 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
     if milestone_bonus > 0:
         breakdown_parts.append(f"개근 {milestone_bonus}")
     bonus_sub = f" ({' + '.join(breakdown_parts)})" if len(breakdown_parts) > 1 else ""
-    embed.add_field(
-        name="💎 크리스탈 & 통합 기록",
-        value=f"**`+{gained_crystals:,}개 획득!`**{bonus_sub}\n보유: **`{total_crystals:,}개`** · 통합 `{global_stats.get('total_days', 1):,}회`",
-        inline=True
+
+    embed = discord.Embed(
+        title=f"✅ {user_name}님, [{guild_name}] 오늘의 출석체크 완료! (+{gained_crystals:,} 💎)",
+        description=(
+            f"오늘도 출석 도장을 찍었습니다!{milestone_banner}\n\n"
+            f"• **🏠 `{guild_name}` 서버 출석:** 누적 **`{guild_stats.get('total_days', 1):,}일`** · 연속 **`{guild_stats.get('streak', 1):,}일 🔥`** *(최고 `{guild_stats.get('max_streak', 1):,}일`)*\n"
+            f"• **💎 크리스탈 획득:** **`+{gained_crystals:,}개`**{bonus_sub} · 보유 **`{total_crystals:,}개`** *(통합 `{global_stats.get('total_days', 1):,}회`)*\n"
+            f"• **🗓️ 이번 달(`{cal_info['month']}월`) 출석:** **`{cal_info['month_count']}/{cal_info['days_in_month']}일`** ({cal_info['month_rate']:.1f}%)"
+        ),
+        color=discord.Color.from_rgb(0, 204, 221),
+        timestamp=datetime.datetime.now(core.KST)
     )
+    if avatar_url:
+        embed.set_thumbnail(url=avatar_url)
     embed.add_field(
         name=f"🗓️ {cal_info['year']}년 {cal_info['month']}월 출석 캘린더 ({cal_info['month_count']}/{cal_info['days_in_month']}일 출석)",
         value=f"```text\n{cal_info['calendar_text']}\n```\n└ {cal_info['month_bar']}",
@@ -155,6 +155,7 @@ class AttendanceCalendarView(core.SafeView):
     }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
+    _v2_thumbnail_size = 2
     """이번 달 출석 날짜 시각적 달력과 개근 보상 마일스톤(7/14/21/28일)을 보여주는 전용 뷰"""
     _v2_hero_cta = ("check_now_btn",)
     def __init__(self, bot_instance, user: discord.User, cal_info: dict):
@@ -167,8 +168,7 @@ class AttendanceCalendarView(core.SafeView):
             cal_info = core.build_monthly_attendance_calendar(0, "현재 서버", uid, uname)
         self.cal_info = cal_info
         self.check_now_btn.disabled = bool(cal_info.get("checked_today", False))
-        if self.check_now_btn.disabled:
-            self.check_now_btn.label = "✅ 오늘 출석 완료됨"
+        self.check_now_btn.label = "✅ 오늘 출석 완료" if self.check_now_btn.disabled else "📅 오늘 출석체크"
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -232,7 +232,7 @@ class AttendanceCalendarView(core.SafeView):
         embed.set_footer(text="매일 출석하여 이번 달 7일 / 14일 / 21일 / 28일 개근 보너스 크리스탈(최대 +3,800💎)을 모두 받아보세요!")
         return embed
 
-    @discord.ui.button(label="📅 오늘 출석체크 하기", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="📅 오늘 출석체크", style=discord.ButtonStyle.primary, row=0)
     async def check_now_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         embed, file, view = await execute_and_build_attendance_response(interaction, self.bot_instance)
@@ -246,9 +246,9 @@ class AttendanceCalendarView(core.SafeView):
             interaction.user.display_name
         )
         self.check_now_btn.disabled = True
-        self.check_now_btn.label = "✅ 출석 완료"
+        self.check_now_btn.label = "✅ 오늘 출석 완료"
         try:
-            await core.edit_v2(interaction.message, embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
         if file:
@@ -262,7 +262,13 @@ class AttendanceCalendarView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         init_scope = "guild" if interaction.guild else "global"
         view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
-        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
 
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_cal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -277,13 +283,17 @@ class AttendanceCalendarView(core.SafeView):
             self.user.display_name,
         )
         self.check_now_btn.disabled = bool(self.cal_info.get("checked_today", False))
-        self.check_now_btn.label = "✅ 출석 완료" if self.check_now_btn.disabled else "📅 오늘 출석체크"
+        self.check_now_btn.label = "✅ 오늘 출석 완료" if self.check_now_btn.disabled else "📅 오늘 출석체크"
         await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
 
 
 class AttendanceQuickActionView(core.SafeView):
     """출석체크 결과 하단에서 바로 월간 캘린더, 일일 루틴, 출석 랭킹, 오늘목표, 내 농장, 주간추첨, /설정으로 이동하는 버튼 뷰"""
     _v2_hero_cta = ("open_calendar",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
+    _v2_collapsible_expand_first = False
+    _v2_thumbnail_size = 2
     _v2_overflow_menus = (
         {
             "groups": (
@@ -352,7 +362,13 @@ class AttendanceQuickActionView(core.SafeView):
         data = await asyncio.to_thread(core.load_data)
         init_scope = "guild" if interaction.guild else "global"
         view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
-        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
 
     @discord.ui.button(label="🌱 오늘목표", style=discord.ButtonStyle.secondary, row=0)
     async def open_todo_grass(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -487,7 +503,13 @@ class CommandRemoteSelect(discord.ui.Select):
             data = await asyncio.to_thread(core.load_data)
             init_scope = "guild" if interaction.guild else "global"
             view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
-            await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+            await core.send_v2(
+                interaction.followup,
+                embed=view.build_embed(),
+                view=view,
+                allowed_mentions=discord.AllowedMentions.none(),
+                wait=True,
+            )
         elif val == "todo":
             await core.safe_defer(interaction)
 
@@ -1401,20 +1423,19 @@ class AttendanceRankingView(core.SafeView):
         msg = getattr(interaction, "message", None)
         if not msg:
             return
-        embeds = getattr(msg, "embeds", None) or []
-        if embeds:
-            title = str(getattr(embeds[0], "title", "") or "")
-            desc = str(getattr(embeds[0], "description", "") or "")
-            if "전체 서버 통합" in title:
+        msg_text = core.extract_message_text(msg)
+        if msg_text:
+            if "전체 서버 통합" in msg_text:
                 self.scope = "global"
             elif self.guild is not None:
                 self.scope = "guild"
-            if "연속 출석일순" in desc:
+            if "연속 출석일순" in msg_text:
                 self.sort_by = "streak"
             else:
                 self.sort_by = "total"
         restored_page = 0
-        for row_comp in (getattr(msg, "components", None) or []):
+        rows = core.flatten_v2_action_rows(msg) or (getattr(msg, "components", None) or [])
+        for row_comp in rows:
             for child in (getattr(row_comp, "children", None) or []):
                 lbl = str(getattr(child, "label", "") or "")
                 m = re.search(r"📄\s*(\d+)\s*/\s*(\d+)", lbl)
@@ -4105,6 +4126,7 @@ class DDayCog(commands.Cog):
         return embed
 
 
+    @core.user_installable_command
     @app_commands.command(name="출석체크", description="자정(00:00) 기준 각 서버별로 하루 1회 출석체크를 진행하고 출석 달력 및 개근 보상(100~2000💎)을 받습니다.")
     async def attendance_check_cmd(self, interaction: discord.Interaction):
         if interaction.guild_id and not core.is_guild_feature_enabled(interaction.guild_id, "feat_attendance"):
@@ -4122,6 +4144,7 @@ class DDayCog(commands.Cog):
         else:
             await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
 
+    @core.user_installable_command
     @app_commands.command(name="출석달력", description="이번 달 출석한 날짜를 시각적 캘린더로 확인하고 개근 보상 마일스톤(7/14/21/28일) 현황을 조회합니다.")
     @app_commands.describe(유저="(선택) 다른 유저의 이번 달 서버 출석 캘린더를 확인합니다.")
     async def attendance_calendar_cmd(self, interaction: discord.Interaction, 유저: discord.User = None):
@@ -4139,6 +4162,7 @@ class DDayCog(commands.Cog):
         view = AttendanceCalendarView(self.bot, target_user, cal_info)
         await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
+    @core.user_installable_command
     @app_commands.command(name="출석랭킹", description="현재 서버 또는 전체 서버의 출석체크 순위(누적 출석일 / 연속 출석일)를 확인합니다.")
     @app_commands.describe(
         범위="조회할 랭킹 범위를 선택하세요 (기본: 현재 서버 랭킹)",
@@ -4166,7 +4190,13 @@ class DDayCog(commands.Cog):
         init_sort = 기준.value if 기준 else "total"
 
         view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort=init_sort)
-        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
 
     @app_commands.command(name="오늘목표", description="오늘의 할 일(To-Do)을 체크하고 최근 7일간의 은하수 잔디(🌌🌠🌑)를 심습니다.")
     @app_commands.describe(

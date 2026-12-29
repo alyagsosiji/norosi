@@ -1645,8 +1645,16 @@ def _fallback_flatten_view_collapsible(view: Any, err: Any = None) -> bool:
         updated = raw_c
         if has_coll:
             updated = flatten_v2_collapsibles(updated)
+            try:
+                view._v2_collapsible_disabled = True
+            except Exception:
+                pass
         if has_ov:
             updated = flatten_v2_overflow_menus(updated)
+            try:
+                view._v2_overflow_disabled = True
+            except Exception:
+                pass
         view._raw_components = _compact_v2_components(updated, max_total=40)
         return True
     try:
@@ -1702,14 +1710,19 @@ async def send_v2(
         return None
 
     out_view = v2_kw.get("view")
-    try:
-        sent = await _dispatch()
-    except discord.HTTPException as e:
-        if _fallback_flatten_view_collapsible(out_view, e):
-            _rewind_v2_file_buffers(v2_kw)
+    rej_errors: list[discord.HTTPException] = []
+    sent = None
+    for attempt in range(3):
+        try:
             sent = await _dispatch()
-            _record_v2_collapsible_api_rejection(e)
-        else:
+            for rej_err in rej_errors:
+                _record_v2_collapsible_api_rejection(rej_err, out_view)
+            break
+        except discord.HTTPException as e:
+            if attempt < 2 and _fallback_flatten_view_collapsible(out_view, e):
+                rej_errors.append(e)
+                _rewind_v2_file_buffers(v2_kw)
+                continue
             raise
     if out_view is not None and sent is not None and hasattr(out_view, "message") and getattr(out_view, "message", None) is None:
         if isinstance(sent, discord.Message):
@@ -1758,16 +1771,21 @@ async def edit_v2(
             return await target(**v2_kw)
         return None
 
-    try:
-        res = await _dispatch()
-    except discord.HTTPException as e:
-        if _fallback_flatten_view_collapsible(v2_kw.get("view"), e):
-            _rewind_v2_file_buffers(v2_kw)
-            res = await _dispatch()
-            _record_v2_collapsible_api_rejection(e)
-        else:
-            raise
     out_v = v2_kw.get("view")
+    rej_errors: list[discord.HTTPException] = []
+    res = None
+    for attempt in range(3):
+        try:
+            res = await _dispatch()
+            for rej_err in rej_errors:
+                _record_v2_collapsible_api_rejection(rej_err, out_v)
+            break
+        except discord.HTTPException as e:
+            if attempt < 2 and _fallback_flatten_view_collapsible(out_v, e):
+                rej_errors.append(e)
+                _rewind_v2_file_buffers(v2_kw)
+                continue
+            raise
     if out_v is not None and out_v is not discord.utils.MISSING:
         sync_v2_overflow_view_store(
             out_v,
@@ -1863,7 +1881,12 @@ async def safe_send_response(
                         pass
             return None
         if isinstance(e, discord.HTTPException) and err_code != 40060:
-            if _fallback_flatten_view_collapsible(out_view, e):
+            cur_err = e
+            rej_errors: list[discord.HTTPException] = []
+            for _attempt in range(2):
+                if not _fallback_flatten_view_collapsible(out_view, cur_err):
+                    break
+                rej_errors.append(cur_err)
                 _rewind_v2_file_buffers(kwargs)
                 _rewind_v2_file_buffers(followup_kwargs)
                 try:
@@ -1873,11 +1896,18 @@ async def safe_send_response(
                         sent_fb = _bind_view_msg(await interaction.response.send_message(**kwargs))
                     else:
                         sent_fb = None
-                    _record_v2_collapsible_api_rejection(e, out_view)
+                    for rej_err in rej_errors:
+                        _record_v2_collapsible_api_rejection(rej_err, out_view)
                     return sent_fb
+                except discord.HTTPException as retry_http_e:
+                    cur_err = retry_http_e
+                    continue
                 except Exception as retry_e:
                     print(f"⚠️ [safe_send_response Collapsible 폴백 재시도 실패] {retry_e}", flush=True)
                     return None
+            if rej_errors:
+                print(f"⚠️ [safe_send_response Collapsible 폴백 재시도 실패] {cur_err}", flush=True)
+                return None
             print(f"⚠️ [safe_send_response HTTP 예외] {e}", flush=True)
             return None
         try:
@@ -2040,14 +2070,23 @@ async def safe_edit_response(
             try:
                 return _sync_edited_view(await msg.edit(**kwargs))
             except discord.HTTPException as fb_http_err:
-                if _fallback_flatten_view_collapsible(out_view, fb_http_err):
+                cur_fb_err = fb_http_err
+                fb_rej_errors: list[discord.HTTPException] = []
+                for _attempt in range(2):
+                    if not _fallback_flatten_view_collapsible(out_view, cur_fb_err):
+                        break
+                    fb_rej_errors.append(cur_fb_err)
                     _rewind_attachments()
                     try:
                         edited_fb = _sync_edited_view(await msg.edit(**kwargs))
-                        _record_v2_collapsible_api_rejection(fb_http_err, out_view)
+                        for rej_err in fb_rej_errors:
+                            _record_v2_collapsible_api_rejection(rej_err, out_view)
                         return edited_fb
+                    except discord.HTTPException as retry_fb_http_err:
+                        cur_fb_err = retry_fb_http_err
+                        continue
                     except Exception:
-                        pass
+                        break
                 ch = getattr(interaction, "channel", None)
                 if ch is not None and hasattr(ch, "get_partial_message"):
                     _rewind_attachments()
@@ -2080,7 +2119,12 @@ async def safe_edit_response(
             except Exception:
                 pass
         if isinstance(e, discord.HTTPException) and err_code != 40060:
-            if _fallback_flatten_view_collapsible(out_view, e):
+            cur_err = e
+            rej_errors: list[discord.HTTPException] = []
+            for _attempt in range(2):
+                if not _fallback_flatten_view_collapsible(out_view, cur_err):
+                    break
+                rej_errors.append(cur_err)
                 _rewind_attachments()
                 try:
                     if interaction and getattr(interaction, "response", None) and interaction.response.is_done():
@@ -2089,10 +2133,14 @@ async def safe_edit_response(
                         edited_fb = _sync_edited_view(await interaction.response.edit_message(**kwargs))
                     else:
                         edited_fb = None
-                    _record_v2_collapsible_api_rejection(e, out_view)
+                    for rej_err in rej_errors:
+                        _record_v2_collapsible_api_rejection(rej_err, out_view)
                     return edited_fb
+                except discord.HTTPException as retry_http_e:
+                    cur_err = retry_http_e
+                    continue
                 except Exception:
-                    pass
+                    break
             try:
                 return await _fallback_msg_edit()
             except Exception as fb_err:
@@ -3643,6 +3691,7 @@ _RE_COLLAPSIBLE_CHANNEL_MENTION = re.compile(r"<#(\d+)>")
 _RE_COLLAPSIBLE_ROLE_MENTION = re.compile(r"<@&(\d+)>")
 _RE_COLLAPSIBLE_TIMESTAMP = re.compile(r"<t:(\d+)(?::([tTdDfFR]))?>")
 _RE_COLLAPSIBLE_MD_SYNTAX = re.compile(r"(?:\*\*|__|~~|`+|\|\|)")
+_RE_COLLAPSIBLE_ITALIC = re.compile(r"(?<!\*)\*([^*\n]+?)\*(?!\*)")
 _RE_COLLAPSIBLE_HEADING = re.compile(r"^\s*(?:-#|#{1,6}|>+)\s*")
 _RE_COLLAPSIBLE_MULTI_SPACE = re.compile(r"\s+")
 _RE_DESC_MD_SECTION_HDR = re.compile(r"^\s*#{2,3}\s+(.+?)\s*$")
@@ -3797,6 +3846,7 @@ def strip_v2_collapsible_plain_text(text: Any, max_len: int = 100, *, strip_trai
     lines = [_RE_COLLAPSIBLE_HEADING.sub("", ln).strip() for ln in s.splitlines()]
     s = " ".join(ln for ln in lines if ln)
     s = _RE_COLLAPSIBLE_MD_SYNTAX.sub("", s)
+    s = _RE_COLLAPSIBLE_ITALIC.sub(r"\1", s)
     s = _RE_COLLAPSIBLE_MULTI_SPACE.sub(" ", s).strip()
     if strip_trailing_colon:
         s = s.rstrip(":：").strip()
@@ -11404,7 +11454,43 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
                 continue
             l_up = str(v_cfg.get("updated_at") or "")
             r_up = str(rem_cfg.get("updated_at") or "")
-            if l_up and l_up > r_up:
+            if preserve_key == "ticket_configs":
+                l_panels = as_dict(v_cfg.get("panels"))
+                r_panels = as_dict(rem_cfg.get("panels"))
+                if l_up and l_up > r_up:
+                    merged_guild = copy.deepcopy(v_cfg)
+                    merged_panels = as_dict(merged_guild.get("panels"))
+                    if not isinstance(merged_guild.get("panels"), dict):
+                        merged_guild["panels"] = merged_panels
+                    for pid, rp in r_panels.items():
+                        if not isinstance(rp, dict):
+                            continue
+                        lp = merged_panels.get(pid)
+                        if not isinstance(lp, dict):
+                            merged_panels[pid] = copy.deepcopy(rp)
+                        else:
+                            lp_up = str(lp.get("updated_at") or "")
+                            rp_up = str(rp.get("updated_at") or "")
+                            if rp_up and rp_up > lp_up:
+                                merged_panels[pid] = copy.deepcopy(rp)
+                    merged_sub[k_s] = merged_guild
+                else:
+                    if not isinstance(rem_cfg.get("panels"), dict) and l_panels:
+                        rem_cfg["panels"] = copy.deepcopy(l_panels)
+                    elif l_panels:
+                        dst_panels = rem_cfg["panels"]
+                        for pid, lp in l_panels.items():
+                            if not isinstance(lp, dict):
+                                continue
+                            rp = dst_panels.get(pid)
+                            if not isinstance(rp, dict):
+                                dst_panels[pid] = copy.deepcopy(lp)
+                            else:
+                                lp_up = str(lp.get("updated_at") or "")
+                                rp_up = str(rp.get("updated_at") or "")
+                                if lp_up and lp_up > rp_up:
+                                    dst_panels[pid] = copy.deepcopy(lp)
+            elif l_up and l_up > r_up:
                 merged_sub[k_s] = copy.deepcopy(v_cfg)
             else:
                 for sub_k, sub_v in v_cfg.items():

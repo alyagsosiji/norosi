@@ -13329,6 +13329,403 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
         finally:
             cleanup()
 
+    def test_attendance_v2_layout_collapsible_restore_mentions_and_fallback(self):
+        """Verify attendance V2 layout, Collapsible italic stripping, V2 ranking restore,
+        AllowedMentions.none(), 2-step sequential Collapsible+Overflow fallback, and user-installable commands."""
+        import asyncio
+        import time
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        import discord
+
+        import core
+        from cogs import dday
+
+        cleanup = TestFishingBanners._setup_temp_env(self)
+        orig_ov = core._V2_OVERFLOW_DISABLED_UNTIL
+        orig_co = core._V2_COLLAPSIBLE_DISABLED_UNTIL
+        try:
+            core._V2_OVERFLOW_DISABLED_UNTIL = 0.0
+            core._V2_COLLAPSIBLE_DISABLED_UNTIL = 0.0
+
+            def _collect_types(nodes):
+                out = []
+                for n in (nodes or []):
+                    if not isinstance(n, dict):
+                        continue
+                    out.append(n.get("type"))
+                    if isinstance(n.get("components"), list):
+                        out.extend(_collect_types(n["components"]))
+                    if isinstance(n.get("accessory"), dict):
+                        out.extend(_collect_types([n["accessory"]]))
+                return out
+
+            def _collect_colls(nodes):
+                out = []
+                for n in (nodes or []):
+                    if not isinstance(n, dict):
+                        continue
+                    if n.get("type") == 24:
+                        out.append(n)
+                    if isinstance(n.get("components"), list):
+                        out.extend(_collect_colls(n["components"]))
+                return out
+
+            def _collect_action_cids(nodes):
+                out = []
+                for n in (nodes or []):
+                    if not isinstance(n, dict):
+                        continue
+                    if n.get("type") in (2, 26) and n.get("custom_id"):
+                        out.append(str(n["custom_id"]))
+                    if n.get("type") == 25:
+                        for grp in (n.get("groups") or []):
+                            out.extend(_collect_action_cids(grp.get("components") or []))
+                    if isinstance(n.get("components"), list):
+                        out.extend(_collect_action_cids(n["components"]))
+                return out
+
+            def _total_td_len(nodes):
+                total = 0
+                for n in (nodes or []):
+                    if not isinstance(n, dict):
+                        continue
+                    if n.get("type") == 10:
+                        total += len(str(n.get("content") or ""))
+                    if n.get("type") == 24:
+                        for it in (n.get("items") or []):
+                            total += _total_td_len(it.get("components") or [])
+                    if isinstance(n.get("components"), list):
+                        total += _total_td_len(n["components"])
+                return total
+
+            async def _run():
+                user = types.SimpleNamespace(
+                    id=444001,
+                    display_name="출석V2유저",
+                    name="att_v2",
+                    mention="<@444001>",
+                    display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png"),
+                )
+                guild = types.SimpleNamespace(
+                    id=555001,
+                    name="출석V2서버",
+                    get_member=lambda _uid: None,
+                )
+                inter = types.SimpleNamespace(
+                    user=user,
+                    guild=guild,
+                    guild_id=555001,
+                    client=MagicMock(),
+                    message=types.SimpleNamespace(id=1, flags=types.SimpleNamespace(ephemeral=False)),
+                    response=types.SimpleNamespace(
+                        is_done=lambda: True,
+                        defer=AsyncMock(),
+                        send_message=AsyncMock(),
+                        edit_message=AsyncMock(),
+                    ),
+                    edit_original_response=AsyncMock(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+
+                # 1 & 2) Fresh and duplicate check-in V2 layouts
+                emb_fresh, f_fresh, v_fresh = await dday.execute_and_build_attendance_response(inter, MagicMock())
+                emb_dup, f_dup, v_dup = await dday.execute_and_build_attendance_response(inter, MagicMock())
+                self.assertIsNone(f_fresh)
+                self.assertIsNone(f_dup)
+
+                for tag, emb, view in (("fresh", emb_fresh, v_fresh), ("dup", emb_dup, v_dup)):
+                    kw = core.build_v2_send_kwargs(embed=emb, view=view, wait=True)
+                    comps = kw["view"].to_components()
+                    types_seen = _collect_types(comps)
+                    self.assertIn(17, types_seen, f"{tag} missing Container")
+                    self.assertIn(9, types_seen, f"{tag} missing Section")
+                    self.assertIn(11, types_seen, f"{tag} missing Thumbnail")
+                    sec_node = next(k for k in comps[0]["components"] if k.get("type") == 9)
+                    self.assertEqual(sec_node["accessory"].get("size"), 2, f"{tag} thumbnail size must be 2")
+                    self.assertTrue(core.has_v2_overflow_menu(comps), f"{tag} missing Overflow Menu")
+                    colls = _collect_colls(comps)
+                    self.assertEqual(len(colls), 1, f"{tag} should only collapse milestone field")
+                    self.assertEqual(len(colls[0]["items"]), 1)
+                    self.assertIn("개근", colls[0]["items"][0]["label"])
+                    self.assertNotIn("*(", colls[0]["items"][0].get("description", ""))
+                    # Summary + calendar must stay visible outside Collapsible
+                    top_texts = "\n".join(
+                        str(k.get("content") or "")
+                        for k in comps[0]["components"]
+                        if k.get("type") == 10
+                    )
+                    self.assertIn("출석 캘린더", top_texts, f"{tag} calendar must stay expanded")
+                    if tag == "fresh":
+                        self.assertIn("크리스탈 획득", top_texts)
+                    self.assertLessEqual(core._count_v2_components(comps), 40)
+                    self.assertLessEqual(_total_td_len(comps), 3950)
+                    expected_cids = {str(ch.custom_id) for ch in view.walk_children() if isinstance(ch, discord.ui.Button)}
+                    self.assertEqual(expected_cids, set(_collect_action_cids(comps)))
+
+                # Calendar view check
+                cal_info = core.build_monthly_attendance_calendar(555001, "출석V2서버", 444001, "출석V2유저")
+                cal_view = dday.AttendanceCalendarView(MagicMock(), user, cal_info)
+                self.assertEqual(cal_view.check_now_btn.label, "✅ 오늘 출석 완료")
+                cal_kw = core.build_v2_send_kwargs(embed=cal_view.build_embed(), view=cal_view, wait=True)
+                cal_comps = cal_kw["view"].to_components()
+                self.assertTrue(core.has_v2_overflow_menu(cal_comps))
+                cal_sec = next(k for k in cal_comps[0]["components"] if k.get("type") == 9)
+                self.assertEqual(cal_sec["accessory"].get("size"), 2)
+                cal_colls = _collect_colls(cal_comps)
+                self.assertTrue(cal_colls)
+                self.assertNotIn("*(", cal_colls[0]["items"][0].get("description", ""))
+                self.assertLessEqual(core._count_v2_components(cal_comps), 40)
+                self.assertLessEqual(_total_td_len(cal_comps), 3950)
+                cal_expected_cids = {str(ch.custom_id) for ch in cal_view.walk_children() if isinstance(ch, discord.ui.Button)}
+                self.assertEqual(cal_expected_cids, set(_collect_action_cids(cal_comps)))
+
+                # 3) AttendanceCalendarView.check_now_btn uses safe_edit_response and updates label
+                cal_unchecked = dict(cal_info, checked_today=False)
+                cal_btn_view = dday.AttendanceCalendarView(MagicMock(), user, cal_unchecked)
+                self.assertEqual(cal_btn_view.check_now_btn.label, "📅 오늘 출석체크")
+                with (
+                    patch.object(core, "safe_edit_response", new=AsyncMock()) as mocked_edit,
+                    patch.object(core, "send_v2", new=AsyncMock()) as mocked_send,
+                ):
+                    await cal_btn_view.check_now_btn.callback(inter)
+                self.assertTrue(cal_btn_view.check_now_btn.disabled)
+                self.assertEqual(cal_btn_view.check_now_btn.label, "✅ 오늘 출석 완료")
+                mocked_edit.assert_awaited_once()
+                mocked_send.assert_awaited_once()
+
+                # 4) AttendanceRankingView._restore_from_message restores state from pure V2 message
+                rank_data = {
+                    "guild_attendance": {
+                        "555001": {
+                            str(444000 + i): {"total_days": 30 - i, "streak": i + 1, "max_streak": i + 1, "last_date": core.get_today_str(), "user_name": f"멤버{i}"}
+                            for i in range(15)
+                        }
+                    },
+                    "user_profiles": {
+                        str(444000 + i): {"attendance": {"total_days": 30 - i, "streak": i + 1, "max_streak": i + 1, "last_date": core.get_today_str(), "user_name": f"멤버{i}"}}
+                        for i in range(15)
+                    },
+                }
+                rv0 = dday.AttendanceRankingView(inter, rank_data, initial_scope="global", initial_sort="streak")
+                rv0.current_page = 1
+                rv0.bind_v2_payload(embeds=[rv0.build_embed()])
+                v2_rank_msg = types.SimpleNamespace(embeds=[], components=rv0.to_components(), flags=types.SimpleNamespace(components_v2=True))
+                inter_restore = types.SimpleNamespace(user=user, guild=guild, guild_id=555001, client=MagicMock(), message=v2_rank_msg)
+                rv_restored = dday.AttendanceRankingView(inter_restore, rank_data)
+                rv_restored._restore_from_message(inter_restore)
+                self.assertEqual(rv_restored.scope, "global")
+                self.assertEqual(rv_restored.sort_by, "streak")
+                self.assertEqual(rv_restored.current_page, 1)
+
+                # 5) AllowedMentions.none() on attendance_ranking_cmd and open_guild_rank
+                cog = dday.DDayCog(MagicMock())
+                with patch.object(core, "send_v2", new=AsyncMock()) as mocked_rank_send:
+                    await cog.attendance_ranking_cmd.callback(cog, inter)
+                    am1 = mocked_rank_send.await_args.kwargs.get("allowed_mentions")
+                    self.assertIsNotNone(am1)
+                    self.assertFalse(am1.users)
+                    self.assertFalse(am1.roles)
+                    self.assertFalse(am1.everyone)
+                with patch.object(core, "send_v2", new=AsyncMock()) as mocked_qv_send:
+                    await v_fresh.open_guild_rank.callback(inter)
+                    am2 = mocked_qv_send.await_args.kwargs.get("allowed_mentions")
+                    self.assertIsNotNone(am2)
+                    self.assertFalse(am2.users)
+                    self.assertFalse(am2.roles)
+                    self.assertFalse(am2.everyone)
+
+                # 6) 2-step sequential HTTP 400 fallback in send_v2 (type 24 -> type 25 -> success)
+                class _Fake400(discord.HTTPException):
+                    def __init__(self, msg):
+                        Exception.__init__(self, msg)
+                        self.status = 400
+                        self.code = 50035
+                        self.text = msg
+
+                seq_view = dday.AttendanceQuickActionView(MagicMock(), user)
+                expected_seq_cids = {str(ch.custom_id) for ch in seq_view.walk_children() if isinstance(ch, discord.ui.Button)}
+                attempts = []
+
+                async def _seq_send(**kw):
+                    comps_now = kw["view"].to_components()
+                    attempts.append(comps_now)
+                    if len(attempts) == 1:
+                        raise _Fake400("Invalid Form Body: unknown component type 24 collapsible")
+                    if len(attempts) == 2:
+                        raise _Fake400("Invalid Form Body: unknown component type 25 overflow")
+                    return types.SimpleNamespace(id=777888)
+
+                with patch.object(core, "sync_v2_overflow_view_store"):
+                    await core.send_v2(types.SimpleNamespace(send=_seq_send), embed=emb_fresh, view=seq_view)
+                self.assertEqual(len(attempts), 3)
+                self.assertTrue(core.has_v2_collapsible(attempts[0]))
+                self.assertTrue(core.has_v2_overflow_menu(attempts[0]))
+                self.assertFalse(core.has_v2_collapsible(attempts[1]))
+                self.assertTrue(core.has_v2_overflow_menu(attempts[1]))
+                self.assertFalse(core.has_v2_collapsible(attempts[2]))
+                self.assertFalse(core.has_v2_overflow_menu(attempts[2]))
+                self.assertEqual(expected_seq_cids, set(_collect_action_cids(attempts[2])))
+                self.assertGreater(core._V2_COLLAPSIBLE_DISABLED_UNTIL, time.monotonic())
+                self.assertGreater(core._V2_OVERFLOW_DISABLED_UNTIL, time.monotonic())
+
+                # 7) User-installable contexts on /출석체크, /출석달력, /출석랭킹
+                for cmd_obj in (
+                    dday.DDayCog.attendance_check_cmd,
+                    dday.DDayCog.attendance_calendar_cmd,
+                    dday.DDayCog.attendance_ranking_cmd,
+                ):
+                    self.assertTrue(cmd_obj.allowed_installs.user, f"{cmd_obj.name} should allow user install")
+                    self.assertTrue(cmd_obj.allowed_contexts.dm_channel, f"{cmd_obj.name} should allow DM context")
+
+            asyncio.run(_run())
+        finally:
+            core._V2_OVERFLOW_DISABLED_UNTIL = orig_ov
+            core._V2_COLLAPSIBLE_DISABLED_UNTIL = orig_co
+            cleanup()
+
+    def test_ticket_panel_list_multi_registration_ephemeral_refresh_and_merge(self):
+        """Verify ticket_panel_cmd auto-creates distinct panels instead of overwriting default,
+        rolls back on send failure, TicketPanelEditModal refreshes ephemeral manager views,
+        TicketPanelManagerView restores V2 selection and refreshes, and remote/local merge keeps all panels."""
+        import asyncio
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        import discord
+
+        import core
+        import ticket_core
+        from cogs import tickets as tickets_cog
+
+        cleanup = TestFishingBanners._setup_temp_env(self)
+        try:
+            async def _run():
+                cog = tickets_cog.TicketGroupCog(MagicMock())
+                ch1 = types.SimpleNamespace(id=1111, name="일반문의", send=AsyncMock(return_value=types.SimpleNamespace(id=9001)))
+                ch2 = types.SimpleNamespace(id=2222, name="신고제보", send=AsyncMock(return_value=types.SimpleNamespace(id=9002)))
+                ch_forbid = types.SimpleNamespace(id=3333, name="권한없음", send=AsyncMock(side_effect=discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "Missing Access")))
+                ch_map = {1111: ch1, 2222: ch2, 3333: ch_forbid}
+                guild = types.SimpleNamespace(
+                    id=777,
+                    name="다중티켓서버",
+                    icon=None,
+                    get_channel=lambda cid: ch_map.get(int(cid)),
+                    get_role=lambda _rid: None,
+                )
+                admin_user = types.SimpleNamespace(
+                    id=101,
+                    display_name="관리자",
+                    name="admin",
+                    mention="<@101>",
+                    guild_permissions=discord.Permissions(administrator=True),
+                )
+
+                def _make_inter(ch):
+                    return types.SimpleNamespace(
+                        guild=guild,
+                        guild_id=777,
+                        channel=ch,
+                        user=admin_user,
+                        message=types.SimpleNamespace(id=5555, flags=types.SimpleNamespace(ephemeral=True)),
+                        response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                        edit_original_response=AsyncMock(),
+                        followup=types.SimpleNamespace(send=AsyncMock()),
+                    )
+
+                # 1) First panel post (initial default with custom title updates default name)
+                await cog.ticket_panel_cmd.callback(cog, _make_inter(ch1), 채널=ch1, 제목="일반 문의 센터", 설명="일반 안내", 버튼이름="📩 일반 문의")
+                # 2) Second panel post with custom override on SAME channel auto-creates a new panel
+                await cog.ticket_panel_cmd.callback(cog, _make_inter(ch1), 채널=ch1, 제목="신고 제보 센터", 설명="신고 안내", 버튼이름="🚨 신고 접수")
+                # 3) Third panel post on DIFFERENT channel auto-creates another panel
+                await cog.ticket_panel_cmd.callback(cog, _make_inter(ch2), 채널=ch2)
+
+                panels = ticket_core.list_ticket_panels(777)
+                self.assertEqual(len(panels), 3)
+                names = [p["name"] for p in panels]
+                self.assertIn("일반 문의 센터", names)
+                self.assertIn("신고 제보 센터", names)
+                sent_v1 = ch1.send.call_args_list[0].kwargs["view"]
+                sent_v2 = ch1.send.call_args_list[1].kwargs["view"]
+                sent_v3 = ch2.send.call_args_list[0].kwargs["view"]
+                self.assertNotEqual(sent_v1.btn_open_ticket.custom_id, sent_v2.btn_open_ticket.custom_id)
+                self.assertNotEqual(sent_v2.btn_open_ticket.custom_id, sent_v3.btn_open_ticket.custom_id)
+
+                mgr_emb = tickets_cog._build_ticket_manager_embed(777, panels[0]["id"], guild)
+                self.assertIn("일반 문의 센터", mgr_emb.description or "")
+                self.assertIn("신고 제보 센터", mgr_emb.description or "")
+                self.assertIn("3/20개", mgr_emb.title or "")
+
+                # 4) Failed send rolls back auto-created panel so no ghost panel remains
+                await cog.ticket_panel_cmd.callback(cog, _make_inter(ch_forbid), 채널=ch_forbid, 제목="실패 티켓")
+                self.assertEqual(len(ticket_core.list_ticket_panels(777)), 3)
+
+                # 5) TicketPanelEditModal refreshes ephemeral manager_view via safe_edit_response
+                mgr_view = tickets_cog.TicketPanelManagerView(guild_id=777, author_id=101)
+                mgr_view.message = types.SimpleNamespace(edit=AsyncMock())
+                modal = tickets_cog.TicketPanelEditModal(guild_id=777, is_create=True, manager_view=mgr_view)
+                modal.panel_name._value = "제휴 문의"
+                modal.panel_title._value = "🤝 제휴 문의 센터"
+                modal.panel_desc._value = "제휴 내용"
+                modal.button_label._value = "🤝 제휴"
+                inter_modal = _make_inter(ch1)
+                with patch.object(core, "safe_edit_response", new=AsyncMock(return_value=types.SimpleNamespace(id=5555))) as mocked_mgr_edit:
+                    await modal.on_submit(inter_modal)
+                    mocked_mgr_edit.assert_awaited_once()
+                self.assertEqual(len(ticket_core.list_ticket_panels(777)), 4)
+
+                # 6) TicketPanelManagerView._restore_from_message restores non-default selected_panel_id from V2 msg
+                second_id = panels[1]["id"]
+                mgr_view.selected_panel_id = second_id
+                mgr_view.refresh_options()
+                mgr_view.bind_v2_payload(embeds=[tickets_cog._build_ticket_manager_embed(777, second_id, guild)])
+                v2_mgr_msg = types.SimpleNamespace(embeds=[], components=mgr_view.to_components(), flags=types.SimpleNamespace(components_v2=True))
+                inter_rest = types.SimpleNamespace(user=admin_user, guild=guild, guild_id=777, client=MagicMock(), message=v2_mgr_msg)
+                restored_mgr = tickets_cog.TicketPanelManagerView(guild_id=777, author_id=101)
+                restored_mgr._restore_from_message(inter_rest)
+                self.assertEqual(restored_mgr.selected_panel_id, second_id)
+
+                # btn_refresh_panels updates view options and calls safe_edit_response
+                with patch.object(core, "safe_edit_response", new=AsyncMock()) as mocked_ref:
+                    await restored_mgr.btn_refresh_panels.callback(inter_rest := _make_inter(ch1))
+                    mocked_ref.assert_awaited_once()
+                self.assertEqual(len(restored_mgr.panel_select.options), 4)
+
+                # 7) _merge_remote_and_local_data preserves panels from both remote and local sides
+                remote_data = {
+                    "ticket_configs": {
+                        "777": {
+                            "updated_at": "2026-12-29 02:00:00",
+                            "panels": {
+                                "default": {"id": "default", "name": "기본", "updated_at": "2026-12-29 01:00:00"},
+                                "p_remote": {"id": "p_remote", "name": "원격전용", "updated_at": "2026-12-29 02:00:00"},
+                            },
+                        }
+                    }
+                }
+                local_data = {
+                    "ticket_configs": {
+                        "777": {
+                            "updated_at": "2026-12-29 03:00:00",
+                            "panels": {
+                                "default": {"id": "default", "name": "기본수정", "updated_at": "2026-12-29 03:00:00"},
+                                "p_local": {"id": "p_local", "name": "로컬전용", "updated_at": "2026-12-29 03:00:00"},
+                            },
+                        }
+                    }
+                }
+                merged = core._merge_local_and_remote(local_data, remote_data)
+                merged_panels = merged["ticket_configs"]["777"]["panels"]
+                self.assertIn("default", merged_panels)
+                self.assertIn("p_remote", merged_panels)
+                self.assertIn("p_local", merged_panels)
+                self.assertEqual(merged_panels["default"]["name"], "기본수정")
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()

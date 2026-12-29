@@ -173,8 +173,7 @@ class DailyRoutineHubView(core.SafeView):
         embed, file, view = await dday.execute_and_build_attendance_response(interaction, self.bot or interaction.client)
         await self.reload()
         try:
-            if interaction.message:
-                await core.edit_v2(interaction.message, embed=self.build_embed(), view=self)
+            await core.safe_edit_response(interaction, embed=self.build_embed(), view=self)
         except Exception:
             pass
         if file:

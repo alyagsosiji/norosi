@@ -165,7 +165,7 @@ def _load_guild_ticket_bundle(
     except (TypeError, ValueError):
         counter = 0
     root_updated_at = str(raw_d.get("updated_at") or "")
-    raw_panels = raw_d.get("panels") if isinstance(raw_d.get("panels"), dict) else {}
+    raw_panels = core.coerce_dict_like(raw_d.get("panels"))
 
     panels: Dict[str, Dict[str, Any]] = {}
     if isinstance(raw_panels.get(DEFAULT_TICKET_PANEL_ID), dict):
