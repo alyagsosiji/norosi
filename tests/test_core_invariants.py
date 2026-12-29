@@ -8236,61 +8236,26 @@ class TestFishingBanners(unittest.TestCase):
                     core._IMAGE_BYTES_CACHE.pop(k, None)
                     core._ASSET_URL_CACHE.pop(k, None)
 
-        # 4) execute_and_build_attendance_response retries alternate same-character card on failure
-        #    and omits embed image when all candidates fail without a verified cached URL.
+        # 4) execute_and_build_attendance_response is plain/original (no PRSK quote or card illustration fetch)
         cleanup = self._setup_temp_env()
         try:
             async def _run():
-                primary_c = {"id": 999101, "char_id": 21, "rarity_type": "rarity_4", "star_num": 4, "assetbundleName": "res021_fail_01"}
-                alt_c = {"id": 999102, "char_id": 21, "rarity_type": "rarity_4", "star_num": 4, "assetbundleName": "res021_ok_02"}
-                quote_stub = {
-                    "char_id": 21,
-                    "char_name": "하츠네 미쿠",
-                    "unit": "VIRTUAL SINGER",
-                    "quote": "테스트 대사",
-                    "source": "테스트 출처",
-                    "card": primary_c,
-                }
                 inter1 = types.SimpleNamespace(
                     guild_id=100,
-                    guild=types.SimpleNamespace(id=100, name="일러스트서버"),
-                    user=types.SimpleNamespace(id=888111222, display_name="일러테스터", display_avatar=types.SimpleNamespace(url="https://example.com/a.png")),
+                    guild=types.SimpleNamespace(id=100, name="오리지널서버"),
+                    user=types.SimpleNamespace(id=888111222, display_name="출석테스터", display_avatar=types.SimpleNamespace(url="https://example.com/a.png")),
                 )
-                fetch_calls = []
-
-                def _retry_fetch(card, mode="auto"):
-                    fetch_calls.append(card.get("assetbundleName"))
-                    if card.get("assetbundleName") == "res021_ok_02":
-                        return img_payload, "card_999102_normal.jpg"
-                    return None, None
-
-                orig_cards = core.PROSEKA_KR_CARDS
-                try:
-                    core.PROSEKA_KR_CARDS = [primary_c, alt_c]
-                    with (
-                        patch.object(core, "get_random_proseka_quote", return_value=quote_stub),
-                        patch.object(core, "fetch_proseka_card_image_bytes", side_effect=_retry_fetch),
-                    ):
-                        emb1, file1, _ = await dday.execute_and_build_attendance_response(inter1, MagicMock())
-                    self.assertEqual(fetch_calls, ["res021_fail_01", "res021_ok_02"])
-                    self.assertIsNotNone(file1)
-                    self.assertEqual(emb1.image.url, "attachment://card_999102_normal.jpg")
-
-                    # When all candidate fetches fail and no verified URL exists, image URL stays unset
-                    inter2 = types.SimpleNamespace(
-                        guild_id=101,
-                        guild=types.SimpleNamespace(id=101, name="실패서버"),
-                        user=types.SimpleNamespace(id=888111222, display_name="일러테스터", display_avatar=types.SimpleNamespace(url="https://example.com/a.png")),
-                    )
-                    with (
-                        patch.object(core, "get_random_proseka_quote", return_value=quote_stub),
-                        patch.object(core, "fetch_proseka_card_image_bytes", return_value=(None, None)),
-                    ):
-                        emb2, file2, _ = await dday.execute_and_build_attendance_response(inter2, MagicMock())
-                    self.assertIsNone(file2)
-                    self.assertIsNone(emb2.image.url)
-                finally:
-                    core.PROSEKA_KR_CARDS = orig_cards
+                with (
+                    patch.object(core, "get_random_proseka_quote", side_effect=AssertionError("must not fetch PRSK quote")),
+                    patch.object(core, "fetch_proseka_card_image_bytes", side_effect=AssertionError("must not fetch PRSK image")),
+                ):
+                    emb1, file1, _ = await dday.execute_and_build_attendance_response(inter1, MagicMock())
+                self.assertIsNone(file1)
+                self.assertIsNone(emb1.image.url)
+                self.assertIn("출석체크 완료", emb1.title or "")
+                self.assertIn("오늘도 출석 도장을 찍었습니다!", emb1.description or "")
+                for forbidden in ("세카이 메시지", "오시 등장", "마이세카이"):
+                    self.assertNotIn(forbidden, emb1.description or "")
 
             asyncio.run(_run())
         finally:
@@ -10050,65 +10015,54 @@ class TestFishingBanners(unittest.TestCase):
             self.assertEqual(q2["source"], "세카이 홈 보이스 대사")
             self.assertFalse(q2["quote_matches_card"])
 
-            # 3) CDN fallback from card_a -> card_b inside execute_and_build_attendance_response must sync embed text to card_b
-            async def _run_fallback_check():
-                img_bytes = b"\xff\xd8\xff\xe0" + b"\x00" * 1200
-
-                def _fetch_only_b(card, mode="auto"):
-                    if card.get("id") == card_b["id"]:
-                        return img_bytes, "card_910002_normal.jpg"
-                    return None, None
-
+            # 3) Plain original attendance embeds, no PRSK pokedex shortcuts, and no oshi tag on AttendanceRankingView
+            async def _run_plain_attendance_checks():
                 inter1 = types.SimpleNamespace(
                     guild_id=401,
-                    guild=types.SimpleNamespace(id=401, name="일치테스트서버1"),
+                    guild=types.SimpleNamespace(id=401, name="일반출석서버1"),
                     user=types.SimpleNamespace(
                         id=777001,
                         display_name="출석테스터",
                         display_avatar=types.SimpleNamespace(url="https://example.com/u.png"),
                     ),
                 )
-                card_a_quote = core.build_proseka_quote_from_card(card_a)
                 with (
-                    patch.object(core, "get_random_proseka_quote", return_value=card_a_quote),
-                    patch.object(core, "fetch_proseka_card_image_bytes", side_effect=_fetch_only_b),
+                    patch.object(core, "get_random_proseka_quote", side_effect=AssertionError("must not fetch PRSK quote")),
+                    patch.object(core, "fetch_proseka_card_image_bytes", side_effect=AssertionError("must not fetch PRSK image")),
                 ):
-                    emb1, file1, _ = await dday.execute_and_build_attendance_response(inter1, MagicMock())
-                self.assertIsNotNone(file1)
-                self.assertEqual(emb1.image.url, "attachment://card_910002_normal.jpg")
-                self.assertIn(card_b["gachaPhrase"], emb1.description)
-                self.assertIn("[통상] ★★★★ [새벽의 멜로디]", emb1.description)
-                self.assertNotIn("별빛 스테이지", emb1.description)
+                    emb1, file1, qv1 = await dday.execute_and_build_attendance_response(inter1, MagicMock())
+                self.assertIsNone(file1)
+                self.assertIsNone(emb1.image.url)
+                self.assertIn("출석체크 완료", emb1.title or "")
+                self.assertIn("오늘도 출석 도장을 찍었습니다!", emb1.description or "")
+                for forbidden in ("세카이 메시지", "오시 등장", "마이세카이"):
+                    self.assertNotIn(forbidden, emb1.description or "")
+                self.assertFalse(hasattr(qv1, "open_pokedex"))
 
-                # 4) General voice line + card illustration explicitly labels both dialogue source and illustration card
-                inter2 = types.SimpleNamespace(
-                    guild_id=402,
-                    guild=types.SimpleNamespace(id=402, name="일치테스트서버2"),
-                    user=types.SimpleNamespace(
-                        id=777001,
-                        display_name="출석테스터",
-                        display_avatar=types.SimpleNamespace(url="https://example.com/u.png"),
-                    ),
-                )
-                general_q = {
-                    "char_id": 21,
-                    "char_name": "하츠네 미쿠",
-                    "unit": "VIRTUAL SINGER",
-                    "quote": "세카이 홈에 잘 왔어!",
-                    "source": "세카이 홈 보이스 대사",
-                    "card": card_b,
-                    "quote_matches_card": False,
-                }
-                with (
-                    patch.object(core, "get_random_proseka_quote", return_value=general_q),
-                    patch.object(core, "fetch_proseka_card_image_bytes", side_effect=_fetch_only_b),
-                ):
-                    emb2, file2, _ = await dday.execute_and_build_attendance_response(inter2, MagicMock())
-                self.assertIsNotNone(file2)
-                self.assertIn("세카이 홈 보이스 대사", emb2.description)
-                self.assertIn("🖼️ 일러스트: `[통상] ★★★★ [새벽의 멜로디]`", emb2.description)
+                # Duplicate check-in also omits my-sekai copy and images
+                emb2, file2, _ = await dday.execute_and_build_attendance_response(inter1, MagicMock())
+                self.assertIsNone(file2)
+                self.assertIsNone(emb2.image.url)
+                self.assertNotIn("마이세카이", emb2.description or "")
 
-            asyncio.run(_run_fallback_check())
+                # AttendanceCalendarView has no pokedex_btn
+                cal_info = core.build_monthly_attendance_calendar(401, "일반출석서버1", 777001, "출석테스터")
+                cal_view = dday.AttendanceCalendarView(MagicMock(), inter1.user, cal_info)
+                self.assertFalse(hasattr(cal_view, "pokedex_btn"))
+
+                # AttendanceRankingView omits 💖 oshi tag even when user has oshi configured
+                with core._DATA_LOCK:
+                    d_rank = core.load_data()
+                    prof = core.ensure_user_profile(d_rank, 777001, "출석테스터")
+                    prof["oshi"] = "하츠네 미쿠"
+                    core.save_data(d_rank)
+                rv = dday.AttendanceRankingView(inter1, core.load_data(), initial_scope="guild")
+                rv_emb = rv.build_embed()
+                rank_text = "\n".join(f.value for f in rv_emb.fields)
+                self.assertNotIn("💖", rank_text)
+                self.assertNotIn("하츠네 미쿠", rank_text)
+
+            asyncio.run(_run_plain_attendance_checks())
         finally:
             core.PROSEKA_KR_CARDS[:] = orig_cards
             core.PROSEKA_KR_QUOTES[:] = orig_quotes

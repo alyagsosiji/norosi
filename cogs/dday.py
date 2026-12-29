@@ -29,73 +29,6 @@ from cogs.help import build_help_embed, HelpCategoryView
 # ==========================================
 # 출석 완료 임베드 생성 헬퍼, 월간 출석 캘린더 뷰 & 바로가기 뷰
 # ==========================================
-def _build_attendance_card_candidates(quote_info: dict, max_candidates: int = 3) -> list[dict]:
-    """출석체크 일러스트 조회용 카드 후보 목록을 생성 (동일 캐릭터 중복 에셋 제외, 대사 보유 카드 우선, 최대 max_candidates장)."""
-    candidates: list[dict] = []
-    seen_assets: set[str] = set()
-
-    primary_card = quote_info.get("card") if isinstance(quote_info, dict) else None
-    if isinstance(primary_card, dict):
-        primary_asset = core._resolve_card_asset_name(primary_card)
-        if primary_asset:
-            seen_assets.add(primary_asset)
-        candidates.append(primary_card)
-
-    if len(candidates) >= max_candidates:
-        return candidates
-
-    char_id = (primary_card or {}).get("char_id") if isinstance(primary_card, dict) else None
-    if char_id is None and isinstance(quote_info, dict):
-        char_id = quote_info.get("char_id")
-
-    if char_id is not None and core.PROSEKA_KR_CARDS:
-        high_phrase: list[dict] = []
-        low_phrase: list[dict] = []
-        high_plain: list[dict] = []
-        low_plain: list[dict] = []
-        for c in core.PROSEKA_KR_CARDS:
-            if not isinstance(c, dict) or c.get("char_id") != char_id:
-                continue
-            asset = core._resolve_card_asset_name(c)
-            if not asset or asset in seen_assets:
-                continue
-            seen_assets.add(asset)
-            try:
-                star_num = int(c.get("star_num") or 1)
-            except (TypeError, ValueError):
-                star_num = 1
-            gp = (c.get("gachaPhrase") or "").strip()
-            has_phrase = bool(gp and gp != "-")
-            if has_phrase and star_num >= 3:
-                high_phrase.append(c)
-            elif has_phrase:
-                low_phrase.append(c)
-            elif star_num >= 3:
-                high_plain.append(c)
-            else:
-                low_plain.append(c)
-        for bucket in (high_phrase, low_phrase, high_plain, low_plain):
-            random.shuffle(bucket)
-        for c in (*high_phrase, *low_phrase, *high_plain, *low_plain):
-            candidates.append(c)
-            if len(candidates) >= max_candidates:
-                break
-
-    return candidates
-
-
-def _is_same_attendance_card(c1: dict | None, c2: dict | None) -> bool:
-    if c1 is c2:
-        return True
-    if not isinstance(c1, dict) or not isinstance(c2, dict):
-        return False
-    if c1.get("id") is not None and c2.get("id") is not None:
-        return str(c1.get("id")) == str(c2.get("id"))
-    a1 = core._resolve_card_asset_name(c1)
-    a2 = core._resolve_card_asset_name(c2)
-    return bool(a1 and a2 and a1 == a2)
-
-
 async def execute_and_build_attendance_response(interaction: discord.Interaction, bot_instance):
     guild_id = interaction.guild_id or 0
     guild_name = interaction.guild.name if interaction.guild else "개인 메시지(DM)"
@@ -107,7 +40,6 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
 
     guild_stats = res["guild_stats"]
     global_stats = res["global_stats"]
-    oshi_name = res["oshi"]
     total_crystals = res.get("crystals", 0)
     gained_crystals = res.get("gained_crystals", 100)
     milestone_bonus = res.get("milestone_bonus", 0)
@@ -139,7 +71,7 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
                 f"{bonus_notice}\n\n"
                 f"• **🏠 `{guild_name}` 서버 기록:** 누적 **`{guild_stats.get('total_days', 1):,}일`** · 연속 **`{guild_stats.get('streak', 1):,}일 🔥`**\n"
                 f"• **🗓️ 이번 달(`{cal_info['month']}월`) 출석:** **`{cal_info['month_count']}/{cal_info['days_in_month']}일`** ({cal_info['month_rate']:.1f}%)\n"
-                f"• **💎 보유 크리스탈:** **`{total_crystals:,}개`** (🏠 마이세카이 이자: `+{my_sekai_bonus}💎/일`) · **⏰ 자정까지:** `{rem_time_str}`"
+                f"• **💎 보유 크리스탈:** **`{total_crystals:,}개`** · **⏰ 자정까지:** `{rem_time_str}`"
             ),
             color=discord.Color.orange(),
             timestamp=datetime.datetime.now(core.KST)
@@ -158,84 +90,21 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
         dup_embed.set_footer(text="각 서버별 1일 1회 출석 가능 (매일 00:00 KST 초기화)")
         return dup_embed, None, quick_view
 
-    # 현재 서버 오늘 첫 출석 성공 시
-    preferred_card = None
-    if oshi_name:
-        oshi_char_id = next((cid for cid, info in core.CHARACTER_MAP.items() if info["name"] == oshi_name), None)
-        if oshi_char_id:
-            oshi_cos = core.get_user_equipped_costume(guild_id, user_id, oshi_char_id)
-            if (
-                oshi_cos
-                and oshi_cos.get("card_id")
-                and oshi_cos.get("card_id") > 0
-                and oshi_cos.get("origin_char_id") == oshi_char_id
-            ):
-                preferred_card = next(
-                    (c for c in core.PROSEKA_KR_CARDS if c.get("id") == oshi_cos["card_id"] and c.get("char_id") == oshi_char_id),
-                    None,
-                )
-
-    quote_info = dict(core.get_random_proseka_quote(preferred_oshi=oshi_name, preferred_card=preferred_card))
-    primary_card = quote_info.get("card") if isinstance(quote_info.get("card"), dict) else None
-
-    # 일러스트를 먼저 확정하여, 1순위 카드 이미지 조회 실패로 대체 카드로 폴백되더라도
-    # 대사·카드 출처·일러스트가 항상 100% 일치하도록 동기화합니다.
-    candidates = _build_attendance_card_candidates(quote_info, max_candidates=3)
-    selected_card: dict | None = None
-    attached_file: discord.File | None = None
-    verified_image_url: str | None = None
-
-    for cand in candidates:
-        img_bytes, filename = await asyncio.to_thread(core.fetch_proseka_card_image_bytes, cand, "auto")
-        if img_bytes and filename:
-            selected_card = cand
-            attached_file = discord.File(io.BytesIO(img_bytes), filename=filename)
-            break
-
-    if selected_card is None:
-        for cand in candidates:
-            verified_url = core.get_verified_proseka_card_image_url(cand, "auto")
-            if verified_url:
-                selected_card = cand
-                verified_image_url = verified_url
-                break
-
-    if selected_card is not None and not _is_same_attendance_card(primary_card, selected_card):
-        if quote_info.get("quote_matches_card", primary_card is not None):
-            quote_info = core.build_proseka_quote_from_card(selected_card)
-        else:
-            quote_info["card"] = selected_card
-
-    is_oshi_match = bool(oshi_name and quote_info.get("char_name") == oshi_name)
-    oshi_badge = " 💖 **[내 오시 등장!]**" if is_oshi_match else ""
-
-    if selected_card is not None and quote_info.get("quote_matches_card") is False:
-        source_line = (
-            f"└ 🏷️ 대사 출처: `{quote_info['source']}` · "
-            f"🖼️ 일러스트: `{core.format_proseka_card_source(selected_card)}`"
-        )
-    else:
-        source_line = f"└ 🏷️ 출처: `{quote_info['source']}`"
-
+    # 현재 서버 오늘 첫 출석 성공 시 (오리지널 기본 출석체크)
     milestone_banner = ""
     if newly_claimed:
         m_titles = ", ".join(f"{m['emoji']}{m['title']}(+{m['reward']}💎)" for m in newly_claimed)
-        milestone_banner = f"\n🎊 **개근 마일스톤 달성 축하 보너스:** **{m_titles}** 추가 지급!"
+        milestone_banner += f"\n🎊 **개근 마일스톤 달성 보너스:** **{m_titles}** 추가 지급!"
     if my_sekai_bonus > 0:
-        milestone_banner += f"\n🏠 **마이세카이 미니 룸 이자 보너스:** **`+{my_sekai_bonus:,}💎`** 추가 지급!"
+        milestone_banner += f"\n✨ **일일 출석 추가 보너스:** **`+{my_sekai_bonus:,}💎`** 추가 지급!"
     if life_bonus > 0:
         l_reasons = ", ".join(life_bonus_reasons) if life_bonus_reasons else "동반 펫·공동농장·요리 버프"
-        milestone_banner += f"\n🐾 **생활 컨텐츠(펫/공동농장/요리) 출석 보너스:** **`+{life_bonus:,}💎`** ({l_reasons})"
+        milestone_banner += f"\n🐾 **생활 활동 출석 보너스:** **`+{life_bonus:,}💎`** ({l_reasons})"
 
     embed = discord.Embed(
-        title=f"🌟 {user_name}님, [{guild_name}] 오늘의 출석체크 완료! (+{gained_crystals:,} 💎)",
-        description=(
-            f"💬 **오늘의 세카이 메시지** — **{quote_info['char_name']}** ({quote_info['unit']}){oshi_badge}\n"
-            f"> **\"{quote_info['quote']}\"**\n"
-            f"{source_line}"
-            f"{milestone_banner}"
-        ),
-        color=discord.Color.from_rgb(255, 105, 180) if is_oshi_match else discord.Color.from_rgb(0, 204, 221),
+        title=f"✅ {user_name}님, [{guild_name}] 오늘의 출석체크 완료! (+{gained_crystals:,} 💎)",
+        description=f"오늘도 출석 도장을 찍었습니다!{milestone_banner}",
+        color=discord.Color.from_rgb(0, 204, 221),
         timestamp=datetime.datetime.now(core.KST)
     )
     embed.set_thumbnail(url=interaction.user.display_avatar.url)
@@ -246,15 +115,15 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
     )
     breakdown_parts = ["기본 100"]
     if my_sekai_bonus > 0:
-        breakdown_parts.append(f"🏠{my_sekai_bonus}")
+        breakdown_parts.append(f"보너스 {my_sekai_bonus}")
     if life_bonus > 0:
-        breakdown_parts.append(f"🐾{life_bonus}")
+        breakdown_parts.append(f"생활 {life_bonus}")
     if milestone_bonus > 0:
-        breakdown_parts.append(f"🎁{milestone_bonus}")
-    sekai_sub = f" ({' + '.join(breakdown_parts)})" if len(breakdown_parts) > 1 else ""
+        breakdown_parts.append(f"개근 {milestone_bonus}")
+    bonus_sub = f" ({' + '.join(breakdown_parts)})" if len(breakdown_parts) > 1 else ""
     embed.add_field(
         name="💎 크리스탈 & 통합 기록",
-        value=f"**`+{gained_crystals:,}개 획득!`**{sekai_sub}\n보유: **`{total_crystals:,}개`** · 통합 `{global_stats.get('total_days', 1):,}회`",
+        value=f"**`+{gained_crystals:,}개 획득!`**{bonus_sub}\n보유: **`{total_crystals:,}개`** · 통합 `{global_stats.get('total_days', 1):,}회`",
         inline=True
     )
     embed.add_field(
@@ -268,14 +137,6 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
         inline=False
     )
     embed.set_footer(text="각 서버별 1일 1회 출석 가능 (매일 00:00 KST 초기화)")
-
-    if attached_file is not None:
-        embed.set_image(url=f"attachment://{attached_file.filename}")
-        return embed, attached_file, quick_view
-
-    if verified_image_url:
-        embed.set_image(url=verified_image_url)
-
     return embed, None, quick_view
 
 
@@ -284,13 +145,12 @@ class AttendanceCalendarView(core.SafeView):
         {
             'row': 0,
             'groups': (
-                ('🔗 출석 바로가기', ('rank_btn', 'pokedex_btn', 'refresh_cal_btn')),
+                ('🔗 출석 바로가기', ('rank_btn', 'refresh_cal_btn')),
             ),
         },
     )
     _v2_overflow_descriptions = {
         'rank_btn': '서버 및 전체 출석 랭킹 보드를 엽니다.',
-        'pokedex_btn': '프로세카 카드 도감을 확인합니다.',
         'refresh_cal_btn': '출석 달력을 새로고침합니다.',
     }
     _v2_collapsible_mode = "all"
@@ -404,14 +264,6 @@ class AttendanceCalendarView(core.SafeView):
         view = AttendanceRankingView(interaction, data, initial_scope=init_scope, initial_sort="total")
         await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
-    @discord.ui.button(label="📖 카드도감", style=discord.ButtonStyle.success, row=1)
-    async def pokedex_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction)
-        guild_id = interaction.guild_id or 0
-        stats = await asyncio.to_thread(core.get_card_pokedex_stats, guild_id, interaction.user.id)
-        view = CardPokedexView(interaction.user, stats, guild_id=guild_id)
-        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
-
     @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=1)
     async def refresh_cal_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
@@ -430,13 +282,13 @@ class AttendanceCalendarView(core.SafeView):
 
 
 class AttendanceQuickActionView(core.SafeView):
-    """출석체크 결과 하단에서 바로 월간 캘린더, 일일 루틴, 출석 랭킹, 오늘목표, 카드도감, /설정으로 이동하는 버튼 뷰"""
+    """출석체크 결과 하단에서 바로 월간 캘린더, 일일 루틴, 출석 랭킹, 오늘목표, 내 농장, 주간추첨, /설정으로 이동하는 버튼 뷰"""
     _v2_hero_cta = ("open_calendar",)
     _v2_overflow_menus = (
         {
             "groups": (
                 ("📅 오늘·생활", ("open_todo_grass", "open_my_farm")),
-                ("🎮 컨텐츠·설정", ("open_pokedex", "open_weekly_lottery", "open_quick_menu")),
+                ("⚙️ 기타·설정", ("open_weekly_lottery", "open_quick_menu")),
             ),
             "row": 0,
         },
@@ -444,7 +296,6 @@ class AttendanceQuickActionView(core.SafeView):
     _v2_overflow_descriptions = {
         "open_todo_grass": "오늘 목표 체크리스트와 은하수 잔디 기록",
         "open_my_farm": "개인 농장 수확·파종 관리",
-        "open_pokedex": "보유 카드 도감과 수집률 확인",
         "open_weekly_lottery": "주간 복권 응모 및 당첨 확인",
         "open_quick_menu": "봇 전체 설정·바로가기 메뉴(/설정)",
     }
@@ -516,16 +367,6 @@ class AttendanceQuickActionView(core.SafeView):
 
         profile = await core.async_mutate_data(_ensure_todo)
         view = TodoTrackerView(interaction.user, profile)
-        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
-
-    @discord.ui.button(label="📖 카드도감", style=discord.ButtonStyle.secondary, row=1)
-    async def open_pokedex(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not await self._check_feat(interaction, "feat_pokedex_hub", "카드 도감"):
-            return
-        await core.safe_defer(interaction)
-        guild_id = interaction.guild_id or 0
-        stats = await asyncio.to_thread(core.get_card_pokedex_stats, guild_id, interaction.user.id)
-        view = CardPokedexView(interaction.user, stats, guild_id=guild_id)
         await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
 
     @discord.ui.button(label="🎟️ 주간추첨", style=discord.ButtonStyle.primary, row=1)
@@ -1608,7 +1449,6 @@ class AttendanceRankingView(core.SafeView):
                 max_s = max(info.get("max_streak", 0), eff_streak)
                 if total_d > 0:
                     prof = core.safe_get_dict(self.data, "user_profiles", uid_str)
-                    oshi_val = prof.get("oshi")
                     u_name = info.get("user_name") or core.as_dict(prof.get("attendance")).get("user_name") or f"User({uid_str[:4]})"
                     core.register_plain_mention_name(uid_str, _live_name(uid_str, u_name), "user")
                     raw_list.append({
@@ -1618,7 +1458,6 @@ class AttendanceRankingView(core.SafeView):
                         "streak": eff_streak,
                         "max_streak": max_s,
                         "last_date": last_d,
-                        "oshi": oshi_val
                     })
         else:
             for uid_str, p_info in core.safe_get_dict(self.data, "user_profiles").items():
@@ -1639,7 +1478,6 @@ class AttendanceRankingView(core.SafeView):
                         "streak": eff_streak,
                         "max_streak": max_s,
                         "last_date": last_d,
-                        "oshi": p_info.get("oshi")
                     })
 
         if self.sort_by == "streak":
@@ -1710,10 +1548,9 @@ class AttendanceRankingView(core.SafeView):
             lines = []
             for rank_idx, item in enumerate(page_items, start=start_idx + 1):
                 rank_badge = medals.get(rank_idx, f"**{rank_idx}위.**")
-                oshi_tag = f" · 💖 {item['oshi']}" if item.get("oshi") else ""
                 user_display = f"<@{item['uid']}> (`{item['name']}`)" if self.scope == "global" else f"<@{item['uid']}>"
                 lines.append(
-                    f"{rank_badge} {user_display}{oshi_tag}\n"
+                    f"{rank_badge} {user_display}\n"
                     f"   └ 📅 누적: **`{item['total']:,}일`** · 🔥 연속: **`{item['streak']:,}일`** (최고 `{item['max_streak']:,}일`)"
                 )
             embed.add_field(
