@@ -1242,13 +1242,59 @@ def _normalize_avatar_to_png_bytes(raw: bytes) -> Optional[bytes]:
         with Image.open(io.BytesIO(raw)) as im:
             im.seek(0)
             frame = im.convert("RGBA")
-            if frame.width > 256 or frame.height > 256:
-                frame.thumbnail((256, 256), RESAMPLE_LANCZOS)
-            out = io.BytesIO()
-            frame.save(out, format="PNG", optimize=True)
-            return out.getvalue()
+            try:
+                if frame.width > 256 or frame.height > 256:
+                    frame.thumbnail((256, 256), RESAMPLE_LANCZOS)
+                out = io.BytesIO()
+                frame.save(out, format="PNG", optimize=True)
+                return out.getvalue()
+            finally:
+                frame.close()
     except Exception:
         return None
+
+
+class _UnsafeRedirectError(ValueError):
+    """안전하지 않은 외부 URL 또는 리다이렉트(SSRF) 차단용 내부 예외."""
+
+
+async def _safe_aiohttp_get_with_redirects(
+    http: aiohttp.ClientSession,
+    url: str,
+    *,
+    timeout_sec: float,
+    max_redirects: int = 3,
+    max_bytes: Optional[int] = None,
+) -> tuple[int, str, Optional[bytes]]:
+    """모든 홉에서 core.is_safe_external_url을 검증하며 allow_redirects=False로 안전하게 GET 요청을 수행합니다."""
+    cur_url = str(url or "").strip()
+    if not cur_url:
+        raise _UnsafeRedirectError("empty url")
+    deadline = time.monotonic() + max(0.5, float(timeout_sec))
+
+    for hop in range(max_redirects + 1):
+        if not await asyncio.to_thread(core.is_safe_external_url, cur_url):
+            raise _UnsafeRedirectError(f"unsafe external url blocked at hop {hop}")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise asyncio.TimeoutError("safe aiohttp get deadline exceeded")
+        async with http.get(
+            cur_url,
+            allow_redirects=False,
+            timeout=aiohttp.ClientTimeout(total=remaining),
+        ) as resp:
+            if resp.status in (301, 302, 303, 307, 308):
+                loc = (resp.headers.get("Location") or "").strip()
+                if not loc or hop >= max_redirects:
+                    raise _UnsafeRedirectError("missing location or redirect limit exceeded")
+                cur_url = urllib.parse.urljoin(cur_url, loc)
+                continue
+            ctype = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            body: Optional[bytes] = None
+            if max_bytes is not None and 200 <= resp.status < 300:
+                body = await _read_response_bytes_bounded(resp, max_bytes)
+            return int(resp.status), ctype, body
+    raise _UnsafeRedirectError("too many redirects")
 
 
 async def _download_avatar_png_bytes(
@@ -1303,13 +1349,22 @@ async def _download_avatar_png_bytes(
 
     for url in download_urls:
         try:
-            async with http.get(url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=6)) as resp:
-                if 200 <= resp.status < 300:
-                    raw = await _read_response_bytes_bounded(resp, _MAX_AVATAR_DOWNLOAD_BYTES)
-                    if raw:
-                        png = await asyncio.to_thread(_normalize_avatar_to_png_bytes, raw)
-                        if png:
-                            return png
+            status, ctype, raw = await _safe_aiohttp_get_with_redirects(
+                http,
+                url,
+                timeout_sec=6.0,
+                max_redirects=3,
+                max_bytes=_MAX_AVATAR_DOWNLOAD_BYTES,
+            )
+            if 200 <= status < 300 and raw:
+                if ctype and not (
+                    ctype.startswith("image/")
+                    or ctype in ("application/octet-stream", "binary/octet-stream")
+                ):
+                    continue
+                png = await asyncio.to_thread(_normalize_avatar_to_png_bytes, raw)
+                if png:
+                    return png
         except Exception:
             continue
     return None
@@ -1472,18 +1527,25 @@ async def _check_webhook_avatar_cdn_ok(
     http = session if (session is not None and not session.closed) else await _get_cdn_shared_session()
     try:
         for attempt in range(2):
-            async with http.get(check_url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=3)) as resp:
-                if resp.status < 400:
-                    ctype = (resp.headers.get("Content-Type") or "").lower()
-                    if ctype and not ctype.startswith("image/"):
-                        return False
-                    _VERIFIED_WEBHOOK_AVATAR_URLS[base_url] = time.monotonic() + _VERIFIED_WEBHOOK_AVATAR_TTL_SECONDS
-                    _VERIFIED_WEBHOOK_AVATAR_URLS.move_to_end(base_url)
-                    while len(_VERIFIED_WEBHOOK_AVATAR_URLS) > 2000:
-                        _VERIFIED_WEBHOOK_AVATAR_URLS.popitem(last=False)
-                    return True
-                if attempt == 0:
-                    await asyncio.sleep(0.25)
+            status, ctype, _ = await _safe_aiohttp_get_with_redirects(
+                http,
+                check_url,
+                timeout_sec=3.0,
+                max_redirects=3,
+                max_bytes=None,
+            )
+            if status < 400:
+                if ctype and not ctype.startswith("image/"):
+                    return False
+                _VERIFIED_WEBHOOK_AVATAR_URLS[base_url] = time.monotonic() + _VERIFIED_WEBHOOK_AVATAR_TTL_SECONDS
+                _VERIFIED_WEBHOOK_AVATAR_URLS.move_to_end(base_url)
+                while len(_VERIFIED_WEBHOOK_AVATAR_URLS) > 2000:
+                    _VERIFIED_WEBHOOK_AVATAR_URLS.popitem(last=False)
+                return True
+            if attempt == 0:
+                await asyncio.sleep(0.25)
+        return False
+    except _UnsafeRedirectError:
         return False
     except Exception:
         return True
@@ -1499,11 +1561,18 @@ async def _check_external_image_url_ok(
         return False
     http = session if (session is not None and not session.closed) else await _get_cdn_shared_session()
     try:
-        async with http.get(url, allow_redirects=True, timeout=aiohttp.ClientTimeout(total=3)) as resp:
-            if resp.status >= 400:
-                return False
-            ctype = (resp.headers.get("Content-Type") or "").lower()
-            return (not ctype) or ctype.startswith("image/")
+        status, ctype, _ = await _safe_aiohttp_get_with_redirects(
+            http,
+            url,
+            timeout_sec=3.0,
+            max_redirects=3,
+            max_bytes=None,
+        )
+        if status >= 400:
+            return False
+        return (not ctype) or ctype.startswith("image/")
+    except _UnsafeRedirectError:
+        return False
     except Exception:
         return False
 

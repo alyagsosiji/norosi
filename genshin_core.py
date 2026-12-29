@@ -915,11 +915,14 @@ def load_genshin_kr_db(force_refresh: bool = False) -> tuple[list[dict], list[di
         except Exception as e:
             print(f"⚠️ [원신 DB 동기화 경고] {e}", flush=True)
 
+        retry_ts = time.time() - GENSHIN_CACHE_TTL + 300.0
         if GENSHIN_CHARS and GENSHIN_WEAPONS:
+            retry_artifacts = GENSHIN_ARTIFACTS if GENSHIN_ARTIFACTS else _normalize_fallback()[2]
+            _set_db_state(GENSHIN_CHARS, GENSHIN_WEAPONS, retry_artifacts, retry_ts)
             return GENSHIN_CHARS, GENSHIN_WEAPONS
 
         fb_chars, fb_weapons, fb_artifacts = _normalize_fallback()
-        _set_db_state(fb_chars, fb_weapons, fb_artifacts, now - GENSHIN_CACHE_TTL + 300.0)
+        _set_db_state(fb_chars, fb_weapons, fb_artifacts, retry_ts)
         return GENSHIN_CHARS, GENSHIN_WEAPONS
 
 
@@ -1017,20 +1020,49 @@ def get_genshin_primary_image_url(item: dict, splash: bool = True) -> str:
     return urls[0] if urls else ""
 
 
+_MAX_GENSHIN_IMAGE_BYTES = 12 * 1024 * 1024
+
+
+def _is_valid_image_response(resp: Any, min_bytes: int, max_bytes: int = _MAX_GENSHIN_IMAGE_BYTES) -> bool:
+    """HTTP 200 이미지 응답 여부(Content-Type 및 크기 상·하한)를 검증해 HTML 오류 페이지 캐시 오염을 방지합니다."""
+    if getattr(resp, "status_code", None) != 200:
+        return False
+    content = getattr(resp, "content", None)
+    if not isinstance(content, (bytes, bytearray)):
+        return False
+    size = len(content)
+    if size <= min_bytes or size > max_bytes:
+        return False
+    headers = getattr(resp, "headers", None) or {}
+    raw_ctype = ""
+    if hasattr(headers, "items"):
+        for k, v in headers.items():
+            if str(k).lower() == "content-type":
+                raw_ctype = str(v or "")
+                break
+    ctype = raw_ctype.split(";", 1)[0].strip().lower()
+    if not ctype:
+        return True
+    return ctype.startswith("image/") or ctype in ("application/octet-stream", "binary/octet-stream")
+
+
 def _compress_splash_if_needed(raw_bytes: bytes, base_name: str, is_splash: bool) -> tuple[bytes, str]:
     """원신 가챠 스플래시 PNG(~1.8MB)를 선명한 WebP(~180KB)로 압축해 10연차 첨부 한도를 여유롭게 유지합니다."""
     if Image is None or (len(raw_bytes) <= 820_000 and not is_splash):
         return raw_bytes, f"{base_name}.png"
     try:
-        with Image.open(io.BytesIO(raw_bytes)) as im:
-            im = im.convert("RGBA")
-            if max(im.size) > 1080:
-                im.thumbnail((1080, 1080), Image.Resampling.LANCZOS)
-            out = io.BytesIO()
-            im.save(out, format="WEBP", quality=86, method=4)
-            webp_bytes = out.getvalue()
-            if len(webp_bytes) < len(raw_bytes):
-                return webp_bytes, f"{base_name}.webp"
+        with Image.open(io.BytesIO(raw_bytes)) as src_im:
+            im = src_im.convert("RGBA")
+            try:
+                if max(im.size) > 1080:
+                    im.thumbnail((1080, 1080), Image.Resampling.LANCZOS)
+                out = io.BytesIO()
+                im.save(out, format="WEBP", quality=86, method=4)
+                webp_bytes = out.getvalue()
+                if len(webp_bytes) < len(raw_bytes):
+                    return webp_bytes, f"{base_name}.webp"
+            finally:
+                im.close()
     except Exception:
         pass
     return raw_bytes, f"{base_name}.png"
@@ -1050,7 +1082,7 @@ def fetch_genshin_item_image_bytes(item: dict, splash: bool = True) -> tuple[byt
     for url in get_genshin_item_urls(item, splash=splash):
         try:
             r = sess.get(url, timeout=10)
-            if r.status_code == 200 and r.content and len(r.content) > 512:
+            if _is_valid_image_response(r, min_bytes=512):
                 b, fn = _compress_splash_if_needed(r.content, safe_id, splash)
                 with _GENSHIN_IMG_LOCK:
                     _GENSHIN_IMG_CACHE[cache_key] = (b, fn)
@@ -1075,7 +1107,7 @@ def fetch_genshin_thumb_bytes(item: dict) -> bytes | None:
     for url in get_genshin_item_urls(item, splash=False):
         try:
             r = sess.get(url, timeout=8)
-            if r.status_code == 200 and r.content and len(r.content) > 256:
+            if _is_valid_image_response(r, min_bytes=256):
                 with _GENSHIN_IMG_LOCK:
                     _GENSHIN_THUMB_CACHE[cache_key] = r.content
                     while len(_GENSHIN_THUMB_CACHE) > 256:
@@ -1168,137 +1200,150 @@ def build_genshin_10pull_grid_bytes(drawn: list[dict], banner_key: str = "char1"
         canvas_h = pad_top + rows * tile_h + (rows - 1) * gap_y + pad_bot
 
         canvas = _get_genshin_base_canvas(canvas_w, canvas_h, len(drawn))
-        draw = ImageDraw.Draw(canvas)
+        try:
+            draw = ImageDraw.Draw(canvas)
 
-        b_cfg = GENSHIN_BANNER_CONFIGS.get(banner_key, GENSHIN_BANNER_CONFIGS["char1"])
-        font_hdr = core._get_grid_font(28, bold=True)
-        font_sub = core._get_grid_font(17, bold=False)
-        font_name = core._get_grid_font(19, bold=True)
-        font_meta = core._get_grid_font(15, bold=False)
-        font_badge = core._get_grid_font(14, bold=True)
+            b_cfg = GENSHIN_BANNER_CONFIGS.get(banner_key, GENSHIN_BANNER_CONFIGS["char1"])
+            font_hdr = core._get_grid_font(28, bold=True)
+            font_sub = core._get_grid_font(17, bold=False)
+            font_name = core._get_grid_font(19, bold=True)
+            font_meta = core._get_grid_font(15, bold=False)
+            font_badge = core._get_grid_font(14, bold=True)
 
-        draw.rounded_rectangle([24, 16, canvas_w - 24, 68], radius=14, fill=(20, 28, 62, 235), outline=(230, 195, 106, 220), width=2)
-        hdr_title = core._sanitize_grid_text(f"★ 원신 기원 10회 결과 · {b_cfg['short_name']}")
-        if header_tag:
-            hdr_title += core._sanitize_grid_text(f" [{header_tag}]")
-        draw.text((44, 27), hdr_title, font=font_hdr, fill=(255, 226, 138, 255))
-        now_s = datetime.datetime.now(core.KST).strftime("%Y.%m.%d %H:%M")
-        r5_cnt = sum(1 for x in drawn if x.get("rank") == 5)
-        r4_cnt = sum(1 for x in drawn if x.get("rank") == 4)
-        stats_s = core._sanitize_grid_text(f"★5 {r5_cnt} · ★4 {r4_cnt}  |  Teyvat Wish {now_s}")
-        sw = draw.textbbox((0, 0), stats_s, font=font_sub)[2]
-        draw.text((canvas_w - 44 - sw, 33), stats_s, font=font_sub, fill=(190, 210, 248, 230))
+            draw.rounded_rectangle([24, 16, canvas_w - 24, 68], radius=14, fill=(20, 28, 62, 235), outline=(230, 195, 106, 220), width=2)
+            hdr_title = core._sanitize_grid_text(f"★ 원신 기원 10회 결과 · {b_cfg['short_name']}")
+            if header_tag:
+                hdr_title += core._sanitize_grid_text(f" [{header_tag}]")
+            draw.text((44, 27), hdr_title, font=font_hdr, fill=(255, 226, 138, 255))
+            now_s = datetime.datetime.now(core.KST).strftime("%Y.%m.%d %H:%M")
+            r5_cnt = sum(1 for x in drawn if x.get("rank") == 5)
+            r4_cnt = sum(1 for x in drawn if x.get("rank") == 4)
+            stats_s = core._sanitize_grid_text(f"★5 {r5_cnt} · ★4 {r4_cnt}  |  Teyvat Wish {now_s}")
+            sw = draw.textbbox((0, 0), stats_s, font=font_sub)[2]
+            draw.text((canvas_w - 44 - sw, 33), stats_s, font=font_sub, fill=(190, 210, 248, 230))
 
-        for idx, item in enumerate(drawn[:10]):
-            c_idx = idx % cols
-            r_idx = idx // cols
-            tx = pad_x + c_idx * (tile_w + gap_x)
-            ty = pad_top + r_idx * (tile_h + gap_y)
+            for idx, item in enumerate(drawn[:10]):
+                c_idx = idx % cols
+                r_idx = idx // cols
+                tx = pad_x + c_idx * (tile_w + gap_x)
+                ty = pad_top + r_idx * (tile_h + gap_y)
 
-            rank = int(item.get("rank", 3))
-            if rank == 5:
-                bg_top, bg_bot = (66, 46, 20), (30, 22, 16)
-                border_col = (255, 208, 86, 255)
-                inner_col = (255, 240, 175, 220)
-                star_col = (255, 215, 92, 255)
-            elif rank == 4:
-                bg_top, bg_bot = (48, 28, 78), (24, 17, 46)
-                border_col = (186, 128, 255, 255)
-                inner_col = (224, 192, 255, 190)
-                star_col = (212, 166, 255, 255)
-            else:
-                bg_top, bg_bot = (22, 42, 74), (14, 24, 46)
-                border_col = (84, 168, 248, 235)
-                inner_col = (158, 212, 255, 150)
-                star_col = (130, 200, 255, 255)
+                rank = int(item.get("rank", 3))
+                if rank == 5:
+                    bg_top, bg_bot = (66, 46, 20), (30, 22, 16)
+                    border_col = (255, 208, 86, 255)
+                    inner_col = (255, 240, 175, 220)
+                    star_col = (255, 215, 92, 255)
+                elif rank == 4:
+                    bg_top, bg_bot = (48, 28, 78), (24, 17, 46)
+                    border_col = (186, 128, 255, 255)
+                    inner_col = (224, 192, 255, 190)
+                    star_col = (212, 166, 255, 255)
+                else:
+                    bg_top, bg_bot = (22, 42, 74), (14, 24, 46)
+                    border_col = (84, 168, 248, 235)
+                    inner_col = (158, 212, 255, 150)
+                    star_col = (130, 200, 255, 255)
 
-            tile = _get_genshin_tile_base(tile_w, tile_h, rank, bg_top, bg_bot)
-            tdraw = ImageDraw.Draw(tile)
-
-            elem_code = item.get("element")
-            orb_rgb = GENSHIN_ELEMENT_MAP.get(elem_code, {}).get("color", border_col[:3])
-            tdraw.ellipse([tile_w // 2 - 78, 28, tile_w // 2 + 78, 184], fill=(*orb_rgb, 55), outline=(*orb_rgb, 110), width=2)
-
-            tb = thumb_results[idx]
-            if tb:
+                tile = _get_genshin_tile_base(tile_w, tile_h, rank, bg_top, bg_bot)
                 try:
-                    with Image.open(io.BytesIO(tb)) as ic:
-                        ic = ic.convert("RGBA")
-                        ic.thumbnail((176, 176), Image.Resampling.LANCZOS)
-                        ix = (tile_w - ic.width) // 2
-                        iy = 16 + (176 - ic.height) // 2
-                        tile.alpha_composite(ic, (ix, iy))
-                except Exception:
-                    pass
+                    tdraw = ImageDraw.Draw(tile)
 
-            tdraw.rounded_rectangle([0, 0, tile_w - 1, tile_h - 1], radius=18, outline=border_col, width=4 if rank >= 4 else 3)
-            if rank == 5:
-                tdraw.rounded_rectangle([5, 5, tile_w - 6, tile_h - 6], radius=14, outline=inner_col, width=2)
+                    elem_code = item.get("element")
+                    orb_rgb = GENSHIN_ELEMENT_MAP.get(elem_code, {}).get("color", border_col[:3])
+                    tdraw.ellipse([tile_w // 2 - 78, 28, tile_w // 2 + 78, 184], fill=(*orb_rgb, 55), outline=(*orb_rgb, 110), width=2)
 
-            tdraw.rounded_rectangle([6, 200, tile_w - 7, tile_h - 7], radius=14, fill=(10, 14, 30, 225))
-            tdraw.line([(16, 200), (tile_w - 16, 200)], fill=(*border_col[:3], 150), width=1)
+                    tb = thumb_results[idx]
+                    if tb:
+                        try:
+                            with Image.open(io.BytesIO(tb)) as src_ic:
+                                ic = src_ic.convert("RGBA")
+                                try:
+                                    ic.thumbnail((176, 176), Image.Resampling.LANCZOS)
+                                    ix = (tile_w - ic.width) // 2
+                                    iy = 16 + (176 - ic.height) // 2
+                                    tile.alpha_composite(ic, (ix, iy))
+                                finally:
+                                    ic.close()
+                        except Exception:
+                            pass
 
-            stars_txt = "★" * rank
-            tdraw.text((16, 206), stars_txt, font=font_badge, fill=star_col)
+                    tdraw.rounded_rectangle([0, 0, tile_w - 1, tile_h - 1], radius=18, outline=border_col, width=4 if rank >= 4 else 3)
+                    if rank == 5:
+                        tdraw.rounded_rectangle([5, 5, tile_w - 6, tile_h - 6], radius=14, outline=inner_col, width=2)
 
-            badge_x = tile_w - 14
-            badges = []
-            if item.get("is_new"):
-                badges.append(("NEW", (38, 184, 128, 245), (255, 255, 255, 255)))
-            if item.get("is_pickup"):
-                badges.append(("UP", (232, 82, 82, 245), (255, 255, 255, 255)))
-            if item.get("is_radiance"):
-                badges.append(("광휘", (255, 198, 60, 245), (30, 18, 0, 255)))
-            elif item.get("is_fate_guaranteed"):
-                badges.append(("궤도", (255, 150, 50, 245), (30, 15, 0, 255)))
+                    tdraw.rounded_rectangle([6, 200, tile_w - 7, tile_h - 7], radius=14, fill=(10, 14, 30, 225))
+                    tdraw.line([(16, 200), (tile_w - 16, 200)], fill=(*border_col[:3], 150), width=1)
 
-            for b_txt, b_bg, b_fg in reversed(badges):
-                sb_txt = core._sanitize_grid_text(b_txt)
-                bb = tdraw.textbbox((0, 0), sb_txt, font=font_badge)
-                bw = (bb[2] - bb[0]) + 12
-                bx0 = badge_x - bw
-                tdraw.rounded_rectangle([bx0, 12, badge_x, 34], radius=7, fill=b_bg)
-                tdraw.text((bx0 + 6, 15), sb_txt, font=font_badge, fill=b_fg)
-                badge_x = bx0 - 6
+                    stars_txt = "★" * rank
+                    tdraw.text((16, 206), stars_txt, font=font_badge, fill=star_col)
 
-            dup_badge = ""
-            if item.get("kind") == "char":
-                dup_badge = f"C{item.get('new_constellation', 0)}"
-            elif item.get("kind") == "artifact":
-                dup_badge = f"+{item.get('new_level', 4)}"
-            else:
-                dup_badge = f"R{item.get('new_refinement', 1)}"
-            if dup_badge:
-                db = tdraw.textbbox((0, 0), dup_badge, font=font_badge)
-                dw = (db[2] - db[0]) + 10
-                tdraw.rounded_rectangle([tile_w - 16 - dw, 205, tile_w - 16, 224], radius=6, fill=(40, 52, 92, 230))
-                tdraw.text((tile_w - 16 - dw + 5, 207), dup_badge, font=font_badge, fill=(235, 242, 255, 255))
+                    badge_x = tile_w - 14
+                    badges = []
+                    if item.get("is_new"):
+                        badges.append(("NEW", (38, 184, 128, 245), (255, 255, 255, 255)))
+                    if item.get("is_pickup"):
+                        badges.append(("UP", (232, 82, 82, 245), (255, 255, 255, 255)))
+                    if item.get("is_radiance"):
+                        badges.append(("광휘", (255, 198, 60, 245), (30, 18, 0, 255)))
+                    elif item.get("is_fate_guaranteed"):
+                        badges.append(("궤도", (255, 150, 50, 245), (30, 15, 0, 255)))
 
-            clean_name = core._sanitize_grid_text(item.get("name", ""))
-            while len(clean_name) > 2 and tdraw.textbbox((0, 0), clean_name, font=font_name)[2] > (tile_w - 30):
-                clean_name = clean_name[:-2] + "…"
-            tdraw.text((16, 232), clean_name, font=font_name, fill=(248, 250, 255, 255))
+                    for b_txt, b_bg, b_fg in reversed(badges):
+                        sb_txt = core._sanitize_grid_text(b_txt)
+                        bb = tdraw.textbbox((0, 0), sb_txt, font=font_badge)
+                        bw = (bb[2] - bb[0]) + 12
+                        bx0 = badge_x - bw
+                        tdraw.rounded_rectangle([bx0, 12, badge_x, 34], radius=7, fill=b_bg)
+                        tdraw.text((bx0 + 6, 15), sb_txt, font=font_badge, fill=b_fg)
+                        badge_x = bx0 - 6
 
-            if item.get("kind") == "char":
-                sub_raw = f"{item.get('element_name', '')} · {item.get('weapon_type_name', '')} · {item.get('pool_type', '')}"
-            elif item.get("kind") == "artifact":
-                sub_raw = f"{item.get('slot_name', item.get('artifact_piece', '성유물'))} · {item.get('main_stat', item.get('artifact_main_stat', item.get('set_2p', '')))}"
-            else:
-                sub_raw = f"{item.get('weapon_type_name', '')} · {item.get('pool_type', '')}"
-            sub_clean = core._sanitize_grid_text(sub_raw)
-            while len(sub_clean) > 4 and tdraw.textbbox((0, 0), sub_clean, font=font_meta)[2] > (tile_w - 30):
-                sub_clean = sub_clean[:-2] + "…"
-            tdraw.text((16, 262), sub_clean, font=font_meta, fill=(176, 196, 232, 240))
+                    dup_badge = ""
+                    if item.get("kind") == "char":
+                        dup_badge = f"C{item.get('new_constellation', 0)}"
+                    elif item.get("kind") == "artifact":
+                        dup_badge = f"+{item.get('new_level', 4)}"
+                    else:
+                        dup_badge = f"R{item.get('new_refinement', 1)}"
+                    if dup_badge:
+                        db = tdraw.textbbox((0, 0), dup_badge, font=font_badge)
+                        dw = (db[2] - db[0]) + 10
+                        tdraw.rounded_rectangle([tile_w - 16 - dw, 205, tile_w - 16, 224], radius=6, fill=(40, 52, 92, 230))
+                        tdraw.text((tile_w - 16 - dw + 5, 207), dup_badge, font=font_badge, fill=(235, 242, 255, 255))
 
-            idx_txt = f"#{idx + 1:02d}"
-            tdraw.text((14, 12), idx_txt, font=font_badge, fill=(220, 230, 255, 210))
+                    clean_name = core._sanitize_grid_text(item.get("name", ""))
+                    while len(clean_name) > 2 and tdraw.textbbox((0, 0), clean_name, font=font_name)[2] > (tile_w - 30):
+                        clean_name = clean_name[:-2] + "…"
+                    tdraw.text((16, 232), clean_name, font=font_name, fill=(248, 250, 255, 255))
 
-            canvas.alpha_composite(tile, (tx, ty))
+                    if item.get("kind") == "char":
+                        sub_raw = f"{item.get('element_name', '')} · {item.get('weapon_type_name', '')} · {item.get('pool_type', '')}"
+                    elif item.get("kind") == "artifact":
+                        sub_raw = f"{item.get('slot_name', item.get('artifact_piece', '성유물'))} · {item.get('main_stat', item.get('artifact_main_stat', item.get('set_2p', '')))}"
+                    else:
+                        sub_raw = f"{item.get('weapon_type_name', '')} · {item.get('pool_type', '')}"
+                    sub_clean = core._sanitize_grid_text(sub_raw)
+                    while len(sub_clean) > 4 and tdraw.textbbox((0, 0), sub_clean, font=font_meta)[2] > (tile_w - 30):
+                        sub_clean = sub_clean[:-2] + "…"
+                    tdraw.text((16, 262), sub_clean, font=font_meta, fill=(176, 196, 232, 240))
 
-        out = io.BytesIO()
-        canvas.convert("RGB").save(out, format="PNG", compress_level=1)
-        fn = f"genshin_10pull_{int(time.time())}.png"
-        return out.getvalue(), fn
+                    idx_txt = f"#{idx + 1:02d}"
+                    tdraw.text((14, 12), idx_txt, font=font_badge, fill=(220, 230, 255, 210))
+
+                    canvas.alpha_composite(tile, (tx, ty))
+                finally:
+                    tile.close()
+
+            out = io.BytesIO()
+            rgb_canvas = canvas.convert("RGB")
+            try:
+                rgb_canvas.save(out, format="PNG", compress_level=1)
+            finally:
+                rgb_canvas.close()
+            fn = f"genshin_10pull_{int(time.time())}.png"
+            return out.getvalue(), fn
+        finally:
+            canvas.close()
     except Exception as e:
         print(f"⚠️ [원신 그리드 생성 오류] {e}", flush=True)
         return None, None
