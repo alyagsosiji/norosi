@@ -144,6 +144,8 @@ def _sanitize_discord_url(url: str) -> str:
         host = parsed.hostname or ""
         if not host:
             return ""
+        if parsed.username is not None or parsed.password is not None:
+            return ""
         try:
             ascii_host = host.encode("idna").decode("ascii")
         except UnicodeError:
@@ -153,11 +155,6 @@ def _sanitize_discord_url(url: str) -> str:
         netloc = ascii_host
         if parsed.port is not None:
             netloc = f"{netloc}:{parsed.port}"
-        if parsed.username is not None:
-            uinfo = _quote_preserving_pct(parsed.username, safe="")
-            if parsed.password is not None:
-                uinfo = f"{uinfo}:{_quote_preserving_pct(parsed.password, safe='')}"
-            netloc = f"{uinfo}@{netloc}"
         safe_path = _quote_preserving_pct(parsed.path, safe="/:@!$&'()*+,;=-._~")
         safe_query = _quote_preserving_pct(parsed.query, safe="=&/:@!$'()*+,;?-._~")
         safe_frag = _quote_preserving_pct(parsed.fragment, safe="/:@!$&'()*+,;=-._~")
@@ -199,38 +196,46 @@ def _safe_int(val: Any) -> Optional[int]:
         return None
 
 
+def _is_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if (
+        not ip_obj.is_global
+        or ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    ):
+        return False
+    mapped = getattr(ip_obj, "ipv4_mapped", None)
+    if mapped is not None:
+        return _is_public_ip(mapped)
+    return True
+
+
 def _is_safe_public_url(url: str) -> bool:
-    """SSRF 방어: http/https 공개 호스트만 허용 (사설/루프백/링크로컬 IP 차단)."""
+    """SSRF 방어: http/https 공개 호스트만 허용 (사설/루프백/링크로컬/CGNAT/비전역 IP 차단)."""
     if not url or not isinstance(url, str):
         return False
     try:
-        parsed = urllib.parse.urlsplit(url)
+        parsed = urllib.parse.urlsplit(url.strip())
+        _ = parsed.port
     except Exception:
         return False
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
         return False
     host = parsed.hostname.lower().strip(".")
-    if host in ("localhost", "localhost.localdomain") or host.endswith((".local", ".internal")):
+    if host in ("localhost", "localhost.localdomain", "metadata.google.internal", "metadata") or host.endswith((".local", ".internal")):
         return False
     try:
         ip_obj = ipaddress.ip_address(host)
-        return not (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-        )
+        return _is_public_ip(ip_obj)
     except ValueError:
         pass
     try:
-        infos = socket.getaddrinfo(host, None, family=socket.AF_INET, type=socket.SOCK_STREAM)
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except OSError:
-        try:
-            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        except OSError:
-            return False
+        return False
     if not infos:
         return False
     for info in infos:
@@ -239,14 +244,7 @@ def _is_safe_public_url(url: str) -> bool:
             ip_obj = ipaddress.ip_address(addr)
         except ValueError:
             return False
-        if (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-        ):
+        if not _is_public_ip(ip_obj):
             return False
     return True
 
@@ -339,6 +337,7 @@ async def _safe_session_get_bytes(
     timeout_sec: float,
     max_bytes: int,
     require_html: bool = False,
+    allowed_content_prefixes: Optional[tuple[str, ...]] = None,
     max_redirects: int = 3,
 ) -> Optional[bytes]:
     """매 리다이렉트 홉마다 _is_safe_public_url_async를 검증하고 단일 deadline 및 교차 출처 헤더 정리를 적용합니다."""
@@ -379,6 +378,10 @@ async def _safe_session_get_bytes(
                 if require_html:
                     ctype = (resp.headers.get("Content-Type") or "").lower()
                     if ctype and "html" not in ctype and "xml" not in ctype:
+                        return None
+                if allowed_content_prefixes:
+                    media_type = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                    if media_type and not any(media_type.startswith(p) for p in allowed_content_prefixes):
                         return None
                 cl = resp.headers.get("Content-Length")
                 if cl and cl.isdigit() and int(cl) > max_bytes:
@@ -441,11 +444,19 @@ async def _download_media_bytes(
     max_bytes: int,
     headers: Optional[dict[str, str]] = None,
     timeout_sec: float = 12.0,
+    allowed_content_prefixes: Optional[tuple[str, ...]] = None,
 ) -> Optional[bytes]:
     req_headers = {"User-Agent": HTTP_UA}
     if headers:
         req_headers.update(headers)
-    raw = await _safe_session_get_bytes(session, url, headers=req_headers, timeout_sec=timeout_sec, max_bytes=max_bytes)
+    raw = await _safe_session_get_bytes(
+        session,
+        url,
+        headers=req_headers,
+        timeout_sec=timeout_sec,
+        max_bytes=max_bytes,
+        allowed_content_prefixes=allowed_content_prefixes,
+    )
     return raw if raw else None
 
 
@@ -986,6 +997,7 @@ async def build_sns_components_v2_payload(
             MAX_VIDEO_BYTES,
             headers=post.video_headers or None,
             timeout_sec=12.0,
+            allowed_content_prefixes=("video/", "application/octet-stream", "binary/octet-stream"),
         )
         if v_bytes:
             files.append(discord.File(io.BytesIO(v_bytes), filename="sns_video.mp4"))
@@ -1008,6 +1020,7 @@ async def build_sns_components_v2_payload(
                     MAX_IMAGE_BYTES,
                     headers=post.image_headers or None,
                     timeout_sec=8.0,
+                    allowed_content_prefixes=("image/", "application/octet-stream", "binary/octet-stream"),
                 )
                 if i_bytes:
                     fname = f"sns_img_{idx}.jpg"
