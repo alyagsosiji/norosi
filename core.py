@@ -4477,6 +4477,22 @@ def summarize_v2_collapsible_description(text: Any, max_len: int = 80) -> str:
     raw = str(text or "").strip()
     if not raw:
         return ""
+    in_code_block = False
+    has_code_block = False
+    prose_lines: list[str] = []
+    for ln in raw.splitlines():
+        s = ln.strip()
+        if s.startswith("```"):
+            in_code_block = not in_code_block
+            has_code_block = True
+            continue
+        if in_code_block or not s:
+            continue
+        prose_lines.append(s)
+    if has_code_block and prose_lines:
+        main_prose = [ln for ln in prose_lines if not ln.startswith("-#")]
+        target_line = main_prose[0] if main_prose else prose_lines[0]
+        return strip_v2_collapsible_plain_text(target_line, max_len=max_len)
     non_empty = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("```")]
     if not non_empty:
         return ""

@@ -92,7 +92,7 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
             dup_embed.set_thumbnail(url=avatar_url)
         dup_embed.add_field(
             name=f"🗓️ {cal_info['year']}년 {cal_info['month']}월 출석 달력",
-            value=f"```text\n{cal_info['calendar_text']}\n```\n{cal_info['month_bar']}\n{_ATTENDANCE_CAL_LEGEND}",
+            value=f"{cal_info['month_bar']}\n```text\n{cal_info['calendar_text']}\n```\n{_ATTENDANCE_CAL_LEGEND}",
             inline=False
         )
         dup_embed.add_field(
@@ -124,7 +124,7 @@ async def execute_and_build_attendance_response(interaction: discord.Interaction
         embed.set_thumbnail(url=avatar_url)
     embed.add_field(
         name=f"🗓️ {cal_info['year']}년 {cal_info['month']}월 출석 달력",
-        value=f"```text\n{cal_info['calendar_text']}\n```\n{cal_info['month_bar']}\n{_ATTENDANCE_CAL_LEGEND}",
+        value=f"{cal_info['month_bar']}\n```text\n{cal_info['calendar_text']}\n```\n{_ATTENDANCE_CAL_LEGEND}",
         inline=False
     )
     embed.add_field(
@@ -359,7 +359,7 @@ class AttendanceQuickActionView(core.SafeView):
     """출석체크 결과 하단의 출석 전용 바로가기 버튼 뷰"""
     _v2_hero_cta = ("open_calendar",)
     _v2_collapsible_mode = "all"
-    _v2_collapsible_keep_open = 1
+    _v2_collapsible_keep_open = 0
     _v2_collapsible_expand_first = False
     _v2_thumbnail_size = 2
     _v2_overflow_menus = (

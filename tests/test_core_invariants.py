@@ -13448,11 +13448,20 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
                     self.assertEqual(sec_node["accessory"].get("size"), 2, f"{tag} thumbnail size must be 2")
                     self.assertTrue(core.has_v2_overflow_menu(comps), f"{tag} missing Overflow Menu")
                     colls = _collect_colls(comps)
-                    self.assertEqual(len(colls), 1, f"{tag} should only collapse goal field")
-                    self.assertEqual(len(colls[0]["items"]), 1)
-                    self.assertIn("출석 목표", colls[0]["items"][0]["label"])
-                    self.assertNotIn("*(", colls[0]["items"][0].get("description", ""))
-                    # Summary + calendar must stay visible outside Collapsible (header Section + body TextDisplay)
+                    self.assertEqual(len(colls), 1, f"{tag} should emit single Collapsible node")
+                    self.assertEqual(len(colls[0]["items"]), 2, f"{tag} should collapse both calendar and goals")
+                    cal_item, goal_item = colls[0]["items"][0], colls[0]["items"][1]
+                    self.assertIn("출석 달력", cal_item["label"])
+                    self.assertFalse(cal_item.get("expanded"), f"{tag} calendar must start collapsed")
+                    self.assertIn("%", cal_item.get("description", ""))
+                    self.assertNotIn("외 ", cal_item.get("description", ""))
+                    self.assertNotIn("일   월", cal_item.get("description", ""))
+                    cal_item_text = "\n".join(str(c.get("content") or "") for c in (cal_item.get("components") or []))
+                    self.assertIn("-" * 34, cal_item_text)
+                    self.assertIn("출석 목표", goal_item["label"])
+                    self.assertFalse(goal_item.get("expanded"), f"{tag} goals must start collapsed")
+                    self.assertNotIn("*(", goal_item.get("description", ""))
+                    # Summary must stay visible outside Collapsible while calendar is folded
                     sec_texts = "\n".join(
                         str(sc.get("content") or "")
                         for sc in (sec_node.get("components") or [])
@@ -13464,7 +13473,7 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
                         if k.get("type") == 10
                     )
                     visible_texts = f"{sec_texts}\n{top_texts}"
-                    self.assertIn("출석 달력", top_texts, f"{tag} calendar must stay expanded")
+                    self.assertNotIn("출석 달력", top_texts, f"{tag} calendar must be folded inside Collapsible")
                     self.assertIn("연속 출석", visible_texts, f"{tag} missing streak summary")
                     self.assertIn("누적 출석", visible_texts, f"{tag} missing total summary")
                     if tag == "fresh":
@@ -13520,7 +13529,9 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
                 cal_sec = next(k for k in cal_comps[0]["components"] if k.get("type") == 9)
                 self.assertEqual(cal_sec["accessory"].get("size"), 2)
                 cal_colls = _collect_colls(cal_comps)
-                self.assertTrue(cal_colls)
+                self.assertEqual(len(cal_colls), 1)
+                self.assertEqual(len(cal_colls[0]["items"]), 1, "AttendanceCalendarView should keep calendar expanded and fold only goals")
+                self.assertIn("출석 목표", cal_colls[0]["items"][0]["label"])
                 self.assertNotIn("*(", cal_colls[0]["items"][0].get("description", ""))
                 self.assertLessEqual(core._count_v2_components(cal_comps), 40)
                 self.assertLessEqual(_total_td_len(cal_comps), 3950)
