@@ -13,6 +13,37 @@ const PORT =
     : defaultAppPort);
 const HOST = process.env.HOST || "0.0.0.0";
 const OWNER_TOKEN = String(process.env.OWNER_DASHBOARD_TOKEN || "").trim();
+const ALLOW_OPEN = ["1", "true", "yes"].includes(
+  String(process.env.OWNER_DASHBOARD_ALLOW_OPEN || "").trim().toLowerCase()
+);
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "SAMEORIGIN",
+  "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy":
+    "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'self'",
+};
+const LOOPBACK_ADDRS = new Set(["127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"]);
+
+function toSafeNum(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function isLoopbackRequest(req) {
+  const headers = (req && req.headers) || {};
+  for (const hdr of ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"]) {
+    const raw = String(headers[hdr] || "").trim();
+    if (raw) {
+      const first = raw.split(",")[0].trim().toLowerCase();
+      if (!LOOPBACK_ADDRS.has(first)) return false;
+    }
+  }
+  const remote = req && req.socket ? req.socket.remoteAddress : "";
+  if (!remote) return false;
+  return LOOPBACK_ADDRS.has(String(remote).trim().toLowerCase());
+}
+
 const ROOT_DIR = __dirname;
 const WEB_DIR = path.join(ROOT_DIR, "web");
 const DATA_PATH = path.join(ROOT_DIR, "ddays_data.json");
@@ -66,10 +97,10 @@ function buildPreviewDashboardPayload() {
     const dayKey = getKstDayKey(i);
     const dayUsage = usageMap[dayKey] && typeof usageMap[dayKey] === "object" ? usageMap[dayKey] : {};
     const dayUsers = Array.isArray(usersMap[dayKey]) ? usersMap[dayKey] : [];
-    const dayErr = Number(errMap[dayKey] || 0);
+    const dayErr = toSafeNum(errMap[dayKey]);
     let dayCalls = 0;
     for (const [fk, cnt] of Object.entries(dayUsage)) {
-      const n = Number(cnt || 0);
+      const n = toSafeNum(cnt);
       if (n > 0) {
         dayCalls += n;
         featureTotals.set(fk, (featureTotals.get(fk) || 0) + n);
@@ -148,7 +179,7 @@ function buildPreviewDashboardPayload() {
   let totalCrystals = 0;
   for (const prof of Object.values(userProfs)) {
     if (prof && typeof prof === "object") {
-      totalCrystals += Number(prof.crystals || 0);
+      totalCrystals += toSafeNum(prof.crystals);
     }
   }
 
@@ -157,7 +188,7 @@ function buildPreviewDashboardPayload() {
     for (const gMap of Object.values(db.fishing_users)) {
       if (gMap && typeof gMap === "object") {
         for (const fu of Object.values(gMap)) {
-          if (fu && typeof fu === "object") totalFishGold += Number(fu.gold || 0);
+          if (fu && typeof fu === "object") totalFishGold += toSafeNum(fu.gold);
         }
       }
     }
@@ -177,14 +208,14 @@ function buildPreviewDashboardPayload() {
         where: String(item.where || "runtime").slice(0, 60),
         err_type: String(item.err_type || "Error").slice(0, 40),
         msg: String(item.msg || "").slice(0, 180),
-        count: Number(item.count || 1),
+        count: toSafeNum(item.count || 1),
         last_at: String(item.last_at || "").slice(0, 32),
       }))
     : [];
 
   return {
     mode: "preview",
-    auth_required: false,
+    auth_required: Boolean(OWNER_TOKEN),
     realtime: {
       status: maint.enabled ? "maintenance" : "online",
       ready: true,
@@ -239,12 +270,14 @@ function sendFile(res, filePath, contentType) {
     res.writeHead(200, {
       "Content-Type": contentType,
       "Cache-Control": "no-cache",
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "no-referrer",
+      ...SECURITY_HEADERS,
     });
     res.end(content);
   } catch (_err) {
-    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.writeHead(404, {
+      "Content-Type": "text/plain; charset=utf-8",
+      ...SECURITY_HEADERS,
+    });
     res.end("Not Found");
   }
 }
@@ -255,7 +288,7 @@ const server = http.createServer((req, res) => {
   if (urlPath === "/health" || urlPath === "/healthz") {
     res.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
+      ...SECURITY_HEADERS,
     });
     res.end(JSON.stringify({ ok: true, service: "norosi-preview" }));
     return;
@@ -272,11 +305,19 @@ const server = http.createServer((req, res) => {
         res.writeHead(401, {
           "Content-Type": "application/json; charset=utf-8",
           "Cache-Control": "no-store",
-          "X-Content-Type-Options": "nosniff",
+          ...SECURITY_HEADERS,
         });
         res.end(JSON.stringify({ error: "Unauthorized", auth_required: true }));
         return;
       }
+    } else if (!ALLOW_OPEN && !isLoopbackRequest(req)) {
+      res.writeHead(403, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+        ...SECURITY_HEADERS,
+      });
+      res.end(JSON.stringify({ error: "Forbidden: OWNER_DASHBOARD_TOKEN is required for non-local access", auth_required: true }));
+      return;
     }
     const payload = buildPreviewDashboardPayload();
     if (payload && payload.snapshots && payload.snapshots.latest && typeof payload.snapshots.latest === "object") {
@@ -292,7 +333,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
+      ...SECURITY_HEADERS,
     });
     res.end(body);
     return;
@@ -301,7 +342,7 @@ const server = http.createServer((req, res) => {
   if (urlPath === "/cdn") {
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
+      ...SECURITY_HEADERS,
     });
     res.end("<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><title>norosi Emote CDN Preview</title></head><body><h1>norosi Emote CDN (Preview)</h1><p><a href=\"/dashboard\">봇 주인 대시보드로 이동</a></p></body></html>");
     return;
@@ -311,7 +352,10 @@ const server = http.createServer((req, res) => {
     const filename = urlPath.slice("/assets/web/".length);
     const meta = ASSET_ALLOWLIST.get(filename);
     if (!meta || filename.includes("/") || filename.includes("\\") || filename.includes("..")) {
-      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.writeHead(404, {
+        "Content-Type": "text/plain; charset=utf-8",
+        ...SECURITY_HEADERS,
+      });
       res.end("Not Found");
       return;
     }
@@ -325,21 +369,28 @@ const server = http.createServer((req, res) => {
   }
 
   if (urlPath === "/favicon.ico") {
-    res.writeHead(204);
+    res.writeHead(204, { ...SECURITY_HEADERS });
     res.end();
     return;
   }
 
-  res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+  res.writeHead(404, {
+    "Content-Type": "text/plain; charset=utf-8",
+    ...SECURITY_HEADERS,
+  });
   res.end("Not Found");
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`Preview server listening on http://${HOST}:${PORT}`);
-});
-
-for (const sig of ["SIGINT", "SIGTERM"]) {
-  process.on(sig, () => {
-    server.close(() => process.exit(0));
+if (require.main === module) {
+  server.listen(PORT, HOST, () => {
+    console.log(`Preview server listening on http://${HOST}:${PORT}`);
   });
+
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, () => {
+      server.close(() => process.exit(0));
+    });
+  }
 }
+
+module.exports = { server, isLoopbackRequest, buildPreviewDashboardPayload, toSafeNum, SECURITY_HEADERS };

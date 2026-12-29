@@ -54,6 +54,14 @@ class _RequestsCompat:
     """requests 미설치 환경에서도 urllib 기반으로 GET/POST/PUT을 제공하는 호환 래퍼"""
 
     @staticmethod
+    def _validate_http_url(url):
+        raw = str(url or "").strip()
+        parsed = urllib.parse.urlsplit(raw)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise ValueError(f"Unsupported URL scheme for HTTP request: {parsed.scheme!r}")
+        return raw
+
+    @staticmethod
     def _apply_auth(headers, auth):
         if auth and isinstance(auth, (tuple, list)) and len(auth) == 2:
             raw = f"{auth[0]}:{auth[1]}".encode("utf-8")
@@ -61,6 +69,7 @@ class _RequestsCompat:
 
     @staticmethod
     def get(url, params=None, headers=None, auth=None, timeout=5, **kwargs):
+        url = _RequestsCompat._validate_http_url(url)
         headers = dict(headers or {})
         headers.setdefault("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
         _RequestsCompat._apply_auth(headers, auth)
@@ -78,6 +87,7 @@ class _RequestsCompat:
 
     @staticmethod
     def post(url, data=None, json_data=None, json=None, headers=None, auth=None, timeout=5, **kwargs):
+        url = _RequestsCompat._validate_http_url(url)
         headers = dict(headers or {})
         headers.setdefault("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
         _RequestsCompat._apply_auth(headers, auth)
@@ -106,6 +116,7 @@ class _RequestsCompat:
 
     @staticmethod
     def put(url, data=None, json_data=None, json=None, headers=None, auth=None, timeout=5, **kwargs):
+        url = _RequestsCompat._validate_http_url(url)
         headers = dict(headers or {})
         headers.setdefault("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
         _RequestsCompat._apply_auth(headers, auth)
@@ -633,7 +644,11 @@ def is_safe_external_url(url: str) -> bool:
     try:
         parsed = urllib.parse.urlparse(raw)
         host = (parsed.hostname or "").lower().rstrip(".")
-        if not host or host in ("localhost", "metadata.google.internal", "metadata"):
+        if (
+            not host
+            or host in ("localhost", "localhost.localdomain", "metadata.google.internal", "metadata")
+            or host.endswith((".local", ".internal"))
+        ):
             return False
         infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
         if not infos:
@@ -641,16 +656,18 @@ def is_safe_external_url(url: str) -> bool:
         for info in infos:
             ip_str = info[4][0]
             ip_obj = ipaddress.ip_address(ip_str)
-            if (
-                not ip_obj.is_global
-                or ip_obj.is_loopback
-                or ip_obj.is_private
-                or ip_obj.is_link_local
-                or ip_obj.is_multicast
-                or ip_obj.is_reserved
-                or ip_obj.is_unspecified
-            ):
-                return False
+            candidates = (ip_obj, ip_obj.ipv4_mapped) if getattr(ip_obj, "ipv4_mapped", None) is not None else (ip_obj,)
+            for candidate in candidates:
+                if (
+                    not candidate.is_global
+                    or candidate.is_loopback
+                    or candidate.is_private
+                    or candidate.is_link_local
+                    or candidate.is_multicast
+                    or candidate.is_reserved
+                    or candidate.is_unspecified
+                ):
+                    return False
         return True
     except Exception:
         return False

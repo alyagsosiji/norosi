@@ -634,7 +634,7 @@ class NorosiBot(commands.Bot):
                     target_resp.headers.setdefault("Referrer-Policy", "no-referrer")
                     target_resp.headers.setdefault(
                         "Content-Security-Policy",
-                        "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'",
+                        "default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'self'",
                     )
 
                 try:
