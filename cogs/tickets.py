@@ -203,6 +203,38 @@ async def _staff_role_autocomplete(interaction: discord.Interaction, current: st
     return choices[:25]
 
 
+def make_ticket_panel_custom_id(panel_id: Optional[str] = None) -> str:
+    """티켓 패널 열기 버튼의 결정론적 custom_id를 반환합니다 (기본 패널은 레거시 ID 유지)."""
+    norm_id = ticket_core.normalize_panel_id(panel_id)
+    if norm_id == ticket_core.DEFAULT_TICKET_PANEL_ID:
+        return "norosi:TicketPanelView:open_ticket"
+    return f"norosi:TicketPanelView:open_ticket:{norm_id}"
+
+
+async def _ticket_panel_autocomplete(
+    interaction: discord.Interaction,
+    current: str,
+) -> List[app_commands.Choice[str]]:
+    guild = interaction.guild
+    if not guild:
+        return []
+    q = str(current or "").strip().lower()
+    panels = ticket_core.list_ticket_panels(guild.id)
+    choices: List[app_commands.Choice[str]] = []
+    for p in panels:
+        pid = str(p.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
+        pname = str(p.get("name") or ticket_core.DEFAULT_TICKET_PANEL_NAME)
+        ptitle = str(p.get("panel_title") or "")
+        if q and q not in pname.lower() and q not in ptitle.lower() and q not in pid.lower():
+            continue
+        status_tag = "게시됨" if (p.get("panel_channel_id") and p.get("panel_message_id")) else "미게시"
+        label = f"🎫 {pname[:75]} ({status_tag})"[:100]
+        choices.append(app_commands.Choice(name=label, value=pid))
+        if len(choices) >= 25:
+            break
+    return choices
+
+
 def _is_ticket_admin(member: Any, bot: Any) -> bool:
     if member is None:
         return False
@@ -214,54 +246,190 @@ def _is_ticket_admin(member: Any, bot: Any) -> bool:
     return False
 
 
-def _is_ticket_staff(member: Any, guild_id: int, bot: Any, ticket_rec: Optional[Dict[str, Any]] = None) -> bool:
+def _is_ticket_staff(
+    member: Any,
+    guild_id: int,
+    bot: Any,
+    ticket_rec: Optional[Dict[str, Any]] = None,
+    panel_id: Optional[str] = None,
+) -> bool:
     if _is_ticket_admin(member, bot):
         return True
     uid = getattr(member, "id", 0)
     if ticket_rec and uid and int(ticket_rec.get("claimed_by") or 0) == int(uid):
         return True
-    cfg = ticket_core.get_ticket_config(guild_id)
-    staff_rid = cfg.get("staff_role_id")
-    if staff_rid and member is not None:
-        try:
-            target_rid = int(staff_rid)
-        except (TypeError, ValueError):
-            return False
-        roles = getattr(member, "roles", None) or []
-        if any(getattr(r, "id", 0) == target_rid for r in roles):
-            return True
-    return False
+    if member is None:
+        return False
+    target_rids: List[int] = []
+    eff_pid = panel_id if panel_id is not None else (ticket_rec.get("panel_id") if isinstance(ticket_rec, dict) else None)
+    if eff_pid is not None:
+        cfg = ticket_core.get_ticket_config(guild_id, panel_id=eff_pid)
+        sr = cfg.get("staff_role_id")
+        if sr:
+            try:
+                target_rids.append(int(sr))
+            except (TypeError, ValueError):
+                pass
+    else:
+        target_rids = ticket_core.get_all_staff_role_ids(guild_id)
+    if not target_rids:
+        return False
+    roles = getattr(member, "roles", None) or []
+    member_rids = {getattr(r, "id", 0) for r in roles}
+    return any(rid in member_rids for rid in target_rids)
+
+
+async def _sync_posted_ticket_panel_message(guild: Any, cfg: Dict[str, Any]) -> bool:
+    """이미 게시된 티켓 패널 메시지(V1/V2)를 최신 설정 내용으로 즉시 갱신합니다."""
+    if not guild or not isinstance(cfg, dict):
+        return False
+    panel_ch_id = cfg.get("panel_channel_id")
+    panel_msg_id = cfg.get("panel_message_id")
+    if not (panel_ch_id and panel_msg_id and hasattr(guild, "get_channel")):
+        return False
+    panel_ch = guild.get_channel(int(panel_ch_id))
+    if not (panel_ch and hasattr(panel_ch, "fetch_message")):
+        return False
+    try:
+        panel_msg = await panel_ch.fetch_message(int(panel_msg_id))
+        panel_id = cfg.get("id")
+        btn_label = str(cfg.get("button_label") or ticket_core.DEFAULT_TICKET_BUTTON_LABEL)
+        if core.is_v2_message(panel_msg):
+            g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
+            await panel_msg.edit(view=TicketPanelV2View(
+                title=cfg.get("panel_title"),
+                description=cfg.get("panel_desc"),
+                button_label=btn_label,
+                guild_name=getattr(guild, "name", None),
+                max_per_user=int(cfg.get("max_per_user", 2) or 2),
+                thumbnail_url=g_icon_url,
+                panel_id=panel_id,
+                panel_name=cfg.get("name"),
+            ))
+        else:
+            v1_view = TicketPanelView(button_label=btn_label, panel_id=panel_id)
+            if getattr(panel_msg, "embeds", None):
+                v1_emb = discord.Embed(
+                    title=str(cfg.get("panel_title") or ticket_core.DEFAULT_TICKET_CONFIG["panel_title"])[:256],
+                    description=str(cfg.get("panel_desc") or ticket_core.DEFAULT_TICKET_CONFIG["panel_desc"])[:4096],
+                    color=0x5865F2,
+                )
+                await panel_msg.edit(embed=v1_emb, view=v1_view)
+            else:
+                await panel_msg.edit(view=v1_view)
+        return True
+    except Exception:
+        return False
+
+
+def _format_staff_role_display(staff_rid: Any, guild: Optional[discord.Guild] = None) -> str:
+    if staff_rid:
+        s_role_obj = guild.get_role(int(staff_rid)) if (guild and hasattr(guild, "get_role")) else None
+        if s_role_obj is not None:
+            safe_rname = str(getattr(s_role_obj, "name", "")).replace("`", "")
+            return f"<@&{staff_rid}> (`{safe_rname}`)"
+        return f"<@&{staff_rid}> (`ID: {staff_rid}`)"
+    return "미지정 (서버 관리자 전용)"
 
 
 def _build_ticket_config_embed(cfg: Dict[str, Any], guild: Optional[discord.Guild] = None) -> discord.Embed:
-    p_ch = f"<#{cfg['panel_channel_id']}>" if cfg.get("panel_channel_id") else "미지정"
-    s_rid = cfg.get("staff_role_id")
-    if s_rid:
-        s_role_obj = guild.get_role(int(s_rid)) if (guild and hasattr(guild, "get_role")) else None
-        if s_role_obj is not None:
-            safe_rname = str(getattr(s_role_obj, "name", "")).replace("`", "")
-            s_role = f"<@&{s_rid}> (`{safe_rname}`)"
-        else:
-            s_role = f"<@&{s_rid}> (`ID: {s_rid}`)"
+    p_name = str(cfg.get("name") or ticket_core.DEFAULT_TICKET_PANEL_NAME).replace("`", "")
+    p_title = str(cfg.get("panel_title") or ticket_core.DEFAULT_TICKET_CONFIG["panel_title"]).replace("`", "")
+    raw_desc = str(cfg.get("panel_desc") or "").strip().replace("\n", " ")
+    desc_preview = (raw_desc[:120] + "…") if len(raw_desc) > 120 else (raw_desc or "-")
+    if cfg.get("panel_channel_id"):
+        p_ch = f"<#{cfg['panel_channel_id']}>" + (" *(📌 게시됨)*" if cfg.get("panel_message_id") else "")
     else:
-        s_role = "미지정 (서버 관리자 전용)"
+        p_ch = "미지정"
+    s_role = _format_staff_role_display(cfg.get("staff_role_id"), guild)
     cat_ch = f"<#{cfg['category_id']}>" if cfg.get("category_id") else "없음"
     l_ch = f"<#{cfg['log_channel_id']}>" if cfg.get("log_channel_id") else "미지정"
     btn_label_safe = str(cfg.get("button_label") or ticket_core.DEFAULT_TICKET_BUTTON_LABEL).replace("`", "")
     return discord.Embed(
-        title="⚙️ 1:1 티켓 설정",
+        title=f"⚙️ 1:1 티켓 설정 — {p_name}",
         description=(
+            f"• **티켓 이름:** `{p_name}` (`{cfg.get('id', ticket_core.DEFAULT_TICKET_PANEL_ID)}`)\n"
+            f"• **패널 제목:** `{p_title}`\n"
+            f"• **안내 미리보기:** {desc_preview}\n"
             f"• **패널 채널:** {p_ch}\n"
             f"• **담당자 역할:** {s_role}\n"
             f"• **카테고리:** {cat_ch}\n"
             f"• **로그 채널:** {l_ch}\n"
             f"• **패널 버튼 이름:** `{btn_label_safe}`\n"
             f"• **생성 방식:** `{'비공개 채널' if cfg['mode'] == 'channel' else '비공개 스레드'}`\n"
-            f"• **동시 오픈 상한:** `{cfg['max_per_user']}개` · **누적 발행:** `{cfg['counter']}건`"
-        ),
+            f"• **동시 오픈 상한:** `{cfg['max_per_user']}개` · **서버 누적 발행:** `{cfg['counter']}건`"
+        )[:4096],
         color=0x38BDF8,
         timestamp=datetime.datetime.now(core.KST),
     )
+
+
+def _build_ticket_manager_embed(
+    guild_id: int,
+    selected_panel_id: Optional[str] = None,
+    guild: Optional[discord.Guild] = None,
+) -> discord.Embed:
+    panels = ticket_core.list_ticket_panels(guild_id)
+    sel_id = ticket_core.normalize_panel_id(selected_panel_id)
+    selected = next((p for p in panels if p.get("id") == sel_id), panels[0])
+    sel_id = str(selected.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
+
+    lines: List[str] = []
+    for idx, p in enumerate(panels, start=1):
+        pid = str(p.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
+        mark = "▶️" if pid == sel_id else "▫️"
+        pname = str(p.get("name") or ticket_core.DEFAULT_TICKET_PANEL_NAME).replace("`", "")
+        if p.get("panel_channel_id") and p.get("panel_message_id"):
+            ch_txt = f"<#{p['panel_channel_id']}> (게시됨)"
+        elif p.get("panel_channel_id"):
+            ch_txt = f"<#{p['panel_channel_id']}> (미게시)"
+        else:
+            ch_txt = "채널 미지정"
+        mode_txt = "스레드" if p.get("mode") == "thread" else "채널"
+        role_txt = f"<@&{p['staff_role_id']}>" if p.get("staff_role_id") else "관리자"
+        lines.append(
+            f"{mark} **`#{idx}` {pname}** — {ch_txt} · {role_txt} · `{mode_txt}` · 최대 `{p.get('max_per_user', 2)}개`"
+        )
+
+    sel_name = str(selected.get("name") or ticket_core.DEFAULT_TICKET_PANEL_NAME).replace("`", "")
+    sel_title = str(selected.get("panel_title") or ticket_core.DEFAULT_TICKET_CONFIG["panel_title"]).replace("`", "")
+    sel_btn = str(selected.get("button_label") or ticket_core.DEFAULT_TICKET_BUTTON_LABEL).replace("`", "")
+    sel_desc_raw = str(selected.get("panel_desc") or "").strip().replace("\n", " ")
+    sel_desc = (sel_desc_raw[:120] + "…") if len(sel_desc_raw) > 120 else (sel_desc_raw or "-")
+    sel_ch = (
+        f"<#{selected['panel_channel_id']}>" + (" *(📌 게시됨)*" if selected.get("panel_message_id") else " *(미게시)*")
+        if selected.get("panel_channel_id")
+        else "미지정"
+    )
+    sel_cat = f"<#{selected['category_id']}>" if selected.get("category_id") else "없음"
+    sel_log = f"<#{selected['log_channel_id']}>" if selected.get("log_channel_id") else "미지정"
+    sel_role = _format_staff_role_display(selected.get("staff_role_id"), guild)
+
+    embed = discord.Embed(
+        title=f"🗂️ 다중 1:1 문의 티켓 관리 ({len(panels)}/{ticket_core.MAX_TICKET_PANELS_PER_GUILD}개)",
+        description=(
+            "아래 드롭다운에서 티켓 종류를 선택한 뒤 추가·내용 수정·역할/채널 설정·패널 게시·삭제를 진행하세요.\n"
+            "게시된 패널을 수정하면 기존 메시지도 실시간으로 함께 갱신됩니다.\n\n"
+            "**등록된 티켓 목록**\n"
+            + "\n".join(lines)
+        )[:4096],
+        color=0x5865F2,
+        timestamp=datetime.datetime.now(core.KST),
+    )
+    embed.add_field(
+        name=f"▶️ 선택된 티켓: {sel_name}",
+        value=(
+            f"• **제목:** `{sel_title}`\n"
+            f"• **안내:** {sel_desc}\n"
+            f"• **버튼:** `{sel_btn}`\n"
+            f"• **패널 채널:** {sel_ch} · **방식:** `{'비공개 스레드' if selected.get('mode') == 'thread' else '비공개 채널'}`\n"
+            f"• **담당자:** {sel_role}\n"
+            f"• **카테고리:** {sel_cat} · **로그:** {sel_log}\n"
+            f"• **동시 오픈 상한:** `{selected.get('max_per_user', 2)}개` · **서버 누적:** `{selected.get('counter', 0)}건`"
+        )[:1024],
+        inline=False,
+    )
+    return embed
 
 
 _TICKET_OPEN_INFLIGHT: set[tuple[int, int]] = set()
@@ -358,12 +526,15 @@ def _build_ticket_welcome_embed(rec: Dict[str, Any], cfg: Dict[str, Any]) -> dis
     status_badge = "🟢 **진행 중**" if status == "open" else "🔒 **종료됨**"
     claimed_txt = f"<@{rec['claimed_by']}> (`{rec.get('claimed_name', '')}`)" if rec.get("claimed_by") else "⏳ *대기 중*"
     staff_txt = f"<@&{cfg['staff_role_id']}>" if cfg.get("staff_role_id") else "서버 관리자"
+    panel_name = str(rec.get("panel_name") or "").replace("`", "").strip()
+    panel_line = f"• **티켓 종류:** `{panel_name}`\n" if panel_name else ""
 
     embed = discord.Embed(
         title=f"🎫 1:1 문의 티켓 #{tno:04d} — {rec.get('subject', '문의')}",
         description=(
             f"<@{rec.get('opener_id')}>님의 문의가 접수되었습니다. ({staff_txt})\n\n"
             f"• **상태:** {status_badge}\n"
+            f"{panel_line}"
             f"• **요청자:** <@{rec.get('opener_id')}> (`{rec.get('opener_name', '-')}`)\n"
             f"• **담당자:** {claimed_txt}\n"
             f"• **개설 시각:** `{rec.get('created_at', '-')}`\n\n"
@@ -372,7 +543,7 @@ def _build_ticket_welcome_embed(rec: Dict[str, Any], cfg: Dict[str, Any]) -> dis
         color=0x22C55E if status == "open" else 0x64748B,
         timestamp=datetime.datetime.now(core.KST),
     )
-    embed.set_footer(text=f"Ticket #{tno:04d}")
+    embed.set_footer(text=f"Ticket #{tno:04d}" + (f" · {panel_name}" if panel_name else ""))
     return embed
 
 
@@ -439,13 +610,16 @@ async def _perform_close_ticket(
     )
     raw_bytes = txt_buf.getvalue()
 
-    # 1. 로그 채널에 트랜스크립트 .txt 업로드
-    cfg = ticket_core.get_ticket_config(guild_id)
+    # 1. 로그 채널에 트랜스크립트 .txt 업로드 (해당 티켓 패널 설정 우선)
+    cfg = ticket_core.get_ticket_config(guild_id, panel_id=closed_rec.get("panel_id"))
     log_cid = cfg.get("log_channel_id")
     tno = int(closed_rec.get("ticket_no", 0) or 0)
+    panel_name = str(closed_rec.get("panel_name") or "").replace("`", "").strip()
+    panel_line = f"• **티켓 종류:** `{panel_name}`\n" if panel_name else ""
     archive_embed = discord.Embed(
         title=f"📄 티켓 #{tno:04d} 종료 & 대화록",
         description=(
+            f"{panel_line}"
             f"• **제목:** `{closed_rec.get('subject', '-')}`\n"
             f"• **개설자:** <@{opener_id}> (`{closed_rec.get('opener_name', '-')}`)\n"
             f"• **담당자:** {closed_rec.get('claimed_name') or '미지정'}\n"
@@ -530,7 +704,7 @@ async def _backup_open_ticket_before_delete(guild, channel, rec: dict, actor):
         return
     if str(rec.get("status", "open")) != "open":
         return
-    cfg = ticket_core.get_ticket_config(guild.id)
+    cfg = ticket_core.get_ticket_config(guild.id, panel_id=rec.get("panel_id"))
     log_ch_id = int(cfg.get("log_channel_id", 0) or 0)
     if not log_ch_id or not hasattr(guild, "get_channel"):
         return
@@ -580,15 +754,28 @@ _TICKET_IMAGE_EXTS: tuple[str, ...] = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 _TICKET_MAX_UPLOAD_BYTES = core.DISCORD_DEFAULT_UPLOAD_LIMIT_BYTES
 
 
-async def _handle_open_ticket_click(interaction: discord.Interaction) -> None:
+async def _handle_open_ticket_click(
+    interaction: discord.Interaction,
+    panel_id: Optional[str] = None,
+) -> None:
     if not interaction.guild:
         await core.safe_send_response(interaction, "❌ 서버 채널에서만 티켓을 열 수 있습니다.", ephemeral=True)
         return
-    allowed, err_msg, _ = ticket_core.can_open_ticket(interaction.guild.id, interaction.user.id)
+    allowed, err_msg, cfg = ticket_core.can_open_ticket(
+        interaction.guild.id,
+        interaction.user.id,
+        panel_id=panel_id,
+    )
     if not allowed:
         await core.safe_send_response(interaction, err_msg, ephemeral=True)
         return
-    await core.safe_send_modal(interaction, TicketCreateModal())
+    await core.safe_send_modal(
+        interaction,
+        TicketCreateModal(
+            panel_id=cfg.get("id"),
+            panel_name=str(cfg.get("name") or ""),
+        ),
+    )
 
 
 async def _handle_ticket_claim(interaction: discord.Interaction, view: Any) -> None:
@@ -612,7 +799,7 @@ async def _handle_ticket_claim(interaction: discord.Interaction, view: Any) -> N
         interaction.user.display_name,
     )
     if ok and rec:
-        cfg = ticket_core.get_ticket_config(interaction.guild.id)
+        cfg = ticket_core.get_ticket_config(interaction.guild.id, panel_id=rec.get("panel_id"))
         await _refresh_ticket_welcome_message(
             interaction.guild,
             interaction.channel,
@@ -717,7 +904,7 @@ async def _handle_ticket_reopen(interaction: discord.Interaction) -> None:
                         pass
         except Exception:
             pass
-        cfg = ticket_core.get_ticket_config(interaction.guild.id)
+        cfg = ticket_core.get_ticket_config(interaction.guild.id, panel_id=rec.get("panel_id"))
         await _refresh_ticket_welcome_message(interaction.guild, interaction.channel, rec, cfg)
     await interaction.followup.send(msg)
 
@@ -801,8 +988,12 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
         'details': '구체적인 상황과 요청 사항을 자세히 작성해 주세요.',
         'attachments_upload': '스크린샷 등 증빙 파일을 첨부할 수 있습니다. (선택)',
     }
-    def __init__(self):
+    def __init__(self, panel_id: Optional[str] = None, panel_name: str = ""):
         super().__init__()
+        self.panel_id = ticket_core.normalize_panel_id(panel_id)
+        self.panel_name = str(panel_name or "").strip()
+        if self.panel_name and self.panel_id != ticket_core.DEFAULT_TICKET_PANEL_ID:
+            self.title = f"📩 {self.panel_name[:30]} 작성"[:45]
         self.category_select = discord.ui.Select(
             required=True,
             options=[
@@ -852,12 +1043,14 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
         try:
             await core.safe_defer(interaction, ephemeral=True, thinking=True)
             allowed, err_msg, cfg = await asyncio.to_thread(
-                ticket_core.can_open_ticket, guild.id, interaction.user.id
+                ticket_core.can_open_ticket, guild.id, interaction.user.id, self.panel_id
             )
             if not allowed:
                 await interaction.followup.send(err_msg, ephemeral=True)
                 return
 
+            eff_panel_id = str(cfg.get("id") or self.panel_id)
+            eff_panel_name = str(cfg.get("name") or self.panel_name or "").strip()
             ticket_no = await asyncio.to_thread(ticket_core.reserve_next_ticket_number, guild.id)
             safe_user = re.sub(r"[^a-zA-Z0-9가-힣_-]", "", (interaction.user.name or "user"))[:12] or "user"
             ch_name = f"ticket-{ticket_no:04d}-{safe_user}".lower()
@@ -897,7 +1090,9 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
                                         continue
                 else:
                     if hasattr(guild, "create_text_channel"):
-                        is_opener_staff = _is_ticket_staff(interaction.user, guild.id, interaction.client)
+                        is_opener_staff = _is_ticket_staff(
+                            interaction.user, guild.id, interaction.client, panel_id=eff_panel_id
+                        )
                         opener_ow = discord.PermissionOverwrite(
                             view_channel=True,
                             send_messages=True,
@@ -935,11 +1130,12 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
                             maybe_cat = guild.get_channel(int(cfg["category_id"]))
                             if isinstance(maybe_cat, discord.CategoryChannel):
                                 cat_obj = maybe_cat
+                        topic_prefix = f"[{eff_panel_name}] " if eff_panel_name and eff_panel_id != ticket_core.DEFAULT_TICKET_PANEL_ID else ""
                         created_ch = await guild.create_text_channel(
                             name=ch_name,
                             category=cat_obj,
                             overwrites=overwrites,
-                            topic=f"norosi 1:1 티켓 #{ticket_no:04d} | 개설자: {interaction.user} ({interaction.user.id})",
+                            topic=f"{topic_prefix}norosi 1:1 티켓 #{ticket_no:04d} | 개설자: {interaction.user} ({interaction.user.id})"[:1024],
                             reason=f"티켓 #{ticket_no:04d} 생성 ({interaction.user})",
                         )
             except discord.Forbidden:
@@ -998,6 +1194,8 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
                 staff_ping_text=ping_txt,
                 image_filenames=image_filenames,
                 file_filenames=file_filenames,
+                panel_id=eff_panel_id,
+                panel_name=eff_panel_name,
             )
             opener_av = getattr(getattr(interaction.user, "display_avatar", None), "url", None)
             welcome_v2 = TicketWelcomeV2View(
@@ -1125,10 +1323,13 @@ class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 
         guild_id: int = 0,
         current_label: str = "",
         config_view: Optional["TicketConfigRoleView"] = None,
+        panel_id: Optional[str] = None,
     ):
         super().__init__()
         self.guild_id = int(guild_id or 0)
         self.config_view = config_view
+        resolved_pid = panel_id if panel_id is not None else getattr(config_view, "panel_id", None)
+        self.panel_id = ticket_core.normalize_panel_id(resolved_pid)
         self.button_label = discord.ui.TextInput(
             placeholder="비우면 기본 이름으로 복원 (예: 🎫 1:1 문의하기)",
             default=(current_label or "")[:80],
@@ -1149,38 +1350,22 @@ class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 
             return
         await core.safe_defer(interaction, ephemeral=True)
         raw_label = (self.button_label.value or "").strip()
-        cfg = await asyncio.to_thread(ticket_core.update_ticket_config, gid, button_label=raw_label)
+        cfg = await asyncio.to_thread(
+            ticket_core.update_ticket_config, gid, self.panel_id, button_label=raw_label
+        )
         new_label = cfg["button_label"]
 
-        panel_updated = False
-        panel_ch_id = cfg.get("panel_channel_id")
-        panel_msg_id = cfg.get("panel_message_id")
-        if guild and panel_ch_id and panel_msg_id and hasattr(guild, "get_channel"):
-            panel_ch = guild.get_channel(int(panel_ch_id))
-            if panel_ch and hasattr(panel_ch, "fetch_message"):
-                try:
-                    panel_msg = await panel_ch.fetch_message(int(panel_msg_id))
-                    is_v2_panel = core.is_v2_message(panel_msg)
-                    if is_v2_panel:
-                        g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
-                        await panel_msg.edit(view=TicketPanelV2View(
-                            title=cfg["panel_title"],
-                            description=cfg["panel_desc"],
-                            button_label=new_label,
-                            guild_name=getattr(guild, "name", None),
-                            max_per_user=int(cfg.get("max_per_user", 2) or 2),
-                            thumbnail_url=g_icon_url,
-                        ))
-                    else:
-                        await panel_msg.edit(view=TicketPanelView(button_label=new_label))
-                    panel_updated = True
-                except Exception:
-                    panel_updated = False
+        panel_updated = await _sync_posted_ticket_panel_message(guild, cfg)
 
         if self.config_view is not None and getattr(self.config_view, "message", None) is not None:
             try:
                 embed = _build_ticket_config_embed(cfg, guild)
                 await core.edit_v2(self.config_view.message, embed=embed, view=self.config_view)
+            except Exception:
+                pass
+        if self.config_view is not None and hasattr(self.config_view, "_sync_manager_view"):
+            try:
+                await self.config_view._sync_manager_view(guild)
             except Exception:
                 pass
 
@@ -1196,14 +1381,160 @@ class TicketButtonLabelModal(core.SafeModal, title="✏️ 티켓 패널 버튼 
         )
 
 
+class TicketPanelEditModal(core.SafeModal, title="✏️ 문의 티켓 설정 수정"):
+    _modal_intro = '문의 티켓의 이름, 패널 제목·안내 문구·열기 버튼 이름을 추가하거나 수정합니다.'
+    _modal_field_descriptions = {
+        'panel_name': '관리자 목록에 표시할 티켓 종류 이름입니다. (예: 일반 문의, 신고 제보)',
+        'panel_title': '패널 카드 상단에 표시할 제목입니다.',
+        'panel_desc': '유저에게 보여줄 문의 안내 문구를 입력하세요.',
+        'button_label': '티켓 열기 버튼 이름입니다. 비우면 기본값이 사용됩니다.',
+    }
+
+    def __init__(
+        self,
+        guild_id: int = 0,
+        panel_id: Optional[str] = None,
+        *,
+        is_create: bool = False,
+        manager_view: Optional["TicketPanelManagerView"] = None,
+        config_view: Optional["TicketConfigRoleView"] = None,
+    ):
+        super().__init__()
+        self.guild_id = int(guild_id or 0)
+        self.is_create = bool(is_create)
+        self.panel_id = ticket_core.normalize_panel_id(panel_id)
+        self.manager_view = manager_view
+        self.config_view = config_view
+        self.title = "➕ 새 문의 티켓 설정 추가" if self.is_create else "✏️ 문의 티켓 설정 수정"
+
+        cur_cfg = {}
+        if not self.is_create and self.guild_id:
+            cur_cfg = ticket_core.get_ticket_panel(self.guild_id, self.panel_id)
+
+        self.panel_name = discord.ui.TextInput(
+            placeholder="예: 신고 제보 / 제휴 문의 / 버그 제보",
+            default="" if self.is_create else str(cur_cfg.get("name") or "")[:40],
+            required=True,
+            max_length=40,
+        )
+        self.panel_title = discord.ui.TextInput(
+            placeholder="예: 🚨 신고 & 제보 1:1 비공개 센터",
+            default="" if self.is_create else str(cur_cfg.get("panel_title") or "")[:120],
+            required=True,
+            max_length=120,
+        )
+        self.panel_desc = discord.ui.TextInput(
+            style=discord.TextStyle.paragraph,
+            placeholder="예: 증거 스크린샷과 상황을 함께 작성해 주시면 운영진이 빠르게 확인합니다.",
+            default="" if self.is_create else str(cur_cfg.get("panel_desc") or "")[:1000],
+            required=False,
+            max_length=1000,
+        )
+        self.button_label = discord.ui.TextInput(
+            placeholder="비우면 기본 이름 사용 (예: 🚨 신고 접수하기)",
+            default="" if self.is_create else str(cur_cfg.get("button_label") or "")[:80],
+            required=False,
+            max_length=80,
+        )
+        self.add_item(discord.ui.Label(text="티켓 종류 이름", component=self.panel_name))
+        self.add_item(discord.ui.Label(text="패널 제목", component=self.panel_title))
+        self.add_item(discord.ui.Label(text="패널 안내 문구 (선택)", component=self.panel_desc))
+        self.add_item(discord.ui.Label(text="열기 버튼 이름 (선택)", component=self.button_label))
+
+    async def on_submit(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        gid = self.guild_id or (guild.id if guild else 0)
+        if not gid:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        raw_name = (self.panel_name.value or "").strip()
+        raw_title = (self.panel_title.value or "").strip()
+        raw_desc = (self.panel_desc.value or "").strip()
+        raw_btn = (self.button_label.value or "").strip()
+
+        if self.is_create:
+            ok, msg, created = await asyncio.to_thread(
+                ticket_core.create_ticket_panel,
+                gid,
+                name=raw_name,
+                panel_title=raw_title or raw_name,
+                panel_desc=raw_desc or None,
+                button_label=raw_btn or None,
+            )
+            if not ok or not created:
+                await interaction.followup.send(msg, ephemeral=True)
+                return
+            if self.manager_view is not None:
+                self.manager_view.selected_panel_id = str(created.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
+                self.manager_view.refresh_options()
+                if getattr(self.manager_view, "message", None) is not None:
+                    try:
+                        m_emb = _build_ticket_manager_embed(gid, self.manager_view.selected_panel_id, guild)
+                        await core.edit_v2(self.manager_view.message, embed=m_emb, view=self.manager_view)
+                    except Exception:
+                        pass
+            safe_name = str(created.get("name") or raw_name).replace("`", "")
+            await interaction.followup.send(
+                f"✅ **`{safe_name}`** 티켓 설정을 새로 추가했습니다.\n"
+                "• **`[⚙️ 역할·채널]`** 메뉴에서 담당자·카테고리·로그 채널을 지정한 뒤 **`[📌 패널 게시]`** 버튼을 눌러 주세요.",
+                ephemeral=True,
+            )
+            return
+
+        cfg = await asyncio.to_thread(
+            ticket_core.update_ticket_panel,
+            gid,
+            self.panel_id,
+            name=raw_name,
+            panel_title=raw_title or raw_name,
+            panel_desc=raw_desc or None,
+            button_label=raw_btn,
+        )
+        panel_updated = await _sync_posted_ticket_panel_message(guild, cfg)
+
+        if self.config_view is not None and getattr(self.config_view, "message", None) is not None:
+            try:
+                c_emb = _build_ticket_config_embed(cfg, guild)
+                await core.edit_v2(self.config_view.message, embed=c_emb, view=self.config_view)
+            except Exception:
+                pass
+        if self.manager_view is not None:
+            self.manager_view.refresh_options()
+            if getattr(self.manager_view, "message", None) is not None:
+                try:
+                    m_emb = _build_ticket_manager_embed(gid, self.manager_view.selected_panel_id, guild)
+                    await core.edit_v2(self.manager_view.message, embed=m_emb, view=self.manager_view)
+                except Exception:
+                    pass
+        elif self.config_view is not None and hasattr(self.config_view, "_sync_manager_view"):
+            try:
+                await self.config_view._sync_manager_view(guild)
+            except Exception:
+                pass
+
+        safe_name = str(cfg.get("name") or raw_name).replace("`", "")
+        sync_note = (
+            "\n• 이미 게시된 패널 메시지에도 즉시 반영했습니다."
+            if panel_updated
+            else "\n• **`[📌 패널 게시]`** 버튼으로 채널에 패널을 게시하면 변경 사항이 표시됩니다."
+        )
+        await interaction.followup.send(
+            f"✅ **`{safe_name}`** 티켓 설정을 수정했습니다.{sync_note}",
+            ephemeral=True,
+        )
+
+
 # ==========================================
 # 영구 지속 View: 티켓 열기 패널 & 티켓 제어 버튼 (V1 호환 + V2 LayoutView)
 # ==========================================
 class TicketPanelView(core.SafeView):
-    def __init__(self, button_label: Optional[str] = None):
+    def __init__(self, button_label: Optional[str] = None, panel_id: Optional[str] = None):
         super().__init__(timeout=None)
+        self.panel_id = ticket_core.normalize_panel_id(panel_id)
         if hasattr(self, "btn_open_ticket"):
             self.btn_open_ticket.label = ticket_core.sanitize_ticket_button_label(button_label)
+            self.btn_open_ticket.custom_id = make_ticket_panel_custom_id(self.panel_id)
 
     @discord.ui.button(
         label=ticket_core.DEFAULT_TICKET_BUTTON_LABEL,
@@ -1212,7 +1543,7 @@ class TicketPanelView(core.SafeView):
         row=0,
     )
     async def btn_open_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await _handle_open_ticket_click(interaction)
+        await _handle_open_ticket_click(interaction, panel_id=self.panel_id)
 
 
 class TicketPanelV2View(core.SafeLayoutView):
@@ -1226,7 +1557,10 @@ class TicketPanelV2View(core.SafeLayoutView):
         guild_name: Optional[str] = None,
         max_per_user: int = 2,
         thumbnail_url: Optional[str] = None,
+        panel_id: Optional[str] = None,
+        panel_name: Optional[str] = None,
     ):
+        self.panel_id = ticket_core.normalize_panel_id(panel_id)
         eff_title = (title or "🎫 1:1 비공개 문의 & 건의 티켓 센터").strip()[:120]
         eff_desc = (
             description or "아래 버튼을 누르면 운영진과 본인만 볼 수 있는 비공개 티켓이 열립니다."
@@ -1234,9 +1568,13 @@ class TicketPanelV2View(core.SafeLayoutView):
         self.btn_open_ticket = discord.ui.Button(
             label=ticket_core.sanitize_ticket_button_label(button_label),
             style=discord.ButtonStyle.primary,
-            custom_id="norosi:TicketPanelView:open_ticket",
+            custom_id=make_ticket_panel_custom_id(self.panel_id),
         )
-        self.btn_open_ticket.callback = _handle_open_ticket_click
+
+        async def _open_cb(interaction: discord.Interaction):
+            await _handle_open_ticket_click(interaction, panel_id=self.panel_id)
+
+        self.btn_open_ticket.callback = _open_cb
 
         header_md = f"## {eff_title}\n{eff_desc}"
         container_items: List[discord.ui.Item] = []
@@ -1248,8 +1586,14 @@ class TicketPanelV2View(core.SafeLayoutView):
         else:
             container_items.append(discord.ui.TextDisplay(header_md))
         container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
+        p_name_clean = str(panel_name or "").strip()
+        p_suffix = (
+            f" · {p_name_clean}"
+            if p_name_clean and self.panel_id != ticket_core.DEFAULT_TICKET_PANEL_ID
+            else ""
+        )
         container_items.append(discord.ui.TextDisplay(
-            f"-# 🎫 {guild_name or '서버'} · 1인당 동시 오픈 최대 {max_per_user}개"
+            f"-# 🎫 {guild_name or '서버'}{p_suffix} · 1인당 동시 오픈 최대 {max_per_user}개"
         ))
         container_items.append(discord.ui.ActionRow(self.btn_open_ticket))
 
@@ -1375,11 +1719,14 @@ class TicketWelcomeV2View(core.SafeLayoutView):
         staff_txt = f"<@&{cfg_d['staff_role_id']}>" if cfg_d.get("staff_role_id") else "서버 관리자"
         opener_id = rec_d.get("opener_id")
         opener_txt = f"<@{opener_id}> (`{rec_d.get('opener_name', '-')}`)" if opener_id else "`-`"
+        panel_name = str(rec_d.get("panel_name") or "").replace("`", "").strip()
+        panel_line = f"• **티켓 종류:** `{panel_name}`\n" if panel_name else ""
         cat_line = f"• **유형:** {eff_category_label}\n" if eff_category_label else ""
         header_text = (
             f"## 🎫 1:1 문의 티켓 #{tno:04d} — {str(rec_d.get('subject') or '문의')[:80]}\n"
             f"{opener_txt}님의 문의가 접수되었습니다. ({staff_txt})\n"
             f"• **상태:** {status_badge}\n"
+            f"{panel_line}"
             f"{cat_line}"
             f"• **담당자:** {claimed_txt}\n"
             f"• **개설 시각:** `{rec_d.get('created_at', '-')}`"
@@ -1590,6 +1937,295 @@ class TicketDeleteConfirmView(core.SafeView):
         await core.safe_edit_response(interaction, content="✅ 티켓 삭제가 취소되었습니다.", view=None)
 
 
+class TicketPanelDeleteConfirmView(core.SafeView):
+    """비기본 티켓 설정 삭제 전 2단계 확인 뷰"""
+    _v2_hero_cta = ("btn_confirm_delete",)
+
+    def __init__(
+        self,
+        guild_id: int = 0,
+        author_id: int = 0,
+        panel_id: str = "",
+        panel_name: str = "",
+        manager_view: Optional["TicketPanelManagerView"] = None,
+    ):
+        super().__init__(timeout=45)
+        self.guild_id = int(guild_id or 0)
+        self.author_id = int(author_id or 0)
+        self.panel_id = ticket_core.normalize_panel_id(panel_id)
+        self.panel_name = str(panel_name or "")
+        self.manager_view = manager_view
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if self.author_id and interaction.user.id != self.author_id:
+            await core.safe_send_response(interaction, "❌ 삭제를 요청한 관리자만 확인할 수 있습니다.", ephemeral=True)
+            return False
+        if not _is_ticket_admin(interaction.user, interaction.client):
+            await core.safe_send_response(interaction, "❌ **서버 관리자** 권한이 필요합니다.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="🗑️ 예, 설정 삭제", style=discord.ButtonStyle.danger, row=0)
+    async def btn_confirm_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        gid = self.guild_id or (guild.id if guild else 0)
+        if not gid:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
+        button.disabled = True
+        await core.safe_defer(interaction, ephemeral=True)
+        ok, msg, _ = await asyncio.to_thread(ticket_core.delete_ticket_panel, gid, self.panel_id)
+        if ok and self.manager_view is not None:
+            self.manager_view.selected_panel_id = ticket_core.DEFAULT_TICKET_PANEL_ID
+            self.manager_view.refresh_options()
+            if getattr(self.manager_view, "message", None) is not None:
+                try:
+                    m_emb = _build_ticket_manager_embed(gid, self.manager_view.selected_panel_id, guild)
+                    await core.edit_v2(self.manager_view.message, embed=m_emb, view=self.manager_view)
+                except Exception:
+                    pass
+        suffix = "\n-# 이미 열려 있는 기존 티켓 채널·기록은 삭제되지 않고 유지됩니다." if ok else ""
+        await core.safe_edit_response(interaction, content=f"{msg}{suffix}", view=None)
+
+    @discord.ui.button(label="취소", style=discord.ButtonStyle.secondary, row=0)
+    async def btn_cancel_delete(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await core.safe_edit_response(interaction, content="✅ 티켓 설정 삭제가 취소되었습니다.", view=None)
+
+
+class TicketPanelManagerView(core.SafeView):
+    """서버별 다중 1:1 문의 티켓 추가·선택·수정·설정·게시·삭제 통합 허브"""
+    _v2_hero_cta = ("btn_post_panel",)
+    _v2_overflow_mode = "none"
+
+    def __init__(
+        self,
+        guild_id: int = 0,
+        author_id: int = 0,
+        selected_panel_id: Optional[str] = None,
+    ):
+        super().__init__(timeout=300)
+        self.guild_id = int(guild_id or 0)
+        self.author_id = int(author_id or 0)
+        self.selected_panel_id = ticket_core.normalize_panel_id(selected_panel_id)
+        self.panel_select = discord.ui.Select(
+            placeholder="🗂️ 관리할 티켓 종류 선택...",
+            min_values=1,
+            max_values=1,
+            custom_id="norosi:TicketPanelManagerView:panel_select",
+            row=0,
+            options=[
+                discord.SelectOption(
+                    label=ticket_core.DEFAULT_TICKET_PANEL_NAME,
+                    value=ticket_core.DEFAULT_TICKET_PANEL_ID,
+                    default=True,
+                )
+            ],
+        )
+        self.panel_select.callback = self._on_panel_select
+        self.add_item(self.panel_select)
+        self.refresh_options()
+
+    def refresh_options(self) -> None:
+        panels = ticket_core.list_ticket_panels(self.guild_id)
+        valid_ids = {str(p.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID) for p in panels}
+        if self.selected_panel_id not in valid_ids:
+            self.selected_panel_id = str(panels[0].get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
+        opts: List[discord.SelectOption] = []
+        for idx, p in enumerate(panels[:25], start=1):
+            pid = str(p.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
+            pname = str(p.get("name") or ticket_core.DEFAULT_TICKET_PANEL_NAME)
+            posted = "게시됨" if (p.get("panel_channel_id") and p.get("panel_message_id")) else "미게시"
+            mode_kr = "스레드" if p.get("mode") == "thread" else "채널"
+            opts.append(discord.SelectOption(
+                label=f"#{idx} {pname}"[:100],
+                value=pid,
+                description=f"{posted} · {mode_kr} · 최대 {p.get('max_per_user', 2)}개"[:100],
+                emoji="🎫",
+                default=(pid == self.selected_panel_id),
+            ))
+        if not opts:
+            opts = [discord.SelectOption(
+                label=ticket_core.DEFAULT_TICKET_PANEL_NAME,
+                value=ticket_core.DEFAULT_TICKET_PANEL_ID,
+                emoji="🎫",
+                default=True,
+            )]
+        self.panel_select.options = opts
+        if hasattr(self, "btn_delete_panel"):
+            self.btn_delete_panel.disabled = (self.selected_panel_id == ticket_core.DEFAULT_TICKET_PANEL_ID)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if not await super().interaction_check(interaction):
+            return False
+        if self.author_id and interaction.user.id != self.author_id:
+            await core.safe_send_response(interaction, "❌ 관리 패널을 연 관리자만 조작할 수 있습니다.", ephemeral=True)
+            return False
+        if not _is_ticket_admin(interaction.user, interaction.client):
+            await core.safe_send_response(interaction, "❌ **서버 관리자** 권한이 필요합니다.", ephemeral=True)
+            return False
+        return True
+
+    async def _on_panel_select(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        gid = self.guild_id or (guild.id if guild else 0)
+        if not gid or not self.panel_select.values:
+            await core.safe_send_response(interaction, "❌ 티켓 설정을 확인할 수 없습니다.", ephemeral=True)
+            return
+        self.guild_id = gid
+        self.selected_panel_id = ticket_core.normalize_panel_id(self.panel_select.values[0])
+        self.refresh_options()
+        await core.safe_defer(interaction, ephemeral=True)
+        embed = _build_ticket_manager_embed(gid, self.selected_panel_id, guild)
+        await core.safe_edit_response(interaction, embed=embed, view=self)
+
+    @discord.ui.button(label="➕ 새 티켓 추가", style=discord.ButtonStyle.success, row=1)
+    async def btn_create_panel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        gid = self.guild_id or (guild.id if guild else 0)
+        if not gid:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
+        self.guild_id = gid
+        await core.safe_send_modal(
+            interaction,
+            TicketPanelEditModal(guild_id=gid, is_create=True, manager_view=self),
+        )
+
+    @discord.ui.button(label="✏️ 내용 수정", style=discord.ButtonStyle.primary, row=1)
+    async def btn_edit_panel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        gid = self.guild_id or (guild.id if guild else 0)
+        if not gid:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
+        self.guild_id = gid
+        await core.safe_send_modal(
+            interaction,
+            TicketPanelEditModal(
+                guild_id=gid,
+                panel_id=self.selected_panel_id,
+                is_create=False,
+                manager_view=self,
+            ),
+        )
+
+    @discord.ui.button(label="⚙️ 역할·채널", style=discord.ButtonStyle.primary, row=2)
+    async def btn_config_panel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        gid = self.guild_id or (guild.id if guild else 0)
+        if not gid:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
+        self.guild_id = gid
+        await core.safe_defer(interaction, ephemeral=True)
+        cfg = ticket_core.get_ticket_panel(gid, self.selected_panel_id)
+        cfg_view = TicketConfigRoleView(
+            guild_id=gid,
+            author_id=self.author_id or interaction.user.id,
+            panel_id=cfg["id"],
+            manager_view=self,
+        )
+        embed = _build_ticket_config_embed(cfg, guild)
+        sent_msg = await core.send_v2(interaction.followup, embed=embed, view=cfg_view, ephemeral=True, wait=True)
+        cfg_view.message = sent_msg
+
+    @discord.ui.button(label="📌 패널 게시", style=discord.ButtonStyle.success, row=2)
+    async def btn_post_panel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        gid = self.guild_id or (guild.id if guild else 0)
+        if not gid or not guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 패널을 게시할 수 있습니다.", ephemeral=True)
+            return
+        self.guild_id = gid
+        await core.safe_defer(interaction, ephemeral=True)
+        cfg = ticket_core.get_ticket_panel(gid, self.selected_panel_id)
+        target_ch = (
+            guild.get_channel(int(cfg["panel_channel_id"]))
+            if (cfg.get("panel_channel_id") and hasattr(guild, "get_channel"))
+            else None
+        ) or interaction.channel
+        if target_ch is None or not hasattr(target_ch, "send"):
+            await interaction.followup.send("❌ 패널을 게시할 텍스트 채널을 찾을 수 없습니다.", ephemeral=True)
+            return
+        g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
+        p_view = TicketPanelV2View(
+            title=cfg["panel_title"],
+            description=cfg["panel_desc"],
+            button_label=cfg["button_label"],
+            guild_name=guild.name,
+            max_per_user=int(cfg.get("max_per_user", 2) or 2),
+            thumbnail_url=g_icon_url,
+            panel_id=cfg["id"],
+            panel_name=cfg.get("name"),
+        )
+        try:
+            sent_panel = await target_ch.send(view=p_view)
+        except discord.Forbidden:
+            await interaction.followup.send(
+                f"🚨 <#{target_ch.id}> 채널에 티켓 패널을 보낼 권한(`메시지 보내기` / `임베드 링크`)이 없습니다.",
+                ephemeral=True,
+            )
+            return
+        except Exception as send_err:
+            await interaction.followup.send(f"⚠️ 티켓 패널 전송 중 오류가 발생했습니다: `{send_err}`", ephemeral=True)
+            return
+        p_view.message = sent_panel
+        await asyncio.to_thread(
+            ticket_core.update_ticket_panel,
+            gid,
+            cfg["id"],
+            panel_channel_id=target_ch.id,
+            panel_message_id=getattr(sent_panel, "id", None),
+        )
+        self.refresh_options()
+        if getattr(self, "message", None) is not None:
+            try:
+                m_emb = _build_ticket_manager_embed(gid, self.selected_panel_id, guild)
+                await core.edit_v2(self.message, embed=m_emb, view=self)
+            except Exception:
+                pass
+        safe_name = str(cfg.get("name") or ticket_core.DEFAULT_TICKET_PANEL_NAME).replace("`", "")
+        await interaction.followup.send(
+            f"✅ <#{target_ch.id}> 채널에 **`{safe_name}`** 티켓 패널을 게시했습니다.",
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="🗑️ 삭제", style=discord.ButtonStyle.danger, row=2)
+    async def btn_delete_panel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        guild = interaction.guild
+        gid = self.guild_id or (guild.id if guild else 0)
+        if not gid:
+            await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
+            return
+        if self.selected_panel_id == ticket_core.DEFAULT_TICKET_PANEL_ID:
+            await core.safe_send_response(
+                interaction,
+                "⚠️ 기본 티켓 설정은 삭제할 수 없습니다. **`[✏️ 내용 수정]`** 버튼으로 수정해 주세요.",
+                ephemeral=True,
+            )
+            return
+        cfg = ticket_core.get_ticket_panel(gid, self.selected_panel_id)
+        safe_name = str(cfg.get("name") or self.selected_panel_id).replace("`", "")
+        confirm_view = TicketPanelDeleteConfirmView(
+            guild_id=gid,
+            author_id=self.author_id or interaction.user.id,
+            panel_id=self.selected_panel_id,
+            panel_name=safe_name,
+            manager_view=self,
+        )
+        await core.safe_send_response(
+            interaction,
+            (
+                f"⚠️ **`{safe_name}`** 티켓 설정을 삭제하시겠습니까?\n"
+                "-# 기존에 열려 있는 티켓 채널과 대화 기록은 그대로 유지됩니다."
+            ),
+            view=confirm_view,
+            ephemeral=True,
+        )
+
+
 class TicketConfigRoleView(core.SafeView):
     _v2_overflow_menus = (
         {
@@ -1608,10 +2244,29 @@ class TicketConfigRoleView(core.SafeView):
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_edit_button_label",)
     """특수문자·이모지 포함 역할 및 카테고리·로그채널·패널채널·방식·최대티켓수·버튼이름을 1클릭으로 설정하는 통합 티켓 설정 뷰"""
-    def __init__(self, guild_id: int = 0, author_id: int = 0):
+    def __init__(
+        self,
+        guild_id: int = 0,
+        author_id: int = 0,
+        panel_id: Optional[str] = None,
+        manager_view: Optional["TicketPanelManagerView"] = None,
+    ):
         super().__init__(timeout=300)
         self.guild_id = int(guild_id or 0)
         self.author_id = int(author_id or 0)
+        self.panel_id = ticket_core.normalize_panel_id(panel_id)
+        self.manager_view = manager_view
+
+    async def _sync_manager_view(self, guild: Any) -> None:
+        if self.manager_view is None:
+            return
+        self.manager_view.refresh_options()
+        if getattr(self.manager_view, "message", None) is not None and self.guild_id:
+            try:
+                m_emb = _build_ticket_manager_embed(self.guild_id, self.manager_view.selected_panel_id, guild)
+                await core.edit_v2(self.manager_view.message, embed=m_emb, view=self.manager_view)
+            except Exception:
+                pass
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -1642,7 +2297,10 @@ class TicketConfigRoleView(core.SafeView):
             await core.safe_send_response(interaction, "❌ `@everyone` 기본 역할은 담당자 역할로 지정할 수 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        cfg = await asyncio.to_thread(ticket_core.update_ticket_config, gid, staff_role_id=picked_role.id)
+        cfg = await asyncio.to_thread(
+            ticket_core.update_ticket_config, gid, self.panel_id, staff_role_id=picked_role.id
+        )
+        await self._sync_manager_view(guild)
         embed = _build_ticket_config_embed(cfg, guild)
         await core.safe_edit_response(interaction, content=f"✅ 담당자 역할을 {picked_role.mention} 로 설정했습니다.", embed=embed, view=self)
 
@@ -1662,7 +2320,10 @@ class TicketConfigRoleView(core.SafeView):
             return
         picked_cat = select.values[0]
         await core.safe_defer(interaction, ephemeral=True)
-        cfg = await asyncio.to_thread(ticket_core.update_ticket_config, gid, category_id=picked_cat.id)
+        cfg = await asyncio.to_thread(
+            ticket_core.update_ticket_config, gid, self.panel_id, category_id=picked_cat.id
+        )
+        await self._sync_manager_view(guild)
         embed = _build_ticket_config_embed(cfg, guild)
         await core.safe_edit_response(interaction, content=f"✅ 티켓 생성 카테고리를 **{picked_cat.name}** 로 설정했습니다.", embed=embed, view=self)
 
@@ -1682,7 +2343,10 @@ class TicketConfigRoleView(core.SafeView):
             return
         picked_ch = select.values[0]
         await core.safe_defer(interaction, ephemeral=True)
-        cfg = await asyncio.to_thread(ticket_core.update_ticket_config, gid, log_channel_id=picked_ch.id)
+        cfg = await asyncio.to_thread(
+            ticket_core.update_ticket_config, gid, self.panel_id, log_channel_id=picked_ch.id
+        )
+        await self._sync_manager_view(guild)
         embed = _build_ticket_config_embed(cfg, guild)
         await core.safe_edit_response(interaction, content=f"✅ 티켓 로그 채널을 <#{picked_ch.id}> 로 설정했습니다.", embed=embed, view=self)
 
@@ -1702,9 +2366,12 @@ class TicketConfigRoleView(core.SafeView):
             return
         picked_ch = select.values[0]
         await core.safe_defer(interaction, ephemeral=True)
-        cfg = await asyncio.to_thread(ticket_core.update_ticket_config, gid, panel_channel_id=picked_ch.id)
+        cfg = await asyncio.to_thread(
+            ticket_core.update_ticket_config, gid, self.panel_id, panel_channel_id=picked_ch.id
+        )
+        await self._sync_manager_view(guild)
         embed = _build_ticket_config_embed(cfg, guild)
-        await core.safe_edit_response(interaction, content=f"✅ 기본 패널 채널을 <#{picked_ch.id}> 로 설정했습니다.", embed=embed, view=self)
+        await core.safe_edit_response(interaction, content=f"✅ 패널 게시 채널을 <#{picked_ch.id}> 로 설정했습니다.", embed=embed, view=self)
 
     @discord.ui.button(label="🔓 해제", style=discord.ButtonStyle.danger, row=4)
     async def btn_clear_staff_role(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1714,7 +2381,10 @@ class TicketConfigRoleView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        cfg = await asyncio.to_thread(ticket_core.update_ticket_config, gid, staff_role_id=None)
+        cfg = await asyncio.to_thread(
+            ticket_core.update_ticket_config, gid, self.panel_id, staff_role_id=None
+        )
+        await self._sync_manager_view(guild)
         embed = _build_ticket_config_embed(cfg, guild)
         await core.safe_edit_response(interaction, content="🔓 담당자 역할 지정을 해제했습니다.", embed=embed, view=self)
 
@@ -1726,9 +2396,12 @@ class TicketConfigRoleView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        cur_cfg = await asyncio.to_thread(ticket_core.get_ticket_config, gid)
+        cur_cfg = await asyncio.to_thread(ticket_core.get_ticket_config, gid, None, self.panel_id)
         next_mode = "thread" if str(cur_cfg.get("mode", "channel")) == "channel" else "channel"
-        cfg = await asyncio.to_thread(ticket_core.update_ticket_config, gid, mode=next_mode)
+        cfg = await asyncio.to_thread(
+            ticket_core.update_ticket_config, gid, self.panel_id, mode=next_mode
+        )
+        await self._sync_manager_view(guild)
         embed = _build_ticket_config_embed(cfg, guild)
         mode_kr = "🧵 비공개 스레드" if next_mode == "thread" else "📁 비공개 텍스트 채널"
         await core.safe_edit_response(interaction, content=f"✅ 티켓 생성 방식을 **{mode_kr}** 로 전환했습니다.", embed=embed, view=self)
@@ -1741,10 +2414,14 @@ class TicketConfigRoleView(core.SafeView):
             await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
             return
         await core.safe_defer(interaction, ephemeral=True)
-        cur_cfg = await asyncio.to_thread(ticket_core.get_ticket_config, gid)
+        cur_cfg = await asyncio.to_thread(ticket_core.get_ticket_config, gid, None, self.panel_id)
         cur_max = int(cur_cfg.get("max_per_user", 1) or 1)
         next_max = (cur_max % 5) + 1
-        cfg = await asyncio.to_thread(ticket_core.update_ticket_config, gid, max_per_user=next_max)
+        cfg = await asyncio.to_thread(
+            ticket_core.update_ticket_config, gid, self.panel_id, max_per_user=next_max
+        )
+        await _sync_posted_ticket_panel_message(guild, cfg)
+        await self._sync_manager_view(guild)
         embed = _build_ticket_config_embed(cfg, guild)
         await core.safe_edit_response(interaction, content=f"✅ 1인당 동시 오픈 최대 티켓 수를 `{next_max}개`로 변경했습니다.", embed=embed, view=self)
 
@@ -1755,11 +2432,12 @@ class TicketConfigRoleView(core.SafeView):
         if not gid:
             await core.safe_send_response(interaction, "❌ 서버 정보를 확인할 수 없습니다.", ephemeral=True)
             return
-        cur_cfg = ticket_core.get_ticket_config(gid)
+        cur_cfg = ticket_core.get_ticket_config(gid, panel_id=self.panel_id)
         await core.safe_send_modal(interaction, TicketButtonLabelModal(
                 guild_id=gid,
                 current_label=cur_cfg.get("button_label") or ticket_core.DEFAULT_TICKET_BUTTON_LABEL,
                 config_view=self,
+                panel_id=self.panel_id,
             )
         )
 
@@ -1772,6 +2450,20 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    @app_commands.command(name="관리", description="[관리자] 여러 개의 1:1 문의 티켓 설정을 추가·선택·수정·삭제합니다.")
+    async def ticket_manage_cmd(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        if not _is_ticket_admin(interaction.user, self.bot):
+            await core.safe_send_response(interaction, "❌ **서버 관리자** 전용 기능입니다.", ephemeral=True)
+            return
+        await core.safe_defer(interaction, ephemeral=True)
+        view = TicketPanelManagerView(guild_id=interaction.guild.id, author_id=interaction.user.id)
+        embed = _build_ticket_manager_embed(interaction.guild.id, view.selected_panel_id, interaction.guild)
+        sent_msg = await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True, wait=True)
+        view.message = sent_msg
+
     @app_commands.command(name="설정", description="[관리자] 1:1 티켓 채널·담당자 역할·로그 채널·방식·최대 오픈 수·버튼 이름을 설정합니다.")
     @app_commands.describe(
         패널채널="문의 패널을 게시할 채널",
@@ -1781,8 +2473,9 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         방식="티켓 생성 방식",
         최대티켓수="유저 1명당 최대 동시 오픈 수 (1~5)",
         버튼이름="티켓 패널 열기 버튼 이름 (최대 80자 · 비우면 유지)",
+        티켓="설정할 티켓 종류 (비우면 기본 티켓)",
     )
-    @app_commands.autocomplete(담당자역할=_staff_role_autocomplete)
+    @app_commands.autocomplete(담당자역할=_staff_role_autocomplete, 티켓=_ticket_panel_autocomplete)
     @app_commands.choices(방식=[
         app_commands.Choice(name="📁 비공개 텍스트 채널 (권장)", value="channel"),
         app_commands.Choice(name="🧵 비공개 스레드", value="thread"),
@@ -1797,6 +2490,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         방식: Optional[app_commands.Choice[str]] = None,
         최대티켓수: Optional[app_commands.Range[int, 1, 5]] = None,
         버튼이름: Optional[str] = None,
+        티켓: Optional[str] = None,
     ):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 설정할 수 있습니다.", ephemeral=True)
@@ -1806,6 +2500,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             return
 
         await core.safe_defer(interaction, ephemeral=True)
+        panel_id = ticket_core.normalize_panel_id(티켓)
         updates: Dict[str, Any] = {}
         warn_msg: Optional[str] = None
         if 패널채널 is not None:
@@ -1836,11 +2531,19 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             updates["button_label"] = ticket_core.sanitize_ticket_button_label(버튼이름)
 
         if updates:
-            cfg = await asyncio.to_thread(ticket_core.update_ticket_config, interaction.guild.id, **updates)
+            cfg = await asyncio.to_thread(
+                ticket_core.update_ticket_config, interaction.guild.id, panel_id, **updates
+            )
+            if "button_label" in updates or "max_per_user" in updates:
+                await _sync_posted_ticket_panel_message(interaction.guild, cfg)
         else:
-            cfg = ticket_core.get_ticket_config(interaction.guild.id)
+            cfg = ticket_core.get_ticket_config(interaction.guild.id, panel_id=panel_id)
         embed = _build_ticket_config_embed(cfg, interaction.guild)
-        view = TicketConfigRoleView(guild_id=interaction.guild.id, author_id=interaction.user.id)
+        view = TicketConfigRoleView(
+            guild_id=interaction.guild.id,
+            author_id=interaction.user.id,
+            panel_id=cfg["id"],
+        )
         sent_msg = await core.send_v2(interaction.followup, content=warn_msg, embed=embed, view=view, ephemeral=True, wait=True)
         view.message = sent_msg
 
@@ -1850,7 +2553,9 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         제목="패널 임베드 제목",
         설명="패널 안내 문구",
         버튼이름="티켓 열기 버튼 이름 (최대 80자 · 비우면 설정값 사용)",
+        티켓="게시할 티켓 종류 (비우면 기본 티켓)",
     )
+    @app_commands.autocomplete(티켓=_ticket_panel_autocomplete)
     async def ticket_panel_cmd(
         self,
         interaction: discord.Interaction,
@@ -1858,6 +2563,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         제목: Optional[str] = None,
         설명: Optional[str] = None,
         버튼이름: Optional[str] = None,
+        티켓: Optional[str] = None,
     ):
         if not interaction.guild:
             await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
@@ -1867,7 +2573,8 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             return
 
         await core.safe_defer(interaction, ephemeral=True)
-        cfg = ticket_core.get_ticket_config(interaction.guild.id)
+        panel_id = ticket_core.normalize_panel_id(티켓)
+        cfg = ticket_core.get_ticket_config(interaction.guild.id, panel_id=panel_id)
         target_ch = 채널 or (interaction.guild.get_channel(int(cfg["panel_channel_id"])) if cfg.get("panel_channel_id") else None) or interaction.channel
         if target_ch is None or not hasattr(target_ch, "send"):
             await interaction.followup.send("❌ 패널을 게시할 텍스트 채널을 찾을 수 없습니다.", ephemeral=True)
@@ -1889,6 +2596,8 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             guild_name=interaction.guild.name,
             max_per_user=int(cfg.get("max_per_user", 2) or 2),
             thumbnail_url=g_icon_url,
+            panel_id=cfg["id"],
+            panel_name=cfg.get("name"),
         )
         try:
             msg = await target_ch.send(view=view)
@@ -1913,8 +2622,12 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             updates["panel_desc"] = eff_desc
         if 버튼이름 is not None and 버튼이름.strip():
             updates["button_label"] = eff_btn_label
-        await asyncio.to_thread(ticket_core.update_ticket_config, interaction.guild.id, **updates)
-        await interaction.followup.send(f"✅ <#{target_ch.id}> 채널에 티켓 패널을 생성했습니다. (버튼: `{eff_btn_label.replace('`', '')}`)", ephemeral=True)
+        await asyncio.to_thread(ticket_core.update_ticket_config, interaction.guild.id, cfg["id"], **updates)
+        p_label = str(cfg.get("name") or ticket_core.DEFAULT_TICKET_PANEL_NAME).replace("`", "")
+        await interaction.followup.send(
+            f"✅ <#{target_ch.id}> 채널에 **`{p_label}`** 티켓 패널을 생성했습니다. (버튼: `{eff_btn_label.replace('`', '')}`)",
+            ephemeral=True,
+        )
 
     @app_commands.command(name="닫기", description="[상담자/담당자] 현재 티켓을 종료하고 대화록(.txt)을 저장합니다.")
     async def ticket_close_cmd(self, interaction: discord.Interaction):
@@ -2037,7 +2750,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
                             pass
             except Exception:
                 pass
-            cfg = ticket_core.get_ticket_config(interaction.guild.id)
+            cfg = ticket_core.get_ticket_config(interaction.guild.id, panel_id=rec.get("panel_id"))
             await _refresh_ticket_welcome_message(interaction.guild, interaction.channel, rec, cfg)
         await interaction.followup.send(msg)
 
@@ -2121,8 +2834,9 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         for r in rows[:20]:
             st_em = "🟢" if r.get("status") == "open" else "🔒"
             cl = f" · 담당: {r['claimed_name']}" if r.get("claimed_name") else ""
+            p_tag = f"[{str(r['panel_name']).replace('`', '')}] " if r.get("panel_name") else ""
             lines.append(
-                f"{st_em} **`#{int(r['ticket_no']):04d}`** <#{r['channel_id']}> — `{r.get('subject', '-')}` "
+                f"{st_em} **`#{int(r['ticket_no']):04d}`** <#{r['channel_id']}> — {p_tag}`{r.get('subject', '-')}` "
                 f"(<@{r['opener_id']}>{cl})"
             )
         embed = discord.Embed(
@@ -2150,16 +2864,18 @@ class TicketStandaloneCog(commands.Cog):
 
         def _clean_ticket_channel():
             ticket_core.delete_ticket_record(guild_id, ch_id)
-            cfg = ticket_core.get_ticket_config(guild_id)
-            updates: Dict[str, Any] = {}
-            if int(cfg.get("panel_channel_id") or 0) == ch_id:
-                updates["panel_channel_id"] = None
-            if int(cfg.get("category_id") or 0) == ch_id:
-                updates["category_id"] = None
-            if int(cfg.get("log_channel_id") or 0) == ch_id:
-                updates["log_channel_id"] = None
-            if updates:
-                ticket_core.update_ticket_config(guild_id, **updates)
+            for p_cfg in ticket_core.list_ticket_panels(guild_id):
+                pid = str(p_cfg.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
+                updates: Dict[str, Any] = {}
+                if int(p_cfg.get("panel_channel_id") or 0) == ch_id:
+                    updates["panel_channel_id"] = None
+                    updates["panel_message_id"] = None
+                if int(p_cfg.get("category_id") or 0) == ch_id:
+                    updates["category_id"] = None
+                if int(p_cfg.get("log_channel_id") or 0) == ch_id:
+                    updates["log_channel_id"] = None
+                if updates:
+                    ticket_core.update_ticket_panel(guild_id, pid, **updates)
 
         await asyncio.to_thread(_clean_ticket_channel)
 
@@ -2180,9 +2896,10 @@ class TicketStandaloneCog(commands.Cog):
         role_id = role.id
 
         def _clean_ticket_role():
-            cfg = ticket_core.get_ticket_config(guild_id)
-            if int(cfg.get("staff_role_id") or 0) == role_id:
-                ticket_core.update_ticket_config(guild_id, staff_role_id=None)
+            for p_cfg in ticket_core.list_ticket_panels(guild_id):
+                if int(p_cfg.get("staff_role_id") or 0) == role_id:
+                    pid = str(p_cfg.get("id") or ticket_core.DEFAULT_TICKET_PANEL_ID)
+                    ticket_core.update_ticket_panel(guild_id, pid, staff_role_id=None)
 
         await asyncio.to_thread(_clean_ticket_role)
 

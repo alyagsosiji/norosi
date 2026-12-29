@@ -5858,9 +5858,10 @@ class MasterDashboardView(core.SafeView):
             },
             "admin_ticket": {
                 "title": "🎫 [서버 관리자 전용] 1:1 비공개 문의 티켓 제어판",
-                "desc": "서버의 1:1 문의 티켓 패널을 생성하거나 담당자 역할·카테고리·로그채널·방식·**패널 버튼 이름**을 설정합니다. (일반 상담자/비관리자 담당자는 티켓 채널 내 버튼 또는 `/티켓` 명령어를 이용하세요.)",
+                "desc": "서버에 **여러 개의 1:1 문의 티켓 종류(패널)** — 추가·선택·수정·삭제하고, 각 티켓별 담당자 역할·카테고리·로그채널·방식·**제목·설명·버튼 이름**을 개별 설정합니다. (일반 상담자/비관리자 담당자는 티켓 채널 내 버튼 또는 `/티켓` 명령어를 이용하세요.)",
                 "perm": PERM_ADMIN,
                 "buttons": [
+                    ("티켓 종류 추가·수정·관리", "🗂️", discord.ButtonStyle.primary, self._sub_ticket_panel_manager),
                     ("현재 채널에 티켓패널 생성", "📌", discord.ButtonStyle.success, self._sub_ticket_create_panel),
                     ("커스텀 제목/설명/버튼 패널", "✏️", discord.ButtonStyle.primary, self._sub_ticket_custom_panel),
                     ("담당자·채널·버튼 통합 설정", "⚙️", discord.ButtonStyle.primary, self._sub_ticket_role_config),
@@ -7182,6 +7183,33 @@ class MasterDashboardView(core.SafeView):
                 버튼이름=None,
             )
         else:
+            await core.safe_send_response(interaction, "❌ 티켓 모듈을 찾을 수 없습니다.", ephemeral=True)
+
+    async def _sub_ticket_panel_manager(self, interaction: discord.Interaction):
+        if not await self.check_admin_permission(interaction, action_name="1:1 문의 티켓 관리"):
+            return
+        ticket_cog = self._find_cog_with_attr("ticket_manage_cmd")
+        if ticket_cog:
+            await ticket_cog.ticket_manage_cmd.callback(ticket_cog, interaction)
+            return
+        if not interaction.guild:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        try:
+            from cogs import tickets as _tickets_mod
+            await core.safe_defer(interaction, ephemeral=True)
+            view = _tickets_mod.TicketPanelManagerView(
+                guild_id=interaction.guild.id,
+                author_id=interaction.user.id,
+            )
+            embed = _tickets_mod._build_ticket_manager_embed(
+                interaction.guild.id,
+                view.selected_panel_id,
+                interaction.guild,
+            )
+            sent_msg = await core.send_v2(interaction.followup, embed=embed, view=view, ephemeral=True, wait=True)
+            view.message = sent_msg
+        except Exception:
             await core.safe_send_response(interaction, "❌ 티켓 모듈을 찾을 수 없습니다.", ephemeral=True)
 
     async def _sub_ticket_role_config(self, interaction: discord.Interaction):

@@ -9,12 +9,54 @@ from __future__ import annotations
 import copy
 import datetime
 import io
+import re
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 import core
 
 
 DEFAULT_TICKET_BUTTON_LABEL = "📩 1:1 문의 티켓 열기"
+DEFAULT_TICKET_PANEL_ID = "default"
+DEFAULT_TICKET_PANEL_NAME = "기본 1:1 문의"
+MAX_TICKET_PANELS_PER_GUILD = 20
+
+_PANEL_ID_CLEAN_RE = re.compile(r"[^a-zA-Z0-9_-]+")
+_PANEL_ID_FIELDS = ("panel_channel_id", "panel_message_id", "staff_role_id", "category_id", "log_channel_id")
+_PANEL_FIELDS = (
+    "panel_channel_id",
+    "panel_message_id",
+    "staff_role_id",
+    "category_id",
+    "log_channel_id",
+    "mode",
+    "max_per_user",
+    "panel_title",
+    "panel_desc",
+    "button_label",
+    "updated_at",
+)
+
+
+def normalize_panel_id(panel_id: Optional[str]) -> str:
+    """티켓 패널 ID를 안전한 식별자로 정규화합니다. 비어 있으면 기본 패널 ID를 반환합니다."""
+    if panel_id is None:
+        return DEFAULT_TICKET_PANEL_ID
+    raw = str(panel_id).strip()
+    if not raw or raw == DEFAULT_TICKET_PANEL_ID:
+        return DEFAULT_TICKET_PANEL_ID
+    cleaned = _PANEL_ID_CLEAN_RE.sub("", raw)[:32]
+    return cleaned or DEFAULT_TICKET_PANEL_ID
+
+
+def sanitize_ticket_panel_name(raw: Any, fallback: str = DEFAULT_TICKET_PANEL_NAME) -> str:
+    """티켓 설정(종류) 표시 이름을 공백 정리·40자 상한으로 정규화합니다."""
+    if raw is None:
+        return fallback
+    cleaned = " ".join(str(raw).split()).strip()
+    if not cleaned:
+        return fallback
+    return cleaned[:40]
 
 
 def sanitize_ticket_button_label(raw: Any) -> str:
@@ -46,6 +88,26 @@ DEFAULT_TICKET_CONFIG: Dict[str, Any] = {
 }
 
 
+def sanitize_ticket_panel_title(raw: Any) -> str:
+    """티켓 패널 제목을 정리·120자 상한으로 정규화합니다."""
+    if raw is None:
+        return str(DEFAULT_TICKET_CONFIG["panel_title"])
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return str(DEFAULT_TICKET_CONFIG["panel_title"])
+    return cleaned[:120]
+
+
+def sanitize_ticket_panel_desc(raw: Any) -> str:
+    """티켓 패널 안내 문구를 정리·1500자 상한으로 정규화합니다."""
+    if raw is None:
+        return str(DEFAULT_TICKET_CONFIG["panel_desc"])
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return str(DEFAULT_TICKET_CONFIG["panel_desc"])
+    return cleaned[:1500]
+
+
 def _safe_optional_id(val: Any) -> Optional[int]:
     if val is None or isinstance(val, bool):
         return None
@@ -58,39 +120,252 @@ def _safe_optional_id(val: Any) -> Optional[int]:
     return None
 
 
-def get_ticket_config(guild_id: int | str, data: Optional[dict] = None) -> Dict[str, Any]:
+def _normalize_panel_dict(pid: str, raw: Optional[dict], *, counter: int = 0) -> Dict[str, Any]:
+    norm_id = normalize_panel_id(pid)
+    fallback_name = DEFAULT_TICKET_PANEL_NAME if norm_id == DEFAULT_TICKET_PANEL_ID else f"티켓 {norm_id}"
+    src = raw if isinstance(raw, dict) else {}
+    cfg: Dict[str, Any] = {
+        "id": norm_id,
+        "name": sanitize_ticket_panel_name(src.get("name"), fallback=fallback_name),
+        "created_at": str(src.get("created_at") or ""),
+        "counter": max(0, int(counter or 0)),
+    }
+    for k in _PANEL_FIELDS:
+        if k in src and src[k] is not None:
+            cfg[k] = src[k]
+        else:
+            cfg[k] = copy.deepcopy(DEFAULT_TICKET_CONFIG.get(k))
+    for id_key in _PANEL_ID_FIELDS:
+        cfg[id_key] = _safe_optional_id(cfg.get(id_key))
+    cfg["mode"] = "thread" if cfg.get("mode") == "thread" else "channel"
+    cfg["button_label"] = sanitize_ticket_button_label(cfg.get("button_label"))
+    cfg["panel_title"] = sanitize_ticket_panel_title(cfg.get("panel_title"))
+    cfg["panel_desc"] = sanitize_ticket_panel_desc(cfg.get("panel_desc"))
+    cfg["updated_at"] = str(cfg.get("updated_at") or "")
+    try:
+        raw_max = cfg.get("max_per_user", 2)
+        parsed_max = int(raw_max) if not isinstance(raw_max, bool) else 2
+    except (TypeError, ValueError):
+        parsed_max = 2
+    cfg["max_per_user"] = max(1, min(5, parsed_max or 2))
+    return cfg
+
+
+def _load_guild_ticket_bundle(
+    guild_id: int | str,
+    data: Optional[dict] = None,
+) -> Tuple[int, Dict[str, Dict[str, Any]], str]:
     if data is None:
         data = core.get_cached_data_ro()
     g_key = str(guild_id or 0)
     raw = core.safe_get_dict(data, "ticket_configs", g_key)
-    cfg = copy.deepcopy(DEFAULT_TICKET_CONFIG)
-    if isinstance(raw, dict):
-        for k, v in raw.items():
-            if v is not None:
-                cfg[k] = v
-    for id_key in ("panel_channel_id", "panel_message_id", "staff_role_id", "category_id", "log_channel_id"):
-        cfg[id_key] = _safe_optional_id(cfg.get(id_key))
-    cfg["mode"] = "thread" if cfg.get("mode") == "thread" else "channel"
-    cfg["button_label"] = sanitize_ticket_button_label(cfg.get("button_label"))
+    raw_d = raw if isinstance(raw, dict) else {}
     try:
-        cfg["max_per_user"] = max(1, min(5, int(cfg.get("max_per_user", 2) or 2)))
+        counter = max(0, int(raw_d.get("counter", 0) or 0))
     except (TypeError, ValueError):
-        cfg["max_per_user"] = 2
-    try:
-        cfg["counter"] = max(0, int(cfg.get("counter", 0) or 0))
-    except (TypeError, ValueError):
-        cfg["counter"] = 0
-    return cfg
+        counter = 0
+    root_updated_at = str(raw_d.get("updated_at") or "")
+    raw_panels = raw_d.get("panels") if isinstance(raw_d.get("panels"), dict) else {}
+
+    panels: Dict[str, Dict[str, Any]] = {}
+    if isinstance(raw_panels.get(DEFAULT_TICKET_PANEL_ID), dict):
+        panels[DEFAULT_TICKET_PANEL_ID] = _normalize_panel_dict(
+            DEFAULT_TICKET_PANEL_ID,
+            raw_panels.get(DEFAULT_TICKET_PANEL_ID),
+            counter=counter,
+        )
+    else:
+        legacy_src = {k: raw_d.get(k) for k in _PANEL_FIELDS if k in raw_d}
+        if "name" in raw_d:
+            legacy_src["name"] = raw_d.get("name")
+        if "created_at" in raw_d:
+            legacy_src["created_at"] = raw_d.get("created_at")
+        panels[DEFAULT_TICKET_PANEL_ID] = _normalize_panel_dict(
+            DEFAULT_TICKET_PANEL_ID,
+            legacy_src,
+            counter=counter,
+        )
+
+    for raw_pid, p_val in raw_panels.items():
+        if len(panels) >= MAX_TICKET_PANELS_PER_GUILD:
+            break
+        norm_pid = normalize_panel_id(raw_pid)
+        if norm_pid == DEFAULT_TICKET_PANEL_ID or not isinstance(p_val, dict):
+            continue
+        panels[norm_pid] = _normalize_panel_dict(norm_pid, p_val, counter=counter)
+
+    return counter, panels, root_updated_at
 
 
-def update_ticket_config(guild_id: int | str, **updates) -> Dict[str, Any]:
+def _save_guild_ticket_bundle(
+    t_cfgs: dict,
+    g_key: str,
+    counter: int,
+    panels: Dict[str, Dict[str, Any]],
+    now_s: str,
+) -> None:
+    default_p = panels.get(DEFAULT_TICKET_PANEL_ID) or _normalize_panel_dict(DEFAULT_TICKET_PANEL_ID, {}, counter=counter)
+    stored_panels: Dict[str, Dict[str, Any]] = {}
+    for pid, p_cfg in panels.items():
+        norm_pid = normalize_panel_id(pid)
+        clean_p = {k: v for k, v in p_cfg.items() if k != "counter"}
+        clean_p["id"] = norm_pid
+        stored_panels[norm_pid] = clean_p
+
+    root: Dict[str, Any] = {}
+    for k in _PANEL_FIELDS:
+        root[k] = copy.deepcopy(default_p.get(k))
+    root["counter"] = max(0, int(counter or 0))
+    root["updated_at"] = now_s
+    root["panels"] = stored_panels
+    t_cfgs[g_key] = root
+
+
+def list_ticket_panels(guild_id: int | str, data: Optional[dict] = None) -> List[Dict[str, Any]]:
+    counter, panels, _ = _load_guild_ticket_bundle(guild_id, data=data)
+    items: List[Dict[str, Any]] = []
+    if DEFAULT_TICKET_PANEL_ID in panels:
+        d_copy = copy.deepcopy(panels[DEFAULT_TICKET_PANEL_ID])
+        d_copy["counter"] = counter
+        items.append(d_copy)
+    extras = [
+        copy.deepcopy(p)
+        for pid, p in panels.items()
+        if pid != DEFAULT_TICKET_PANEL_ID
+    ]
+    extras.sort(key=lambda p: (str(p.get("created_at") or ""), str(p.get("id") or "")))
+    for p in extras:
+        p["counter"] = counter
+        items.append(p)
+    return items
+
+
+def ticket_panel_exists(
+    guild_id: int | str,
+    panel_id: Optional[str],
+    data: Optional[dict] = None,
+) -> bool:
+    norm_id = normalize_panel_id(panel_id)
+    if norm_id == DEFAULT_TICKET_PANEL_ID:
+        return True
+    _, panels, _ = _load_guild_ticket_bundle(guild_id, data=data)
+    return norm_id in panels
+
+
+def get_ticket_panel(
+    guild_id: int | str,
+    panel_id: Optional[str] = None,
+    data: Optional[dict] = None,
+) -> Dict[str, Any]:
+    counter, panels, _ = _load_guild_ticket_bundle(guild_id, data=data)
+    norm_id = normalize_panel_id(panel_id)
+    chosen = panels.get(norm_id) or panels.get(DEFAULT_TICKET_PANEL_ID)
+    if chosen is None:
+        chosen = _normalize_panel_dict(DEFAULT_TICKET_PANEL_ID, {}, counter=counter)
+    res = copy.deepcopy(chosen)
+    res["counter"] = counter
+    return res
+
+
+def get_ticket_config(
+    guild_id: int | str,
+    data: Optional[dict] = None,
+    panel_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    return get_ticket_panel(guild_id, panel_id=panel_id, data=data)
+
+
+def get_all_staff_role_ids(guild_id: int | str, data: Optional[dict] = None) -> List[int]:
+    _, panels, _ = _load_guild_ticket_bundle(guild_id, data=data)
+    seen: set[int] = set()
+    result: List[int] = []
+    for p in panels.values():
+        rid = _safe_optional_id(p.get("staff_role_id"))
+        if rid and rid not in seen:
+            seen.add(rid)
+            result.append(rid)
+    return result
+
+
+def create_ticket_panel(
+    guild_id: int | str,
+    *,
+    name: str,
+    panel_title: Optional[str] = None,
+    panel_desc: Optional[str] = None,
+    button_label: Optional[str] = None,
+    panel_channel_id: Any = None,
+    staff_role_id: Any = None,
+    category_id: Any = None,
+    log_channel_id: Any = None,
+    mode: str = "channel",
+    max_per_user: int = 2,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
     g_key = str(guild_id or 0)
     with core._DATA_LOCK:
         data = core.load_data()
         t_cfgs = core.ensure_dict_path(data, "ticket_configs")
-        cur = get_ticket_config(g_key, data=data)
+        counter, panels, _ = _load_guild_ticket_bundle(g_key, data=data)
+        if len(panels) >= MAX_TICKET_PANELS_PER_GUILD:
+            return (
+                False,
+                f"⚠️ 한 서버에는 최대 `{MAX_TICKET_PANELS_PER_GUILD}개`의 티켓 설정만 등록할 수 있습니다.",
+                None,
+            )
+        pid = f"p_{uuid.uuid4().hex[:8]}"
+        while pid in panels:
+            pid = f"p_{uuid.uuid4().hex[:8]}"
+        now_s = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S")
+        clean_name = sanitize_ticket_panel_name(name, fallback=f"티켓 {len(panels) + 1}")
+        raw_new = {
+            "id": pid,
+            "name": clean_name,
+            "panel_title": sanitize_ticket_panel_title(panel_title if panel_title is not None else clean_name),
+            "panel_desc": sanitize_ticket_panel_desc(panel_desc),
+            "button_label": sanitize_ticket_button_label(button_label),
+            "panel_channel_id": _safe_optional_id(panel_channel_id),
+            "panel_message_id": None,
+            "staff_role_id": _safe_optional_id(staff_role_id),
+            "category_id": _safe_optional_id(category_id),
+            "log_channel_id": _safe_optional_id(log_channel_id),
+            "mode": "thread" if mode == "thread" else "channel",
+            "max_per_user": max_per_user,
+            "created_at": now_s,
+            "updated_at": now_s,
+        }
+        panel_cfg = _normalize_panel_dict(pid, raw_new, counter=counter)
+        panels[pid] = panel_cfg
+        _save_guild_ticket_bundle(t_cfgs, g_key, counter, panels, now_s)
+        core.save_data(data)
+        res = copy.deepcopy(panel_cfg)
+        res["counter"] = counter
+        return True, f"✅ `{res['name']}` 티켓 설정을 추가했습니다.", res
+
+
+def update_ticket_panel(
+    guild_id: int | str,
+    panel_id: Optional[str] = None,
+    **updates,
+) -> Dict[str, Any]:
+    g_key = str(guild_id or 0)
+    with core._DATA_LOCK:
+        data = core.load_data()
+        t_cfgs = core.ensure_dict_path(data, "ticket_configs")
+        counter, panels, _ = _load_guild_ticket_bundle(g_key, data=data)
+        norm_pid = normalize_panel_id(panel_id)
+        if norm_pid not in panels:
+            norm_pid = DEFAULT_TICKET_PANEL_ID
+        cur = copy.deepcopy(panels[norm_pid])
         for k, v in updates.items():
-            if k in DEFAULT_TICKET_CONFIG:
+            if k == "counter":
+                try:
+                    counter = max(0, int(v or 0))
+                except (TypeError, ValueError):
+                    pass
+            elif k == "name":
+                fallback_name = DEFAULT_TICKET_PANEL_NAME if norm_pid == DEFAULT_TICKET_PANEL_ID else cur.get("name") or f"티켓 {norm_pid}"
+                cur["name"] = sanitize_ticket_panel_name(v, fallback=fallback_name)
+            elif k in _PANEL_FIELDS and k != "updated_at":
                 if k == "mode":
                     cur[k] = "thread" if v == "thread" else "channel"
                 elif k == "max_per_user":
@@ -99,40 +374,99 @@ def update_ticket_config(guild_id: int | str, **updates) -> Dict[str, Any]:
                     except (TypeError, ValueError):
                         parsed_max = 2
                     cur[k] = max(1, min(5, parsed_max or 2))
-                elif k in ("panel_channel_id", "panel_message_id", "staff_role_id", "category_id", "log_channel_id"):
+                elif k in _PANEL_ID_FIELDS:
                     cur[k] = _safe_optional_id(v)
                 elif k == "button_label":
                     cur[k] = sanitize_ticket_button_label(v)
+                elif k == "panel_title":
+                    cur[k] = sanitize_ticket_panel_title(v)
+                elif k == "panel_desc":
+                    cur[k] = sanitize_ticket_panel_desc(v)
                 else:
                     cur[k] = v
-        cur["updated_at"] = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S")
-        t_cfgs[g_key] = cur
+        now_s = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S")
+        cur["updated_at"] = now_s
+        cur["counter"] = counter
+        panels[norm_pid] = cur
+        _save_guild_ticket_bundle(t_cfgs, g_key, counter, panels, now_s)
         core.save_data(data)
-        return copy.deepcopy(cur)
+        res = copy.deepcopy(cur)
+        res["counter"] = counter
+        return res
 
 
-def count_user_open_tickets(guild_id: int | str, user_id: int | str, data: Optional[dict] = None) -> int:
+def update_ticket_config(
+    guild_id: int | str,
+    panel_id: Optional[str] = None,
+    **updates,
+) -> Dict[str, Any]:
+    return update_ticket_panel(guild_id, panel_id=panel_id, **updates)
+
+
+def delete_ticket_panel(
+    guild_id: int | str,
+    panel_id: str,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    norm_pid = normalize_panel_id(panel_id)
+    if norm_pid == DEFAULT_TICKET_PANEL_ID:
+        return False, "⚠️ 기본 티켓 설정은 삭제할 수 없습니다. 내용 수정 기능을 이용해 주세요.", None
+    g_key = str(guild_id or 0)
+    with core._DATA_LOCK:
+        data = core.load_data()
+        t_cfgs = core.ensure_dict_path(data, "ticket_configs")
+        counter, panels, _ = _load_guild_ticket_bundle(g_key, data=data)
+        removed = panels.pop(norm_pid, None)
+        if not isinstance(removed, dict):
+            return False, "❌ 해당 티켓 설정을 찾을 수 없습니다.", None
+        now_s = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S")
+        _save_guild_ticket_bundle(t_cfgs, g_key, counter, panels, now_s)
+        core.save_data(data)
+        return True, f"🗑️ `{removed.get('name', norm_pid)}` 티켓 설정을 삭제했습니다.", copy.deepcopy(removed)
+
+
+def count_user_open_tickets(
+    guild_id: int | str,
+    user_id: int | str,
+    data: Optional[dict] = None,
+    panel_id: Optional[str] = None,
+) -> int:
     if data is None:
         data = core.get_cached_data_ro()
     g_key = str(guild_id or 0)
     u_id = int(user_id)
     g_tickets = core.safe_get_dict(data, "tickets", g_key)
+    target_pid = normalize_panel_id(panel_id) if panel_id is not None else None
     cnt = 0
     for rec in g_tickets.values():
-        if isinstance(rec, dict) and rec.get("status") == "open" and int(rec.get("opener_id", 0) or 0) == u_id:
-            cnt += 1
+        if not (isinstance(rec, dict) and rec.get("status") == "open" and int(rec.get("opener_id", 0) or 0) == u_id):
+            continue
+        if target_pid is not None and normalize_panel_id(rec.get("panel_id")) != target_pid:
+            continue
+        cnt += 1
     return cnt
 
 
-def can_open_ticket(guild_id: int | str, user_id: int | str) -> Tuple[bool, str, Dict[str, Any]]:
+def can_open_ticket(
+    guild_id: int | str,
+    user_id: int | str,
+    panel_id: Optional[str] = None,
+) -> Tuple[bool, str, Dict[str, Any]]:
     data = core.get_cached_data_ro()
-    cfg = get_ticket_config(guild_id, data=data)
-    open_cnt = count_user_open_tickets(guild_id, user_id, data=data)
-    limit = int(cfg["max_per_user"])
-    if open_cnt >= limit:
+    req_pid = normalize_panel_id(panel_id) if panel_id is not None else DEFAULT_TICKET_PANEL_ID
+    if req_pid != DEFAULT_TICKET_PANEL_ID and not ticket_panel_exists(guild_id, req_pid, data=data):
         return (
             False,
-            f"⚠️ 현재 열려 있는 티켓이 이미 `{open_cnt}/{limit}개`입니다. 기존 티켓을 닫은 뒤 새로 열어주세요!",
+            "⚠️ 이 티켓 패널은 삭제되었거나 더 이상 사용할 수 없습니다. 서버 관리자에게 문의해 주세요.",
+            get_ticket_config(guild_id, data=data),
+        )
+    cfg = get_ticket_panel(guild_id, panel_id=req_pid, data=data)
+    open_cnt = count_user_open_tickets(guild_id, user_id, data=data, panel_id=cfg["id"])
+    limit = int(cfg["max_per_user"])
+    if open_cnt >= limit:
+        p_label = str(cfg.get("name") or DEFAULT_TICKET_PANEL_NAME).replace("`", "")
+        return (
+            False,
+            f"⚠️ **`{p_label}`** — 현재 열려 있는 티켓이 이미 `{open_cnt}/{limit}개`입니다. 기존 티켓을 닫은 뒤 새로 열어주세요!",
             cfg,
         )
     return True, "", cfg
@@ -143,10 +477,9 @@ def reserve_next_ticket_number(guild_id: int | str) -> int:
     with core._DATA_LOCK:
         data = core.load_data()
         t_cfgs = core.ensure_dict_path(data, "ticket_configs")
-        cur = get_ticket_config(g_key, data=data)
-        nxt = int(cur.get("counter", 0)) + 1
-        cur["counter"] = nxt
-        t_cfgs[g_key] = cur
+        counter, panels, root_updated_at = _load_guild_ticket_bundle(g_key, data=data)
+        nxt = int(counter) + 1
+        _save_guild_ticket_bundle(t_cfgs, g_key, nxt, panels, root_updated_at)
         core.save_data(data)
         return nxt
 
@@ -157,10 +490,9 @@ def rollback_ticket_number(guild_id: int | str, expected_no: int) -> None:
     with core._DATA_LOCK:
         data = core.load_data()
         t_cfgs = core.ensure_dict_path(data, "ticket_configs")
-        cur = get_ticket_config(g_key, data=data)
-        if int(cur.get("counter", 0) or 0) == int(expected_no):
-            cur["counter"] = max(0, int(expected_no) - 1)
-            t_cfgs[g_key] = cur
+        counter, panels, root_updated_at = _load_guild_ticket_bundle(g_key, data=data)
+        if int(counter) == int(expected_no):
+            _save_guild_ticket_bundle(t_cfgs, g_key, max(0, int(expected_no) - 1), panels, root_updated_at)
             core.save_data(data)
 
 
@@ -192,6 +524,8 @@ def register_ticket(
     staff_ping_text: str = "",
     image_filenames: Optional[List[str]] = None,
     file_filenames: Optional[List[str]] = None,
+    panel_id: str = DEFAULT_TICKET_PANEL_ID,
+    panel_name: str = "",
 ) -> Dict[str, Any]:
     g_key = str(guild_id or 0)
     c_key = str(channel_id)
@@ -218,6 +552,8 @@ def register_ticket(
         "staff_ping_text": str(staff_ping_text or "").strip()[:200],
         "image_filenames": [str(x) for x in (image_filenames or []) if x][:10],
         "file_filenames": [str(x) for x in (file_filenames or []) if x][:3],
+        "panel_id": normalize_panel_id(panel_id),
+        "panel_name": sanitize_ticket_panel_name(panel_name, fallback="") if panel_name else "",
     }
     with core._DATA_LOCK:
         data = core.load_data()
@@ -373,6 +709,10 @@ def format_ticket_transcript(
         f"norosi 1:1 문의 티켓 대화 기록 (Ticket #{tno:04d})",
         "================================================================",
         f"서버명     : {guild_name} (ID: {ticket_rec.get('guild_id')})",
+    ]
+    if ticket_rec.get("panel_name"):
+        lines.append(f"티켓 종류  : {ticket_rec.get('panel_name')}")
+    lines.extend([
         f"제목       : {ticket_rec.get('subject', '-')}",
         f"개설자     : {ticket_rec.get('opener_name', '-')} (ID: {ticket_rec.get('opener_id')})",
         f"담당자     : {ticket_rec.get('claimed_name') or '미지정'}",
@@ -383,7 +723,7 @@ def format_ticket_transcript(
         f"총 메시지 수: {len(messages)}개" + (" (상한 도달로 일부 이후 메시지 생략됨)" if truncated else ""),
         "================================================================",
         "",
-    ]
+    ])
     if truncated:
         lines.append(f"⚠️ [안내] 채널 메시지가 최대 수집 한도({len(messages)}개)를 초과하여 이후 메시지는 생략되었습니다.")
         lines.append("")

@@ -18063,6 +18063,7 @@ GUILD_FEATURE_CATALOG: list[dict] = [
         "default_on": True,
         "callbacks": [
             "_act_admin_ticket_hub",
+            "_sub_ticket_panel_manager",
             "_sub_ticket_create_panel",
             "_sub_ticket_custom_panel",
             "_sub_ticket_role_config",

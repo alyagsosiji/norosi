@@ -1593,6 +1593,18 @@ class NorosiBot(commands.Bot):
             except Exception as e:
                 print(f"⚠️ [반응역할 폴백 예외] {e}", flush=True)
 
+        # 1b. 다중 1:1 문의 티켓 패널 버튼 (norosi:TicketPanelView:open_ticket[:panel_id])
+        if custom_id == "norosi:TicketPanelView:open_ticket" or custom_id.startswith("norosi:TicketPanelView:open_ticket:"):
+            try:
+                from cogs.tickets import _handle_open_ticket_click
+                pid = custom_id.split(":", 3)[3].strip() if custom_id.count(":") >= 3 else "default"
+                if interaction.response.is_done():
+                    return
+                await _handle_open_ticket_click(interaction, panel_id=pid or "default")
+                return
+            except Exception as e:
+                print(f"⚠️ [티켓 패널 폴백 예외] {e}", flush=True)
+
         # 2. 레거시/단축 프리픽스 정규화 및 결정론적 커스텀 ID 패턴: norosi:{ViewClassName}:{item_name}
         orig_custom_id = custom_id
         for pfx, v_cls_name in _LEGACY_PREFIX_VIEW_MAP.items():

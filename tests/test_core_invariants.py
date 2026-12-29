@@ -13118,6 +13118,263 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
         self.assertFalse(player.stay_247)
         mock_clear.assert_called_once_with(424242)
 
+    def test_multi_ticket_panels_crud_live_edit_routing_and_cleanup(self):
+        import types
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import discord
+        import bot as bot_mod
+        import core
+        import ticket_core
+        from cogs import tickets as tickets_cog
+
+        cleanup = TestFishingBanners._setup_temp_env(self)
+        try:
+            # 1) Legacy single-panel config auto-migrates transparently to "default"
+            d = core.load_data()
+            d["ticket_configs"] = {
+                "100": {
+                    "panel_channel_id": 501,
+                    "panel_message_id": 601,
+                    "staff_role_id": 701,
+                    "category_id": 801,
+                    "log_channel_id": 901,
+                    "mode": "channel",
+                    "max_per_user": 1,
+                    "counter": 5,
+                    "panel_title": "레거시 문의",
+                    "panel_desc": "기존 안내 문구",
+                    "button_label": "레거시 열기",
+                    "updated_at": "2026-12-20 10:00:00",
+                }
+            }
+            core.save_data(d)
+
+            def_cfg = ticket_core.get_ticket_config(100)
+            self.assertEqual(def_cfg["id"], ticket_core.DEFAULT_TICKET_PANEL_ID)
+            self.assertEqual(def_cfg["panel_title"], "레거시 문의")
+            self.assertEqual(def_cfg["staff_role_id"], 701)
+            self.assertEqual(def_cfg["counter"], 5)
+
+            ticket_core.update_ticket_config(100, button_label="기본 문의 버튼")
+            self.assertEqual(ticket_core.get_ticket_config(100)["button_label"], "기본 문의 버튼")
+            raw_root = core.load_data()["ticket_configs"]["100"]
+            self.assertEqual(raw_root["button_label"], "기본 문의 버튼")
+            self.assertIn("default", raw_root["panels"])
+
+            # 2) Create multiple independent panels and enforce max cap (20)
+            ok2, _, p2 = ticket_core.create_ticket_panel(
+                100,
+                name="신고 제보",
+                panel_title="🚨 신고 센터",
+                panel_desc="신고 내용을 작성해 주세요.",
+                button_label="🚨 신고하기",
+                panel_channel_id=502,
+                staff_role_id=702,
+                category_id=802,
+                log_channel_id=902,
+                mode="thread",
+                max_per_user=2,
+            )
+            self.assertTrue(ok2)
+            self.assertIsNotNone(p2)
+            ok3, _, p3 = ticket_core.create_ticket_panel(
+                100,
+                name="제휴 문의",
+                panel_title="🤝 제휴 안내",
+                panel_desc="제휴 제안 내용을 적어주세요.",
+                button_label="🤝 제휴 문의",
+                panel_channel_id=503,
+                staff_role_id=703,
+                category_id=803,
+                log_channel_id=903,
+                mode="channel",
+                max_per_user=3,
+            )
+            self.assertTrue(ok3)
+            self.assertEqual(len(ticket_core.list_ticket_panels(100)), 3)
+
+            # Fill up to MAX_TICKET_PANELS_PER_GUILD (20) and verify cap rejection
+            for i in range(ticket_core.MAX_TICKET_PANELS_PER_GUILD - 3):
+                ok_x, _, px = ticket_core.create_ticket_panel(100, name=f"추가{i}")
+                self.assertTrue(ok_x)
+                self.assertIsNotNone(px)
+            self.assertEqual(len(ticket_core.list_ticket_panels(100)), ticket_core.MAX_TICKET_PANELS_PER_GUILD)
+            ok_over, _, p_over = ticket_core.create_ticket_panel(100, name="초과")
+            self.assertFalse(ok_over)
+            self.assertIsNone(p_over)
+            # Clean extra dummy panels back to 3 (default, p2, p3)
+            for p_extra in ticket_core.list_ticket_panels(100):
+                if p_extra["id"] not in ("default", p2["id"], p3["id"]):
+                    ok_del, _, _ = ticket_core.delete_ticket_panel(100, p_extra["id"])
+                    self.assertTrue(ok_del)
+            self.assertEqual(len(ticket_core.list_ticket_panels(100)), 3)
+
+            # 3) reserve/rollback preserve panels & keep monotonic guild counter
+            n1 = ticket_core.reserve_next_ticket_number(100)
+            self.assertEqual(n1, 6)
+            self.assertEqual(len(ticket_core.list_ticket_panels(100)), 3)
+            ticket_core.rollback_ticket_number(100, 6)
+            self.assertEqual(ticket_core.get_ticket_config(100)["counter"], 5)
+            self.assertEqual(len(ticket_core.list_ticket_panels(100)), 3)
+            n2 = ticket_core.reserve_next_ticket_number(100)
+            self.assertEqual(n2, 6)
+
+            # 4) Per-panel max_per_user isolation & deleted panel rejection
+            ticket_core.register_ticket(
+                100, 1001, 200, "유저", "기본문의", "본문",
+                ticket_no=n2, panel_id="default", panel_name="기본 1:1 문의",
+            )
+            allowed_def, _, _ = ticket_core.can_open_ticket(100, 200, panel_id="default")
+            allowed_p2, _, _ = ticket_core.can_open_ticket(100, 200, panel_id=p2["id"])
+            allowed_deleted, msg_deleted, _ = ticket_core.can_open_ticket(100, 200, panel_id="p_missing")
+            self.assertFalse(allowed_def)
+            self.assertTrue(allowed_p2)
+            self.assertFalse(allowed_deleted)
+            self.assertIn("삭제", msg_deleted)
+            # Legacy zero-panel_id count stays total open count across panels
+            self.assertEqual(ticket_core.count_user_open_tickets(100, 200), 1)
+            self.assertEqual(ticket_core.count_user_open_tickets(100, 200, panel_id=p2["id"]), 0)
+
+            # 5) custom_id stays legacy for default, deterministic suffix for extra panels
+            pv_def = tickets_cog.TicketPanelV2View(panel_id="default")
+            pv_p2 = tickets_cog.TicketPanelV2View(panel_id=p2["id"], panel_name=p2["name"])
+            self.assertEqual(pv_def.btn_open_ticket.custom_id, "norosi:TicketPanelView:open_ticket")
+            self.assertEqual(pv_p2.btn_open_ticket.custom_id, f"norosi:TicketPanelView:open_ticket:{p2['id']}")
+
+            # 6) SafeView reconstruction in guild & DM contexts + delete protection
+            sample_user = types.SimpleNamespace(id=101, display_name="관리자", name="admin", mention="<@101>")
+            sample_guild = types.SimpleNamespace(id=100, name="테스트서버", icon=None, get_channel=lambda _cid: None, get_role=lambda _rid: None)
+            inter_guild = types.SimpleNamespace(user=sample_user, guild=sample_guild, guild_id=100, channel=None, channel_id=0, client=MagicMock(), message=None, data={})
+            inter_dm = types.SimpleNamespace(user=sample_user, guild=None, guild_id=None, channel=None, channel_id=0, client=MagicMock(), message=None, data={})
+            for cls in (tickets_cog.TicketPanelManagerView, tickets_cog.TicketPanelDeleteConfirmView):
+                self.assertIsNotNone(core.reconstruct_safe_view(cls, inter_guild))
+                self.assertIsNotNone(core.reconstruct_safe_view(cls, inter_dm))
+            ok_del_def, _, _ = ticket_core.delete_ticket_panel(100, "default")
+            self.assertFalse(ok_del_def)
+
+            async def _run():
+                # 6b) bot.py restart fallback routes custom panel_id
+                test_bot = bot_mod.NorosiBot()
+                inter_fb = types.SimpleNamespace(
+                    data={"custom_id": f"norosi:TicketPanelView:open_ticket:{p2['id']}", "component_type": 2},
+                    message=types.SimpleNamespace(id=1, embeds=[], components=[]),
+                    user=sample_user,
+                    guild=sample_guild,
+                    guild_id=100,
+                    channel=None,
+                    response=types.SimpleNamespace(is_done=lambda: False, send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                with patch.object(tickets_cog, "_handle_open_ticket_click", new=AsyncMock()) as mocked_open:
+                    await test_bot.handle_persistent_button_fallback(inter_fb)
+                    mocked_open.assert_awaited_once_with(inter_fb, panel_id=p2["id"])
+
+                # 7) TicketPanelEditModal creates panel & live-edits posted V2 panel
+                mgr_view = tickets_cog.TicketPanelManagerView(guild_id=100, author_id=101)
+                mgr_view.message = types.SimpleNamespace(edit=AsyncMock())
+                create_modal = tickets_cog.TicketPanelEditModal(guild_id=100, is_create=True, manager_view=mgr_view)
+                create_modal.panel_name._value = "버그 제보"
+                create_modal.panel_title._value = "🛠️ 버그 제보 센터"
+                create_modal.panel_desc._value = "재현 방법을 적어주세요."
+                create_modal.button_label._value = "🛠️ 버그 제보"
+                inter_m = types.SimpleNamespace(
+                    guild=sample_guild,
+                    guild_id=100,
+                    user=sample_user,
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await create_modal.on_submit(inter_m)
+                created_id = mgr_view.selected_panel_id
+                self.assertNotIn(created_id, ("default", p2["id"], p3["id"]))
+                self.assertEqual(ticket_core.get_ticket_panel(100, created_id)["name"], "버그 제보")
+
+                ticket_core.update_ticket_panel(100, p2["id"], panel_channel_id=502, panel_message_id=602)
+                v2_edit = AsyncMock()
+                v2_msg = types.SimpleNamespace(id=602, flags=types.SimpleNamespace(is_components_v2=True), edit=v2_edit)
+                ch502 = types.SimpleNamespace(id=502, fetch_message=AsyncMock(return_value=v2_msg))
+                guild_live = types.SimpleNamespace(
+                    id=100,
+                    name="테스트서버",
+                    icon=None,
+                    get_channel=lambda cid: ch502 if cid == 502 else None,
+                    get_role=lambda _rid: None,
+                )
+                edit_modal = tickets_cog.TicketPanelEditModal(guild_id=100, panel_id=p2["id"], is_create=False, manager_view=mgr_view)
+                edit_modal.panel_name._value = "긴급 신고"
+                edit_modal.panel_title._value = "🚨 긴급 신고 센터"
+                edit_modal.panel_desc._value = "수정된 안내 문구"
+                edit_modal.button_label._value = "🚨 긴급 접수"
+                inter_edit = types.SimpleNamespace(
+                    guild=guild_live,
+                    guild_id=100,
+                    user=sample_user,
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                await edit_modal.on_submit(inter_edit)
+                updated_p2 = ticket_core.get_ticket_panel(100, p2["id"])
+                self.assertEqual(updated_p2["name"], "긴급 신고")
+                self.assertEqual(updated_p2["panel_title"], "🚨 긴급 신고 센터")
+                self.assertEqual(updated_p2["button_label"], "🚨 긴급 접수")
+                v2_edit.assert_awaited_once()
+                edited_view = v2_edit.call_args.kwargs["view"]
+                self.assertIsInstance(edited_view, tickets_cog.TicketPanelV2View)
+                self.assertEqual(edited_view.btn_open_ticket.label, "🚨 긴급 접수")
+                self.assertEqual(edited_view.btn_open_ticket.custom_id, f"norosi:TicketPanelView:open_ticket:{p2['id']}")
+
+                # 8) Staff isolation & per-panel close transcript log channel
+                rec_p2 = ticket_core.register_ticket(
+                    100, 1002, 200, "유저", "신고합니다", "상세내용",
+                    ticket_no=7, panel_id=p2["id"], panel_name="긴급 신고",
+                )
+                m_staff_def = types.SimpleNamespace(id=301, roles=[types.SimpleNamespace(id=701)], guild_permissions=discord.Permissions.none())
+                m_staff_p2 = types.SimpleNamespace(id=302, roles=[types.SimpleNamespace(id=702)], guild_permissions=discord.Permissions.none())
+                self.assertFalse(tickets_cog._is_ticket_staff(m_staff_def, 100, None, rec_p2))
+                self.assertTrue(tickets_cog._is_ticket_staff(m_staff_p2, 100, None, rec_p2))
+                self.assertTrue(tickets_cog._is_ticket_staff(m_staff_def, 100, None))
+                self.assertTrue(tickets_cog._is_ticket_staff(m_staff_p2, 100, None))
+
+                log902 = types.SimpleNamespace(id=902, send=AsyncMock())
+                log901 = types.SimpleNamespace(id=901, send=AsyncMock())
+                guild_close = types.SimpleNamespace(
+                    id=100,
+                    name="테스트서버",
+                    filesize_limit=10 * 1024 * 1024,
+                    get_channel=lambda cid: log902 if cid == 902 else (log901 if cid == 901 else None),
+                    get_member=lambda _uid: None,
+                )
+                async def _empty_history(**_kw):
+                    if False:
+                        yield None
+                ch_tkt = types.SimpleNamespace(id=1002, name="ticket-0007", history=_empty_history)
+                actor = types.SimpleNamespace(id=302, display_name="신고담당", name="staff2", mention="<@302>", roles=[types.SimpleNamespace(id=702)], guild_permissions=discord.Permissions.none())
+                ok_close, _, _, txt_file = await tickets_cog._perform_close_ticket(guild_close, ch_tkt, actor)
+                self.assertTrue(ok_close)
+                log902.send.assert_awaited_once()
+                log901.send.assert_not_awaited()
+                transcript_txt = txt_file.fp.read().decode("utf-8")
+                self.assertIn("티켓 종류  : 긴급 신고", transcript_txt)
+
+                # Deleting non-default panel preserves existing ticket records
+                ok_del_p2, _, _ = ticket_core.delete_ticket_panel(100, p2["id"])
+                self.assertTrue(ok_del_p2)
+                self.assertIsNotNone(ticket_core.get_ticket(100, 1002))
+
+                # 9) TicketStandaloneCog cleanup removes deleted channel/role across ALL panels
+                st_cog = tickets_cog.TicketStandaloneCog(types.SimpleNamespace())
+                await st_cog.on_guild_channel_delete(types.SimpleNamespace(id=503, guild=guild_close))
+                await st_cog.on_guild_role_delete(types.SimpleNamespace(id=703, guild=guild_close))
+                p3_after = ticket_core.get_ticket_panel(100, p3["id"])
+                self.assertIsNone(p3_after["panel_channel_id"])
+                self.assertIsNone(p3_after["staff_role_id"])
+                self.assertEqual(ticket_core.get_ticket_panel(100, "default")["staff_role_id"], 701)
+
+            import asyncio
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()
