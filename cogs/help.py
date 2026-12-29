@@ -1187,12 +1187,12 @@ COMMAND_CATALOG: List[Dict[str, Any]] = [
     {
         "category": "tickets",
         "cat_label": "🎫 티켓 & 임시음성방 & 보안",
-        "name": "/티켓 닫기",
+        "name": "/티켓닫기",
         "perm": "user",
         "settings_path": "⚙️ 고급 1p > 🎫 1:1 문의티켓 설정",
-        "desc": "진행 중인 1:1 문의 티켓을 종료하고 UTF-8 `.txt` 대화 기록을 보존합니다 (상담자·담당자 모두 닫기 가능 / 티켓 삭제·다시열기·멤버추가·제거·목록은 담당자 전용)",
+        "desc": "활성화된(진행 중인) 1:1 문의 티켓 채널에서만 실행 가능하며, 티켓을 종료하고 UTF-8 `.txt` 대화 기록을 보존합니다 (상담자·담당자 모두 닫기 가능 / 삭제·다시열기·멤버추가·제거·목록은 담당자 전용)",
         "params": "사유: [종료 사유(선택)]",
-        "example": "/티켓 닫기",
+        "example": "/티켓닫기",
         "source": "cogs/tickets.py",
     },
     {
@@ -1823,7 +1823,7 @@ CATEGORY_DROPDOWN_OPTIONS = [
 
 
 _CORE_SLASH_DISPLAY_SET = frozenset({
-    "/설정", "/도움말", "/출석체크", "/랭크", "/건의", "/후원", "/초대", "/약관", "/데이터삭제", "/서버데이터삭제"
+    "/설정", "/도움말", "/출석체크", "/랭크", "/티켓닫기", "/건의", "/후원", "/초대", "/약관", "/데이터삭제", "/서버데이터삭제"
 })
 _RE_HELP_PERM_PREFIX = re.compile(r"^\[(?:서버\s*관리자|봇\s*주인(?:\s*전용)?)\]\s*")
 
@@ -1904,7 +1904,7 @@ def build_help_embed(
         desc_lines = [
             header_links,
             "",
-            "### ⚙️ 핵심 명령어 10종: `/설정` · `/출석체크` · `/랭크` · `/도움말` · `/건의` · `/초대` · `/후원` · `/약관` · `/데이터삭제` · `/서버데이터삭제`",
+            "### ⚙️ 핵심 명령어 11종: `/설정` · `/출석체크` · `/랭크` · `/티켓닫기` · `/도움말` · `/건의` · `/초대` · `/후원` · `/약관` · `/데이터삭제` · `/서버데이터삭제`",
             "> 그 외 기능은 `/설정`에서 바로 실행할 수 있습니다.",
             f"• **`👤 일반` ({user_cnt}종)** — 출석 · 가챠 · 낚시 · 농장 · 음악 · 내 보관함",
             f"• **`🛡️ 관리자` ({admin_cnt}종)** — 역할 · 공지 · 티켓 · **D-Day 채널** · 보안 · 로그",
@@ -1917,23 +1917,26 @@ def build_help_embed(
             timestamp=datetime.datetime.now(core.KST),
         )
 
-        for cat_key, cat_title, cat_summary in CATEGORY_META:
-            cat_items = [c for c in COMMAND_CATALOG if c["category"] == cat_key]
-            u_c = sum(1 for c in cat_items if c.get("perm") == "user")
-            a_c = sum(1 for c in cat_items if c.get("perm") == "admin")
-            o_c = sum(1 for c in cat_items if c.get("perm") == "owner")
-            badge_parts = []
-            if u_c:
-                badge_parts.append(f"`👤{u_c}`")
-            if a_c:
-                badge_parts.append(f"`🛡️{a_c}`")
-            if o_c:
-                badge_parts.append(f"`👑{o_c}`")
-            badge_str = " ".join(badge_parts)
-
+        _PILLAR_GROUPS = (
+            ("🌐 일반 기능", ("dday", "music", "stats", "games")),
+            ("⚙️ 서버 관리 · 고급", ("admin", "tickets")),
+            ("🎮 미니게임 · 수집", ("cards", "genshin", "hsr", "fishing", "life", "other_life")),
+            ("👤 개인 · 경제", ("economy",)),
+        )
+        cat_meta_map = {k: (t, s) for k, t, s in CATEGORY_META}
+        for pillar_title, cat_keys in _PILLAR_GROUPS:
+            p_lines = []
+            p_total = 0
+            for ck in cat_keys:
+                if ck not in cat_meta_map:
+                    continue
+                ct, cs = cat_meta_map[ck]
+                c_cnt = sum(1 for c in COMMAND_CATALOG if c["category"] == ck)
+                p_total += c_cnt
+                p_lines.append(f"• **{ct}** (`{c_cnt}`) — {cs}")
             embed.add_field(
-                name=f"{cat_title} ({len(cat_items)})",
-                value=f"{badge_str} — {cat_summary}",
+                name=f"{pillar_title} ({p_total})",
+                value="\n".join(p_lines)[:1024],
                 inline=False,
             )
 
@@ -1947,7 +1950,6 @@ def build_help_embed(
         embed = discord.Embed(
             title="🔍 도움말 검색 결과 없음",
             description=(
-                f"{header_links}\n\n"
                 f"⚠️ 조건(검색어: `{search_kw or '없음'}` · 권한: `{PERM_BADGE_MAP.get(perm_filter, '전체')}`)과 일치하는 기능이 없습니다.\n"
                 "💡 **추천 검색어:** `디데이`, `전광판`, `라디오`, `낚시`, `티켓`, `이모지`, `후원`, `업적`"
             ),
@@ -1971,14 +1973,9 @@ def build_help_embed(
     kw_tag = f"  ·  🔍 `{search_kw.strip()}`" if search_kw.strip() else ""
     display_curr_page = eff_page + 1
 
-    desc_lines = [
-        f"📂 **{cat_header}**  ·  🔐 **{perm_header}**{kw_tag}  ·  📄 **`{display_curr_page}/{total_pages}p`** *(총 {len(filtered)}종)*",
-        header_links,
-    ]
-
     embed = discord.Embed(
         title=f"📖 norosi 도움말 — {cat_header}",
-        description="\n".join(desc_lines),
+        description=f"🔐 **{perm_header}**{kw_tag}  ·  총 `{len(filtered)}종`",
         color=discord.Color.from_rgb(0, 204, 221),
         timestamp=datetime.datetime.now(core.KST),
     )
@@ -2187,6 +2184,11 @@ class HelpCategoryView(core.SafeView):
         self.quick_open_select: Optional[HelpPageQuickOpenSelect] = None
         self.category_select = HelpCategorySelect(self)
         self.add_item(self.category_select)
+        if self.author is not None and not core.is_bot_owner_id(getattr(self.author, "id", 0)):
+            try:
+                self.remove_item(self.perm_owner_btn)
+            except Exception:
+                pass
         self.update_buttons()
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:

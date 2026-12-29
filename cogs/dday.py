@@ -618,7 +618,13 @@ class CommandRemoteSelect(discord.ui.Select):
             await core.safe_defer(interaction)
             from cogs.fishing import FishingRankingView
             view = FishingRankingView(interaction.user, guild_id=interaction.guild_id or 0)
-            msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+            msg = await core.send_v2(
+                interaction.followup,
+                embed=view.build_embed(),
+                view=view,
+                allowed_mentions=discord.AllowedMentions.none(),
+                wait=True,
+            )
             view.message = msg
         elif val == "my_chars":
             await core.safe_defer(interaction)
@@ -1921,7 +1927,7 @@ class DDayQuickAddModal(core.SafeModal, title="📅 새 D-Day & 전광판 채널
 
 class DDayCategoryPickView(core.SafeView):
     """D-Day 전광판 음성채널을 생성하거나 이동할 카테고리를 직접 선택하는 뷰"""
-    _v2_hero_cta = ("use_default", "create_top")
+    _v2_hero_cta = ("use_default", "no_category")
 
     def __init__(
         self,
@@ -2587,7 +2593,7 @@ class DDayListBoardView(core.SafeView):
             'row': 0,
             'groups': (
                 ('🛠️ 일정 관리', ('edit_dday_btn', 'delete_dday_btn', 'channel_setup_btn')),
-                ('🔗 보기·이동', ('past_dday_btn', 'refresh_dday_btn', 'open_menu_btn')),
+                ('🔗 보기·이동', ('past_dday_btn', 'refresh_dday_btn')),
             ),
         },
     )
@@ -2597,7 +2603,6 @@ class DDayListBoardView(core.SafeView):
         'channel_setup_btn': '디데이 채널 연동 및 알림을 설정합니다.',
         'past_dday_btn': '지난 디데이 일정을 확인합니다.',
         'refresh_dday_btn': '디데이 전광판을 새로고침합니다.',
-        'open_menu_btn': '통합 /설정 메뉴를 엽니다.',
     }
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
@@ -2873,15 +2878,6 @@ class DDayListBoardView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         data = await asyncio.to_thread(core.load_data)
         view = DDayChannelSetupView(self.bot_instance or interaction.client, interaction.user, interaction.guild, data)
-        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
-        view.message = msg
-
-    @discord.ui.button(label="⚙️ /설정", style=discord.ButtonStyle.secondary, row=2)
-    async def open_menu_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await core.safe_defer(interaction, ephemeral=True)
-        data = await asyncio.to_thread(core.load_data)
-        from cogs.dashboard import MasterDashboardView
-        view = MasterDashboardView(self.bot_instance or interaction.client, interaction.user, interaction.guild, data)
         msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
         view.message = msg
 
@@ -6759,20 +6755,7 @@ class ReminderAddModal(core.SafeModal, title="⏰ 새 스마트 알림 예약"):
 
 
 class ReminderHubView(core.SafeView):
-    _v2_overflow_menus = (
-        {
-            'row': 1,
-            'groups': (
-                ('⚙️ 알림 관리', ('notify_prefs_btn', 'refresh_rem_btn')),
-                ('⚠️ 비우기', ('clear_all_btn',)),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'notify_prefs_btn': '개인 알림 수신 및 방해금지 설정을 엽니다.',
-        'refresh_rem_btn': '예약된 알림 목록을 새로고침합니다.',
-        'clear_all_btn': '등록된 모든 알림을 삭제합니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("add_reminder_btn",)

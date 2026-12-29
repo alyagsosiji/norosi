@@ -75,18 +75,7 @@ def _get_track_url_for_platform(trk: dict, plat: str) -> str:
 # 음악 추천 & 보관함 & 맞춤 타이머 모달/뷰 클래스
 # ==========================================
 class MusicRecommendView(core.SafeView):
-    _v2_overflow_menus = (
-        {
-            'row': 0,
-            'groups': (
-                ('📚 보관함·플리', ('add_to_playlist_btn', 'open_my_library')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'add_to_playlist_btn': '추천 곡을 내 플레이리스트에 담습니다.',
-        'open_my_library': '좋아요·보관한 음악 목록을 엽니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_hero_cta = ("shuffle_music",)
     def __init__(self, track_info, bot_instance, prefs, is_morning=False):
         super().__init__(timeout=3600)

@@ -620,8 +620,7 @@ def _build_relay_active_embed(story: dict) -> discord.Embed:
         description=(
             f"• **진행률:** {bar} **`{cur_cnt} / {max_turns}턴`**\n"
             f"• **진행 방식:** {mode_label} · `{turn_rule}`\n"
-            f"• **최근 작성자:** {last_turn.get('user_name', '작가')}\n"
-            "────────────────\n"
+            f"• **최근 작성자:** {last_turn.get('user_name', '작가')}\n\n"
             f"{body}"
         ),
         color=discord.Color.from_rgb(155, 89, 182),
@@ -654,8 +653,7 @@ def _build_relay_completed_embed(completed: dict) -> discord.Embed:
         title=f"📕 완결 릴레이 소설: 『{completed.get('title', '무제')}』",
         description=(
             f"🎉 총 **{len(turns)}턴**의 문장이 모여 한 편의 릴레이 소설이 완성되었습니다!\n"
-            f"👥 **참여 작가 ({len(authors)}명):** {', '.join(authors) if authors else completed.get('creator_name', '작가')}\n"
-            "────────────────\n"
+            f"👥 **참여 작가 ({len(authors)}명):** {', '.join(authors) if authors else completed.get('creator_name', '작가')}\n\n"
             f"{story_body}"
         ),
         color=discord.Color.gold(),
@@ -870,20 +868,7 @@ class StickyConfigModal(core.SafeModal, title="📌 자동 고정 메시지 설�
 
 class StickyDetailConfigView(core.SafeView):
     """자동 고정 메시지 상세 설정 패널 (갱신 방식·몇 개 메시지 이후·마지막 메시지 몇 초 뒤·색상·제목/본문 선택)"""
-    _v2_overflow_menus = (
-        {
-            'row': 4,
-            'groups': (
-                ('⚙️ 고정 설정', ('btn_embed_mode', 'btn_toggle')),
-                ('⚠️ 해제', ('btn_remove',)),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'btn_embed_mode': '고정 메시지 카드(임베드) 표시 방식을 전환합니다.',
-        'btn_toggle': '자동 고정 메시지 전송을 켜거나 끕니다.',
-        'btn_remove': '이 채널의 고정 메시지 설정을 해제합니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_hero_cta = ("btn_edit_modal",)
 
     def __init__(
@@ -4600,20 +4585,7 @@ def _build_countdown_card_embed(timer: dict) -> discord.Embed:
 
 class CountdownCardView(core.SafeView):
     """채널에 게시된 실시간 카운트다운 카드 하단 버튼 (멤버 알림 구독 + 대기 명단 + 관리자 연장/종료)"""
-    _v2_overflow_menus = (
-        {
-            'row': 0,
-            'groups': (
-                ('⏱️ 타이머 관리', ('subscribers', 'extend10')),
-                ('⚠️ 취소', ('cancel',)),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'subscribers': '종료 알림을 신청한 대기 명단을 봅니다.',
-        'extend10': '현재 카운트다운을 10분 연장합니다.',
-        'cancel': '진행 중인 타이머를 취소합니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_hero_cta = ("subscribe_btn",)
 
     def __init__(self, timer_id: str = "", disabled_all: bool = False):

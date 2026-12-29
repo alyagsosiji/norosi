@@ -620,10 +620,17 @@ def remove_ticket_member(guild_id: int | str, channel_id: int | str, target_id: 
         return True, f"👋 <@{target_id}>님이 티켓에서 제외되었습니다."
 
 
-def close_ticket(guild_id: int | str, channel_id: int | str, closer_id: int, closer_name: str) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+def close_ticket(
+    guild_id: int | str,
+    channel_id: int | str,
+    closer_id: int,
+    closer_name: str,
+    reason: Optional[str] = None,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
     g_key = str(guild_id or 0)
     c_key = str(channel_id)
     now_s = datetime.datetime.now(core.KST).strftime("%Y-%m-%d %H:%M:%S")
+    clean_reason = " ".join(str(reason).split()).strip()[:200] if reason else ""
     with core._DATA_LOCK:
         data = core.load_data()
         g_tickets = core.ensure_dict_path(data, "tickets", g_key)
@@ -636,6 +643,7 @@ def close_ticket(guild_id: int | str, channel_id: int | str, closer_id: int, clo
         rec["closed_at"] = now_s
         rec["closed_by"] = int(closer_id)
         rec["closed_by_name"] = closer_name
+        rec["close_reason"] = clean_reason or None
         core.save_data(data)
         return True, f"🔒 티켓 `#{int(rec.get('ticket_no', 0)):04d}` 번이 닫혔습니다.", copy.deepcopy(rec)
 
@@ -655,6 +663,7 @@ def reopen_ticket(guild_id: int | str, channel_id: int | str) -> Tuple[bool, str
         rec["closed_at"] = None
         rec["closed_by"] = None
         rec["closed_by_name"] = None
+        rec["close_reason"] = None
         core.save_data(data)
         return True, f"🔓 티켓 `#{int(rec.get('ticket_no', 0)):04d}` 번이 다시 열렸습니다.", copy.deepcopy(rec)
 
@@ -717,6 +726,7 @@ def format_ticket_transcript(
         f"개설자     : {ticket_rec.get('opener_name', '-')} (ID: {ticket_rec.get('opener_id')})",
         f"담당자     : {ticket_rec.get('claimed_name') or '미지정'}",
         f"종료 처리  : {ticket_rec.get('closed_by_name') or '-'} ({ticket_rec.get('closed_at') or '-'})",
+        *([f"종료 사유  : {ticket_rec.get('close_reason')}"] if ticket_rec.get("close_reason") else []),
         f"개설 시각  : {ticket_rec.get('created_at', '-')}",
         f"상세 사유  : {ticket_rec.get('details', '-')}",
         "----------------------------------------------------------------",

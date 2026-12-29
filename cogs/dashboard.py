@@ -2497,7 +2497,6 @@ def search_dashboard_features(dashboard_view: "MasterDashboardView", kw: str) ->
 
 
 class DashboardSearchResultView(core.SafeView):
-    _v2_collapsible_mode = "accordion"
     """통합 기능 검색 결과 즉시 실행 뷰 (최대 10개 원클릭 버튼 + 다시 검색 + 설정 홈)"""
     _v2_hero_cta = ("norosi:DashboardSearchResultView:again",)
 
@@ -2698,19 +2697,7 @@ class DashboardSearchResultView(core.SafeView):
 class HomeShortcutEditView(core.SafeView):
     """유저별 `/설정` 홈 2번째 줄(Row 1) 즐겨찾기 단축바(최대 5개) 커스터마이징 뷰"""
     _v2_hero_cta = ('save',)
-    _v2_overflow_menus = (
-        {
-            'row': 0,
-            'groups': (
-                ('⚙️ 바로가기 관리', ('reset', 'clear', 'home')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'reset': '즐겨찾기 단축바를 기본 구성으로 복원합니다.',
-        'clear': '즐겨찾기 단축바를 숨김 처리합니다.',
-        'home': '/설정 홈 화면으로 돌아갑니다.',
-    }
+    _v2_overflow_mode = "none"
 
     def __init__(
         self,
@@ -3218,18 +3205,7 @@ class GuildFeatureToggleView(core.SafeView):
     - 봇 주인 전용(PERM_OWNER) 기능은 목록에서 완전히 제외되어 절대 비활성화되지 않음
     """
     _v2_hero_cta = ('toggle_overview',)
-    _v2_overflow_menus = (
-        {
-            'row': 3,
-            'groups': (
-                ('⚙️ 모듈 관리', ('reset_default', 'back_dash')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'reset_default': '기능 ON/OFF 설정을 기본값으로 복원합니다.',
-        'back_dash': '/설정 홈 대시보드로 돌아갑니다.',
-    }
+    _v2_overflow_mode = "none"
 
     def __init__(
         self,
@@ -3514,13 +3490,13 @@ class GuildFeatureToggleView(core.SafeView):
         tot_c = cur_mod_sum["total_count"]
 
         if on_c == tot_c:
-            mod_status_txt = "🟢 **전체 켜짐 (ON)**"
+            mod_status_txt = f"🟢 **전체 켜짐** (`{on_c}/{tot_c}`)"
             embed_color = discord.Color.from_rgb(46, 204, 113)
         elif on_c == 0:
-            mod_status_txt = "🔴 **전체 꺼짐 (OFF)**"
+            mod_status_txt = f"🔴 **전체 꺼짐** (`0/{tot_c}`)"
             embed_color = discord.Color.from_rgb(231, 76, 60)
         else:
-            mod_status_txt = f"🟡 **일부 켜짐 (`{on_c}/{tot_c}` ON)**"
+            mod_status_txt = f"🟡 **일부 켜짐** (`{on_c}/{tot_c}`)"
             embed_color = discord.Color.from_rgb(241, 196, 15)
 
         feat_lines: List[str] = []
@@ -3536,7 +3512,7 @@ class GuildFeatureToggleView(core.SafeView):
             title=f"🎛️ [{g_name}] 서버 기능 ON/OFF 제어판 ({self.current_module_idx + 1}/{mod_total})",
             description=(
                 f"{header_block}\n\n"
-                f"### {cur_mod['emoji']} {cur_mod['label']} — {mod_status_txt} (`{on_c}/{tot_c}`)\n"
+                f"### {cur_mod['emoji']} {cur_mod['label']} — {mod_status_txt}\n"
                 f"> {cur_mod['desc']}\n\n"
                 + "\n".join(feat_lines)
             ),
@@ -3912,7 +3888,7 @@ def build_guild_health_check_embed(
 
 
 class GuildHealthCheckView(core.SafeView):
-    _v2_collapsible_mode = "accordion"
+    _v2_collapsible_mode = "none"
     """서버 관리자용 서버 권한·채널·역할 계층 자가진단 뷰"""
     _v2_hero_cta = ("btn_rescan",)
 
@@ -3952,9 +3928,9 @@ class GuildHealthCheckView(core.SafeView):
 # ==========================================
 class MasterDashboardView(core.SafeView):
     _v2_overflow_mode = 'none'
-    _v2_collapsible_mode = "all"
-    _v2_collapsible_keep_open = 1
-    _v2_hero_cta = ("norosi:Settings:nav_refresh", "norosi:Settings:sub_home")
+    _v2_collapsible_mode = "none"
+    _v2_thumbnail_size = 4
+    _v2_hero_cta = ("norosi:Settings:nav_refresh", "norosi:Settings:nav_home")
     """
     Component V2 스타일 계층형 통합 `/설정` 뷰:
     - 1단계 (홈 `current_category == 'home'`):
@@ -5437,22 +5413,18 @@ class MasterDashboardView(core.SafeView):
                     )
                 )
 
+            is_admin_or_owner = caller_tier in (PERM_ADMIN, PERM_OWNER)
             static_opts = [
                 discord.SelectOption(label="🔍 통합 기능 검색 (키워드 점프)", value="feature_search", description="키워드로 90+ 기능 즉시 실행"),
-                discord.SelectOption(label="🎛️ [관리자] 서버 기능 ON/OFF 제어판", value="admin_feature_toggle", description="모듈·세부 기능 ON/OFF (기본OFF 제외 전체ON)"),
+                *([
+                    discord.SelectOption(label="🎛️ [관리자] 서버 기능 ON/OFF 제어판", value="admin_feature_toggle", description="모듈·세부 기능 ON/OFF (기본OFF 제외 전체ON)"),
+                    discord.SelectOption(label="📅 [관리자] D-Day 채널·알림·보관소 설정", value="admin_dday", description="전광판 채널·카테고리·9시 알림·보관소"),
+                ] if is_admin_or_owner else []),
                 discord.SelectOption(label="⭐ 홈 즐겨찾기 단축바 편집", value="home_shortcuts", description="홈 버튼 5개 커스텀"),
                 discord.SelectOption(label="🏅 내 업적 & 뱃지 (13종)", value="achievements", description="크로스 기능 업적 달성 현황"),
-                discord.SelectOption(label="📅 D-Day 채널·알림·보관소 설정", value="admin_dday", description="전광판 채널·카테고리·9시 알림·보관소"),
                 discord.SelectOption(label="📻 무드 음성 라디오", value="mood_radio", description="6대 분위기 BGM"),
                 discord.SelectOption(label="🗓️ 예약 이벤트 신청표", value="guild_events", description="RSVP·대기열·알림"),
-                discord.SelectOption(label="🏆 전 분야 통합 랭킹", value="ranking_hub", description="8대 순위표"),
-                discord.SelectOption(label="📅 출석체크 랭킹", value="att_rank"),
-                discord.SelectOption(label="🎤 프로세카 가챠 랭킹", value="sekai_rank"),
-                discord.SelectOption(label="🌠 원신 수집 랭킹", value="gi_rank"),
-                discord.SelectOption(label="🚄 스타레일 워프 랭킹", value="hsr_rank"),
-                discord.SelectOption(label="🎣 낚시 대물·대회 랭킹", value="fish_rank"),
-                discord.SelectOption(label="👶 타인의 삶 엔딩 랭킹", value="ol_rank"),
-                discord.SelectOption(label="🏦 통합 순자산 랭킹", value="eco_rank"),
+                discord.SelectOption(label="🏆 전 분야 통합 랭킹", value="ranking_hub", description="출석·가챠·낚시·인생·경제 8대 순위표"),
                 discord.SelectOption(label="📖 5대 통합 도감·확률표", value="pokedex_hub"),
                 discord.SelectOption(label="🎒 프로세카 카드 보관함", value="sekai_inv"),
                 discord.SelectOption(label="👗 캐릭터 3D 의상실", value="sekai_costume"),
@@ -6351,41 +6323,22 @@ class MasterDashboardView(core.SafeView):
         )
         embed.add_field(
             name="🌐 일반 (3p)",
-            value=(
-                "• **`1p`** 출석체크 · 월간달력 · 출석랭킹 · D-Day · 생일 · 프세카 일정\n"
-                "• **`2p`** 플리 스튜디오 · 무드라디오 · 음악추천 · 애청곡 · 배속/음성방 · 임시음성방 리모컨\n"
-                "• **`3p`** 서버통계 · 채팅·음성 랭크 · 파티모집 · 예약 이벤트(RSVP) · 날씨 · 릴레이소설 · 건의함"
-            ),
+            value="출석 · 달력 · D-Day · 생일 · 음악/플리 · 임시음성방 리모컨 · 통계 · 랭크 · 모집 · 날씨 · 건의",
             inline=False,
         )
         embed.add_field(
-            name="⚙️ 고급 (4p · 관리자/봇주)",
-            value=(
-                "• **`1p`** 기능 ON/OFF · 자동역할 · 역할전체지급/반응역할 · 공지 · 1:1 티켓 · 카운트다운\n"
-                "• **`2p`** 임시음성방 · 고정메시지 · 링크보정 · 레이드방어 · 업스케일 · 감사로그\n"
-                "• **`3p`** 환영배너 · 메시지청소 · 잠수감사 · D-Day 설정 · 음악스케줄 · 데이터초기화\n"
-                "• **`4p`** 👑 프세카/원신/스타레일/낚시 배너·픽업 · 터미널/GitHub · DB백업/동기화 · 봇 상태"
-            ),
+            name="⚙️ 고급 (4p · 관리자)",
+            value="기능 ON/OFF · 역할 · 공지 · 티켓 · 임시음성방 · 고정메시지 · 로그 · 보안 · 봇주 관리",
             inline=False,
         )
         embed.add_field(
             name="🎮 미니게임 (4p)",
-            value=(
-                "• **`1p`** 프로세카 10연차 · 천장/셀렉트 · 세카이라이브 · 마스터랭크 · 3D의상 · 마이세카이\n"
-                "• **`2p`** 원신 10연차 · 원신 배너/무기 · 페이몬상점 · 스타레일 10연차 · 광추/유물 · 상점\n"
-                "• **`3p`** 낚시 출조 · 주말대회 · 수족관 · 낚시상점 · 생활 대시보드 · 농장/펫/요리\n"
-                "• **`4p`** 타인의 삶 · 엔딩도감 · 끝말잇기 · 러시안룰렛 · 통합 도감 · 통합 랭킹"
-            ),
+            value="프로세카 · 원신 · 스타레일 · 낚시 · 농장/펫/요리 · 타인의 삶 · 도감 · 랭킹",
             inline=False,
         )
         embed.add_field(
             name="👤 개인 (4p)",
-            value=(
-                "• **`1p`** 프로필카드 · 프세카 프로필 · 오시 · 칭호/배지 · 크리스탈 송금 · 내 정보\n"
-                "• **`2p`** 프세카 보관함 · 중복환전 · 5인 덱/강화 · 원신 보관함/파티 · 스타레일 편대 · 낚시가방\n"
-                "• **`3p`** 식사추천 · 오늘목표 잔디 · 뽀모도로 · 하드코어 스터디 · 알림설정 · 비밀 D-Day · 생일/파트너\n"
-                "• **`4p`** 일일 루틴 · 주간 미션 · 골드⇄크리스탈 환전 · 수집품 쇼케이스 · 파트너 물주기 · 미니대전"
-            ),
+            value="프로필카드 · 보관함 · 덱/파티 · 식사추천 · 오늘목표 · 스터디 · 알림 · 일일루틴/미션",
             inline=False,
         )
         _avatar_url = getattr(getattr(self.user, "display_avatar", None), "url", None)
@@ -6538,23 +6491,18 @@ class MasterDashboardView(core.SafeView):
         req_perm = sub_def.get("perm", PERM_USER)
         perm_txt = PERM_BADGES.get(req_perm, "👤 일반 이용자")
 
-        btn_chips = []
-        for b_label, b_emoji, _, b_cb in sub_def.get("buttons", []):
+        off_labels = []
+        for b_label, _, _, b_cb in sub_def.get("buttons", []):
             is_b_on, _ = self._is_callback_enabled_in_guild(b_cb)
-            off_tag = "" if is_b_on else " `🔴OFF`"
-            btn_chips.append(f"{b_emoji} **{b_label}**{off_tag}")
-
-        grouped_lines = []
-        for i in range(0, len(btn_chips), 2):
-            pair = btn_chips[i : i + 2]
-            grouped_lines.append("• " + "  ·  ".join(pair))
+            if not is_b_on:
+                off_labels.append(f"`{b_label}`")
 
         desc_lines = [
             f"{breadcrumb}  ·  🔐 `{perm_txt}`",
             f"> {sub_def.get('desc', '')}",
-            "",
-            "\n".join(grouped_lines),
         ]
+        if off_labels:
+            desc_lines.append(f"-# ⛔ 현재 서버 비활성화: {', '.join(off_labels)}")
         if self.sub_mode == "meal_recommendation":
             recommendations = self._get_meal_recommendations()
             desc_lines.extend([
@@ -8237,7 +8185,13 @@ class MasterDashboardView(core.SafeView):
             await core.safe_defer(interaction)
             gid = interaction.guild_id or 0
             view = other_life.OtherLifeRankingView(interaction.user, gid)
-            msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+            msg = await core.send_v2(
+                interaction.followup,
+                embed=view.build_embed(),
+                view=view,
+                allowed_mentions=discord.AllowedMentions.none(),
+                wait=True,
+            )
             view.message = msg
         except Exception as e:
             await core.safe_send_response(interaction, core.format_user_error(e, action="타인의 삶 랭킹 조회"), ephemeral=True)
@@ -8324,16 +8278,32 @@ class MasterDashboardView(core.SafeView):
 
     async def _act_gi_rank(self, interaction: discord.Interaction):
         v = genshin.GenshinRankingView(interaction.guild_id or 0, mode="ranking")
-        await core.safe_send_response(interaction, embed=v.build_embed(interaction.guild), view=v)
+        await core.safe_send_response(
+            interaction,
+            embed=v.build_embed(interaction.guild),
+            view=v,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     async def _act_hsr_rank(self, interaction: discord.Interaction):
         v = hsr.HSRRankingView(interaction.guild_id or 0, mode="ranking")
-        await core.safe_send_response(interaction, embed=v.build_embed(interaction.guild), view=v)
+        await core.safe_send_response(
+            interaction,
+            embed=v.build_embed(interaction.guild),
+            view=v,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     async def _act_fishing_rank(self, interaction: discord.Interaction):
         await core.safe_defer(interaction)
         view = fishing.FishingRankingView(interaction.user, guild_id=interaction.guild_id or 0)
-        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
         view.message = msg
 
     async def _act_economy_rank(self, interaction: discord.Interaction):
@@ -8341,7 +8311,13 @@ class MasterDashboardView(core.SafeView):
         guild_id = interaction.guild_id or 0
         lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, guild_id)
         view = economy.EconomyLeaderboardView(interaction.user, guild_id, "net_worth", lb=lb)
-        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
         view.message = msg
 
     # ==========================================================
@@ -9482,21 +9458,8 @@ class OwnerBlacklistModal(core.SafeModal):
 
 class OwnerBlacklistManageView(core.SafeView):
     """봇 주인 전용 유저·서버 블랙리스트 조회 및 차단/해제 제어판"""
-    _v2_overflow_menus = (
-        {
-            'row': 0,
-            'groups': (
-                ('🔓 해제·갱신', ('btn_unblock_user', 'btn_unblock_guild', 'btn_refresh')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'btn_unblock_user': '차단된 유저의 이용 제한을 해제합니다.',
-        'btn_unblock_guild': '차단된 서버의 이용 제한을 해제합니다.',
-        'btn_refresh': '블랙리스트 현황을 새로고침합니다.',
-    }
-    _v2_collapsible_mode = "all"
-    _v2_collapsible_keep_open = 1
+    _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "none"
     _v2_hero_cta = ("btn_block_user",)
 
     def __init__(self, bot: Optional[commands.Bot], owner_id: int):

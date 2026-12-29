@@ -1298,7 +1298,7 @@ class OtherLifeRankingView(core.SafeView):
 # 5. 메인 인터랙티브 플레이 View
 # ==========================================
 class OtherLifeGameView(core.SafeView):
-    _v2_hero_cta = ("start_life", "quick_new_life", "resume_life", "pass_year")
+    _v2_hero_cta = ("start_life", "quick_new_life", "resume_life", "quiet_year")
     _v2_overflow_menus = (
         {
             'groups': (
@@ -2214,7 +2214,13 @@ class OtherLifeCog(
         await core.safe_defer(interaction)
         gid = interaction.guild_id or 0
         view = OtherLifeRankingView(interaction.user, gid)
-        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
         view.message = msg
 
 

@@ -6840,20 +6840,7 @@ class AnnouncementV2View(core.SafeLayoutView):
 
 class AnnouncementPreviewView(core.SafeView):
     _v2_hero_cta = ('send',)
-    _v2_overflow_menus = (
-        {
-            'row': 0,
-            'groups': (
-                ('⚙️ 공지 편집', ('edit', 'mention')),
-                ('⚠️ 취소', ('cancel',)),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'edit': '공지 제목과 본문 내용을 수정합니다.',
-        'mention': '공지 발송 시 멘션 대상을 전환합니다.',
-        'cancel': '공지 발송을 취소합니다.',
-    }
+    _v2_overflow_mode = "none"
     def __init__(
         self,
         author: discord.Member,

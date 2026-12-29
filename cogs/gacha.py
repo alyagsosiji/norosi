@@ -6055,7 +6055,7 @@ class CharacterCostumeWardrobeView(core.SafeView):
             if not c_val or c_val in seen_shop:
                 continue
             seen_shop.add(c_val)
-            label = f"💎 [300💎] {c['name']}"[:100]
+            label = f"💎 [300] {c['name']}"[:100]
             desc = f"★4 [{c.get('card_prefix')}] ({c.get('char_name')})"[:100]
             shop_opts.append(discord.SelectOption(
                 label=label,
@@ -8824,18 +8824,7 @@ class MasterRankView(core.SafeView):
 
 
 class SekaiLiveView(core.SafeView):
-    _v2_overflow_menus = (
-        {
-            'row': 1,
-            'groups': (
-                ('⚙️ 라이브 메뉴', ('btn_refresh', 'back_to_gacha_btn')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'btn_refresh': '세카이 라이브 현황을 새로고침합니다.',
-        'back_to_gacha_btn': '프로세카 가챠 화면으로 돌아갑니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_start_live",)
@@ -9863,7 +9852,13 @@ class GachaCog(commands.Cog):
 
         guild_name = interaction.guild.name if interaction.guild else "서버"
         view = GachaRankingView(interaction.user, guild_name, total_db_cards, stats_list, hall_of_fame)
-        await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
 
     @app_commands.command(name="픽업설정", description="[봇주인 전용] 현재 한섭 이벤트에 맞춰 픽업을 자동 연동하거나 유닛/캐릭터/배너/한정 여부를 직접 설정합니다.")
     @app_commands.autocomplete(캐릭터=core.proseka_char_autocomplete)
@@ -10441,18 +10436,7 @@ class MySekaiGreetingModal(core.SafeModal, title="🪧 마이세카이 방 한�
 
 
 class MySekaiHubView(core.SafeView):
-    _v2_overflow_menus = (
-        {
-            'row': 2,
-            'groups': (
-                ('⚙️ 방 관리', ('btn_stage_normal', 'refresh_room_btn')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'btn_stage_normal': '특훈 전 카드 이미지로 전환합니다.',
-        'refresh_room_btn': '마이세카이 방 정보를 새로고침합니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("edit_greeting_btn",)

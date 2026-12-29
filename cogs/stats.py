@@ -946,18 +946,7 @@ class ServerStatsExcludedChannelsSelect(discord.ui.ChannelSelect):
 
 
 class ServerStatsDashboardView(core.SafeView):
-    _v2_overflow_menus = (
-        {
-            'row': 0,
-            'groups': (
-                ('⚙️ 통계 관리', ('refresh_btn', 'clear_excluded_btn')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'refresh_btn': '서버 통계 데이터를 새로고침합니다.',
-        'clear_excluded_btn': '통계 제외 채널 목록을 초기화합니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ('toggle_mode_btn',)
@@ -4777,8 +4766,7 @@ class StatsCog(commands.Cog):
         embed = discord.Embed(
             title="🖥️ norosi 봇 정밀 시스템 & 네트워크 상태 진단",
             description=(
-                "**[👑 봇 주인 전용]** 게이트웨이·REST·이벤트 루프·호스트 자원·캐시·보안 상태를 실시간 진단합니다.\n"
-                "────────────────"
+                "**[👑 봇 주인 전용]** 게이트웨이·REST·이벤트 루프·호스트 자원·캐시·보안 상태를 실시간 진단합니다."
             ),
             color=embed_color,
             timestamp=datetime.datetime.now(core.KST),

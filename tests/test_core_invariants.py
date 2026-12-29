@@ -4245,8 +4245,8 @@ class TestFishingBanners(unittest.TestCase):
         import core
         from cogs import stats
 
-        # 1) Both bot.py and deploy/force_resync.py keep '/건의', '/출석체크', '/랭크' among the 10 core slash commands
-        expected_core = {"설정", "도움말", "출석체크", "랭크", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
+        # 1) Both bot.py and deploy/force_resync.py keep '/건의', '/출석체크', '/랭크', '/티켓닫기' among the 11 core slash commands
+        expected_core = {"설정", "도움말", "출석체크", "랭크", "티켓닫기", "건의", "후원", "초대", "약관", "데이터삭제", "서버데이터삭제"}
         b = bot_mod.NorosiBot()
 
         @app_commands.command(name="건의", description="test")
@@ -4259,6 +4259,10 @@ class TestFishingBanners(unittest.TestCase):
 
         @app_commands.command(name="랭크", description="test")
         async def _dummy_act_rank(inter):
+            pass
+
+        @app_commands.command(name="티켓닫기", description="test")
+        async def _dummy_tkt_close(inter):
             pass
 
         @app_commands.command(name="출석달력", description="test")
@@ -4277,18 +4281,24 @@ class TestFishingBanners(unittest.TestCase):
         async def _dummy_drop(inter):
             pass
 
+        _dummy_tkt_group = app_commands.Group(name="티켓", description="test")
+
         b.tree.add_command(_dummy_sugg)
         b.tree.add_command(_dummy_att)
         b.tree.add_command(_dummy_act_rank)
+        b.tree.add_command(_dummy_tkt_close)
         b.tree.add_command(_dummy_cal)
         b.tree.add_command(_dummy_rank)
         b.tree.add_command(_dummy_cfg)
         b.tree.add_command(_dummy_drop)
+        b.tree.add_command(_dummy_tkt_group)
         kept = set(b.prune_slash_tree_to_core())
         self.assertIn("건의", kept)
         self.assertIn("출석체크", kept)
         self.assertIn("랭크", kept)
+        self.assertIn("티켓닫기", kept)
         self.assertIn("설정", kept)
+        self.assertNotIn("티켓", kept)
         self.assertNotIn("출석달력", kept)
         self.assertNotIn("출석랭킹", kept)
         self.assertNotIn("기타제거대상", kept)
@@ -4469,11 +4479,12 @@ class TestFishingBanners(unittest.TestCase):
                 att_txt = core.extract_message_text(types.SimpleNamespace(embeds=[], components=fw_kw["view"].to_components()))
                 self.assertIn("출석체크 완료", att_txt)
 
-                # 3) Help embed displays 10 core commands including /출석체크 and /랭크
+                # 3) Help embed displays 11 core commands including /출석체크, /랭크, /티켓닫기
                 home_emb = help_mod.build_help_embed(category="all", page=0)
-                self.assertIn("핵심 명령어 10종", home_emb.description or "")
+                self.assertIn("핵심 명령어 11종", home_emb.description or "")
                 self.assertIn("`/출석체크`", home_emb.description or "")
                 self.assertIn("`/랭크`", home_emb.description or "")
+                self.assertIn("`/티켓닫기`", home_emb.description or "")
 
             asyncio.run(_run())
         finally:
@@ -13881,6 +13892,264 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
                 self.assertIn("p_remote", merged_panels)
                 self.assertIn("p_local", merged_panels)
                 self.assertEqual(merged_panels["default"]["name"], "기본수정")
+
+            asyncio.run(_run())
+        finally:
+            cleanup()
+
+    def test_global_ux_cleanup_showcase_crash_compact_views_and_mentions(self):
+        """Verify ShowcaseView(sc=..., ach=...) fix, 4-pillar help home, dashboard quick-jump dedup/gating,
+        compact inline views without unnecessary overflow menus, and UpdateNoticeEditView btn_edit visibility."""
+        import types
+        import discord
+        import bot as bot_mod
+        import core
+        import economy_core
+        import routine_core
+        from cogs import community, dashboard, dday, help as help_cog, logger as log_cog, routine, stats, tickets
+
+        cleanup = TestFishingBanners._setup_temp_env(self)
+        orig_ov = core._V2_OVERFLOW_DISABLED_UNTIL
+        orig_co = core._V2_COLLAPSIBLE_DISABLED_UNTIL
+        try:
+            core._V2_OVERFLOW_DISABLED_UNTIL = 0.0
+            core._V2_COLLAPSIBLE_DISABLED_UNTIL = 0.0
+
+            def _collect_action_cids(nodes):
+                out = set()
+                for n in (nodes or []):
+                    if not isinstance(n, dict):
+                        continue
+                    if n.get("type") == 2 and n.get("custom_id"):
+                        out.add(str(n["custom_id"]))
+                    if isinstance(n.get("components"), list):
+                        out.update(_collect_action_cids(n["components"]))
+                    if isinstance(n.get("accessory"), dict):
+                        out.update(_collect_action_cids([n["accessory"]]))
+                return out
+
+            user = types.SimpleNamespace(
+                id=991001,
+                display_name="일반유저",
+                name="normal_u",
+                mention="<@991001>",
+                guild_permissions=discord.Permissions(),
+                display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/0.png"),
+            )
+            guild = types.SimpleNamespace(id=881001, name="클린UX서버", members=[], text_channels=[], roles=[])
+            fake_bot = types.SimpleNamespace(user=types.SimpleNamespace(id=777001), cogs={})
+
+            # 1) ShowcaseView accepts sc/ach kwargs without TypeError, keeps all 5 tabs inline, restores from V2
+            sc = routine_core.build_showcase_data(guild.id, user.id, user.display_name)
+            ach = economy_core.evaluate_user_achievements(core.load_data(), guild.id, user.id, user.display_name)
+            sv = routine.ShowcaseView(user, guild.id, sc=sc, ach=ach)
+            sv.tab = "sekai"
+            sv.bind_v2_payload(embeds=[sv.build_embed()])
+            sv_comps = sv.to_components()
+            inline_cids = _collect_action_cids(sv_comps)
+            for tab_attr in ("btn_summary", "btn_sekai", "btn_hoyoverse", "btn_life", "btn_badges"):
+                btn = getattr(sv, tab_attr)
+                self.assertIn(str(btn.custom_id), inline_cids, f"ShowcaseView tab {tab_attr} must stay inline")
+            v2_sv_msg = types.SimpleNamespace(embeds=[], components=sv_comps, flags=types.SimpleNamespace(components_v2=True))
+            sv_restored = routine.ShowcaseView(user, guild.id)
+            sv_restored._restore_from_message(types.SimpleNamespace(message=v2_sv_msg))
+            self.assertEqual(sv_restored.tab, "sekai")
+
+            # 2) GuildHealthCheckView & OwnerBlacklistManageView keep all fields expanded
+            self.assertEqual(dashboard.GuildHealthCheckView._v2_collapsible_mode, "none")
+            self.assertEqual(dashboard.OwnerBlacklistManageView._v2_collapsible_mode, "none")
+
+            # 3) MasterDashboardView Home Quick-Jump dedupes rankings, gates admin opts, preserves tail 4
+            dash = dashboard.MasterDashboardView(bot=fake_bot, user=user, guild=guild, data=core.load_data())
+            q_sel = next(c for c in dash.children if getattr(c, "custom_id", "") == "norosi:Settings:quick_jump_select")
+            opt_vals = {o.value for o in q_sel.options}
+            for dup_val in ("att_rank", "sekai_rank", "gi_rank", "hsr_rank", "fish_rank", "ol_rank", "eco_rank"):
+                self.assertNotIn(dup_val, opt_vals, f"Duplicate ranking option {dup_val} should be removed")
+            self.assertNotIn("admin_feature_toggle", opt_vals)
+            self.assertNotIn("admin_dday", opt_vals)
+            self.assertIn("ranking_hub", opt_vals)
+            self.assertTrue({"invite", "terms", "data_delete", "sponsor"}.issubset(opt_vals))
+            self.assertEqual(dashboard.MasterDashboardView._v2_collapsible_mode, "none")
+
+            # 4) HelpCategoryView Home has 4 pillar fields and hides perm_owner_btn for non-owners
+            help_home = help_cog.build_help_embed(category="all", page=0)
+            self.assertEqual(len(help_home.fields), 4)
+            hv = help_cog.HelpCategoryView(bot_instance=fake_bot, author=user)
+            self.assertNotIn(hv.perm_owner_btn, hv.children)
+
+            # 5) Compact <=4-button views emit NO Overflow Menu
+            sample_emb = discord.Embed(title="테스트", description="설명")
+            compact_views = [
+                community.StickyDetailConfigView(user.id, guild, None, {}),
+                tickets.TicketConfigRoleView(guild_id=guild.id, author_id=user.id),
+                stats.ServerStatsDashboardView(guild=guild, data={}),
+                routine.WeeklyMissionView(user, guild.id),
+                dday.ReminderHubView(user),
+                dashboard.HomeShortcutEditView(bot=fake_bot, user=user, guild=guild, data=core.load_data()),
+                log_cog.AnnouncementPreviewView(user, guild, None, "제목", "본문"),
+            ]
+            for cv in compact_views:
+                kw = core.build_v2_send_kwargs(embed=sample_emb, view=cv, wait=True)
+                self.assertFalse(
+                    core.has_v2_overflow_menu(kw["view"].to_components()),
+                    f"{cv.__class__.__name__} should keep compact buttons inline without overflow menu",
+                )
+
+            # 6) UpdateNoticeEditView keeps btn_edit visible inline outside overflow
+            notice_v = bot_mod.UpdateNoticeEditView(
+                owner_id=user.id,
+                scope_key="test",
+                latest_sha="abcdef1",
+                entries=[{"key": "abcdef1", "label": "test", "text": "body"}],
+                merged_default_text="body",
+                default_text="body",
+                current_text="body",
+            )
+            notice_v.bind_v2_payload(content="미리보기")
+            notice_inline = _collect_action_cids(notice_v.to_components())
+            self.assertIn(str(notice_v.btn_edit.custom_id), notice_inline)
+            self.assertIn(str(notice_v.btn_publish.custom_id), notice_inline)
+        finally:
+            core._V2_OVERFLOW_DISABLED_UNTIL = orig_ov
+            core._V2_COLLAPSIBLE_DISABLED_UNTIL = orig_co
+            cleanup()
+
+    def test_ticket_close_standalone_slash_only_in_active_ticket_channels(self):
+        import types
+        from unittest.mock import AsyncMock
+        import discord
+        import core
+        import ticket_core
+        from cogs import tickets as tickets_cog
+
+        cmd = tickets_cog.TicketStandaloneCog.ticket_close_standalone_cmd
+        self.assertEqual(cmd.name, "티켓닫기")
+        self.assertTrue(cmd.guild_only)
+
+        cleanup = TestFishingBanners._setup_temp_env(self)
+        try:
+            async def _run():
+                st_cog = tickets_cog.TicketStandaloneCog(types.SimpleNamespace())
+                log_ch = types.SimpleNamespace(id=910, send=AsyncMock())
+                guild = types.SimpleNamespace(
+                    id=500,
+                    name="테스트서버",
+                    filesize_limit=10 * 1024 * 1024,
+                    get_channel=lambda cid: log_ch if cid == 910 else None,
+                    get_member=lambda _uid: None,
+                )
+
+                async def _empty_history(**_kw):
+                    if False:
+                        yield None
+
+                def _make_inter(guild_obj, channel_obj, user_obj):
+                    resp = types.SimpleNamespace(
+                        is_done=lambda: False,
+                        send_message=AsyncMock(),
+                        defer=AsyncMock(),
+                    )
+                    return types.SimpleNamespace(
+                        guild=guild_obj,
+                        channel=channel_obj,
+                        user=user_obj,
+                        client=types.SimpleNamespace(),
+                        response=resp,
+                        followup=types.SimpleNamespace(send=AsyncMock()),
+                    )
+
+                opener = types.SimpleNamespace(
+                    id=2001,
+                    display_name="개설자",
+                    name="opener",
+                    mention="<@2001>",
+                    roles=[],
+                    guild_permissions=discord.Permissions.none(),
+                )
+                outsider = types.SimpleNamespace(
+                    id=2002,
+                    display_name="외부인",
+                    name="outsider",
+                    mention="<@2002>",
+                    roles=[],
+                    guild_permissions=discord.Permissions.none(),
+                )
+
+                ch_general = types.SimpleNamespace(id=3001, name="general", history=_empty_history)
+                ch_open = types.SimpleNamespace(id=3002, name="ticket-0001", history=_empty_history)
+                ch_closed = types.SimpleNamespace(id=3003, name="closed-0002", history=_empty_history)
+
+                ticket_core.register_ticket(
+                    500, ch_open.id, opener.id, opener.display_name, "문의 제목", "상세 내용", ticket_no=1
+                )
+                ticket_core.register_ticket(
+                    500, ch_closed.id, opener.id, opener.display_name, "이전 문의", "상세 내용", ticket_no=2
+                )
+                ticket_core.close_ticket(500, ch_closed.id, opener.id, opener.display_name)
+
+                # 1) DM / no guild -> ephemeral reject without defer
+                inter_dm = _make_inter(None, None, opener)
+                await cmd.callback(st_cog, inter_dm, 사유="테스트")
+                inter_dm.response.defer.assert_not_awaited()
+                inter_dm.response.send_message.assert_awaited_once()
+                self.assertTrue(inter_dm.response.send_message.call_args.kwargs.get("ephemeral"))
+
+                def _sent_text(call_args) -> str:
+                    kw = call_args.kwargs
+                    if kw.get("view") is not None:
+                        return core.extract_message_text(
+                            types.SimpleNamespace(embeds=[], components=kw["view"].to_components())
+                        )
+                    return str(kw.get("content") or (call_args.args[0] if call_args.args else ""))
+
+                # 2) Non-ticket channel -> ephemeral reject without defer
+                inter_gen = _make_inter(guild, ch_general, opener)
+                await cmd.callback(st_cog, inter_gen)
+                inter_gen.response.defer.assert_not_awaited()
+                inter_gen.response.send_message.assert_awaited_once()
+                self.assertTrue(inter_gen.response.send_message.call_args.kwargs.get("ephemeral"))
+                self.assertIn("활성화된 티켓", _sent_text(inter_gen.response.send_message.call_args))
+
+                # 3) Already-closed ticket channel -> ephemeral reject without defer
+                inter_closed = _make_inter(guild, ch_closed, opener)
+                await cmd.callback(st_cog, inter_closed)
+                inter_closed.response.defer.assert_not_awaited()
+                inter_closed.response.send_message.assert_awaited_once()
+                self.assertTrue(inter_closed.response.send_message.call_args.kwargs.get("ephemeral"))
+                self.assertIn("이미 종료", _sent_text(inter_closed.response.send_message.call_args))
+
+                # 4) Unauthorized member in active ticket channel -> ephemeral reject without defer
+                inter_out = _make_inter(guild, ch_open, outsider)
+                await cmd.callback(st_cog, inter_out)
+                inter_out.response.defer.assert_not_awaited()
+                inter_out.response.send_message.assert_awaited_once()
+                self.assertTrue(inter_out.response.send_message.call_args.kwargs.get("ephemeral"))
+
+                # 5) Active ticket channel by opener with reason -> defers, closes, sends V2 summary + transcript
+                inter_ok = _make_inter(guild, ch_open, opener)
+                await cmd.callback(st_cog, inter_ok, 사유="상담 완료")
+                inter_ok.response.defer.assert_awaited_once()
+                inter_ok.followup.send.assert_awaited_once()
+                fw_kw = inter_ok.followup.send.call_args.kwargs
+                self.assertIsInstance(fw_kw.get("view"), tickets_cog.TicketCloseSummaryV2View)
+                txt_file = fw_kw.get("file")
+                self.assertIsNotNone(txt_file)
+                transcript_txt = txt_file.fp.read().decode("utf-8")
+                self.assertIn("종료 사유  : 상담 완료", transcript_txt)
+                summary_txt = core.extract_message_text(
+                    types.SimpleNamespace(embeds=[], components=fw_kw["view"].to_components())
+                )
+                self.assertIn("상담 완료", summary_txt)
+                saved_rec = ticket_core.get_ticket(500, ch_open.id)
+                self.assertEqual(saved_rec["status"], "closed")
+                self.assertEqual(saved_rec["close_reason"], "상담 완료")
+
+                # 6) Second call in the same channel -> blocked ephemerally without defer
+                inter_again = _make_inter(guild, ch_open, opener)
+                await cmd.callback(st_cog, inter_again)
+                inter_again.response.defer.assert_not_awaited()
+                inter_again.response.send_message.assert_awaited_once()
+                self.assertTrue(inter_again.response.send_message.call_args.kwargs.get("ephemeral"))
 
             asyncio.run(_run())
         finally:

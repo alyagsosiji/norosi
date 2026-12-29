@@ -2,7 +2,7 @@
 cogs/tickets.py - 서버 1:1 비공개 문의 티켓 시스템 Cog
 - /티켓 설정 [Admin]: 패널 채널 · 담당자 역할 · 카테고리 · 트랜스크립트 로그 채널 · 방식(channel/thread) · 1인당 최대 수
 - /티켓 패널생성 [Admin]: 영구 지속 버튼 패널 발행 (봇 재시작 후에도 동작)
-- /티켓 닫기 · /티켓 멤버추가 · /티켓 멤버제거 · /티켓 목록
+- /티켓닫기 (활성 티켓 채널 전용) · /티켓 멤버추가 · /티켓 멤버제거 · /티켓 목록
 - 티켓 종료 시 UTF-8 .txt 전체 대화 기록(트랜스크립트) 자동 생성 · 로그 채널 아카이브 · 개설자 DM 발송
 """
 
@@ -568,10 +568,41 @@ async def _collect_channel_messages(channel: Any, limit: int = 2000) -> List[Any
     return msgs
 
 
+def _validate_active_ticket_close_access(
+    guild: Optional[discord.Guild],
+    channel: Any,
+    actor: Any,
+    client: Any = None,
+) -> tuple[bool, str, Optional[Dict[str, Any]]]:
+    if not guild or not channel:
+        return False, "❌ 티켓이 활성화된 서버 채널에서만 사용할 수 있습니다.", None
+    rec = ticket_core.get_ticket(guild.id, getattr(channel, "id", 0))
+    if not rec:
+        return (
+            False,
+            "❌ 현재 채널에는 활성화된 티켓이 없습니다.\n-# 진행 중인 문의 티켓 채널에서만 `/티켓닫기`를 사용할 수 있습니다.",
+            None,
+        )
+    if str(rec.get("status") or "").lower() != "open":
+        return (
+            False,
+            "ℹ️ 이 채널의 티켓은 이미 종료되었습니다.\n-# 활성화된(진행 중인) 티켓 채널에서만 닫을 수 있습니다.",
+            rec,
+        )
+    opener_id = int(rec.get("opener_id", 0) or 0)
+    is_opener = getattr(actor, "id", 0) == opener_id
+    is_staff = _is_ticket_staff(actor, guild.id, client, rec)
+    if not (is_opener or is_staff):
+        return False, "❌ 티켓 개설자 또는 담당자만 닫을 수 있습니다.", rec
+    return True, "", rec
+
+
 async def _perform_close_ticket(
     guild: Optional[discord.Guild],
     channel: Any,
     actor: Any,
+    *,
+    reason: Optional[str] = None,
 ) -> tuple[bool, str, Optional[discord.Embed], Optional[discord.File]]:
     guild_id = guild.id if guild else 0
     channel_id = getattr(channel, "id", 0)
@@ -594,6 +625,7 @@ async def _perform_close_ticket(
         channel_id,
         getattr(actor, "id", 0),
         getattr(actor, "display_name", None) or getattr(actor, "name", "관리자"),
+        reason,
     )
     if not ok or not closed_rec:
         return False, msg, None, None
@@ -616,6 +648,8 @@ async def _perform_close_ticket(
     tno = int(closed_rec.get("ticket_no", 0) or 0)
     panel_name = str(closed_rec.get("panel_name") or "").replace("`", "").strip()
     panel_line = f"• **티켓 종류:** `{panel_name}`\n" if panel_name else ""
+    reason_safe = str(closed_rec.get("close_reason") or "").replace("`", "").strip()
+    reason_line = f"• **종료 사유:** `{reason_safe}`\n" if reason_safe else ""
     archive_embed = discord.Embed(
         title=f"📄 티켓 #{tno:04d} 종료 & 대화록",
         description=(
@@ -624,6 +658,7 @@ async def _perform_close_ticket(
             f"• **개설자:** <@{opener_id}> (`{closed_rec.get('opener_name', '-')}`)\n"
             f"• **담당자:** {closed_rec.get('claimed_name') or '미지정'}\n"
             f"• **종료자:** {getattr(actor, 'display_name', '-')} (`{closed_rec.get('closed_at', '-')}`)\n"
+            f"{reason_line}"
             f"• **보존 메시지:** `{len(msgs)}개`" + (" *(상한 초과 생략 포함)*" if truncated else "")
         ),
         color=0x64748B,
@@ -681,6 +716,7 @@ async def _perform_close_ticket(
         title=f"🔒 티켓 #{tno:04d} 상담 종료",
         description=(
             f"• **처리자:** {getattr(actor, 'mention', getattr(actor, 'display_name', '-'))}\n"
+            f"{reason_line}"
             f"• **대화록:** `{filename}` (`{len(msgs)}개` 메시지)"
         ),
         color=0xEF4444,
@@ -826,9 +862,20 @@ async def _handle_ticket_add_member(interaction: discord.Interaction) -> None:
     await core.safe_send_modal(interaction, TicketMemberModal())
 
 
-async def _handle_ticket_close(interaction: discord.Interaction, view: Any) -> None:
-    if not interaction.guild or not interaction.channel:
-        await core.safe_send_response(interaction, "❌ 서버 티켓 채널에서만 사용할 수 있습니다.", ephemeral=True)
+async def _execute_ticket_close_interaction(
+    interaction: discord.Interaction,
+    *,
+    reason: Optional[str] = None,
+    close_btn: Any = None,
+) -> None:
+    ok_pre, err_pre, rec_before = _validate_active_ticket_close_access(
+        interaction.guild,
+        interaction.channel,
+        interaction.user,
+        getattr(interaction, "client", None),
+    )
+    if not ok_pre:
+        await core.safe_send_response(interaction, err_pre, ephemeral=True)
         return
     cid = int(getattr(interaction.channel, "id", 0) or 0)
     if cid in _TICKET_CLOSE_INFLIGHT:
@@ -836,13 +883,14 @@ async def _handle_ticket_close(interaction: discord.Interaction, view: Any) -> N
         return
     _TICKET_CLOSE_INFLIGHT.add(cid)
     try:
-        close_btn = getattr(view, "btn_close", None)
         if close_btn is not None and hasattr(close_btn, "disabled"):
             close_btn.disabled = True
         await core.safe_defer(interaction)
-        rec_before = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id) or {}
         ok, msg, close_embed, txt_file = await _perform_close_ticket(
-            interaction.guild, interaction.channel, interaction.user
+            interaction.guild,
+            interaction.channel,
+            interaction.user,
+            reason=reason,
         )
         if not ok:
             if close_btn is not None and hasattr(close_btn, "disabled"):
@@ -862,9 +910,14 @@ async def _handle_ticket_close(interaction: discord.Interaction, view: Any) -> N
             except Exception:
                 pass
         finally:
-            await _finalize_thread_close(interaction.channel, int(rec_before.get("ticket_no", 0) or 0))
+            await _finalize_thread_close(interaction.channel, int((rec_before or {}).get("ticket_no", 0) or 0))
     finally:
         _TICKET_CLOSE_INFLIGHT.discard(cid)
+
+
+async def _handle_ticket_close(interaction: discord.Interaction, view: Any) -> None:
+    close_btn = getattr(view, "btn_close", None)
+    await _execute_ticket_close_interaction(interaction, close_btn=close_btn)
 
 
 async def _handle_ticket_reopen(interaction: discord.Interaction) -> None:
@@ -2293,19 +2346,7 @@ class TicketPanelManagerView(core.SafeView):
 
 
 class TicketConfigRoleView(core.SafeView):
-    _v2_overflow_menus = (
-        {
-            'row': 4,
-            'groups': (
-                ('⚙️ 티켓 옵션', ('btn_toggle_mode', 'btn_cycle_max_tickets', 'btn_clear_staff_role')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'btn_toggle_mode': '티켓 생성 방식(채널/스레드)을 전환합니다.',
-        'btn_cycle_max_tickets': '유저당 최대 동시 티켓 수를 변경합니다.',
-        'btn_clear_staff_role': '담당자 멘션 역할을 해제합니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_edit_button_label",)
@@ -2750,40 +2791,9 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
         )
 
     @app_commands.command(name="닫기", description="[상담자/담당자] 현재 티켓을 종료하고 대화록(.txt)을 저장합니다.")
-    async def ticket_close_cmd(self, interaction: discord.Interaction):
-        if not interaction.guild or not interaction.channel:
-            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
-            return
-        cid = int(getattr(interaction.channel, "id", 0) or 0)
-        if cid in _TICKET_CLOSE_INFLIGHT:
-            await core.safe_send_response(interaction, "⏳ 이미 티켓 종료를 처리 중입니다. 잠시만 기다려 주세요!", ephemeral=True)
-            return
-        _TICKET_CLOSE_INFLIGHT.add(cid)
-        try:
-            await core.safe_defer(interaction)
-            rec_before = ticket_core.get_ticket(interaction.guild.id, interaction.channel.id) or {}
-            ok, msg, close_embed, txt_file = await _perform_close_ticket(
-                interaction.guild, interaction.channel, interaction.user
-            )
-            if not ok:
-                await interaction.followup.send(msg, ephemeral=True)
-                return
-            try:
-                if close_embed and txt_file:
-                    close_v2 = TicketCloseSummaryV2View(close_embed, getattr(txt_file, "filename", None))
-                    await interaction.followup.send(view=close_v2, file=txt_file, wait=True)
-                else:
-                    await interaction.followup.send(msg)
-            except Exception as send_err:
-                print(f"⚠️ [티켓 종료 요약 전송 실패] {send_err}", flush=True)
-                try:
-                    await interaction.followup.send(msg)
-                except Exception:
-                    pass
-            finally:
-                await _finalize_thread_close(interaction.channel, int(rec_before.get("ticket_no", 0) or 0))
-        finally:
-            _TICKET_CLOSE_INFLIGHT.discard(cid)
+    @app_commands.describe(사유="티켓 종료 사유 (선택)")
+    async def ticket_close_cmd(self, interaction: discord.Interaction, 사유: Optional[str] = None):
+        await _execute_ticket_close_interaction(interaction, reason=사유)
 
     @app_commands.command(name="삭제", description="[담당자] 현재 문의 티켓 채널을 영구 삭제합니다.")
     async def ticket_delete_cmd(self, interaction: discord.Interaction):
@@ -2969,10 +2979,23 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
 
 
 class TicketStandaloneCog(commands.Cog):
-    """티켓 보조 Cog (우클릭 채널/스레드/역할 직접 삭제 시 유령 티켓 자동 정리)"""
+    """티켓 보조 Cog (/티켓닫기 독립 슬래시 명령어 및 유령 티켓 자동 정리)"""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    @app_commands.guild_only()
+    @app_commands.command(
+        name="티켓닫기",
+        description="🔒 [티켓 채널 전용] 현재 활성화된 1:1 문의 티켓을 종료하고 대화록(.txt)을 저장합니다.",
+    )
+    @app_commands.describe(사유="티켓 종료 사유 (선택)")
+    async def ticket_close_standalone_cmd(
+        self,
+        interaction: discord.Interaction,
+        사유: Optional[str] = None,
+    ):
+        await _execute_ticket_close_interaction(interaction, reason=사유)
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):

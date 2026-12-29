@@ -20,7 +20,7 @@ import life_core
 import routine_core
 
 
-def _progress_bar(done: int, total: int, width: int = 10) -> str:
+def _progress_bar(done: int, total: int, width: int = 8) -> str:
     if total <= 0:
         return "⬜" * width + " 0%"
     ratio = max(0.0, min(1.0, done / total))
@@ -37,7 +37,7 @@ class DailyRoutineHubView(core.SafeView):
         {
             'row': 0,
             'groups': (
-                ('🧭 생활·미션 이동', ('btn_farm', 'btn_quest', 'btn_weekly', 'btn_exchange', 'btn_todo', 'btn_partner_water', 'btn_showcase', 'btn_notify_prefs')),
+                ('🧭 생활·미션 이동', ('btn_farm', 'btn_quest', 'btn_weekly', 'btn_weekly_lottery', 'btn_exchange', 'btn_todo', 'btn_partner_water', 'btn_showcase', 'btn_notify_prefs')),
             ),
         },
     )
@@ -45,14 +45,13 @@ class DailyRoutineHubView(core.SafeView):
         'btn_farm': '내 개인 농장 화면으로 이동합니다.',
         'btn_quest': '오늘의 낚시 의뢰를 확인합니다.',
         'btn_weekly': '주간 미션 현황을 엽니다.',
+        'btn_weekly_lottery': '주간 무료 추첨 스튜디오를 엽니다.',
         'btn_exchange': '재화 환전소로 이동합니다.',
         'btn_todo': '오늘 목표 체크리스트를 엽니다.',
         'btn_partner_water': '파트너 농장에 물을 줍니다.',
         'btn_showcase': '내 쇼케이스 화면을 엽니다.',
         'btn_notify_prefs': '개인 알림 설정을 엽니다.',
     }
-    _v2_collapsible_mode = "all"
-    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_bulk_claim", "btn_attend")
     def __init__(
         self,
@@ -110,7 +109,7 @@ class DailyRoutineHubView(core.SafeView):
         st = self.status
         done_cnt = st["completed_cnt"]
         tot_cnt = st["total_cnt"]
-        bar = _progress_bar(done_cnt, tot_cnt, 10)
+        bar = _progress_bar(done_cnt, tot_cnt, 8)
 
         lines = []
         for it in st["items"]:
@@ -136,7 +135,7 @@ class DailyRoutineHubView(core.SafeView):
         embed = discord.Embed(
             title=f"☀️ {st['user_name']}님의 오늘의 일일 루틴 ({st['today']})",
             description=(
-                f"• **보유 재화:** 💎 **`{st['crystals']:,}💎`**  ·  🪙 **`{st['gold']:,}🪙`**\n"
+                f"• **보유 재화:** 💎 **`{st['crystals']:,}`**  ·  🪙 **`{st['gold']:,}`**\n"
                 f"• **오늘 진행률:** `{done_cnt}/{tot_cnt}`  {bar}\n"
                 f"• {bonus_line}"
                 f"{banner}\n\n"
@@ -181,7 +180,7 @@ class DailyRoutineHubView(core.SafeView):
         else:
             await core.send_v2(interaction.followup, embed=embed, view=view, wait=True)
 
-    @discord.ui.button(label="🎟️ 주간추첨", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🎟️ 주간추첨", style=discord.ButtonStyle.success, row=3)
     async def btn_weekly_lottery(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         from cogs import economy
@@ -278,7 +277,7 @@ class DailyRoutineHubView(core.SafeView):
         nv = dday.PersonalNotifySettingsView(interaction.user, prefs=prefs)
         await core.send_v2(interaction.followup, embed=nv.build_embed(), view=nv, ephemeral=True)
 
-    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=3)
+    @discord.ui.button(label="🔄 새로고침", style=discord.ButtonStyle.secondary, row=0)
     async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction)
         self.status_msg = ""
@@ -351,7 +350,7 @@ class CurrencyExchangeView(core.SafeView):
         embed = discord.Embed(
             title="💱 크리스탈 ⇄ 낚시 골드 일일 환전소",
             description=(
-                f"• **현재 보유:** 💎 **`{st['crystals']:,}💎`**  ·  🪙 **`{st['gold']:,}🪙`**\n\n"
+                f"• **현재 보유:** 💎 **`{st['crystals']:,}`**  ·  🪙 **`{st['gold']:,}`**\n\n"
                 f"1️⃣ **골드 ➔ 크리스탈:** `{routine_core.EXCHANGE_GOLD_TO_CRYSTAL_COST:,}🪙` ➔ **`+{routine_core.EXCHANGE_GOLD_TO_CRYSTAL_GAIN:,}💎`**\n"
                 f"   └ 오늘 사용: `{st['g2c_used']} / {st['limit']}회`\n"
                 f"2️⃣ **크리스탈 ➔ 골드:** `{routine_core.EXCHANGE_CRYSTAL_TO_GOLD_COST:,}💎` ➔ **`+{routine_core.EXCHANGE_CRYSTAL_TO_GOLD_GAIN:,}🪙`**\n"
@@ -364,7 +363,7 @@ class CurrencyExchangeView(core.SafeView):
         embed.set_footer(text=f"기준일: {st['today']} (KST 자정 초기화)")
         return embed
 
-    @discord.ui.button(label="🪙 500골드 ➔ 💎 100", style=discord.ButtonStyle.success, row=0)
+    @discord.ui.button(label="🪙 500 → 💎 100", style=discord.ButtonStyle.success, row=0)
     async def btn_g2c(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():
@@ -381,7 +380,7 @@ class CurrencyExchangeView(core.SafeView):
             if not ok:
                 await interaction.followup.send(msg, ephemeral=True)
 
-    @discord.ui.button(label="💎 100 ➔ 🪙 450골드", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="💎 100 → 🪙 450", style=discord.ButtonStyle.primary, row=0)
     async def btn_c2g(self, interaction: discord.Interaction, button: discord.ui.Button):
         lock = self.get_action_lock()
         if lock.locked():
@@ -432,21 +431,7 @@ class CurrencyExchangeView(core.SafeView):
 # 3. 🎯 통합 주간 미션 뷰
 # ==========================================
 class WeeklyMissionView(core.SafeView):
-    _v2_overflow_menus = (
-        {
-            'row': 0,
-            'groups': (
-                ('🧭 바로가기', ('btn_daily', 'btn_goto_ex', 'btn_refresh')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'btn_daily': '일일 루틴 허브로 이동합니다.',
-        'btn_goto_ex': '재화 환전소로 이동합니다.',
-        'btn_refresh': '주간 미션 진행도를 새로고침합니다.',
-    }
-    _v2_collapsible_mode = "all"
-    _v2_collapsible_keep_open = 1
+    _v2_overflow_mode = "none"
     _v2_hero_cta = ("btn_claim",)
     def __init__(
         self,
@@ -513,8 +498,8 @@ class WeeklyMissionView(core.SafeView):
         embed = discord.Embed(
             title=f"🎯 {st['user_name']}님의 통합 주간 미션 ({st['week_key']})",
             description=(
-                f"• **보유 재화:** 💎 **`{st['crystals']:,}💎`**  ·  🪙 **`{st['gold']:,}🪙`**\n"
-                f"• **달성 현황:** `{st['done_cnt']}/{len(st['missions'])}`  {_progress_bar(st['done_cnt'], len(st['missions']), 10)}"
+                f"• **보유 재화:** 💎 **`{st['crystals']:,}`**  ·  🪙 **`{st['gold']:,}`**\n"
+                f"• **달성 현황:** `{st['done_cnt']}/{len(st['missions'])}`  {_progress_bar(st['done_cnt'], len(st['missions']), 8)}"
                 f"{banner}\n\n"
                 + "\n".join(lines)
             )[:4096],
@@ -568,35 +553,45 @@ class WeeklyMissionView(core.SafeView):
 # 4. 🏆 통합 수집품 쇼케이스 뷰
 # ==========================================
 class ShowcaseView(core.SafeView):
-    _v2_hero_cta = ('btn_sc_daily',)
+    _v2_hero_cta = ("btn_summary",)
     _v2_overflow_menus = (
         {
             'row': 1,
             'groups': (
-                ('⚙️ 관리', ('btn_badges', 'btn_refresh')),
+                ('🧭 도구·이동', ('btn_refresh', 'btn_sc_daily')),
             ),
         },
     )
     _v2_overflow_descriptions = {
-        'btn_badges': '업적 및 보유 뱃지를 확인합니다.',
         'btn_refresh': '쇼케이스 정보를 새로고침합니다.',
+        'btn_sc_daily': '일일 루틴 허브로 이동합니다.',
     }
-    def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, tab: str = "summary"):
+    def __init__(
+        self,
+        user: Optional[discord.abc.User] = None,
+        guild_id: int = 0,
+        tab: str = "summary",
+        sc: Optional[Dict[str, Any]] = None,
+        ach: Optional[Dict[str, Any]] = None,
+    ):
         super().__init__(timeout=300)
         self.user = user
         self.guild_id = int(guild_id or 0)
         self.tab = tab
         uid = user.id if user else 0
         uname = user.display_name if user else "유저"
-        self.sc = routine_core.build_showcase_data(self.guild_id, uid, uname)
-        self.ach = economy_core.evaluate_user_achievements(core.get_cached_data_ro(), self.guild_id, uid, uname)
+        self.sc = sc if isinstance(sc, dict) else routine_core.build_showcase_data(self.guild_id, uid, uname)
+        self.ach = ach if isinstance(ach, dict) else economy_core.evaluate_user_achievements(core.get_cached_data_ro(), self.guild_id, uid, uname)
         self._sync_tab_styles()
 
     def _restore_from_message(self, interaction: discord.Interaction):
         msg = getattr(interaction, "message", None)
-        embeds = getattr(msg, "embeds", None) or []
-        if embeds:
-            desc = str(getattr(embeds[0], "description", "") or "")
+        desc = core.extract_message_text(msg) if msg else ""
+        if not desc and msg:
+            embeds = getattr(msg, "embeds", None) or []
+            if embeds:
+                desc = str(getattr(embeds[0], "description", "") or "")
+        if desc:
             if "업적 달성도:" in desc:
                 self.tab = "badges"
             elif "편성된 5인 유닛 덱" in desc:
@@ -701,7 +696,7 @@ class ShowcaseView(core.SafeView):
         else:
             badge_strip = ach.get("badge_strip") or "없음"
             embed.description = (
-                f"💖 **대표 오시:** `{sc['oshi']}`  ·  💎 **`{sc['crystals']:,}💎`**  ·  🪙 **`{sc['gold']:,}🪙`**\n"
+                f"💖 **대표 오시:** `{sc['oshi']}`  ·  💎 **`{sc['crystals']:,}`**  ·  🪙 **`{sc['gold']:,}`**\n"
                 f"🏅 **업적 뱃지 ({ach['unlocked_count']}/{ach['total_count']}):** {badge_strip}\n\n"
                 f"• 🎤 **프로세카:** 보유 `{sc['sekai_total']:,}종` · 5인 덱 종합력 **`{sc['sekai_deck_power']:,}`**\n"
                 f"• 🌠 **원신:** 보유 `{sc['gi_total']:,}종` (★5 `{sc['gi_r5']}종`) · 파티 `{len(sc['gi_party'])}/4`\n"

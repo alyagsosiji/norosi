@@ -1453,7 +1453,14 @@ class FishingCastView(core.SafeView):
     async def btn_open_rank(self, interaction: discord.Interaction, button: discord.ui.Button):
         await core.safe_defer(interaction, ephemeral=True)
         view = FishingRankingView(self.user, self.guild_id)
-        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, ephemeral=True, wait=True)
+        msg = await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            ephemeral=True,
+            wait=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
         view.message = msg
 
 
@@ -3967,19 +3974,7 @@ class FishingRankingView(core.SafeView):
 # 7. 일일 낚시 의뢰 View
 # ==========================================
 class FishingQuestView(core.SafeView):
-    _v2_overflow_menus = (
-        {
-            'row': 0,
-            'groups': (
-                ('🔗 낚시 이동', ('btn_open_fishing', 'btn_pokedex_milestones', 'btn_refresh')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'btn_open_fishing': '낚시터 출조 화면을 엽니다.',
-        'btn_pokedex_milestones': '어종 도감 달성 보상을 확인합니다.',
-        'btn_refresh': '의뢰 진행 현황을 새로고침합니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("btn_claim_all",)
@@ -4543,19 +4538,7 @@ class FishingTournamentView(core.SafeView):
 # ==========================================
 class FishingMarketView(core.SafeView):
     _v2_hero_cta = ('btn_sell_featured',)
-    _v2_overflow_menus = (
-        {
-            'row': 0,
-            'groups': (
-                ('🔗 바로가기', ('btn_open_bag', 'btn_refresh', 'btn_back_fishing')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'btn_open_bag': '낚시 가방을 엽니다.',
-        'btn_refresh': '어시장 시세를 새로고침합니다.',
-        'btn_back_fishing': '낚시터 화면으로 돌아갑니다.',
-    }
+    _v2_overflow_mode = "none"
     def __init__(self, user: discord.abc.User, guild_id: int = 0):
         super().__init__(timeout=None)
         self.user = user
@@ -5867,7 +5850,13 @@ class FishingCog(commands.GroupCog, name="낚시", description="🏞️ 호수 �
             search_query=q_val,
             selected_ranker_id=ranker_id,
         )
-        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
         view.message = msg
 
     @app_commands.command(name="대회", description="🏅 주말 자동 낚시 토너먼트 · 커스텀 번개 대회 개최 · 계절 제철 어종 보너스 및 순위 확인")
@@ -6022,7 +6011,13 @@ class FishingStandaloneCog(commands.Cog):
         mode_val = 기준.value if 기준 else "length"
         hab_val = 장소.value if 장소 else "all"
         view = FishingRankingView(interaction.user, guild_id=guild_id, mode=mode_val, habitat_filter=hab_val)
-        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
         view.message = msg
 
     @app_commands.command(name="낚시대회", description="🏅 주말 자동 낚시 토너먼트 · 커스텀 번개 대회 개최 · 계절 제철 어종 보너스 및 순위 확인")

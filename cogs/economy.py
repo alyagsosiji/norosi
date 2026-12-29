@@ -893,19 +893,7 @@ class ProfileThemeSelect(discord.ui.Select):
 
 
 class TitleStudioView(core.SafeView):
-    _v2_overflow_menus = (
-        {
-            'row': 2,
-            'groups': (
-                ('🔗 카드·이동', ('preview_cuff', 'open_lottery', 'refresh')),
-            ),
-        },
-    )
-    _v2_overflow_descriptions = {
-        'preview_cuff': '프로세카 명함 카드를 미리 봅니다.',
-        'open_lottery': '주간 복권 추첨 스튜디오로 이동합니다.',
-        'refresh': '칭호 스튜디오 정보를 새로고침합니다.',
-    }
+    _v2_overflow_mode = "none"
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:TitleStudioView:preview_card",)
@@ -1498,7 +1486,13 @@ class EconomyGroupCog(commands.GroupCog, name="경제", description="💳 프로
         guild_id = interaction.guild_id or 0
         lb = await asyncio.to_thread(economy_core.get_economy_leaderboard, guild_id)
         view = EconomyLeaderboardView(interaction.user, guild_id, "net_worth", lb=lb)
-        msg = await core.send_v2(interaction.followup, embed=view.build_embed(), view=view, wait=True)
+        msg = await core.send_v2(
+            interaction.followup,
+            embed=view.build_embed(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            wait=True,
+        )
         view.message = msg
 
 
