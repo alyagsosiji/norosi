@@ -1864,7 +1864,7 @@ class BotBannerModal(core.SafeModal, title="🖼️ [봇주 전용] 봇 프로�
 # ⭐ 나만의 `/설정` 홈 즐겨찾기 단축바 카탈로그 & 편집 뷰
 # ==========================================
 HOME_SHORTCUT_CATALOG: List[Dict[str, Any]] = [
-    {"key": "att", "label": "출석체크", "short": "출석", "emoji": "📅", "style": discord.ButtonStyle.success, "desc": "오늘 출석 도장 & 크리스탈 수령", "cb_name": "_act_attendance"},
+    {"key": "att", "label": "출석체크", "short": "출석", "emoji": "📅", "style": discord.ButtonStyle.success, "desc": "오늘 출석체크 & 월간 출석 달력", "cb_name": "_act_attendance"},
     {"key": "prof", "label": "프로필카드", "short": "명함", "emoji": "🪪", "style": discord.ButtonStyle.primary, "desc": "통합 PNG 프로필 카드 발급", "cb_name": "_act_profile_card_png"},
     {"key": "p10", "label": "프세카10연", "short": "가챠", "emoji": "🌈", "style": discord.ButtonStyle.secondary, "desc": "프로세카 10연차 즉시 뽑기", "cb_name": "_act_sekai_pull_10"},
     {"key": "fish", "label": "낚시 출조", "short": "낚시", "emoji": "🎣", "style": discord.ButtonStyle.secondary, "desc": "호수·강·바다 낚시 출조", "cb_name": "_act_fishing_cast"},
@@ -4444,7 +4444,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "📅",
                             "style": discord.ButtonStyle.success,
                             "perm": PERM_USER,
-                            "desc": "하루 1회 서버별 출석 도장 및 크리스탈(100~2000💎) 수령 (/출석체크 지원)",
+                            "desc": "하루 1회 서버별 출석체크 및 출석 기록 확인 (/출석체크 지원)",
                             "cb": self._act_attendance,
                         },
                         {
@@ -4452,7 +4452,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🗓️",
                             "style": discord.ButtonStyle.primary,
                             "perm": PERM_USER,
-                            "desc": "이번 달 출석 캘린더 및 7/14/21/28일 개근 마일스톤 확인",
+                            "desc": "월별 출석 달력 및 출석 목표 달성 현황 확인",
                             "cb": self._act_att_calendar,
                         },
                         {
@@ -4460,7 +4460,7 @@ class MasterDashboardView(core.SafeView):
                             "emoji": "🏆",
                             "style": discord.ButtonStyle.secondary,
                             "perm": PERM_USER,
-                            "desc": "현재 서버 및 전체 서버 누적·연속 출석 순위표",
+                            "desc": "현재 서버 및 전체 서버 누적·연속·월간 출석 순위표",
                             "cb": self._act_att_ranking,
                         },
                         {

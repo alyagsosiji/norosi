@@ -11197,8 +11197,40 @@ def _merge_local_and_remote(local_data: dict, remote_data: dict) -> dict:
                 if not isinstance(l_rec, dict):
                     continue
                 r_rec = rem_g_att.get(u_key)
-                if not isinstance(r_rec, dict) or int(l_rec.get("total_days", 0) or 0) > int(r_rec.get("total_days", 0) or 0):
+                if not isinstance(r_rec, dict):
                     rem_g_att[u_key] = copy.deepcopy(l_rec)
+                    continue
+                l_total = int(l_rec.get("total_days", 0) or 0)
+                r_total = int(r_rec.get("total_days", 0) or 0)
+                l_dates = l_rec.get("monthly_dates") if isinstance(l_rec.get("monthly_dates"), list) else []
+                r_dates = r_rec.get("monthly_dates") if isinstance(r_rec.get("monthly_dates"), list) else []
+                merged_dates = sorted(
+                    {d for d in (l_dates + r_dates) if isinstance(d, str) and len(d) == 10}
+                )[-400:]
+                l_last = str(l_rec.get("last_date") or "")
+                r_last = str(r_rec.get("last_date") or "")
+                if l_total > r_total:
+                    chosen = copy.deepcopy(l_rec)
+                else:
+                    chosen = copy.deepcopy(r_rec)
+                if merged_dates:
+                    chosen["monthly_dates"] = merged_dates
+                if l_last > r_last:
+                    if l_rec.get("last_checked_at"):
+                        chosen["last_checked_at"] = l_rec.get("last_checked_at")
+                    if l_rec.get("today_order") is not None:
+                        chosen["today_order"] = l_rec.get("today_order")
+                elif r_last > l_last:
+                    if r_rec.get("last_checked_at"):
+                        chosen["last_checked_at"] = r_rec.get("last_checked_at")
+                    if r_rec.get("today_order") is not None:
+                        chosen["today_order"] = r_rec.get("today_order")
+                else:
+                    if not chosen.get("last_checked_at") and l_rec.get("last_checked_at"):
+                        chosen["last_checked_at"] = l_rec.get("last_checked_at")
+                    if not chosen.get("today_order") and l_rec.get("today_order"):
+                        chosen["today_order"] = l_rec.get("today_order")
+                rem_g_att[u_key] = chosen
 
     for g_key, local_g_users in as_dict(local_norm.get("gacha_users")).items():
         if g_key not in merged["gacha_users"] or not isinstance(merged["gacha_users"].get(g_key), dict):
@@ -12099,8 +12131,8 @@ def _ensure_guild_monthly_record(guild_rec: dict, today_str: str) -> tuple[list[
             if last_date_str not in monthly_dates:
                 monthly_dates.append(last_date_str)
 
-    # 최근 70일 이내의 유효 날짜만 정렬 보관
-    monthly_dates = sorted(set(d for d in monthly_dates if isinstance(d, str) and len(d) == 10))[-70:]
+    # 최근 400일(12개월 이상) 이내의 유효 날짜만 정렬 보관
+    monthly_dates = sorted(set(d for d in monthly_dates if isinstance(d, str) and len(d) == 10))[-400:]
     guild_rec["monthly_dates"] = monthly_dates
 
     claimed_map = guild_rec.get("claimed_milestones")
@@ -12123,8 +12155,10 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
         data = load_data()
         g_key = str(guild_id or 0)
         u_key = str(user_id)
-        today_str = get_today_str()
-        yesterday_str = get_yesterday_str()
+        now_kst = datetime.datetime.now(KST)
+        checked_at_str = now_kst.strftime("%H:%M")
+        today_str = now_kst.strftime("%Y-%m-%d")
+        yesterday_str = (now_kst.date() - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
         ym_prefix = today_str[:7]
 
         profile = ensure_user_profile(data, u_key, user_name)
@@ -12163,6 +12197,12 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
                 g_att_map[u_key] = guild_rec
                 save_data(data)
 
+            today_server_count = sum(
+                1 for rec in g_att_map.values()
+                if isinstance(rec, dict) and rec.get("last_date") == today_str
+            )
+            today_order = int(guild_rec.get("today_order") or 0)
+            checked_at = str(guild_rec.get("last_checked_at") or "")
             my_sekai_bonus = get_my_sekai_daily_bonus(profile)
             return {
                 "already_checked": True,
@@ -12176,10 +12216,21 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
                 "milestone_bonus": bonus_gained,
                 "my_sekai_bonus": my_sekai_bonus,
                 "newly_claimed_milestones": newly_claimed,
-                "month_days_count": month_days_cnt
+                "month_days_count": month_days_cnt,
+                "today_order": today_order,
+                "today_server_count": max(1, today_server_count),
+                "checked_at": checked_at,
+                "checked_date": today_str,
             }
 
         # 1) 현재 서버(guild_id) 출석 기록 갱신 (서버별 독립 연속일/누적일 계산)
+        already_today_others = sum(
+            1 for uid, rec in g_att_map.items()
+            if uid != u_key and isinstance(rec, dict) and rec.get("last_date") == today_str
+        )
+        today_order = already_today_others + 1
+        today_server_count = today_order
+
         if guild_rec.get("last_date") == yesterday_str:
             new_guild_streak = guild_rec.get("streak", 0) + 1
         else:
@@ -12207,6 +12258,8 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
             "streak": new_guild_streak,
             "max_streak": new_guild_max,
             "last_date": today_str,
+            "last_checked_at": checked_at_str,
+            "today_order": today_order,
             "user_name": user_name,
             "monthly_dates": monthly_dates,
             "claimed_milestones": claimed_map
@@ -12275,16 +12328,27 @@ def process_user_attendance(guild_id: int, guild_name: str, user_id: int, user_n
             "newly_claimed_milestones": newly_claimed,
             "month_days_count": month_days_cnt,
             "cross_guild_reduced": not is_first_global_today,
+            "today_order": today_order,
+            "today_server_count": today_server_count,
+            "checked_at": checked_at_str,
+            "checked_date": today_str,
         }
 
 
 execute_daily_attendance = process_user_attendance
 
 
-def build_monthly_attendance_calendar(guild_id: int, guild_name: str, user_id: int, user_name: str = "") -> dict:
+def build_monthly_attendance_calendar(
+    guild_id: int,
+    guild_name: str,
+    user_id: int,
+    user_name: str = "",
+    year: int | None = None,
+    month: int | None = None,
+) -> dict:
     """
-    이번 달(KST 기준) 출석한 날짜를 시각적 달력(Grid)으로 렌더링하고,
-    개근 보상 마일스톤(7일/14일/21일/28일) 달성 현황을 반환합니다.
+    지정 월(기본: 이번 달 KST 기준, 최근 12개월 범위) 출석 날짜를 고정폭 달력(Grid)으로 렌더링하고,
+    월간 출석 목표(7일/14일/21일/28일) 달성 현황을 반환합니다.
     """
     with _DATA_LOCK:
         data = load_data()
@@ -12292,8 +12356,29 @@ def build_monthly_attendance_calendar(guild_id: int, guild_name: str, user_id: i
         u_key = str(user_id)
         now = datetime.datetime.now(KST)
         today_str = now.strftime("%Y-%m-%d")
-        ym_prefix = now.strftime("%Y-%m")
-        days_in_month = calendar.monthrange(now.year, now.month)[1]
+
+        cur_ym_idx = now.year * 12 + (now.month - 1)
+        min_ym_idx = cur_ym_idx - 11
+        if year is not None and month is not None:
+            try:
+                req_y = int(year)
+                req_m = int(month)
+                if 1 <= req_m <= 12:
+                    target_ym_idx = max(min_ym_idx, min(cur_ym_idx, req_y * 12 + (req_m - 1)))
+                else:
+                    target_ym_idx = cur_ym_idx
+            except Exception:
+                target_ym_idx = cur_ym_idx
+        else:
+            target_ym_idx = cur_ym_idx
+
+        target_year, target_month_zero = divmod(target_ym_idx, 12)
+        target_month = target_month_zero + 1
+        is_current_month = (target_year == now.year and target_month == now.month)
+        can_prev = (target_ym_idx > min_ym_idx)
+        can_next = (target_ym_idx < cur_ym_idx)
+        target_ym_prefix = f"{target_year:04d}-{target_month:02d}"
+        days_in_month = calendar.monthrange(target_year, target_month)[1]
 
         profile = copy.deepcopy(safe_get_dict(data, "user_profiles", u_key))
         g_att_map = safe_get_dict(data, "guild_attendance", g_key)
@@ -12311,47 +12396,56 @@ def build_monthly_attendance_calendar(guild_id: int, guild_name: str, user_id: i
 
         attended_days_set = set()
         for d_str in monthly_dates:
-            if d_str.startswith(ym_prefix):
+            if d_str.startswith(target_ym_prefix):
                 try:
                     attended_days_set.add(int(d_str.split("-")[2]))
                 except Exception:
                     pass
 
-        cal = calendar.Calendar(firstweekday=6)  # 일요일 시작 달력
-        weeks = cal.monthdayscalendar(now.year, now.month)
+        checked_today = (today_str in monthly_dates) or (guild_rec.get("last_date") == today_str)
+        today_server_count = sum(
+            1 for rec in g_att_map.values()
+            if isinstance(rec, dict) and rec.get("last_date") == today_str
+        )
 
-        cal_rows = [" 일   월   화   수   목   금   토 ", "────────────────"]
+        cal = calendar.Calendar(firstweekday=6)  # 일요일 시작 달력
+        weeks = cal.monthdayscalendar(target_year, target_month)
+
+        cal_rows = [
+            " 일   월   화   수   목   금   토 ",
+            "----------------------------------",
+        ]
         for week in weeks:
             row_cells = []
             for day_num in week:
                 if day_num == 0:
                     row_cells.append("    ")
                 elif day_num in attended_days_set:
-                    if day_num == now.day:
-                        row_cells.append(f"🌟{day_num:02d}")
+                    if is_current_month and day_num == now.day:
+                        row_cells.append(f"*{day_num:02d}*")
                     else:
-                        row_cells.append(f"✅{day_num:02d}")
+                        row_cells.append(f"[{day_num:02d}]")
                 else:
-                    if day_num == now.day:
-                        row_cells.append(f"📍{day_num:02d}")
-                    elif day_num < now.day:
-                        row_cells.append(f" ·{day_num:02d}")
+                    if is_current_month and day_num == now.day:
+                        row_cells.append(f"<{day_num:02d}>")
                     else:
-                        row_cells.append(f"  {day_num:02d}")
+                        row_cells.append(f" {day_num:02d} ")
             cal_rows.append(" ".join(row_cells))
 
         month_count = len(attended_days_set)
         month_rate = (month_count / days_in_month) * 100.0 if days_in_month > 0 else 0.0
         filled = min(10, int(month_rate // 10))
-        month_bar = ("🌌" * filled) + ("🌑" * max(0, 10 - filled)) + f" **{month_rate:.1f}%** (`{month_count}/{days_in_month}일`)"
+        month_bar = ("🟩" * filled) + ("⬜" * max(0, 10 - filled)) + f" **{month_rate:.1f}%** (`{month_count}/{days_in_month}일`)"
 
-        claimed_list = claimed_map.setdefault(ym_prefix, [])
+        claimed_list = claimed_map.get(target_ym_prefix, []) if isinstance(claimed_map.get(target_ym_prefix), list) else []
+        if is_current_month:
+            claimed_list = claimed_map.setdefault(target_ym_prefix, [])
         new_bonus = 0
         milestone_items = []
         for m in ATTENDANCE_MILESTONES:
             target_d = m["days"]
             is_achieved = month_count >= target_d
-            if is_achieved and target_d not in claimed_list:
+            if is_current_month and is_achieved and target_d not in claimed_list:
                 claimed_list.append(target_d)
                 new_bonus += m["reward"]
             is_claimed = (target_d in claimed_list) or is_achieved
@@ -12365,14 +12459,14 @@ def build_monthly_attendance_calendar(guild_id: int, guild_name: str, user_id: i
                 "remaining_days": rem_d
             })
 
-        if new_bonus > 0:
+        if is_current_month and new_bonus > 0:
             profile["crystals"] = profile.get("crystals", 0) + new_bonus
             g_att_map[u_key] = guild_rec
             save_data(data)
 
         return {
-            "year": now.year,
-            "month": now.month,
+            "year": target_year,
+            "month": target_month,
             "today_day": now.day,
             "days_in_month": days_in_month,
             "attended_days": sorted(attended_days_set),
@@ -12384,8 +12478,12 @@ def build_monthly_attendance_calendar(guild_id: int, guild_name: str, user_id: i
             "guild_stats": guild_rec,
             "global_stats": profile.get("attendance", {}),
             "crystals": profile.get("crystals", 0),
-            "checked_today": (now.day in attended_days_set),
-            "guild_name": guild_name
+            "checked_today": checked_today,
+            "guild_name": guild_name,
+            "is_current_month": is_current_month,
+            "can_prev": can_prev,
+            "can_next": can_next,
+            "today_server_count": today_server_count,
         }
 
 

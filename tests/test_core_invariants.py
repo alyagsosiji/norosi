@@ -13333,6 +13333,8 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
         """Verify attendance V2 layout, Collapsible italic stripping, V2 ranking restore,
         AllowedMentions.none(), 2-step sequential Collapsible+Overflow fallback, and user-installable commands."""
         import asyncio
+        import datetime
+        import json
         import time
         import types
         from unittest.mock import AsyncMock, MagicMock, patch
@@ -13446,30 +13448,74 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
                     self.assertEqual(sec_node["accessory"].get("size"), 2, f"{tag} thumbnail size must be 2")
                     self.assertTrue(core.has_v2_overflow_menu(comps), f"{tag} missing Overflow Menu")
                     colls = _collect_colls(comps)
-                    self.assertEqual(len(colls), 1, f"{tag} should only collapse milestone field")
+                    self.assertEqual(len(colls), 1, f"{tag} should only collapse goal field")
                     self.assertEqual(len(colls[0]["items"]), 1)
-                    self.assertIn("개근", colls[0]["items"][0]["label"])
+                    self.assertIn("출석 목표", colls[0]["items"][0]["label"])
                     self.assertNotIn("*(", colls[0]["items"][0].get("description", ""))
-                    # Summary + calendar must stay visible outside Collapsible
+                    # Summary + calendar must stay visible outside Collapsible (header Section + body TextDisplay)
+                    sec_texts = "\n".join(
+                        str(sc.get("content") or "")
+                        for sc in (sec_node.get("components") or [])
+                        if isinstance(sc, dict) and sc.get("type") == 10
+                    )
                     top_texts = "\n".join(
                         str(k.get("content") or "")
                         for k in comps[0]["components"]
                         if k.get("type") == 10
                     )
-                    self.assertIn("출석 캘린더", top_texts, f"{tag} calendar must stay expanded")
+                    visible_texts = f"{sec_texts}\n{top_texts}"
+                    self.assertIn("출석 달력", top_texts, f"{tag} calendar must stay expanded")
+                    self.assertIn("연속 출석", visible_texts, f"{tag} missing streak summary")
+                    self.assertIn("누적 출석", visible_texts, f"{tag} missing total summary")
                     if tag == "fresh":
-                        self.assertIn("크리스탈 획득", top_texts)
+                        self.assertIn("오늘 `1`번째 출석", visible_texts)
+                    # Plain attendance: no currency/RPG/unrelated feature clutter anywhere in embed or V2 JSON
+                    emb_all_text = "\n".join([
+                        emb.title or "",
+                        emb.description or "",
+                        getattr(emb.footer, "text", "") or "",
+                        *[f"{f.name}\n{f.value}" for f in emb.fields],
+                    ])
+                    v2_json = json.dumps(comps, ensure_ascii=False)
+                    for forbidden in ("💎", "크리스탈", "생활 활동", "동반 펫", "일일 루틴", "오늘목표", "내 농장", "주간추첨", "/설정", "🌌"):
+                        self.assertNotIn(forbidden, emb_all_text, f"{tag} embed leaked forbidden term: {forbidden}")
+                        self.assertNotIn(forbidden, v2_json, f"{tag} V2 JSON leaked forbidden term: {forbidden}")
                     self.assertLessEqual(core._count_v2_components(comps), 40)
                     self.assertLessEqual(_total_td_len(comps), 3950)
                     expected_cids = {str(ch.custom_id) for ch in view.walk_children() if isinstance(ch, discord.ui.Button)}
                     self.assertEqual(expected_cids, set(_collect_action_cids(comps)))
 
-                # Calendar view check
+                # AttendanceQuickActionView contains ONLY pure attendance actions
+                for attr in ("open_calendar", "open_guild_rank", "open_global_rank", "toggle_attendance_notify"):
+                    self.assertTrue(hasattr(v_fresh, attr), f"Missing pure attendance control {attr}")
+                for removed_attr in ("open_daily_routine", "open_todo_grass", "open_my_farm", "open_weekly_lottery", "open_quick_menu"):
+                    self.assertFalse(hasattr(v_fresh, removed_attr), f"Non-attendance button {removed_attr} must be removed")
+
+                # Notify toggle flips user attendance reminder pref cleanly
+                before_notify = core.is_user_personal_notify_enabled(core.load_data(), user.id, "attendance")
+                with patch.object(core, "safe_send_response", new=AsyncMock()) as mocked_notify_resp:
+                    await v_fresh.toggle_attendance_notify.callback(inter)
+                after_notify = core.is_user_personal_notify_enabled(core.load_data(), user.id, "attendance")
+                self.assertEqual(after_notify, not before_notify)
+                mocked_notify_resp.assert_awaited_once()
+                # Toggle back to verify both directions
+                with patch.object(core, "safe_send_response", new=AsyncMock()):
+                    await v_fresh.toggle_attendance_notify.callback(inter)
+                self.assertEqual(core.is_user_personal_notify_enabled(core.load_data(), user.id, "attendance"), before_notify)
+
+                # Calendar view check & monospace grid integrity
                 cal_info = core.build_monthly_attendance_calendar(555001, "출석V2서버", 444001, "출석V2유저")
-                cal_view = dday.AttendanceCalendarView(MagicMock(), user, cal_info)
+                cal_lines = cal_info["calendar_text"].splitlines()
+                self.assertEqual(cal_lines[1], "-" * 34)
+                for row_line in cal_lines[2:]:
+                    self.assertEqual(len(row_line), 34, f"Calendar row not 34 cols: {row_line!r}")
+                cal_view = dday.AttendanceCalendarView(MagicMock(), user, cal_info, viewer=user)
                 self.assertEqual(cal_view.check_now_btn.label, "✅ 오늘 출석 완료")
                 cal_kw = core.build_v2_send_kwargs(embed=cal_view.build_embed(), view=cal_view, wait=True)
                 cal_comps = cal_kw["view"].to_components()
+                cal_json = json.dumps(cal_comps, ensure_ascii=False)
+                for forbidden in ("💎", "크리스탈", "🌌"):
+                    self.assertNotIn(forbidden, cal_json, f"Calendar V2 leaked {forbidden}")
                 self.assertTrue(core.has_v2_overflow_menu(cal_comps))
                 cal_sec = next(k for k in cal_comps[0]["components"] if k.get("type") == 9)
                 self.assertEqual(cal_sec["accessory"].get("size"), 2)
@@ -13481,9 +13527,73 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
                 cal_expected_cids = {str(ch.custom_id) for ch in cal_view.walk_children() if isinstance(ch, discord.ui.Button)}
                 self.assertEqual(cal_expected_cids, set(_collect_action_cids(cal_comps)))
 
+                # Past-month browsing keeps checked_today accurate and returns fixed-width grid
+                now_kst = datetime.datetime.now(core.KST)
+                prev_y, prev_m = (now_kst.year - 1, 12) if now_kst.month == 1 else (now_kst.year, now_kst.month - 1)
+                past_cal = core.build_monthly_attendance_calendar(
+                    555001, "출석V2서버", 444001, "출석V2유저", year=prev_y, month=prev_m
+                )
+                self.assertFalse(past_cal["is_current_month"])
+                self.assertTrue(past_cal["can_next"])
+                self.assertTrue(past_cal["checked_today"], "Past month view must preserve today's checked_today state")
+                self.assertEqual(past_cal["calendar_text"].splitlines()[1], "-" * 34)
+                for row_line in past_cal["calendar_text"].splitlines()[2:]:
+                    self.assertEqual(len(row_line), 34)
+
+                # AttendanceCalendarView month navigation & _restore_from_message from pure V2 message
+                with patch.object(core, "safe_edit_response", new=AsyncMock()) as mocked_cal_edit:
+                    await cal_view.prev_month_btn.callback(inter)
+                self.assertEqual((cal_view.year, cal_view.month), (prev_y, prev_m))
+                self.assertFalse(cal_view.next_month_btn.disabled)
+                self.assertFalse(cal_view.current_month_btn.disabled)
+                mocked_cal_edit.assert_awaited_once()
+
+                cal_view.bind_v2_payload(embeds=[cal_view.build_embed()])
+                v2_cal_msg = types.SimpleNamespace(embeds=[], components=cal_view.to_components(), flags=types.SimpleNamespace(components_v2=True))
+                inter_cal_restore = types.SimpleNamespace(user=user, guild=guild, guild_id=555001, client=MagicMock(), message=v2_cal_msg)
+                cal_restored = dday.AttendanceCalendarView(MagicMock(), user, cal_info, viewer=user)
+                cal_restored._restore_from_message(inter_cal_restore)
+                self.assertEqual((cal_restored.year, cal_restored.month), (prev_y, prev_m))
+                self.assertFalse(cal_restored.next_month_btn.disabled)
+
+                with patch.object(core, "safe_edit_response", new=AsyncMock()):
+                    await cal_view.next_month_btn.callback(inter)
+                self.assertEqual((cal_view.year, cal_view.month), (now_kst.year, now_kst.month))
+                self.assertTrue(cal_view.next_month_btn.disabled)
+
+                await cal_view.prev_month_btn.callback(inter)
+                with patch.object(core, "safe_edit_response", new=AsyncMock()):
+                    await cal_view.current_month_btn.callback(inter)
+                self.assertEqual((cal_view.year, cal_view.month), (now_kst.year, now_kst.month))
+
+                # Different viewer can browse months but is blocked from check_now_btn
+                other_viewer = types.SimpleNamespace(
+                    id=444999,
+                    display_name="조회자",
+                    name="viewer",
+                    mention="<@444999>",
+                    display_avatar=types.SimpleNamespace(url="https://cdn.discordapp.com/embed/avatars/1.png"),
+                )
+                viewer_cal = dday.AttendanceCalendarView(MagicMock(), user, dict(cal_info, checked_today=False), viewer=other_viewer)
+                self.assertTrue(viewer_cal.check_now_btn.disabled)
+                inter_viewer = types.SimpleNamespace(
+                    user=other_viewer,
+                    guild=guild,
+                    guild_id=555001,
+                    client=types.SimpleNamespace(_hot_reload_in_progress=False),
+                    message=types.SimpleNamespace(id=2, flags=types.SimpleNamespace(ephemeral=False)),
+                    response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock(), edit_message=AsyncMock()),
+                    edit_original_response=AsyncMock(),
+                    followup=types.SimpleNamespace(send=AsyncMock()),
+                )
+                self.assertTrue(await viewer_cal.interaction_check(inter_viewer))
+                with patch.object(core, "safe_send_response", new=AsyncMock()) as mocked_block_check:
+                    await viewer_cal.check_now_btn.callback(inter_viewer)
+                mocked_block_check.assert_awaited_once()
+
                 # 3) AttendanceCalendarView.check_now_btn uses safe_edit_response and updates label
                 cal_unchecked = dict(cal_info, checked_today=False)
-                cal_btn_view = dday.AttendanceCalendarView(MagicMock(), user, cal_unchecked)
+                cal_btn_view = dday.AttendanceCalendarView(MagicMock(), user, cal_unchecked, viewer=user)
                 self.assertEqual(cal_btn_view.check_now_btn.label, "📅 오늘 출석체크")
                 with (
                     patch.object(core, "safe_edit_response", new=AsyncMock()) as mocked_edit,
@@ -13495,16 +13605,33 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
                 mocked_edit.assert_awaited_once()
                 mocked_send.assert_awaited_once()
 
-                # 4) AttendanceRankingView._restore_from_message restores state from pure V2 message
+                # 4) AttendanceRankingView monthly sort, today badge, and _restore_from_message from pure V2 message
+                today_s = core.get_today_str()
+                yesterday_s = core.get_yesterday_str()
                 rank_data = {
                     "guild_attendance": {
                         "555001": {
-                            str(444000 + i): {"total_days": 30 - i, "streak": i + 1, "max_streak": i + 1, "last_date": core.get_today_str(), "user_name": f"멤버{i}"}
+                            str(444000 + i): {
+                                "total_days": 30 - i,
+                                "streak": i + 1,
+                                "max_streak": i + 1,
+                                "last_date": today_s if i == 14 else yesterday_s,
+                                "monthly_dates": [today_s] if i == 14 else [],
+                                "user_name": f"멤버{i}",
+                            }
                             for i in range(15)
                         }
                     },
                     "user_profiles": {
-                        str(444000 + i): {"attendance": {"total_days": 30 - i, "streak": i + 1, "max_streak": i + 1, "last_date": core.get_today_str(), "user_name": f"멤버{i}"}}
+                        str(444000 + i): {
+                            "attendance": {
+                                "total_days": 30 - i,
+                                "streak": i + 1,
+                                "max_streak": i + 1,
+                                "last_date": today_s if i == 14 else yesterday_s,
+                                "user_name": f"멤버{i}",
+                            }
+                        }
                         for i in range(15)
                     },
                 }
@@ -13519,7 +13646,22 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
                 self.assertEqual(rv_restored.sort_by, "streak")
                 self.assertEqual(rv_restored.current_page, 1)
 
-                # 5) AllowedMentions.none() on attendance_ranking_cmd and open_guild_rank
+                # Monthly sort button & restore
+                rv_month = dday.AttendanceRankingView(inter, rank_data, initial_scope="guild", initial_sort="total")
+                with patch.object(core, "safe_edit_response", new=AsyncMock()):
+                    await rv_month.sort_monthly_btn.callback(inter)
+                self.assertEqual(rv_month.sort_by, "monthly")
+                rv_month_emb = rv_month.build_embed()
+                self.assertIn("이번 달 출석일순", rv_month_emb.description or "")
+                self.assertIn("✅", rv_month_emb.fields[0].value)
+                rv_month.bind_v2_payload(embeds=[rv_month_emb])
+                v2_month_msg = types.SimpleNamespace(embeds=[], components=rv_month.to_components(), flags=types.SimpleNamespace(components_v2=True))
+                inter_month_restore = types.SimpleNamespace(user=user, guild=guild, guild_id=555001, client=MagicMock(), message=v2_month_msg)
+                rv_month_restored = dday.AttendanceRankingView(inter_month_restore, rank_data)
+                rv_month_restored._restore_from_message(inter_month_restore)
+                self.assertEqual(rv_month_restored.sort_by, "monthly")
+
+                # 5) AllowedMentions.none() on attendance_ranking_cmd, open_guild_rank, and open_global_rank
                 cog = dday.DDayCog(MagicMock())
                 with patch.object(core, "send_v2", new=AsyncMock()) as mocked_rank_send:
                     await cog.attendance_ranking_cmd.callback(cog, inter)
@@ -13535,6 +13677,13 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
                     self.assertFalse(am2.users)
                     self.assertFalse(am2.roles)
                     self.assertFalse(am2.everyone)
+                with patch.object(core, "send_v2", new=AsyncMock()) as mocked_gl_send:
+                    await v_fresh.open_global_rank.callback(inter)
+                    am3 = mocked_gl_send.await_args.kwargs.get("allowed_mentions")
+                    self.assertIsNotNone(am3)
+                    self.assertFalse(am3.users)
+                    self.assertFalse(am3.roles)
+                    self.assertFalse(am3.everyone)
 
                 # 6) 2-step sequential HTTP 400 fallback in send_v2 (type 24 -> type 25 -> success)
                 class _Fake400(discord.HTTPException):
