@@ -3823,7 +3823,12 @@ def build_guild_health_check_embed(
             else:
                 ar_st = f" · 🟢 자동역할(`{len(ok_names)}개`)"
             if ar_on and not has_err and ok_names and w_cfg.get("auto_role_revoke_on_other_role"):
-                ar_st += " · 타역할회수"
+                rev_id = w_cfg.get("auto_role_revoke_role_id")
+                rev_obj = guild.get_role(int(rev_id)) if rev_id and str(rev_id).isdigit() else None
+                if rev_obj is not None:
+                    ar_st += f" · 타역할회수(@{rev_obj.name})"
+                else:
+                    ar_st += " · 타역할회수"
         feat_lines.append(f"• 🎨 **환영 배너 & 자동역할:** {w_st}{ar_st}")
     else:
         feat_lines.append("• 🎨 **환영 배너 & 자동역할:** ⚪ OFF")

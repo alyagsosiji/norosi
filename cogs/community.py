@@ -4292,7 +4292,13 @@ class WelcomeConfigView(core.SafeView):
             ("이미지", "배너 카드 문구·색상 꾸미기"),
             ("채널통일", "작별 채널을 환영 채널과 동일하게"),
         )
-        revoke_note = " · 🔄 타역할 회수/무역할 재지급 ON" if (c.get("auto_role_revoke_on_other_role") and role_ids) else ""
+        rev_id = c.get("auto_role_revoke_role_id")
+        if c.get("auto_role_revoke_on_other_role") and rev_id:
+            revoke_note = f" · 🔄 타역할 시 <@&{rev_id}>만 회수 ON"
+        elif c.get("auto_role_revoke_on_other_role") and role_ids:
+            revoke_note = " · 🔄 타역할 회수/무역할 재지급 ON"
+        else:
+            revoke_note = ""
         embed = discord.Embed(
             title=f"👋 [{gname}] 환영 / 작별 배너 카드 & 자동 역할 설정",
             description=(
@@ -6929,18 +6935,52 @@ class CommunityCog(commands.Cog):
             return []
 
         role_ids = w_cfg.get("auto_role_ids") or ([w_cfg["auto_role_id"]] if w_cfg.get("auto_role_id") else [])
-        if not role_ids or not guild.me or not guild.me.guild_permissions.manage_roles:
+        revoke_role_id = w_cfg.get("auto_role_revoke_role_id")
+        rev_id = int(revoke_role_id) if str(revoke_role_id or "").isdigit() and int(revoke_role_id) > 0 else None
+        if (not role_ids and not rev_id) or not guild.me or not guild.me.guild_permissions.manage_roles:
             return []
 
         if w_cfg.get("auto_role_revoke_on_other_role", False):
-            action, roles_to_add = community_core.compute_auto_role_sync_plan(
-                getattr(member, "roles", None) or [],
-                role_ids,
-                guild.get_role,
-                guild.me.top_role,
-            )
-            if action != "add" or not roles_to_add:
-                return []
+            if rev_id is None:
+                action, roles_to_add = community_core.compute_auto_role_sync_plan(
+                    getattr(member, "roles", None) or [],
+                    role_ids,
+                    guild.get_role,
+                    guild.me.top_role,
+                )
+                if action != "add" or not roles_to_add:
+                    return []
+            else:
+                member_roles = list(getattr(member, "roles", None) or [])
+                member_role_ids = {int(getattr(r, "id", 0) or 0) for r in member_roles}
+                roles_to_add = []
+                for rid in role_ids:
+                    if not str(rid or "").isdigit():
+                        continue
+                    rid_int = int(rid)
+                    if rid_int == rev_id or rid_int in member_role_ids:
+                        continue
+                    role_obj = guild.get_role(rid_int)
+                    if (
+                        role_obj
+                        and not role_obj.is_default()
+                        and not role_obj.managed
+                        and not community_core.has_dangerous_role_permissions(role_obj)
+                        and role_obj < guild.me.top_role
+                        and role_obj not in roles_to_add
+                    ):
+                        roles_to_add.append(role_obj)
+                action, rev_to_add = community_core.compute_auto_role_sync_plan(
+                    member_roles,
+                    role_ids,
+                    guild.get_role,
+                    guild.me.top_role,
+                    revoke_role_id=rev_id,
+                )
+                if action == "add":
+                    for r_obj in rev_to_add:
+                        if r_obj not in roles_to_add:
+                            roles_to_add.append(r_obj)
         else:
             roles_to_add = []
             for rid in role_ids:
@@ -6982,7 +7022,8 @@ class CommunityCog(commands.Cog):
             return "noop", []
 
         role_ids = w_cfg.get("auto_role_ids") or ([w_cfg["auto_role_id"]] if w_cfg.get("auto_role_id") else [])
-        if not role_ids or not guild.me or not guild.me.guild_permissions.manage_roles:
+        revoke_role_id = w_cfg.get("auto_role_revoke_role_id")
+        if (not role_ids and not revoke_role_id) or not guild.me or not guild.me.guild_permissions.manage_roles:
             return "noop", []
 
         async with self._get_auto_role_sync_lock(guild.id, member.id):
@@ -6991,6 +7032,7 @@ class CommunityCog(commands.Cog):
                 role_ids,
                 guild.get_role,
                 guild.me.top_role,
+                revoke_role_id=revoke_role_id,
             )
             if action == "remove" and target_roles:
                 try:
@@ -7694,7 +7736,11 @@ class CommunityCog(commands.Cog):
                 if isinstance(w_root.get(str(guild_id)), dict):
                     w_cfg = community_core.get_welcome_config(d, guild_id)
                     r_ids = list(w_cfg.get("auto_role_ids") or [])
-                    if role_id in r_ids or int(w_cfg.get("auto_role_id") or 0) == role_id:
+                    if (
+                        role_id in r_ids
+                        or int(w_cfg.get("auto_role_id") or 0) == role_id
+                        or int(w_cfg.get("auto_role_revoke_role_id") or 0) == role_id
+                    ):
                         community_core.remove_welcome_auto_role(w_cfg, role_id)
                         community_core.save_welcome_config(d, guild_id, w_cfg)
                         changed = True

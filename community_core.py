@@ -1378,6 +1378,8 @@ def update_welcome_auto_roles(cfg: dict, selected_role_ids: list[int]) -> tuple[
                 added.append(rid)
     cfg["auto_role_ids"] = current[:10]
     cfg["auto_role_id"] = cfg["auto_role_ids"][0] if cfg["auto_role_ids"] else None
+    if removed and int(cfg.get("auto_role_revoke_role_id") or 0) in removed:
+        cfg["auto_role_revoke_role_id"] = None
     return cfg["auto_role_ids"], added, removed
 
 
@@ -1388,12 +1390,15 @@ def remove_welcome_auto_role(cfg: dict, role_id: int) -> list[int]:
         current.remove(rid)
     cfg["auto_role_ids"] = current
     cfg["auto_role_id"] = current[0] if current else None
+    if int(cfg.get("auto_role_revoke_role_id") or 0) == rid:
+        cfg["auto_role_revoke_role_id"] = None
     return current
 
 
 def clear_welcome_auto_roles(cfg: dict) -> None:
     cfg["auto_role_ids"] = []
     cfg["auto_role_id"] = None
+    cfg["auto_role_revoke_role_id"] = None
 
 
 def compute_auto_role_sync_plan(
@@ -1401,17 +1406,35 @@ def compute_auto_role_sync_plan(
     auto_role_ids: list,
     guild_roles_lookup,
     bot_top_role,
+    *,
+    revoke_role_id: Optional[int] = None,
 ) -> tuple[str, list]:
     """
     다른 역할 부여 시 자동 역할 회수 · 무역할 시 자동 역할 재지급 동작 계획을 계산합니다.
+    revoke_role_id가 지정되면 해당 역할 1개만 회수/재지급 대상으로 관리하고,
+    auto_role_ids의 나머지 역할은 타역할 판정에서 제외합니다.
     반환값: ("remove" | "add" | "noop", 대상_역할_목록)
     """
-    auto_id_set = {
+    auto_id_list = [
         int(rid)
         for rid in (auto_role_ids or [])
         if str(rid or "").isdigit() and int(rid) > 0
-    }
-    if not auto_id_set:
+    ]
+    rev_id = (
+        int(revoke_role_id)
+        if str(revoke_role_id or "").isdigit() and int(revoke_role_id) > 0
+        else None
+    )
+    if rev_id is not None:
+        managed_ids = [rev_id]
+        managed_set = {rev_id}
+        ignored_auto_set = set(auto_id_list) | {rev_id}
+    else:
+        managed_ids = auto_id_list
+        managed_set = set(auto_id_list)
+        ignored_auto_set = managed_set
+
+    if not managed_set:
         return "noop", []
 
     roles_seq = list(member_roles or [])
@@ -1419,7 +1442,7 @@ def compute_auto_role_sync_plan(
     has_other_role = any(
         (not getattr(r, "is_default", lambda: False)())
         and (not getattr(r, "managed", False))
-        and (int(getattr(r, "id", 0) or 0) not in auto_id_set)
+        and (int(getattr(r, "id", 0) or 0) not in ignored_auto_set)
         for r in roles_seq
     )
 
@@ -1427,7 +1450,7 @@ def compute_auto_role_sync_plan(
         to_remove = [
             r
             for r in roles_seq
-            if int(getattr(r, "id", 0) or 0) in auto_id_set
+            if int(getattr(r, "id", 0) or 0) in managed_set
             and not getattr(r, "is_default", lambda: False)()
             and not getattr(r, "managed", False)
             and (bot_top_role is None or r < bot_top_role)
@@ -1436,10 +1459,7 @@ def compute_auto_role_sync_plan(
 
     to_add: list = []
     queued_ids: set[int] = set()
-    for raw_rid in auto_role_ids or []:
-        if not str(raw_rid or "").isdigit():
-            continue
-        rid_int = int(raw_rid)
+    for rid_int in managed_ids:
         if rid_int <= 0 or rid_int in current_ids or rid_int in queued_ids:
             continue
         role_obj = guild_roles_lookup(rid_int)
@@ -1460,6 +1480,7 @@ def get_welcome_config(data: dict, guild_id: int) -> dict:
     raw = core.as_dict(root.get(str(guild_id)))
     w_ch = raw.get("welcome_channel_id")
     g_ch = raw.get("goodbye_channel_id")
+    rev_r = raw.get("auto_role_revoke_role_id")
     role_ids = _normalize_welcome_auto_role_ids(raw)
     w_sub = str(raw.get("welcome_card_subtitle") or raw.get("banner_subtitle") or DEFAULT_WELCOME_SUBTITLE).strip()[:100] or DEFAULT_WELCOME_SUBTITLE
     g_sub = str(raw.get("goodbye_card_subtitle") or DEFAULT_GOODBYE_SUBTITLE).strip()[:100] or DEFAULT_GOODBYE_SUBTITLE
@@ -1472,6 +1493,7 @@ def get_welcome_config(data: dict, guild_id: int) -> dict:
         "auto_role_enabled": bool(raw.get("auto_role_enabled", True)),
         "auto_role_include_bots": bool(raw.get("auto_role_include_bots", False)),
         "auto_role_revoke_on_other_role": bool(raw.get("auto_role_revoke_on_other_role", False)),
+        "auto_role_revoke_role_id": int(rev_r) if str(rev_r or "").isdigit() and int(rev_r) > 0 else None,
         "welcome_channel_id": int(w_ch) if str(w_ch or "").isdigit() else None,
         "goodbye_channel_id": int(g_ch) if str(g_ch or "").isdigit() else None,
         "auto_role_id": role_ids[0] if role_ids else None,
@@ -1494,6 +1516,7 @@ def save_welcome_config(data: dict, guild_id: int, cfg: dict) -> dict:
     root = core.ensure_dict_path(data, "welcome_configs")
     w_ch = cfg.get("welcome_channel_id")
     g_ch = cfg.get("goodbye_channel_id")
+    rev_r = cfg.get("auto_role_revoke_role_id")
     role_ids = _normalize_welcome_auto_role_ids(cfg)
     w_sub = str(cfg.get("welcome_card_subtitle") or cfg.get("banner_subtitle") or DEFAULT_WELCOME_SUBTITLE).strip()[:100] or DEFAULT_WELCOME_SUBTITLE
     g_sub = str(cfg.get("goodbye_card_subtitle") or DEFAULT_GOODBYE_SUBTITLE).strip()[:100] or DEFAULT_GOODBYE_SUBTITLE
@@ -1506,6 +1529,7 @@ def save_welcome_config(data: dict, guild_id: int, cfg: dict) -> dict:
         "auto_role_enabled": bool(cfg.get("auto_role_enabled", True)),
         "auto_role_include_bots": bool(cfg.get("auto_role_include_bots", False)),
         "auto_role_revoke_on_other_role": bool(cfg.get("auto_role_revoke_on_other_role", False)),
+        "auto_role_revoke_role_id": int(rev_r) if str(rev_r or "").isdigit() and int(rev_r) > 0 else None,
         "welcome_channel_id": int(w_ch) if str(w_ch or "").isdigit() else None,
         "goodbye_channel_id": int(g_ch) if str(g_ch or "").isdigit() else None,
         "auto_role_id": role_ids[0] if role_ids else None,

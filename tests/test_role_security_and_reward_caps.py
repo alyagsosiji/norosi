@@ -1213,6 +1213,267 @@ class RoleSecurityAndRewardCapsTests(unittest.IsolatedAsyncioTestCase):
             await cog.on_member_update(before, after)
         after.add_roles.assert_awaited_once_with(role_auto, reason="신규 멤버 입장 자동 역할 부여")
 
+    async def test_single_auto_role_revoke_target_plan_runtime_ui_and_backfill(self):
+        mem_db: dict = {}
+
+        def _load():
+            return copy.deepcopy(mem_db)
+
+        def _save(d):
+            mem_db.clear()
+            mem_db.update(copy.deepcopy(d))
+
+        role_everyone = _FakeRole(1, "@everyone", 0, is_default=True)
+        role_bot_top = _FakeRole(99, "BotTop", 50)
+        role_admin_top = _FakeRole(98, "AdminTop", 40, permissions=discord.Permissions(administrator=True))
+        role_perm = _FakeRole(10, "기본멤버", 5)
+        role_rev = _FakeRole(11, "신입", 6)
+        role_other = _FakeRole(20, "정회원", 7)
+        role_danger = _FakeRole(30, "권한역할", 8, permissions=discord.Permissions(manage_roles=True))
+
+        role_map = {
+            1: role_everyone,
+            10: role_perm,
+            11: role_rev,
+            20: role_other,
+            30: role_danger,
+        }
+
+        # 1) Pure planner checks with revoke_role_id set
+        lookup = lambda rid: role_map.get(int(rid))
+        # Permanent auto-role does NOT trigger revoking role_rev
+        self.assertEqual(
+            community_core.compute_auto_role_sync_plan(
+                [role_everyone, role_perm, role_rev],
+                [role_perm.id, role_rev.id],
+                lookup,
+                role_bot_top,
+                revoke_role_id=role_rev.id,
+            ),
+            ("noop", []),
+        )
+        # Other role added -> ONLY role_rev is removed; role_perm stays
+        self.assertEqual(
+            community_core.compute_auto_role_sync_plan(
+                [role_everyone, role_perm, role_rev, role_other],
+                [role_perm.id, role_rev.id],
+                lookup,
+                role_bot_top,
+                revoke_role_id=role_rev.id,
+            ),
+            ("remove", [role_rev]),
+        )
+        # Other role lost (only permanent role remains) -> ONLY role_rev is re-added
+        self.assertEqual(
+            community_core.compute_auto_role_sync_plan(
+                [role_everyone, role_perm],
+                [role_perm.id, role_rev.id],
+                lookup,
+                role_bot_top,
+                revoke_role_id=role_rev.id,
+            ),
+            ("add", [role_rev]),
+        )
+        # Completely roleless -> ONLY role_rev is re-added by sync plan
+        self.assertEqual(
+            community_core.compute_auto_role_sync_plan(
+                [role_everyone],
+                [role_perm.id, role_rev.id],
+                lookup,
+                role_bot_top,
+                revoke_role_id=role_rev.id,
+            ),
+            ("add", [role_rev]),
+        )
+        # Holding only role_rev (no role_perm) -> noop
+        self.assertEqual(
+            community_core.compute_auto_role_sync_plan(
+                [role_everyone, role_rev],
+                [role_perm.id, role_rev.id],
+                lookup,
+                role_bot_top,
+                revoke_role_id=role_rev.id,
+            ),
+            ("noop", []),
+        )
+
+        # 2) Runtime CommunityCog checks + role delete cleanup
+        class _MutableMember:
+            def __init__(self, uid: int, name: str, roles: list, *, bot: bool = False):
+                self.id = uid
+                self.name = name
+                self.display_name = name
+                self.bot = bot
+                self.pending = False
+                self.roles = list(roles)
+                self.top_role = roles[-1]
+                self.guild_permissions = discord.Permissions.none()
+                self.guild = None
+                self.add_calls: list[list] = []
+                self.remove_calls: list[list] = []
+
+            async def add_roles(self, *to_add, reason=None):
+                self.add_calls.append(list(to_add))
+                for r in to_add:
+                    if r not in self.roles:
+                        self.roles.append(r)
+
+            async def remove_roles(self, *to_rem, reason=None):
+                self.remove_calls.append(list(to_rem))
+                for r in to_rem:
+                    if r in self.roles:
+                        self.roles.remove(r)
+
+        bot_me = SimpleNamespace(
+            id=999,
+            top_role=role_bot_top,
+            guild_permissions=discord.Permissions(manage_roles=True),
+        )
+        m_roleless = _MutableMember(1, "무역할", [role_everyone])
+        m_has_other = _MutableMember(2, "정회원", [role_everyone, role_other])
+        guild = SimpleNamespace(
+            id=9101,
+            name="단일회수서버",
+            owner_id=777,
+            me=bot_me,
+            members=[m_roleless, m_has_other],
+            chunked=True,
+            get_member=lambda uid: bot_me if uid == 999 else None,
+            get_role=lookup,
+        )
+        m_roleless.guild = guild
+        m_has_other.guild = guild
+
+        admin_user = MagicMock(spec=discord.Member)
+        admin_user.id = 777
+        admin_user.top_role = role_admin_top
+        admin_user.guild_permissions = discord.Permissions(administrator=True, manage_roles=True)
+        admin_user.guild = guild
+        guild.owner = admin_user
+
+        with (
+            patch.object(core, "load_data", side_effect=_load),
+            patch.object(core, "save_data", side_effect=_save),
+            patch.object(core, "get_cached_data_ro", side_effect=_load),
+            patch.object(core, "safe_defer", new=AsyncMock()),
+            patch.object(core, "safe_edit_response", new=AsyncMock()),
+            patch.object(core, "safe_send_response", new=AsyncMock()) as mock_send,
+        ):
+            # Zero-arg AutoRoleConfigView serializes cleanly with AutoRoleRevokeTargetSelect on row=4
+            empty_view = roles_cog.AutoRoleConfigView()
+            self.assertTrue(empty_view.to_components())
+            rev_sel_items = [c for c in empty_view.children if isinstance(c, roles_cog.AutoRoleRevokeTargetSelect)]
+            self.assertEqual(len(rev_sel_items), 1)
+            self.assertEqual(rev_sel_items[0].row, 4)
+
+            d = core.load_data()
+            cfg = community_core.get_welcome_config(d, guild.id)
+            cfg["auto_role_enabled"] = True
+            cfg["auto_role_ids"] = [role_perm.id]
+            cfg["auto_role_revoke_on_other_role"] = False
+            community_core.save_welcome_config(d, guild.id, cfg)
+            core.save_data(d)
+
+            ar_view = roles_cog.AutoRoleConfigView(admin_user.id, guild, cfg)
+            rev_sel = [c for c in ar_view.children if isinstance(c, roles_cog.AutoRoleRevokeTargetSelect)][0]
+            inter = SimpleNamespace(
+                guild=guild,
+                user=admin_user,
+                client=SimpleNamespace(user=SimpleNamespace(id=999)),
+                response=SimpleNamespace(is_done=lambda: False),
+            )
+
+            # Dangerous role blocked
+            with patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_danger]):
+                await rev_sel.callback(inter)
+            self.assertIsNone(community_core.get_welcome_config(core.load_data(), guild.id)["auto_role_revoke_role_id"])
+            self.assertTrue(mock_send.called)
+
+            # Valid role designated -> enables revoke_on_other and auto-adds to auto_role_ids
+            mock_send.reset_mock()
+            with patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_rev]):
+                await rev_sel.callback(inter)
+            saved_cfg = community_core.get_welcome_config(core.load_data(), guild.id)
+            self.assertEqual(saved_cfg["auto_role_revoke_role_id"], role_rev.id)
+            self.assertTrue(saved_cfg["auto_role_revoke_on_other_role"])
+            self.assertEqual(saved_cfg["auto_role_ids"], [role_perm.id, role_rev.id])
+            embed_desc = ar_view.build_embed().description
+            self.assertIn(f"<@&{role_rev.id}> 역할만 회수", embed_desc)
+            self.assertIn("타역할 시 회수 대상", embed_desc)
+
+            # Runtime join & update checks
+            comm_cog = community_cog.CommunityCog(SimpleNamespace(user=SimpleNamespace(id=999)))
+            m_join_empty = _MutableMember(101, "신규무역할", [role_everyone])
+            m_join_empty.guild = guild
+            await comm_cog._apply_member_auto_roles(m_join_empty)
+            self.assertIn(role_perm, m_join_empty.roles)
+            self.assertIn(role_rev, m_join_empty.roles)
+
+            m_join_other = _MutableMember(102, "신규타역할", [role_everyone, role_other])
+            m_join_other.guild = guild
+            await comm_cog._apply_member_auto_roles(m_join_other)
+            self.assertIn(role_perm, m_join_other.roles)
+            self.assertNotIn(role_rev, m_join_other.roles)
+
+            # Gaining other role revokes ONLY role_rev (role_perm remains)
+            m_gain_b = _MutableMember(103, "기존", [role_everyone, role_perm, role_rev])
+            m_gain_a = _MutableMember(103, "기존", [role_everyone, role_perm, role_rev, role_other])
+            m_gain_a.guild = guild
+            await comm_cog.on_member_update(m_gain_b, m_gain_a)
+            self.assertEqual(m_gain_a.remove_calls, [[role_rev]])
+            self.assertIn(role_perm, m_gain_a.roles)
+            self.assertNotIn(role_rev, m_gain_a.roles)
+
+            # Losing other role re-assigns ONLY role_rev
+            m_lose_b = _MutableMember(104, "회귀", [role_everyone, role_perm, role_other])
+            m_lose_a = _MutableMember(104, "회귀", [role_everyone, role_perm])
+            m_lose_a.guild = guild
+            await comm_cog.on_member_update(m_lose_b, m_lose_a)
+            self.assertEqual(m_lose_a.add_calls, [[role_rev]])
+            self.assertIn(role_rev, m_lose_a.roles)
+
+            # Backfill with roleless_only_ids={role_rev.id} gives both to roleless and ONLY role_perm to member with role_other
+            inter_job = SimpleNamespace(
+                guild=guild,
+                user=admin_user,
+                client=SimpleNamespace(user=SimpleNamespace(id=999)),
+                response=SimpleNamespace(is_done=lambda: True),
+                followup=SimpleNamespace(send=AsyncMock()),
+            )
+            res = await roles_cog._execute_bulk_role_job(
+                inter_job,
+                guild=guild,
+                actor=admin_user,
+                roles_list=[role_perm, role_rev],
+                action="add",
+                target_scope="humans",
+                delay_sec=0.0,
+                edit_original=False,
+                only_roleless=True,
+                roleless_only_ids={role_rev.id},
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["success"], 2)
+            self.assertIn(role_perm, m_roleless.roles)
+            self.assertIn(role_rev, m_roleless.roles)
+            self.assertIn(role_perm, m_has_other.roles)
+            self.assertNotIn(role_rev, m_has_other.roles)
+
+            # Re-selecting same role toggles auto_role_revoke_role_id back to None
+            with patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_rev]):
+                await rev_sel.callback(inter)
+            self.assertIsNone(community_core.get_welcome_config(core.load_data(), guild.id)["auto_role_revoke_role_id"])
+
+            # Deleting role_rev clears auto_role_revoke_role_id and removes it from auto_role_ids
+            with patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_rev]):
+                await rev_sel.callback(inter)
+            self.assertEqual(community_core.get_welcome_config(core.load_data(), guild.id)["auto_role_revoke_role_id"], role_rev.id)
+            deleted_role_evt = SimpleNamespace(id=role_rev.id, guild=guild)
+            await comm_cog.on_guild_role_delete(deleted_role_evt)
+            after_del_cfg = community_core.get_welcome_config(core.load_data(), guild.id)
+            self.assertIsNone(after_del_cfg["auto_role_revoke_role_id"])
+            self.assertNotIn(role_rev.id, after_del_cfg["auto_role_ids"])
+
 
 if __name__ == "__main__":
     unittest.main()

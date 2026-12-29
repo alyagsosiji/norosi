@@ -1678,6 +1678,7 @@ async def _execute_bulk_role_job(
     delay_sec: float = 0.35,
     edit_original: bool = True,
     only_roleless: bool = False,
+    roleless_only_ids: Optional[set[int]] = None,
 ) -> dict:
     """서버 멤버 전체를 대상으로 역할을 일괄 지급하거나 일괄 제거합니다."""
     act = "remove" if str(action).lower() == "remove" else "add"
@@ -1733,12 +1734,19 @@ async def _execute_bulk_role_job(
         skipped_already = 0
         skipped_scope = 0
         valid_id_set = {r.id for r in valid_roles}
+        if not only_roleless:
+            roleless_set: set[int] = set()
+        elif roleless_only_ids is not None:
+            roleless_set = {int(rid) for rid in roleless_only_ids if str(rid or "").isdigit()}
+        else:
+            roleless_set = set(valid_id_set)
+        ignored_for_roleless = valid_id_set | roleless_set
 
         def _has_other_normal_role(member_obj: discord.Member) -> bool:
             return any(
                 (not getattr(r, "is_default", lambda: False)())
                 and (not getattr(r, "managed", False))
-                and (int(getattr(r, "id", 0) or 0) not in valid_id_set)
+                and (int(getattr(r, "id", 0) or 0) not in ignored_for_roleless)
                 for r in (getattr(member_obj, "roles", None) or [])
             )
 
@@ -1747,7 +1755,7 @@ async def _execute_bulk_role_job(
             targets, skipped_already, skipped_scope = filter_bulk_role_targets(
                 members, single_role, act, target_scope=target_scope
             )
-            if only_roleless and act == "add":
+            if only_roleless and act == "add" and single_role.id in roleless_set:
                 filtered_targets: list[discord.Member] = []
                 for m in targets:
                     if _has_other_normal_role(m):
@@ -1766,11 +1774,17 @@ async def _execute_bulk_role_job(
                 if scope == "bots" and not is_bot:
                     skipped_scope += 1
                     continue
-                if only_roleless and act == "add" and _has_other_normal_role(m):
-                    skipped_already += 1
-                    continue
+                has_other = bool(only_roleless and act == "add" and _has_other_normal_role(m))
                 m_rids = {int(getattr(r, "id", 0) or 0) for r in (getattr(m, "roles", None) or [])}
-                delta = [r for r in valid_roles if (r.id in m_rids if act == "remove" else r.id not in m_rids)]
+                delta = [
+                    r
+                    for r in valid_roles
+                    if (
+                        r.id in m_rids
+                        if act == "remove"
+                        else (r.id not in m_rids and not (has_other and r.id in roleless_set))
+                    )
+                ]
                 if delta:
                     work_items.append((m, delta))
                 else:
@@ -2361,6 +2375,107 @@ class AutoRoleMultiSelect(discord.ui.RoleSelect):
             await core.safe_send_response(interaction, "\n".join(notices), ephemeral=True)
 
 
+class AutoRoleRevokeTargetSelect(discord.ui.RoleSelect):
+    def __init__(self):
+        super().__init__(
+            placeholder="🎯 타역할 시 회수할 역할 1개 지정 (재선택 시 전체 회수로 전환)",
+            min_values=1,
+            max_values=1,
+            row=4,
+            custom_id="norosi:AutoRoleConfigView:revoke_role_select",
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        view: AutoRoleConfigView = self.view  # type: ignore
+        guild = view.guild or interaction.guild
+        if not guild or not self.values:
+            await core.safe_send_response(interaction, "❌ 서버 채널에서만 사용할 수 있습니다.", ephemeral=True)
+            return
+        role = self.values[0]
+        bot_member = await _safe_get_bot_member(guild, getattr(interaction.client, "user", None))
+        is_owner = bool(core.BOT_OWNER_ID and interaction.user.id == core.BOT_OWNER_ID)
+
+        ok_hier, hier_msg = _check_caller_role_hierarchy(
+            interaction.user, role, is_bot_owner=is_owner, context="자동 회수 역할"
+        )
+        if not ok_hier:
+            await core.safe_send_response(interaction, hier_msg, ephemeral=True)
+            return
+        if community_core.has_dangerous_role_permissions(role):
+            await core.safe_send_response(
+                interaction,
+                f"❌ `{role.name}` 역할은 관리/위험 권한이 포함되어 자동 회수 역할로 지정할 수 없습니다.",
+                ephemeral=True,
+            )
+            return
+        if bot_member:
+            can_assign, bot_reason = core.check_role_assignable(bot_member, role)
+            if not can_assign:
+                await core.safe_send_response(
+                    interaction,
+                    f"❌ `{role.name}` 역할은 자동 회수 역할로 지정할 수 없습니다. ({bot_reason})",
+                    ephemeral=True,
+                )
+                return
+        elif role.is_default() or role.managed:
+            await core.safe_send_response(
+                interaction,
+                f"❌ `{role.name}` 역할은 부여/회수할 수 없는 기본 또는 관리 역할입니다.",
+                ephemeral=True,
+            )
+            return
+
+        await core.safe_defer(interaction)
+        gid = guild.id
+
+        def _save():
+            with core._DATA_LOCK:
+                d = core.load_data()
+                cfg = community_core.get_welcome_config(d, gid)
+                cleared = False
+                auto_added = False
+                at_cap = False
+                if int(cfg.get("auto_role_revoke_role_id") or 0) == role.id:
+                    cfg["auto_role_revoke_role_id"] = None
+                    cleared = True
+                else:
+                    cfg["auto_role_revoke_role_id"] = role.id
+                    cfg["auto_role_revoke_on_other_role"] = True
+                    r_ids = list(cfg.get("auto_role_ids") or [])
+                    if role.id not in r_ids:
+                        if len(r_ids) < 10:
+                            r_ids.append(role.id)
+                            cfg["auto_role_ids"] = r_ids
+                            cfg["auto_role_id"] = r_ids[0]
+                            cfg["auto_role_enabled"] = True
+                            auto_added = True
+                        else:
+                            at_cap = True
+                saved = community_core.save_welcome_config(d, gid, cfg)
+                core.save_data(d)
+                return saved, cleared, auto_added, at_cap
+
+        saved, cleared, auto_added, at_cap = await asyncio.to_thread(_save)
+        view.guild = guild
+        view.cfg = saved
+        view._sync_components()
+        await core.safe_edit_response(interaction, embed=view.build_embed(), view=view)
+
+        if cleared:
+            await core.safe_send_response(
+                interaction,
+                "🔄 지정 회수 역할을 해제했습니다. 이제 다른 역할 부여 시 **등록된 자동 역할 전체** 회수 모드로 전환됩니다.",
+                ephemeral=True,
+            )
+        else:
+            msg_lines = [f"🎯 다른 역할 부여 시 <@&{role.id}> 역할 **1개만 회수** 되도록 지정하고 기능을 켰습니다."]
+            if auto_added:
+                msg_lines.append(f"• 자동 지급 목록에도 <@&{role.id}> 역할을 함께 추가했습니다.")
+            elif at_cap:
+                msg_lines.append("• 자동 지급 목록이 이미 최대(10개)라 회수 대상으로만 등록했습니다. (신규 입장 지급도 원하시면 기존 역할을 1개 해제 후 추가하세요.)")
+            await core.safe_send_response(interaction, "\n".join(msg_lines), ephemeral=True)
+
+
 class AutoRoleConfigView(core.SafeView):
     _v2_overflow_menus = (
         {
@@ -2399,6 +2514,7 @@ class AutoRoleConfigView(core.SafeView):
         else:
             self.cfg = {}
         self.add_item(AutoRoleMultiSelect())
+        self.add_item(AutoRoleRevokeTargetSelect())
         self._sync_components()
 
     def _restore_from_message(self, interaction: discord.Interaction):
@@ -2414,11 +2530,18 @@ class AutoRoleConfigView(core.SafeView):
         single = self.cfg.get("auto_role_id")
         return [int(single)] if str(single or "").isdigit() else []
 
+    def _get_revoke_role_id(self) -> Optional[int]:
+        raw = self.cfg.get("auto_role_revoke_role_id")
+        if str(raw or "").isdigit() and int(raw) > 0:
+            return int(raw)
+        return None
+
     def _sync_components(self):
         enabled = bool(self.cfg.get("auto_role_enabled", True))
         include_bots = bool(self.cfg.get("auto_role_include_bots", False))
         revoke_on_other = bool(self.cfg.get("auto_role_revoke_on_other_role", False))
         has_roles = bool(self._get_role_ids())
+        has_revoke_role = bool(self._get_revoke_role_id())
 
         self.toggle_enabled_btn.label = "🟢 자동 지급: ON" if enabled else "🔴 자동 지급: OFF"
         self.toggle_enabled_btn.style = discord.ButtonStyle.success if enabled else discord.ButtonStyle.secondary
@@ -2428,7 +2551,7 @@ class AutoRoleConfigView(core.SafeView):
         self.toggle_revoke_on_other_btn.style = discord.ButtonStyle.success if revoke_on_other else discord.ButtonStyle.secondary
         self.backfill_all_btn.label = "👥 무역할 멤버 지급" if revoke_on_other else "👥 기존 멤버 전체 지급"
         self.backfill_all_btn.disabled = not has_roles
-        self.clear_all_btn.disabled = not has_roles
+        self.clear_all_btn.disabled = not (has_roles or has_revoke_role)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -2454,6 +2577,7 @@ class AutoRoleConfigView(core.SafeView):
         include_bots = bool(self.cfg.get("auto_role_include_bots", False))
         revoke_on_other = bool(self.cfg.get("auto_role_revoke_on_other_role", False))
         role_ids = self._get_role_ids()
+        revoke_role_id = self._get_revoke_role_id()
 
         bot_me = getattr(self.guild, "me", None) if self.guild else None
         bot_top = getattr(bot_me, "top_role", None) if bot_me else None
@@ -2462,23 +2586,29 @@ class AutoRoleConfigView(core.SafeView):
         role_lines: list[str] = []
         warnings: list[str] = []
         for rid in role_ids:
+            rev_tag = " *(🔄 타역할 시 회수 대상)*" if (revoke_role_id and rid == revoke_role_id) else ""
             r_obj = self.guild.get_role(rid) if self.guild else None
             if r_obj is None:
-                role_lines.append(f"• 🔴 삭제된 역할 (`{rid}`)")
+                role_lines.append(f"• 🔴 삭제된 역할 (`{rid}`){rev_tag}")
                 warnings.append(f"역할 ID `{rid}`가 서버에서 삭제되었습니다.")
             elif bot_top and int(getattr(r_obj, "position", 0) or 0) >= int(getattr(bot_top, "position", 0) or 0):
-                role_lines.append(f"• ⚠️ {r_obj.mention} *(봇 역할보다 서열이 높아 지급 불가)*")
+                role_lines.append(f"• ⚠️ {r_obj.mention} *(봇 역할보다 서열이 높아 지급 불가)*{rev_tag}")
                 warnings.append(f"`@{r_obj.name}` 역할이 봇의 최고 역할보다 높습니다.")
             else:
-                role_lines.append(f"• ✅ {r_obj.mention}")
+                role_lines.append(f"• ✅ {r_obj.mention}{rev_tag}")
 
         roles_block = "\n".join(role_lines) if role_lines else "• *(등록된 자동 역할이 없습니다 — 아래 드롭다운에서 역할을 선택하세요)*"
         status_str = "🟢 **활성 (ON)**" if (enabled and role_ids) else ("🔴 **일시 중지 (OFF)**" if role_ids else "⚪ **역할 미지정**")
-        revoke_str = (
-            "🟢 **ON** — 다른 역할 보유 시 자동 회수 · 아무 역할 없으면 자동 재지급"
-            if revoke_on_other
-            else "⚪ **OFF** — 입장 시 1회만 지급"
-        )
+        if revoke_on_other:
+            if revoke_role_id:
+                rev_extra = " *(지정 전용 — 자동 지급 목록 미포함)*" if revoke_role_id not in role_ids else ""
+                revoke_str = f"🟢 **ON** — 다른 역할 보유 시 <@&{revoke_role_id}> 역할만 회수 · 무역할 시 재지급{rev_extra}"
+            else:
+                revoke_str = "🟢 **ON** — 다른 역할 보유 시 등록된 자동 역할 전체 회수 · 무역할 시 재지급"
+        elif revoke_role_id:
+            revoke_str = f"⚪ **OFF** — 입장 시 1회만 지급 *(지정된 회수 역할: <@&{revoke_role_id}>)*"
+        else:
+            revoke_str = "⚪ **OFF** — 입장 시 1회만 지급"
         perm_str = "✅ 정상 (`역할 관리` 권한 보유)" if bot_can_manage else "🚨 **봇에 `역할 관리` 권한이 없어 지급할 수 없습니다!**"
 
         desc_parts = [
@@ -2495,6 +2625,7 @@ class AutoRoleConfigView(core.SafeView):
 
         btn_guide = core.build_button_guide(
             ("역할 선택", "추가 등록 (이미 등록된 1개 재선택 시 해제)"),
+            ("회수 역할 1개 지정", "다른 역할 부여 시 회수할 역할 1개만 지정 (재선택 시 전체 회수)"),
             ("자동 지급 ON/OFF", "설정을 유지한 채 자동 지급만 켜기/끄기"),
             ("타역할 회수", "다른 역할 받으면 자동 회수 · 아무 역할 없으면 다시 지급"),
             ("기존 멤버 전체 지급", "이미 서버에 있는 멤버에게도 지금 바로 지급"),
@@ -2592,15 +2723,27 @@ class AutoRoleConfigView(core.SafeView):
             return
         scope = "all" if self.cfg.get("auto_role_include_bots") else "humans"
         only_roleless = bool(self.cfg.get("auto_role_revoke_on_other_role", False))
+        rev_id = self._get_revoke_role_id()
+        roleless_only_ids = {rev_id} if (only_roleless and rev_id) else None
         role_names = ", ".join(f"`@{r.name}`" for r in roles_objs[:5])
         if len(roles_objs) > 5:
             role_names += f" 외 {len(roles_objs) - 5}개"
         btn_name = "무역할 멤버 지급" if only_roleless else "기존 멤버 전체 지급"
-        confirm_desc = (
-            f"등록된 자동 역할({role_names})을 다른 역할이 없는 기존 **{format_bulk_role_scope_label(scope)}** 대상에게만 일괄 지급합니다."
-            if only_roleless
-            else f"등록된 자동 역할({role_names})을 기존 **{format_bulk_role_scope_label(scope)}** 전원에게 일괄 지급합니다."
-        )
+        if only_roleless and rev_id:
+            rev_obj = guild.get_role(rev_id)
+            rev_disp = f"`@{rev_obj.name}`" if rev_obj else f"`{rev_id}`"
+            confirm_desc = (
+                f"등록된 자동 역할({role_names}) 중 지정 회수 역할({rev_disp})은 다른 역할이 없는 "
+                f"기존 **{format_bulk_role_scope_label(scope)}** 대상에게만 지급하고, 나머지 자동 역할은 대상 전원에게 일괄 지급합니다."
+            )
+        elif only_roleless:
+            confirm_desc = (
+                f"등록된 자동 역할({role_names})을 다른 역할이 없는 기존 **{format_bulk_role_scope_label(scope)}** 대상에게만 일괄 지급합니다."
+            )
+        else:
+            confirm_desc = (
+                f"등록된 자동 역할({role_names})을 기존 **{format_bulk_role_scope_label(scope)}** 전원에게 일괄 지급합니다."
+            )
         if not await self.confirm_destructive_action(
             interaction,
             f"auto_role_backfill:{guild.id}",
@@ -2617,9 +2760,10 @@ class AutoRoleConfigView(core.SafeView):
             target_scope=scope,
             edit_original=False,
             only_roleless=only_roleless,
+            roleless_only_ids=roleless_only_ids,
         )
 
-    @discord.ui.button(label="🗑️ 역할 전체 해제", style=discord.ButtonStyle.danger, row=2)
+    @discord.ui.button(label="🗑️ 전체 해제", style=discord.ButtonStyle.danger, row=1)
     async def clear_all_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = self.guild or interaction.guild
         if not guild:
@@ -2629,7 +2773,7 @@ class AutoRoleConfigView(core.SafeView):
         if not await self.confirm_destructive_action(
             interaction,
             f"auto_role_clear:{guild.id}",
-            "⚠️ 등록된 입장 자동 지급 역할을 모두 해제합니다.\n정말 해제하시려면 15초 이내에 **역할 전체 해제** 버튼을 한 번 더 눌러주세요.",
+            "⚠️ 등록된 입장 자동 지급 역할을 모두 해제합니다.\n정말 해제하시려면 15초 이내에 **전체 해제** 버튼을 한 번 더 눌러주세요.",
         ):
             return
         await core.safe_defer(interaction)
