@@ -1441,7 +1441,13 @@ class NorosiBot(commands.Bot):
 
         try:
             from cogs.roles import PersistentReactionRoleView
-            self.add_view(PersistentReactionRoleView())
+            cached_d = core.get_cached_data_ro()
+            for mid_s, cfg in core.as_dict(cached_d.get("reaction_roles")).items():
+                if not isinstance(cfg, dict):
+                    continue
+                r_list = cfg.get("roles", [])
+                if r_list and str(mid_s).isdigit():
+                    self.add_view(PersistentReactionRoleView(r_list), message_id=int(mid_s))
         except Exception as e:
             print(f"ℹ️ 반응역할 지속 View 재등록 건너뜀: {e}", flush=True)
 

@@ -17117,10 +17117,41 @@ def parse_natural_reminder_time(raw_input: str) -> tuple[datetime.datetime | Non
 # ==========================================
 # 28. 이모지 반응 역할 (Reaction Roles) 엔진
 # ==========================================
+def _is_valid_unicode_emoji(text: str) -> bool:
+    """일반 텍스트나 공백이 섞인 문자열을 배제하고 유효한 유니코드 이모지인지 검증합니다."""
+    if not text or len(text) > 32:
+        return False
+    if any(ch.isspace() for ch in text):
+        return False
+    for ch in text:
+        cp = ord(ch)
+        if (
+            (0xAC00 <= cp <= 0xD7A3)
+            or (0x1100 <= cp <= 0x11FF)
+            or (0x3130 <= cp <= 0x318F)
+            or (0x4E00 <= cp <= 0x9FFF)
+            or (0x3040 <= cp <= 0x30FF and cp not in (0x3030, 0x303D))
+            or ("A" <= ch <= "Z")
+            or ("a" <= ch <= "z")
+        ):
+            return False
+    if "\u20e3" in text:
+        keycap_allowed = set("0123456789#*\ufe0f\u20e3")
+        return text[0] in "0123456789#*" and all(ch in keycap_allowed for ch in text)
+    if any(ord(ch) < 0x80 for ch in text):
+        return False
+    return any(
+        ord(ch) >= 0x1F000
+        or (0x203C <= ord(ch) <= 0x3299)
+        or ord(ch) in (0x00A9, 0x00AE)
+        for ch in text
+    )
+
+
 def parse_emoji_for_reaction(emoji_raw: str, guild: Optional[discord.Guild] = None):
     """
     이모지 입력을 정규화하여 디스코드 add_reaction에 사용할 객체와 (표시용 문자열, 이모지이름, 이모지ID) 튜플을 반환합니다.
-    - 커스텀 이모지: <:name:123456> 또는 <a:name:123456> 또는 123456
+    - 커스텀 이모지: <:name:123456> 또는 <a:name:123456> 또는 스노우플레이크 ID 또는 서버 내 :shortcode:
     - 유니코드 이모지: 📢, 🔥, 👍 등
     """
     if not emoji_raw:
@@ -17142,8 +17173,8 @@ def parse_emoji_for_reaction(emoji_raw: str, guild: Optional[discord.Guild] = No
         partial_e = discord.PartialEmoji(name=name, id=eid, animated=is_animated)
         return partial_e, f"<{'a' if is_animated else ''}:{name}:{eid}>", eid
 
-    # 2. 숫자만 입력된 경우 (이모지 ID)
-    if raw.isdigit():
+    # 2. 숫자만 입력된 경우 (스노우플레이크 이모지 ID)
+    if raw.isdigit() and len(raw) >= 15:
         eid = int(raw)
         if guild:
             custom_e = discord.utils.get(guild.emojis, id=eid)
@@ -17152,10 +17183,20 @@ def parse_emoji_for_reaction(emoji_raw: str, guild: Optional[discord.Guild] = No
         partial_e = discord.PartialEmoji(name="emoji", id=eid)
         return partial_e, f"<:emoji:{eid}>", eid
 
+    # 2b. 서버 커스텀 이모지 숏코드: :name:
+    m_short = re.match(r"^:([a-zA-Z0-9_]{2,32}):$", raw)
+    if m_short:
+        if guild:
+            custom_e = discord.utils.get(guild.emojis, name=m_short.group(1))
+            if custom_e:
+                return custom_e, str(custom_e), custom_e.id
+        return None, "", None
+
     # 3. 유니코드 기본 이모지
-    # 공백이나 특수문자 제거 후 첫 번째 글자/클러스터 사용
     clean_unicode = raw.strip()
-    return clean_unicode, clean_unicode, None
+    if _is_valid_unicode_emoji(clean_unicode):
+        return clean_unicode, clean_unicode, None
+    return None, "", None
 
 
 def check_role_assignable(bot_member: discord.Member, target_role: discord.Role) -> tuple[bool, str]:
@@ -17189,19 +17230,29 @@ def check_role_assignable(bot_member: discord.Member, target_role: discord.Role)
     return True, "OK"
 
 
-def match_payload_emoji(payload_emoji: discord.PartialEmoji, target_entry: dict) -> bool:
-    """디스코드 raw_reaction 이벤트의 PartialEmoji와 DB에 저장된 반응역할 이모지 항목이 일치하는지 비교합니다."""
+def match_payload_emoji(payload_emoji: Any, target_entry: dict) -> bool:
+    """디스코드 raw_reaction 이벤트의 PartialEmoji 또는 reaction.emoji(str/Emoji)와 DB 반응역할 항목이 일치하는지 비교합니다."""
+    def _norm_u(val: Any) -> str:
+        return str(val or "").strip().replace("\ufe0f", "")
+
     target_id = target_entry.get("emoji_id")
-    target_name = target_entry.get("emoji_name")
+    target_name = target_entry.get("emoji_name") or target_entry.get("emoji")
 
-    if payload_emoji.id and target_id:
-        return int(payload_emoji.id) == int(target_id)
+    if isinstance(payload_emoji, str):
+        if target_id:
+            return False
+        p_str = _norm_u(payload_emoji)
+        t_str = _norm_u(target_name)
+        return bool(p_str and t_str and p_str == t_str)
 
-    # 유니코드 이모지 비교 (name 속성에 유니코드 이모지 문자가 들어감)
-    if payload_emoji.name and target_name:
-        return payload_emoji.name.strip() == str(target_name).strip()
+    payload_id = getattr(payload_emoji, "id", None)
+    if payload_id or target_id:
+        return bool(payload_id and target_id and int(payload_id) == int(target_id))
 
-    return False
+    # 유니코드 이모지 비교 (변형 선택자 \ufe0f 제거 후 비교)
+    p_name = _norm_u(getattr(payload_emoji, "name", None))
+    t_name = _norm_u(target_name)
+    return bool(p_name and t_name and p_name == t_name)
 
 
 def get_guild_reaction_roles(data: dict, guild_id: int) -> dict[str, dict]:

@@ -7132,6 +7132,13 @@ class CommunityCog(commands.Cog):
         screening_done = bool(getattr(before, "pending", False)) and not bool(getattr(after, "pending", False))
         if before_ids == after_ids and not screening_done:
             return
+        if screening_done:
+            w_cfg = community_core.get_welcome_config(core.get_cached_data_ro(), after.guild.id)
+            if w_cfg.get("auto_role_revoke_on_other_role", False):
+                await self._sync_member_auto_roles(after, w_cfg)
+            else:
+                await self._apply_member_auto_roles(after, w_cfg)
+            return
         await self._sync_member_auto_roles(after)
 
     @commands.Cog.listener()

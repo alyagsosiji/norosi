@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import unittest
 from types import SimpleNamespace
@@ -736,6 +737,481 @@ class RoleSecurityAndRewardCapsTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(role_auto, m_managed_only.roles)
             self.assertNotIn(role_auto, m_has_other.roles)
             self.assertNotIn(role_auto, m_bot.roles)
+
+    async def test_bulk_role_and_auto_role_two_step_confirm_actions(self):
+        mem_db: dict = {}
+
+        def _load():
+            return copy.deepcopy(mem_db)
+
+        def _save(d):
+            mem_db.clear()
+            mem_db.update(copy.deepcopy(d))
+
+        role_bot_top = _FakeRole(99, "BotTop", 50)
+        role_admin_top = _FakeRole(98, "AdminTop", 40, permissions=discord.Permissions(administrator=True))
+        role_target = _FakeRole(10, "일반", 5)
+
+        bot_me = SimpleNamespace(
+            id=999,
+            top_role=role_bot_top,
+            guild_permissions=discord.Permissions(manage_roles=True),
+        )
+        guild = SimpleNamespace(
+            id=5001,
+            name="확인테스트서버",
+            owner_id=777,
+            me=bot_me,
+            members=[],
+            chunked=True,
+            get_member=lambda uid: bot_me if uid == 999 else None,
+            get_role=lambda rid: role_target if int(rid) == role_target.id else None,
+        )
+        admin_user = MagicMock(spec=discord.Member)
+        admin_user.id = 777
+        admin_user.top_role = role_admin_top
+        admin_user.guild_permissions = discord.Permissions(administrator=True, manage_roles=True)
+        admin_user.guild = guild
+        guild.owner = admin_user
+
+        inter = SimpleNamespace(
+            guild=guild,
+            user=admin_user,
+            client=SimpleNamespace(user=SimpleNamespace(id=999)),
+            response=SimpleNamespace(is_done=lambda: False),
+            followup=SimpleNamespace(send=AsyncMock()),
+        )
+
+        with (
+            patch.object(core, "load_data", side_effect=_load),
+            patch.object(core, "save_data", side_effect=_save),
+            patch.object(core, "get_cached_data_ro", side_effect=_load),
+            patch.object(core, "safe_defer", new=AsyncMock()),
+            patch.object(core, "safe_edit_response", new=AsyncMock()),
+            patch.object(core, "safe_send_response", new=AsyncMock()) as mock_send,
+            patch.object(roles_cog, "_execute_bulk_role_job", new=AsyncMock(return_value={"ok": True})) as mock_job,
+        ):
+            d = core.load_data()
+            cfg = community_core.get_welcome_config(d, guild.id)
+            cfg["auto_role_enabled"] = True
+            cfg["auto_role_ids"] = [role_target.id]
+            community_core.save_welcome_config(d, guild.id, cfg)
+            core.save_data(d)
+
+            bm_view = roles_cog.BulkRoleManageView(guild=guild, author=admin_user, selected_role_id=role_target.id)
+            await bm_view.bulk_add_btn.callback(inter)
+            self.assertEqual(mock_job.await_count, 0)
+            self.assertIn("15초 이내에", mock_send.call_args.args[1])
+            await bm_view.bulk_add_btn.callback(inter)
+            self.assertEqual(mock_job.await_count, 1)
+            self.assertEqual(mock_job.call_args.kwargs["action"], "add")
+
+            mock_job.reset_mock()
+            await bm_view.bulk_remove_btn.callback(inter)
+            self.assertEqual(mock_job.await_count, 0)
+            self.assertIn("15초 이내에", mock_send.call_args.args[1])
+            await bm_view.bulk_remove_btn.callback(inter)
+            self.assertEqual(mock_job.await_count, 1)
+            self.assertEqual(mock_job.call_args.kwargs["action"], "remove")
+
+            ar_view = roles_cog.AutoRoleConfigView(admin_user.id, guild, cfg)
+            mock_job.reset_mock()
+            await ar_view.backfill_all_btn.callback(inter)
+            self.assertEqual(mock_job.await_count, 0)
+            self.assertIn("15초 이내에", mock_send.call_args.args[1])
+            await ar_view.backfill_all_btn.callback(inter)
+            self.assertEqual(mock_job.await_count, 1)
+
+            await ar_view.clear_all_btn.callback(inter)
+            self.assertEqual(community_core.get_welcome_config(core.load_data(), guild.id)["auto_role_ids"], [role_target.id])
+            await ar_view.clear_all_btn.callback(inter)
+            self.assertEqual(community_core.get_welcome_config(core.load_data(), guild.id)["auto_role_ids"], [])
+
+    def test_role_views_restore_from_message_and_v2_container(self):
+        role_target = _FakeRole(202, "정회원", 5)
+        guild = SimpleNamespace(
+            id=6001,
+            name="복원테스트서버",
+            get_role=lambda rid: role_target if int(rid) == 202 else None,
+        )
+        fake_db = {
+            "welcome_configs": {
+                "6001": {
+                    "auto_role_enabled": True,
+                    "auto_role_ids": [202],
+                    "auto_role_revoke_on_other_role": True,
+                }
+            },
+            "reaction_roles": {
+                str(1000 + i): {
+                    "guild_id": 6001,
+                    "channel_id": 777,
+                    "title": f"패널 {i}",
+                    "mode": "multiple",
+                    "roles": [{"emoji": "📢", "role_id": 202, "role_name": "정회원"}],
+                }
+                for i in range(12)
+            },
+        }
+        with patch.object(core, "get_cached_data_ro", return_value=fake_db):
+            # AutoRoleConfigView hydrates cfg from cache in __init__ and _restore_from_message
+            ar_direct = roles_cog.AutoRoleConfigView(author_id=1, guild=guild)
+            self.assertEqual(ar_direct._get_role_ids(), [202])
+            self.assertFalse(ar_direct.backfill_all_btn.disabled)
+
+            ar_empty = roles_cog.AutoRoleConfigView()
+            ar_empty._restore_from_message(SimpleNamespace(guild=guild, message=None))
+            self.assertIs(ar_empty.guild, guild)
+            self.assertEqual(ar_empty._get_role_ids(), [202])
+            self.assertEqual(ar_empty.backfill_all_btn.label, "👥 무역할 멤버 지급")
+
+            # BulkRoleManageView restores role and scope from message embed/V2 text
+            bm_msg = SimpleNamespace(
+                content="",
+                embeds=[discord.Embed(
+                    title="👥 [복원테스트서버] 역할 전체 지급 / 전체 제거",
+                    description=(
+                        "• **적용 대상 범위:** **🤖 봇만**\n"
+                        "🎯 **선택된 역할:** <@&202> (`정회원`)"
+                    ),
+                )],
+                components=[],
+            )
+            bm_view = roles_cog.BulkRoleManageView()
+            bm_view._restore_from_message(SimpleNamespace(guild=guild, message=bm_msg))
+            self.assertEqual(bm_view.selected_role_id, 202)
+            self.assertEqual(bm_view.target_scope, "bots")
+            self.assertFalse(bm_view.bulk_add_btn.disabled)
+
+            # BulkRoleConfirmView restores action, scope, and role from message embed/V2 text
+            bc_msg = SimpleNamespace(
+                content="",
+                embeds=[discord.Embed(
+                    title="🗑️ 역할 전체 제거 실행 전 확인",
+                    description=(
+                        "• **선택 역할:** <@&202>\n"
+                        "• **적용 대상:** 🌐 전체 멤버 (봇 포함)"
+                    ),
+                )],
+                components=[],
+            )
+            bc_view = roles_cog.BulkRoleConfirmView()
+            bc_view._restore_from_message(SimpleNamespace(guild=guild, message=bc_msg))
+            self.assertEqual(bc_view.action, "remove")
+            self.assertEqual(bc_view.target_scope, "all")
+            self.assertIs(bc_view.role, role_target)
+
+            # ReactionRoleListView restores page from V2 Container -> ActionRow button
+            v2_row = SimpleNamespace(
+                type=discord.ComponentType.action_row,
+                children=[SimpleNamespace(type=discord.ComponentType.button, custom_id="norosi:RRoleList:page_indicator", label="📄 2 / 3")],
+            )
+            v2_container = SimpleNamespace(type=discord.ComponentType.container, children=[v2_row])
+            rr_msg = SimpleNamespace(content="", embeds=[], components=[v2_container])
+            rr_view = roles_cog.ReactionRoleListView()
+            rr_view._restore_from_message(SimpleNamespace(guild_id=6001, message=rr_msg))
+            self.assertEqual(rr_view.guild_id, 6001)
+            self.assertEqual(len(rr_view.entries), 12)
+            self.assertEqual(rr_view.page, 1)
+
+            # ReactionRoleStudioView restores guild
+            st_view = roles_cog.ReactionRoleStudioView()
+            st_view._restore_from_message(SimpleNamespace(guild=guild))
+            self.assertIs(st_view.guild, guild)
+
+    def test_parse_emoji_for_reaction_validation(self):
+        guild_emoji = SimpleNamespace(id=123456789012345678, name="customfire")
+        guild_emoji.__str__ = lambda self=guild_emoji: "<:customfire:123456789012345678>"
+        guild = SimpleNamespace(emojis=[guild_emoji])
+
+        for valid in ("📢", "❤️", "❤", "1️⃣", "👍🏽", "🇺🇸", "<:test:123456789012345678>", "<a:anim:123456789012345678>", "123456789012345678", ":customfire:"):
+            obj, disp, _eid = core.parse_emoji_for_reaction(valid, guild)
+            self.assertIsNotNone(obj, f"Expected valid emoji: {valid!r}")
+            self.assertTrue(disp, f"Expected display string for: {valid!r}")
+
+        for invalid in ("", "공지", "not_an_emoji", ":unknown:", "123", "🔔 알림", "ABC"):
+            obj, disp, eid = core.parse_emoji_for_reaction(invalid, guild)
+            self.assertIsNone(obj, f"Expected invalid emoji rejected: {invalid!r}")
+            self.assertEqual(disp, "")
+            self.assertIsNone(eid)
+
+    def test_match_payload_emoji_str_vs_variation_selector_and_custom(self):
+        heart_entry = {"emoji": "❤️", "emoji_name": "❤️", "emoji_id": None}
+        custom_entry = {"emoji": "<:heart:555555555555555555>", "emoji_name": "heart", "emoji_id": 555555555555555555}
+        unicode_fire = {"emoji": "🔥", "emoji_name": "fire", "emoji_id": None}
+
+        # Variation selector normalization & plain str support
+        self.assertTrue(core.match_payload_emoji("❤", heart_entry))
+        self.assertTrue(core.match_payload_emoji("❤️", heart_entry))
+        self.assertTrue(core.match_payload_emoji(discord.PartialEmoji(name="❤"), heart_entry))
+        self.assertFalse(core.match_payload_emoji("❤", custom_entry))
+
+        # Custom vs Unicode never collide even with same name
+        self.assertFalse(core.match_payload_emoji(discord.PartialEmoji(name="fire", id=999999999999999999), unicode_fire))
+        self.assertTrue(core.match_payload_emoji(discord.PartialEmoji(name="other_name", id=555555555555555555), custom_entry))
+        self.assertFalse(core.match_payload_emoji(discord.PartialEmoji(name="heart", id=111111111111111111), custom_entry))
+
+    async def test_persistent_role_button_and_reaction_add_unique_mode_order_and_http_error(self):
+        role_bot_top = _FakeRole(99, "BotTop", 50)
+        role_a = _FakeRole(11, "A", 5)
+        role_b = _FakeRole(12, "B", 6)
+
+        ops: list[tuple[str, list[int]]] = []
+
+        class _Member:
+            def __init__(self, roles):
+                self.id = 321
+                self.bot = False
+                self.roles = list(roles)
+
+            async def add_roles(self, *to_add, reason=None):
+                ops.append(("add", [r.id for r in to_add]))
+                for r in to_add:
+                    if r not in self.roles:
+                        self.roles.append(r)
+
+            async def remove_roles(self, *to_rem, reason=None):
+                ops.append(("remove", [r.id for r in to_rem]))
+                for r in to_rem:
+                    if r in self.roles:
+                        self.roles.remove(r)
+
+        bot_me = SimpleNamespace(
+            id=999,
+            top_role=role_bot_top,
+            guild_permissions=discord.Permissions(manage_roles=True),
+        )
+        member = _Member([role_a])
+        # Force isinstance(interaction.user, discord.Member) check using discord.Member spec wrapper
+        member_mock = MagicMock(spec=discord.Member)
+        member_mock.id = member.id
+        member_mock.bot = False
+        member_mock.roles = member.roles
+        member_mock.add_roles = AsyncMock(side_effect=member.add_roles)
+        member_mock.remove_roles = AsyncMock(side_effect=member.remove_roles)
+
+        removed_reactions: list[str] = []
+
+        class _OrigMsg:
+            def __init__(self):
+                self.reactions = [SimpleNamespace(emoji="❤")]
+
+            async def remove_reaction(self, emoji, _user):
+                removed_reactions.append(emoji)
+
+        fake_ch = SimpleNamespace(fetch_message=AsyncMock(return_value=_OrigMsg()))
+        guild = SimpleNamespace(
+            id=7001,
+            me=bot_me,
+            get_role=lambda rid: {11: role_a, 12: role_b}.get(int(rid)),
+            get_member=lambda uid: bot_me if uid == 999 else member_mock,
+            get_channel=lambda cid: fake_ch if cid == 55 else None,
+        )
+        db = {
+            "reaction_roles": {
+                "8001": {
+                    "guild_id": 7001,
+                    "channel_id": 55,
+                    "mode": "unique",
+                    "roles": [
+                        {"role_id": 11, "role_name": "A", "emoji": "❤️", "emoji_name": "❤️", "emoji_id": None},
+                        {"role_id": 12, "role_name": "B", "emoji": "🔥", "emoji_name": "🔥", "emoji_id": None},
+                    ],
+                }
+            }
+        }
+
+        with (
+            patch.object(core, "get_cached_data_ro", return_value=db),
+            patch.object(core, "is_guild_feature_enabled", return_value=True),
+            patch.object(core, "safe_defer", new=AsyncMock()),
+            patch.object(core, "safe_send_response", new=AsyncMock()) as mock_send,
+        ):
+            # 1) PersistentRoleButton unique mode adds B BEFORE removing A
+            btn = roles_cog.PersistentRoleButton(role_id=12, label="B")
+            inter = SimpleNamespace(
+                guild=guild,
+                user=member_mock,
+                message=SimpleNamespace(id=8001),
+                client=SimpleNamespace(user=SimpleNamespace(id=999)),
+                response=SimpleNamespace(is_done=lambda: False),
+            )
+            await btn.callback(inter)
+            self.assertEqual(ops, [("add", [12]), ("remove", [11])])
+
+            # 2) PersistentRoleButton catches HTTPException gracefully
+            ops.clear()
+            err_resp = SimpleNamespace(status=500, reason="Server Error")
+            member_mock.add_roles = AsyncMock(side_effect=discord.HTTPException(err_resp, "boom"))
+            member_mock.roles.remove(role_b)
+            await btn.callback(inter)
+            self.assertTrue(mock_send.called)
+
+            # 3) on_raw_reaction_add unique mode adds B BEFORE removing A and removes str Unicode reaction
+            ops.clear()
+            member_mock.roles[:] = [role_a]
+            member_mock.add_roles = AsyncMock(side_effect=member.add_roles)
+            cog = roles_cog.Roles(SimpleNamespace(user=SimpleNamespace(id=999), get_guild=lambda gid: guild))
+            payload_add = SimpleNamespace(
+                user_id=321,
+                guild_id=7001,
+                channel_id=55,
+                message_id=8001,
+                emoji=discord.PartialEmoji(name="🔥"),
+                member=member_mock,
+            )
+            await cog.on_raw_reaction_add(payload_add)
+            self.assertEqual(ops, [("add", [12]), ("remove", [11])])
+            self.assertEqual(removed_reactions, ["❤"])
+
+            # 4) on_raw_reaction_remove skips removal when bot lacks assignability
+            ops.clear()
+            bot_me_no_perm = SimpleNamespace(
+                id=999,
+                top_role=role_bot_top,
+                guild_permissions=discord.Permissions.none(),
+            )
+            guild.me = bot_me_no_perm
+            payload_rem = SimpleNamespace(
+                user_id=321,
+                guild_id=7001,
+                channel_id=55,
+                message_id=8001,
+                emoji=discord.PartialEmoji(name="🔥"),
+            )
+            await cog.on_raw_reaction_remove(payload_rem)
+            self.assertEqual(ops, [])
+
+    async def test_attach_modal_and_builder_preserve_parent_and_publish_via_send_v2(self):
+        role_bot_top = _FakeRole(99, "BotTop", 50)
+        role_admin_top = _FakeRole(98, "AdminTop", 40, permissions=discord.Permissions(administrator=True))
+        role_target = _FakeRole(10, "알림", 5)
+        bot_me = SimpleNamespace(
+            id=999,
+            top_role=role_bot_top,
+            guild_permissions=discord.Permissions(manage_roles=True),
+        )
+        perms_missing = SimpleNamespace(send_messages=False, add_reactions=True, embed_links=True)
+        perms_ok = SimpleNamespace(send_messages=True, add_reactions=True, embed_links=True)
+        target_ch = MagicMock(spec=discord.TextChannel)
+        target_ch.id = 333
+        target_ch.mention = "<#333>"
+        target_ch.permissions_for = MagicMock(return_value=perms_missing)
+        guild = SimpleNamespace(
+            id=8001,
+            name="발행테스트서버",
+            owner_id=777,
+            me=bot_me,
+            icon=None,
+            emojis=[],
+            get_role=lambda rid: role_target if int(rid) == 10 else None,
+            get_channel=lambda cid: target_ch if int(cid) == 333 else None,
+            get_member=lambda uid: bot_me if uid == 999 else None,
+        )
+        admin_user = MagicMock(spec=discord.Member)
+        admin_user.id = 777
+        admin_user.top_role = role_admin_top
+        admin_user.guild_permissions = discord.Permissions(administrator=True, manage_roles=True)
+        admin_user.guild = guild
+        guild.owner = admin_user
+
+        studio = roles_cog.ReactionRoleStudioView(guild, admin_user)
+        builder = roles_cog.ReactionRoleBuilderView(studio, "테스트", "설명", "multiple")
+        builder.target_channel = target_ch
+        builder.roles_list.append({
+            "emoji": "📢",
+            "emoji_name": "📢",
+            "emoji_id": None,
+            "button_emoji": "📢",
+            "button_label": "알림",
+            "style": "primary",
+            "role_id": role_target.id,
+            "role_name": role_target.name,
+            "description": "",
+        })
+        inter = SimpleNamespace(
+            guild=guild,
+            channel=target_ch,
+            channel_id=333,
+            user=admin_user,
+            client=SimpleNamespace(user=SimpleNamespace(id=999)),
+            response=SimpleNamespace(is_done=lambda: False),
+        )
+
+        sent_msg = SimpleNamespace(id=9090, jump_url="https://discord.com/channels/8001/333/9090", add_reaction=AsyncMock())
+        with (
+            patch.object(core, "safe_defer", new=AsyncMock()),
+            patch.object(core, "safe_send_response", new=AsyncMock()) as mock_send,
+            patch.object(core, "safe_edit_response", new=AsyncMock()) as mock_edit,
+            patch.object(core, "send_v2", new=AsyncMock(return_value=sent_msg)) as mock_send_v2,
+            patch.object(roles_cog, "_save_rr_entry_locked"),
+            patch.object(asyncio, "sleep", new=AsyncMock()),
+        ):
+            # Missing permissions notifies via safe_send_response, NOT safe_edit_response
+            await builder.publish_btn.callback(inter)
+            mock_send.assert_awaited()
+            mock_edit.assert_not_awaited()
+
+            # Valid permissions publishes via core.send_v2
+            target_ch.permissions_for = MagicMock(return_value=perms_ok)
+            await builder.publish_btn.callback(inter)
+            mock_send_v2.assert_awaited_once()
+
+            # AttachExistingMessageModal replies via safe_send_response instead of overwriting Studio
+            mock_send.reset_mock()
+            mock_edit.reset_mock()
+            attach_target = SimpleNamespace(jump_url="https://discord.com/channels/8001/333/444", add_reaction=AsyncMock())
+            target_ch.fetch_message = AsyncMock(return_value=attach_target)
+            modal = roles_cog.AttachExistingMessageModal(studio)
+            modal.msg_link_or_id._value = "444"
+            modal.r_emoji._value = "📢"
+            modal.r_desc._value = "메모"
+            with (
+                patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_target]),
+                patch.object(core, "load_data", return_value={}),
+                patch.object(core, "save_data"),
+            ):
+                await modal.on_submit(inter)
+            mock_send.assert_awaited()
+            mock_edit.assert_not_awaited()
+
+    async def test_community_on_member_update_screening_grants_normal_auto_roles(self):
+        role_everyone = _FakeRole(1, "@everyone", 0, is_default=True)
+        role_auto = _FakeRole(10, "신입", 5)
+        role_bot_top = _FakeRole(99, "BotTop", 50)
+        bot_me = SimpleNamespace(
+            id=999,
+            top_role=role_bot_top,
+            guild_permissions=discord.Permissions(manage_roles=True),
+        )
+        guild = SimpleNamespace(
+            id=9001,
+            me=bot_me,
+            get_role=lambda rid: role_auto if int(rid) == 10 else None,
+        )
+        db = {
+            "welcome_configs": {
+                "9001": {
+                    "auto_role_enabled": True,
+                    "auto_role_ids": [10],
+                    "auto_role_include_bots": False,
+                    "auto_role_revoke_on_other_role": False,
+                }
+            }
+        }
+        cog = community_cog.CommunityCog(SimpleNamespace(user=SimpleNamespace(id=999)))
+        before = SimpleNamespace(guild=guild, id=42, bot=False, pending=True, roles=[role_everyone])
+        after = SimpleNamespace(
+            guild=guild,
+            id=42,
+            bot=False,
+            pending=False,
+            roles=[role_everyone],
+            add_roles=AsyncMock(),
+        )
+        with patch.object(core, "get_cached_data_ro", return_value=db):
+            await cog.on_member_update(before, after)
+        after.add_roles.assert_awaited_once_with(role_auto, reason="신규 멤버 입장 자동 역할 부여")
 
 
 if __name__ == "__main__":
