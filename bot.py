@@ -897,6 +897,7 @@ class NorosiBot(commands.Bot):
             "cogs.life",
             "cogs.other_life",
             "cogs.tickets",
+            "cogs.forum",
             "cogs.community",
             "cogs.music",
             "cogs.dday",
@@ -970,6 +971,13 @@ class NorosiBot(commands.Bot):
             self.add_view(TicketCloseSummaryV2View({"channel_id": 0, "opener_id": 0, "number": 0, "status": "closed"}, {}))
         except Exception as e:
             print(f"ℹ️ 티켓 V2 지속 View 등록 건너뜀: {e}", flush=True)
+
+        try:
+            from cogs.forum import ForumBoardPanelV2View, ForumPostControlV2View
+            self.add_view(ForumBoardPanelV2View({}))
+            self.add_view(ForumPostControlV2View({"thread_id": 0}, {}))
+        except Exception as e:
+            print(f"ℹ️ 스레드 포럼 V2 지속 View 등록 건너뜀: {e}", flush=True)
 
         print("📚 [3/4] 프로세카 · 원신 · 스타레일 한국어 DB 백그라운드 캐시 워밍 시작...", flush=True)
         core.spawn_background_task(asyncio.to_thread(core.load_proseka_kr_db), name="warmup-proseka")
@@ -1487,6 +1495,13 @@ class NorosiBot(commands.Bot):
         except Exception as e:
             print(f"ℹ️ 티켓 V2 지속 View 재등록 건너뜀: {e}", flush=True)
 
+        try:
+            from cogs.forum import ForumBoardPanelV2View, ForumPostControlV2View
+            self.add_view(ForumBoardPanelV2View({}))
+            self.add_view(ForumPostControlV2View({"thread_id": 0}, {}))
+        except Exception as e:
+            print(f"ℹ️ 스레드 포럼 V2 지속 View 재등록 건너뜀: {e}", flush=True)
+
         return purged
 
     async def on_interaction(self, interaction: discord.Interaction):
@@ -1638,6 +1653,18 @@ class NorosiBot(commands.Bot):
                 return
             except Exception as e:
                 print(f"⚠️ [티켓 패널 폴백 예외] {e}", flush=True)
+
+        # 1c. 스레드 포럼 게시판 패널 / 게시글 컨트롤 버튼 (norosi:ForumBoardPanelV2View:* / norosi:ForumPostControlV2View:*)
+        if custom_id.startswith("norosi:ForumBoardPanelV2View:") or custom_id.startswith("norosi:ForumPostControlV2View:"):
+            try:
+                from cogs.forum import handle_forum_persistent_component
+                if interaction.response.is_done():
+                    return
+                handled = await handle_forum_persistent_component(interaction, custom_id)
+                if handled:
+                    return
+            except Exception as e:
+                print(f"⚠️ [스레드 포럼 폴백 예외] {e}", flush=True)
 
         # 2. 레거시/단축 프리픽스 정규화 및 결정론적 커스텀 ID 패턴: norosi:{ViewClassName}:{item_name}
         orig_custom_id = custom_id
@@ -3837,7 +3864,7 @@ class NorosiBot(commands.Bot):
             cand = tok if tok.startswith("cogs.") else f"cogs.{tok}"
             allowed_cogs = {
                 "cogs.gacha", "cogs.genshin", "cogs.hsr", "cogs.fishing", "cogs.economy",
-                "cogs.life", "cogs.other_life", "cogs.tickets", "cogs.community",
+                "cogs.life", "cogs.other_life", "cogs.tickets", "cogs.forum", "cogs.community",
                 "cogs.music", "cogs.dday", "cogs.logger", "cogs.stats", "cogs.roles",
                 "cogs.emoji_upscale", "cogs.routine", "cogs.help", "cogs.dashboard",
             }
@@ -4588,6 +4615,7 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
             "routine_core",
             "sns_embed_core",
             "ticket_core",
+            "forum_core",
             "community_core",
             "version_info",
         ):

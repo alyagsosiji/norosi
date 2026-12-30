@@ -1926,6 +1926,7 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "반응역할 스튜디오": "반응역할",
     "스마트 공지발송": "공지발송",
     "1:1 문의티켓 설정": "문의티켓",
+    "스레드 포럼 설정": "스레드포럼",
     "실시간 카운트다운": "타이머판",
     "임시음성방 설정": "자동음성",
     "자동 고정메시지": "고정공지",
@@ -2198,6 +2199,7 @@ _COMPACT_BTN_LABEL_OVERRIDES: Dict[str, str] = {
     "역할 관리 · 자동/전체 지급": "역할·자동",
     "역할버튼 빠른제작 & 반응역할": "역할·반응",
     "1:1 문의티켓 시스템": "1:1 티켓",
+    "스레드 포럼 게시판": "스레드포럼",
     "자동 고정메시지 (Sticky)": "고정메시지",
     "채널 메시지청소 & 잠수감사": "청소·감사",
     "D-Day/음악 스케줄러 & 초기화": "일정·음악",
@@ -3781,6 +3783,23 @@ def build_guild_health_check_embed(
     else:
         feat_lines.append("• 🎫 **1:1 문의 티켓:** ⚪ 미설정")
 
+    # ③-b 스레드 포럼 게시판
+    import forum_core as _forum_core
+    f_boards = _forum_core.list_boards(guild.id, data=d)
+    if f_boards:
+        posted_f = sum(1 for b in f_boards if b.get("panel_message_id"))
+        f_posts_cnt = len(_forum_core.list_posts(guild.id, data=d))
+        if len(f_boards) == 1:
+            fb0 = f_boards[0]
+            f_st = _check_channel(fb0.get("channel_id"), "스레드 포럼") if fb0.get("channel_id") else "채널 미지정"
+            feat_lines.append(f"• 💬 **스레드 포럼:** 🟢 `1개 운영` (게시글 `{f_posts_cnt}건` · {f_st})")
+        else:
+            feat_lines.append(
+                f"• 💬 **스레드 포럼:** 🟢 `{len(f_boards)}개 운영` (패널 `{posted_f}개` · 게시글 `{f_posts_cnt}건`)"
+            )
+    else:
+        feat_lines.append("• 💬 **스레드 포럼:** ⚪ 미설정")
+
     # ④ 환영/작별 배너 & 자동 역할
     w_cfg = community_core.get_welcome_config(d, guild.id)
     ar_ids = w_cfg.get("auto_role_ids") or []
@@ -4590,7 +4609,7 @@ class MasterDashboardView(core.SafeView):
             # ==========================================
             "advanced": [
                 {
-                    "page_title": "🛡️ [서버 관리자] 기능 ON/OFF · 자동역할 · 역할관리 · 공지 · 티켓 · 카운트다운",
+                    "page_title": "🛡️ [서버 관리자] 기능 ON/OFF · 자동역할 · 역할관리 · 공지 · 티켓 · 포럼 · 카운트다운",
                     "perm": PERM_ADMIN,
                     "items": [
                         {
@@ -4632,6 +4651,14 @@ class MasterDashboardView(core.SafeView):
                             "perm": PERM_ADMIN,
                             "desc": "1:1 비공개 문의 티켓 패널 설치·담당자 역할 설정·내역 조회",
                             "cb": self._act_admin_ticket_hub,
+                        },
+                        {
+                            "label": "스레드 포럼 설정",
+                            "emoji": "💬",
+                            "style": discord.ButtonStyle.primary,
+                            "perm": PERM_ADMIN,
+                            "desc": "일반 텍스트 채널에 스레드 기반 포럼 게시판 설치 · 태그/추천/해결/고정/검색·정렬 관리",
+                            "cb": self._act_admin_forum_hub,
                         },
                         {
                             "label": "실시간 카운트다운",
@@ -7139,6 +7166,19 @@ class MasterDashboardView(core.SafeView):
         if not await self.check_admin_permission(interaction, action_name="1:1 문의 티켓 설정"):
             return
         await self._enter_sub_mode(interaction, "admin_ticket")
+
+    async def _act_admin_forum_hub(self, interaction: discord.Interaction):
+        if not await self.check_admin_permission(interaction, action_name="스레드 포럼 설정"):
+            return
+        try:
+            from cogs.forum import open_forum_studio
+            await open_forum_studio(interaction)
+        except Exception as e:
+            await core.safe_send_response(
+                interaction,
+                f"❌ 스레드 포럼 관리 스튜디오를 열지 못했습니다: `{e}`",
+                ephemeral=True,
+            )
 
     async def _sub_ticket_create_panel(self, interaction: discord.Interaction):
         if not await self.check_admin_permission(interaction, action_name="1:1 티켓 패널 생성"):

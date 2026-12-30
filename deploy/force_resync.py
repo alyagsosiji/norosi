@@ -75,6 +75,7 @@ ALL_COG_EXTENSIONS = (
     "cogs.life",
     "cogs.other_life",
     "cogs.tickets",
+    "cogs.forum",
     "cogs.community",
     "cogs.music",
     "cogs.dday",
