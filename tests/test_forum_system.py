@@ -221,6 +221,7 @@ def _ensure_discord_available() -> bool:
 
     class View:
         def __init__(self, *, timeout=180):
+            asyncio.get_running_loop()
             self.timeout = timeout
             self.children = []
             self.message = None
@@ -681,23 +682,26 @@ class TestForumCogFlowsAndInvariants(unittest.TestCase):
 
     def test_all_forum_views_construct_with_default_args_and_none_guild(self):
         """CI check_safe_view_registry (guild + DM 복원) 안전성 검증"""
-        views = [
-            forum_cog.ForumBoardPanelV2View(),
-            forum_cog.ForumPostControlV2View(),
-            forum_cog.ForumEditTagsView(),
-            forum_cog.ForumPostDeleteConfirmView(),
-            forum_cog.ForumPostMoreView(),
-            forum_cog.ForumPostBrowserView(),
-            forum_cog.ForumTagManageView(),
-            forum_cog.ForumChannelPickView(),
-            forum_cog.ForumRoleConfigView(),
-            forum_cog.ForumBoardDeleteConfirmView(),
-            forum_cog.ForumBoardStudioView(),
-            forum_cog.ForumQuickWriteView(),
-        ]
-        for v in views:
-            comps = v.to_components()
-            self.assertIsInstance(comps, list, f"{type(v).__name__} to_components failed")
+        async def _run():
+            views = [
+                forum_cog.ForumBoardPanelV2View(),
+                forum_cog.ForumPostControlV2View(),
+                forum_cog.ForumEditTagsView(),
+                forum_cog.ForumPostDeleteConfirmView(),
+                forum_cog.ForumPostMoreView(),
+                forum_cog.ForumPostBrowserView(),
+                forum_cog.ForumTagManageView(),
+                forum_cog.ForumChannelPickView(),
+                forum_cog.ForumRoleConfigView(),
+                forum_cog.ForumBoardDeleteConfirmView(),
+                forum_cog.ForumBoardStudioView(),
+                forum_cog.ForumQuickWriteView(),
+            ]
+            for v in views:
+                comps = v.to_components()
+                self.assertIsInstance(comps, list, f"{type(v).__name__} to_components failed")
+
+        asyncio.run(_run())
 
     def test_create_post_modal_archive_fallback_and_persistent_upvote(self):
         async def _run():
@@ -719,6 +723,7 @@ class TestForumCogFlowsAndInvariants(unittest.TestCase):
             ctrl_msg.pin = AsyncMock()
             thread.send = AsyncMock(return_value=ctrl_msg)
             thread.edit = AsyncMock()
+            thread.add_user = AsyncMock()
 
             attempts = []
 
@@ -750,13 +755,6 @@ class TestForumCogFlowsAndInvariants(unittest.TestCase):
                 manage_threads=True,
             ))
 
-            guild = MagicMock()
-            guild.id = 1001
-            guild.name = "테스트서버"
-            guild.me = MagicMock()
-            guild.get_channel = MagicMock(return_value=channel)
-            guild.get_thread = MagicMock(return_value=thread)
-
             user = MagicMock()
             user.id = 7777
             user.display_name = "테스터"
@@ -764,6 +762,15 @@ class TestForumCogFlowsAndInvariants(unittest.TestCase):
             user.roles = []
             user.guild_permissions = discord.Permissions(administrator=False)
             user.display_avatar = MagicMock(url="https://example.com/a.png")
+
+            guild = MagicMock()
+            guild.id = 1001
+            guild.name = "테스트서버"
+            guild.me = MagicMock()
+            guild.filesize_limit = 8 * 1024 * 1024
+            guild.get_channel = MagicMock(return_value=channel)
+            guild.get_thread = MagicMock(return_value=thread)
+            guild.get_member = MagicMock(return_value=user)
 
             inter = MagicMock()
             inter.guild = guild
@@ -777,7 +784,6 @@ class TestForumCogFlowsAndInvariants(unittest.TestCase):
             modal.post_body._value = "본문 내용입니다 @everyone"
             if modal.tag_select is not None:
                 modal.tag_select._values = [board["tags"][0]["id"]]
-            modal.attachments_upload._values = []
 
             with patch.object(core, "safe_defer", new=AsyncMock()):
                 await modal.on_submit(inter)

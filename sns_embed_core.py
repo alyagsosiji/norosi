@@ -460,24 +460,48 @@ async def _download_media_bytes(
     return raw if raw else None
 
 
+class _SilentSnsYdlLogger:
+    def debug(self, msg):
+        pass
+
+    def warning(self, msg):
+        pass
+
+    def error(self, msg):
+        pass
+
+
 async def _ytdlp_extract_info(url: str, timeout_sec: float = 9.0) -> Optional[dict]:
     """설치된 yt-dlp를 활용해 Instagram/TikTok/Threads/YouTube Shorts 메타데이터 및 직접 MP4 URL 추출."""
     if not await _is_safe_public_url_async(url):
         return None
 
     def _run():
-        try:
-            import yt_dlp
-        except Exception:
-            return None
         opts = {
             "quiet": True,
             "no_warnings": True,
+            "no_color": True,
             "skip_download": True,
             "noplaylist": True,
             "extract_flat": False,
             "socket_timeout": 6,
+            "logger": _SilentSnsYdlLogger(),
         }
+        try:
+            import core as _core_mod
+            if hasattr(_core_mod, "extract_ytdlp_info_with_fallback"):
+                info, _err, _hit_bot = _core_mod.extract_ytdlp_info_with_fallback(url, opts)
+                if isinstance(info, dict) and info.get("entries"):
+                    entries = [e for e in info["entries"] if isinstance(e, dict)]
+                    if entries:
+                        return entries[0]
+                return info if isinstance(info, dict) else None
+        except Exception:
+            pass
+        try:
+            import yt_dlp
+        except Exception:
+            return None
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(url, download=False)

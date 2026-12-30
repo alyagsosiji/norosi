@@ -22,6 +22,8 @@ import urllib.request
 import urllib.parse
 import urllib.error
 import base64
+import hashlib
+import tempfile
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -493,7 +495,15 @@ def redact_secrets(text: str) -> str:
         out = out.replace(TOKEN, "***REDACTED_TOKEN***")
     if SPOTIPY_CLIENT_SECRET and len(SPOTIPY_CLIENT_SECRET) >= 6:
         out = out.replace(SPOTIPY_CLIENT_SECRET, "***REDACTED***")
-    for env_name in ("GITHUB_WEBHOOK_SECRET", "SIGNING_KEY", "EMOTE_CDN_SIGNING_KEY", "OWNER_DASHBOARD_TOKEN"):
+    for env_name in (
+        "GITHUB_WEBHOOK_SECRET",
+        "SIGNING_KEY",
+        "EMOTE_CDN_SIGNING_KEY",
+        "OWNER_DASHBOARD_TOKEN",
+        "YTDLP_COOKIES_B64",
+        "YTDLP_PO_TOKEN",
+        "YTDLP_PROXY",
+    ):
         sec_val = (os.getenv(env_name) or "").strip()
         if sec_val and len(sec_val) >= 6:
             out = out.replace(sec_val, "***REDACTED***")
@@ -15414,15 +15424,345 @@ class _QuietYdlLogger:
         pass
 
 
+class _CapturingYdlLogger(_QuietYdlLogger):
+    """yt-dlp의 stderr 직접 출력을 차단하면서 내부 오류 메시지를 안전하게 수집합니다."""
+
+    def __init__(self):
+        self.errors: list[str] = []
+
+    def error(self, msg):
+        text = str(msg or "").strip()
+        if text:
+            self.errors.append(text)
+
+    @property
+    def last_error(self) -> str:
+        return self.errors[-1] if self.errors else ""
+
+
+_YTDLP_BOT_CHECK_MARKERS = (
+    "sign in to confirm",
+    "not a bot",
+    "cookies-from-browser",
+    "use --cookies",
+    "confirm you're not a bot",
+    "bot detection",
+)
+
+_YTDLP_B64_COOKIE_LOCK = threading.Lock()
+_YTDLP_B64_COOKIE_CACHE: dict[str, str] = {"hash": "", "path": ""}
+_YTDLP_GOOD_PROFILE_LOCK = threading.Lock()
+_YTDLP_LAST_GOOD_PROFILE: dict[str, Any] = {"clients": None, "use_cookies": None, "ts": 0.0}
+_YTDLP_GOOD_PROFILE_TTL_SEC = 600.0
+
+
+def is_ytdlp_bot_check_error(err: Any) -> bool:
+    """yt-dlp 오류 문자열이 유튜브 봇 확인(로그인/쿠키 요구) 차단인지 판별합니다."""
+    if not err:
+        return False
+    norm = (
+        str(err)
+        .replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\u02bc", "'")
+        .lower()
+    )
+    return any(marker in norm for marker in _YTDLP_BOT_CHECK_MARKERS)
+
+
+def is_youtube_ytdlp_target(target: str) -> bool:
+    """대상 URL 또는 검색 쿼리가 YouTube 추출기를 사용하는지 판별합니다."""
+    low = str(target or "").strip().lower()
+    if not low:
+        return False
+    if low.startswith("ytsearch"):
+        return True
+    return any(host in low for host in ("youtube.com", "youtu.be", "youtube-nocookie.com"))
+
+
+def format_ytdlp_bot_check_guidance() -> str:
+    return (
+        "유튜브 봇 확인 차단으로 영상을 불러오지 못했습니다. "
+        "서버 루트에 cookies.txt를 배치하거나 .env에 YTDLP_COOKIES_FILE(또는 YTDLP_COOKIES_B64)을 설정해 주세요."
+    )
+
+
+def _is_readable_nonempty_file(path: str) -> bool:
+    try:
+        return bool(path) and os.path.isfile(path) and os.path.getsize(path) > 0 and os.access(path, os.R_OK)
+    except OSError:
+        return False
+
+
+def _materialize_ytdlp_cookies_b64(raw_b64: str) -> Optional[str]:
+    cleaned = "".join(str(raw_b64 or "").split())
+    if not cleaned:
+        return None
+    try:
+        decoded = base64.b64decode(cleaned, validate=False)
+    except Exception:
+        return None
+    if not decoded or not decoded.strip():
+        return None
+    digest = hashlib.sha256(decoded).hexdigest()[:16]
+    with _YTDLP_B64_COOKIE_LOCK:
+        cached_path = _YTDLP_B64_COOKIE_CACHE.get("path", "")
+        if _YTDLP_B64_COOKIE_CACHE.get("hash") == digest and _is_readable_nonempty_file(cached_path):
+            return cached_path
+        target_path = os.path.join(tempfile.gettempdir(), f"norosi_ytdlp_cookies_{digest}.txt")
+        try:
+            fd = os.open(target_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, decoded)
+            finally:
+                os.close(fd)
+            try:
+                os.chmod(target_path, 0o600)
+            except OSError:
+                pass
+            _YTDLP_B64_COOKIE_CACHE["hash"] = digest
+            _YTDLP_B64_COOKIE_CACHE["path"] = target_path
+            return target_path
+        except OSError:
+            return None
+
+
+def resolve_ytdlp_cookie_options() -> dict[str, Any]:
+    """환경변수 및 로컬 cookies.txt를 자동 탐색하여 yt-dlp 인증/프록시 옵션을 구성합니다."""
+    opts: dict[str, Any] = {}
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+
+    # 1) YTDLP_COOKIES_FILE 우선
+    env_cookie_file = (os.getenv("YTDLP_COOKIES_FILE") or "").strip().strip('"').strip("'")
+    if env_cookie_file:
+        cand_paths = [env_cookie_file]
+        if not os.path.isabs(env_cookie_file):
+            cand_paths.append(os.path.join(base_dir, env_cookie_file))
+        for cp in cand_paths:
+            if _is_readable_nonempty_file(cp):
+                opts["cookiefile"] = os.path.abspath(cp)
+                break
+
+    # 2) YTDLP_COOKIES_B64 (GCP/headless 환경용 Base64 쿠키)
+    if "cookiefile" not in opts:
+        env_b64 = (os.getenv("YTDLP_COOKIES_B64") or "").strip()
+        if env_b64:
+            mat_path = _materialize_ytdlp_cookies_b64(env_b64)
+            if mat_path:
+                opts["cookiefile"] = mat_path
+
+    # 3) 프로젝트 루트 / 작업 디렉토리 내 기본 쿠키 파일 자동 감지
+    if "cookiefile" not in opts:
+        auto_names = ("cookies.txt", "youtube_cookies.txt", "yt_cookies.txt", os.path.join("data", "cookies.txt"))
+        search_roots = [base_dir]
+        cwd = os.getcwd()
+        if os.path.abspath(cwd) != os.path.abspath(base_dir):
+            search_roots.append(cwd)
+        for root in search_roots:
+            found = None
+            for fname in auto_names:
+                cp = os.path.join(root, fname)
+                if _is_readable_nonempty_file(cp):
+                    found = os.path.abspath(cp)
+                    break
+            if found:
+                opts["cookiefile"] = found
+                break
+
+    # 4) YTDLP_COOKIES_FROM_BROWSER (예: chrome 또는 chrome:Default)
+    if "cookiefile" not in opts:
+        browser_spec = (os.getenv("YTDLP_COOKIES_FROM_BROWSER") or "").strip()
+        if browser_spec:
+            parts = tuple(p.strip() for p in browser_spec.split(":") if p.strip())
+            if parts:
+                opts["cookiesfrombrowser"] = parts
+
+    # 5) 선택적 프록시 (YTDLP_PROXY)
+    proxy_url = (os.getenv("YTDLP_PROXY") or "").strip()
+    if proxy_url and proxy_url.lower().startswith(("http://", "https://", "socks4://", "socks5://", "socks5h://")):
+        opts["proxy"] = proxy_url
+
+    return opts
+
+
+def get_ytdlp_youtube_client_profiles(has_cookies: bool) -> list[tuple[list[str], bool]]:
+    """데이터센터/GCP IP의 유튜브 봇 확인을 우회하기 위한 player_client 폴백 체인을 반환합니다."""
+    raw_override = (os.getenv("YTDLP_YOUTUBE_CLIENTS") or "").strip()
+    if raw_override:
+        profiles: list[tuple[list[str], bool]] = []
+        if ";" in raw_override:
+            for grp in raw_override.split(";"):
+                clients = [c.strip() for c in grp.split(",") if c.strip()]
+                if clients:
+                    profiles.append((clients, has_cookies))
+        else:
+            for c in raw_override.split(","):
+                cs = c.strip()
+                if cs:
+                    profiles.append(([cs], has_cookies))
+        if profiles:
+            return profiles
+
+    if has_cookies:
+        return [
+            (["web", "mweb", "tv"], True),
+            (["tv_embedded", "android_vr"], False),
+            (["ios", "mweb"], False),
+        ]
+    return [
+        (["android_vr"], False),
+        (["tv_embedded", "tv"], False),
+        (["ios", "mweb"], False),
+        (["web"], False),
+    ]
+
+
+def build_ytdlp_options(
+    base_opts: dict[str, Any],
+    *,
+    target: str = "",
+    youtube_clients: Optional[Sequence[str]] = None,
+    include_cookies: bool = True,
+    logger: Any = None,
+) -> dict[str, Any]:
+    """공통 안전 옵션, 쿠키/프록시, YouTube player_client/po_token extractor_args를 병합합니다."""
+    opts: dict[str, Any] = dict(base_opts or {})
+    opts.setdefault("quiet", True)
+    opts.setdefault("no_warnings", True)
+    opts.setdefault("no_color", True)
+    opts["logger"] = logger if logger is not None else opts.get("logger") or _QuietYdlLogger()
+
+    cookie_opts = resolve_ytdlp_cookie_options()
+    if include_cookies:
+        if "cookiefile" in cookie_opts and "cookiefile" not in opts:
+            opts["cookiefile"] = cookie_opts["cookiefile"]
+        elif "cookiesfrombrowser" in cookie_opts and "cookiesfrombrowser" not in opts:
+            opts["cookiesfrombrowser"] = cookie_opts["cookiesfrombrowser"]
+    if "proxy" in cookie_opts and "proxy" not in opts:
+        opts["proxy"] = cookie_opts["proxy"]
+
+    if youtube_clients or is_youtube_ytdlp_target(target):
+        ext_args = copy.deepcopy(opts.get("extractor_args") or {})
+        yt_args = dict(ext_args.get("youtube") or {})
+        if youtube_clients:
+            yt_args["player_client"] = [str(c) for c in youtube_clients if str(c).strip()]
+        po_token = (os.getenv("YTDLP_PO_TOKEN") or "").strip()
+        if po_token and "po_token" not in yt_args:
+            yt_args["po_token"] = [p.strip() for p in po_token.split(",") if p.strip()]
+        if yt_args:
+            ext_args["youtube"] = yt_args
+            opts["extractor_args"] = ext_args
+
+    return opts
+
+
+def _extract_info_has_usable_data(info: Any) -> bool:
+    if not isinstance(info, dict):
+        return False
+    if "entries" in info:
+        raw_entries = info.get("entries")
+        if raw_entries is None:
+            return False
+        return any(isinstance(e, dict) for e in raw_entries)
+    return bool(info)
+
+
+def extract_ytdlp_info_with_fallback(
+    target: str,
+    base_opts: dict[str, Any],
+    *,
+    youtube_fallback: bool = True,
+) -> tuple[Any, Optional[str], bool]:
+    """
+    yt-dlp extract_info를 실행하며 YouTube 봇 확인 차단 시 다중 player_client / 쿠키 폴백을 자동 시도합니다.
+    반환: (info_or_none, last_error_str_or_none, hit_bot_check)
+    """
+    if not yt_dlp:
+        return None, "yt-dlp 모듈이 설치되어 있지 않습니다.", False
+
+    if not (youtube_fallback and is_youtube_ytdlp_target(target)):
+        cap_logger = _CapturingYdlLogger()
+        opts = build_ytdlp_options(base_opts, target=target, include_cookies=True, logger=cap_logger)
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(target, download=False)
+            if _extract_info_has_usable_data(info):
+                return info, None, False
+            err_txt = cap_logger.last_error or None
+            return info if isinstance(info, dict) else None, err_txt, is_ytdlp_bot_check_error(err_txt)
+        except Exception as e:
+            err_txt = cap_logger.last_error or str(e)
+            return None, err_txt, is_ytdlp_bot_check_error(err_txt) or is_ytdlp_bot_check_error(e)
+
+    cookie_opts = resolve_ytdlp_cookie_options()
+    has_cookies = bool(cookie_opts.get("cookiefile") or cookie_opts.get("cookiesfrombrowser"))
+    profiles = get_ytdlp_youtube_client_profiles(has_cookies)
+
+    # 최근 10분 내 성공한 클라이언트 프로필이 현재 프로필 목록에 있으면 최우선 시도
+    with _YTDLP_GOOD_PROFILE_LOCK:
+        good_ts = float(_YTDLP_LAST_GOOD_PROFILE.get("ts") or 0.0)
+        good_clients = _YTDLP_LAST_GOOD_PROFILE.get("clients")
+        good_cookies = _YTDLP_LAST_GOOD_PROFILE.get("use_cookies")
+    if good_clients and (time.monotonic() - good_ts) < _YTDLP_GOOD_PROFILE_TTL_SEC:
+        good_pair = (list(good_clients), bool(good_cookies))
+        if good_pair in profiles and profiles[0] != good_pair:
+            profiles = [good_pair] + [p for p in profiles if p != good_pair]
+
+    last_err: Optional[str] = None
+    hit_bot_check = False
+    fallback_empty_info: Any = None
+
+    for clients, use_cookies in profiles:
+        cap_logger = _CapturingYdlLogger()
+        opts = build_ytdlp_options(
+            base_opts,
+            target=target,
+            youtube_clients=clients,
+            include_cookies=use_cookies,
+            logger=cap_logger,
+        )
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(target, download=False)
+            if _extract_info_has_usable_data(info):
+                with _YTDLP_GOOD_PROFILE_LOCK:
+                    _YTDLP_LAST_GOOD_PROFILE["clients"] = list(clients)
+                    _YTDLP_LAST_GOOD_PROFILE["use_cookies"] = bool(use_cookies)
+                    _YTDLP_LAST_GOOD_PROFILE["ts"] = time.monotonic()
+                return info, None, False
+            if isinstance(info, dict) and fallback_empty_info is None:
+                fallback_empty_info = info
+            if cap_logger.last_error:
+                last_err = cap_logger.last_error
+                if is_ytdlp_bot_check_error(cap_logger.last_error):
+                    hit_bot_check = True
+                    continue
+        except Exception as e:
+            err_txt = cap_logger.last_error or str(e)
+            last_err = err_txt
+            if is_ytdlp_bot_check_error(err_txt) or is_ytdlp_bot_check_error(e):
+                hit_bot_check = True
+                continue
+            # 403/429/player 추출 실패 등도 다음 클라이언트로 재시도
+            continue
+
+    return fallback_empty_info, last_err, hit_bot_check
+
+
 def fetch_soundcloud_track_sync(genre=None, artist=None, playlist_url=None):
+    if not yt_dlp:
+        return None, "yt-dlp 모듈이 설치되어 있지 않습니다."
     if playlist_url and not is_allowed_music_url(playlist_url):
         return None, "허용되지 않은 사운드클라우드 링크입니다."
-    ydl_flat_opts = {"extract_flat": True, "quiet": True, "no_warnings": True, "socket_timeout": 12, "logger": _QuietYdlLogger()}
+    ydl_flat_opts = build_ytdlp_options(
+        {"extract_flat": True, "socket_timeout": 12},
+        target=playlist_url or "scsearch25:",
+    )
     try:
         with yt_dlp.YoutubeDL(ydl_flat_opts) as ydl:
             if playlist_url:
                 info = ydl.extract_info(playlist_url, download=False)
-                entries = info.get("entries", [])
+                entries = info.get("entries", []) if isinstance(info, dict) else []
                 if not entries:
                     return None, "사운드클라우드 플레이리스트에서 곡을 찾을 수 없습니다."
                 chosen = random.choice(entries)
@@ -15430,13 +15770,14 @@ def fetch_soundcloud_track_sync(genre=None, artist=None, playlist_url=None):
                 search_terms = [t.strip() for t in [artist, genre] if t and t.strip()]
                 query = " ".join(search_terms) if search_terms else get_mood_keyword()
                 info = ydl.extract_info(f"scsearch25:{query}", download=False)
-                entries = info.get("entries", [])
+                entries = info.get("entries", []) if isinstance(info, dict) else []
                 if not entries:
                     return None, "조건에 맞는 사운드클라우드 곡을 찾지 못했습니다."
                 chosen = random.choice(entries)
 
         track_url = chosen.get("url") or chosen.get("webpage_url")
-        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "socket_timeout": 12, "logger": _QuietYdlLogger()}) as ydl_detail:
+        detail_opts = build_ytdlp_options({"socket_timeout": 12}, target=str(track_url or ""))
+        with yt_dlp.YoutubeDL(detail_opts) as ydl_detail:
             detail = ydl_detail.extract_info(track_url, download=False)
 
         return {
@@ -15458,28 +15799,26 @@ def fetch_youtube_track_sync(genre, artist, playlist_url=None):
         return None, "허용되지 않은 유튜브 링크입니다."
     try:
         ydl_flat_opts = {
-            "quiet": True,
-            "no_warnings": True,
             "extract_flat": True,
             "socket_timeout": 12,
-            "logger": _QuietYdlLogger(),
             "default_search": "ytsearch",
         }
-        with yt_dlp.YoutubeDL(ydl_flat_opts) as ydl:
-            if playlist_url:
-                info = ydl.extract_info(playlist_url, download=False)
-                entries = info.get("entries", [])
-                if not entries:
-                    return None, "유튜브 플레이리스트에서 곡을 찾을 수 없습니다."
-                chosen = random.choice(entries)
-            else:
-                search_terms = [t.strip() for t in [artist, genre] if t and t.strip()]
-                query = " ".join(search_terms) if search_terms else get_mood_keyword()
-                info = ydl.extract_info(f"ytsearch25:{query} official audio", download=False)
-                entries = info.get("entries", [])
-                if not entries:
-                    return None, "조건에 맞는 유튜브 곡을 찾지 못했습니다."
-                chosen = random.choice(entries)
+        if playlist_url:
+            target = playlist_url
+            empty_msg = "유튜브 플레이리스트에서 곡을 찾을 수 없습니다."
+        else:
+            search_terms = [t.strip() for t in [artist, genre] if t and t.strip()]
+            query = " ".join(search_terms) if search_terms else get_mood_keyword()
+            target = f"ytsearch25:{query} official audio"
+            empty_msg = "조건에 맞는 유튜브 곡을 찾지 못했습니다."
+
+        info, err_txt, hit_bot = extract_ytdlp_info_with_fallback(target, ydl_flat_opts)
+        entries = info.get("entries", []) if isinstance(info, dict) else []
+        if not entries:
+            if hit_bot:
+                return None, format_ytdlp_bot_check_guidance()
+            return None, empty_msg if not err_txt else f"YouTube 검색 오류: {err_txt}"
+        chosen = random.choice(entries)
 
         track_url = chosen.get("url") or chosen.get("webpage_url") or f"https://www.youtube.com/watch?v={chosen.get('id')}"
         return {
@@ -15490,6 +15829,8 @@ def fetch_youtube_track_sync(genre, artist, playlist_url=None):
             "image": chosen.get("thumbnail")
         }, None
     except Exception as e:
+        if is_ytdlp_bot_check_error(e):
+            return None, format_ytdlp_bot_check_guidance()
         return None, f"YouTube 검색 오류: {e}"
 
 
@@ -15661,42 +16002,38 @@ def resolve_playlist_track_sync(raw_query_or_url: str, artist_hint: str = "", pr
             ydl_opts = {
                 "extract_flat": True,
                 "noplaylist": True,
-                "quiet": True,
-                "no_warnings": True,
                 "socket_timeout": 5,
-                "logger": _QuietYdlLogger(),
             }
             target_q = raw if is_url else (f"ytsearch1:{search_query}" if plat == "YouTube" else f"scsearch1:{search_query}")
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(target_q, download=False)
-                entry = None
-                if isinstance(info, dict):
-                    if info.get("entries"):
-                        entry = info["entries"][0]
-                    elif info.get("title"):
-                        entry = info
-                    if entry:
-                        ext_title = entry.get("title")
-                        ext_artist = entry.get("uploader") or entry.get("channel") or entry.get("artist")
-                        ext_url = entry.get("webpage_url") or entry.get("url")
-                        if is_url:
-                            if ext_title:
-                                title = ext_title
-                            if ext_artist and (artist == "아티스트 미지정" or not artist_in):
-                                artist = ext_artist
-                        else:
-                            # 사용자가 직접 입력한 곡 제목과 아티스트명을 최우선 보존
-                            if ext_artist and artist in ("아티스트 미지정", "-", ""):
-                                artist = ext_artist
-                        if entry.get("id") and plat == "YouTube":
-                            direct_url = f"https://www.youtube.com/watch?v={entry['id']}"
-                        elif ext_url and str(ext_url).startswith("http"):
-                            direct_url = clean_youtube_url(ext_url) if plat == "YouTube" else ext_url
-                        thumbs = entry.get("thumbnails")
-                        if isinstance(thumbs, list) and thumbs:
-                            image_url = thumbs[-1].get("url")
-                        elif entry.get("thumbnail"):
-                            image_url = entry.get("thumbnail")
+            info, _err_meta, _hit_bot = extract_ytdlp_info_with_fallback(target_q, ydl_opts)
+            entry = None
+            if isinstance(info, dict):
+                if info.get("entries"):
+                    entry = info["entries"][0]
+                elif info.get("title"):
+                    entry = info
+                if entry:
+                    ext_title = entry.get("title")
+                    ext_artist = entry.get("uploader") or entry.get("channel") or entry.get("artist")
+                    ext_url = entry.get("webpage_url") or entry.get("url")
+                    if is_url:
+                        if ext_title:
+                            title = ext_title
+                        if ext_artist and (artist == "아티스트 미지정" or not artist_in):
+                            artist = ext_artist
+                    else:
+                        # 사용자가 직접 입력한 곡 제목과 아티스트명을 최우선 보존
+                        if ext_artist and artist in ("아티스트 미지정", "-", ""):
+                            artist = ext_artist
+                    if entry.get("id") and plat == "YouTube":
+                        direct_url = f"https://www.youtube.com/watch?v={entry['id']}"
+                    elif ext_url and str(ext_url).startswith("http"):
+                        direct_url = clean_youtube_url(ext_url) if plat == "YouTube" else ext_url
+                    thumbs = entry.get("thumbnails")
+                    if isinstance(thumbs, list) and thumbs:
+                        image_url = thumbs[-1].get("url")
+                    elif entry.get("thumbnail"):
+                        image_url = entry.get("thumbnail")
         except Exception:
             pass
 
@@ -15935,115 +16272,118 @@ def extract_playlist_from_url_sync(url: str, max_tracks: int = 100) -> tuple[dic
 
     ydl_opts = {
         "extract_flat": True,
-        "quiet": True,
-        "no_warnings": True,
         "socket_timeout": 8,
         "ignoreerrors": True,
-        "logger": _QuietYdlLogger(),
     }
 
     try:
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(fetch_target_url, download=False)
-            if not info or not isinstance(info, dict):
-                # 정규화된 URL 실패 시 원본 URL로 재시도
-                info = ydl.extract_info(raw_url, download=False)
+        info, _err_pl, hit_bot = extract_ytdlp_info_with_fallback(fetch_target_url, ydl_opts)
+        if (not info or not isinstance(info, dict)) and raw_url != fetch_target_url:
+            # 정규화된 URL 실패 시 원본 URL로 재시도
+            info, _err_pl2, hit_bot2 = extract_ytdlp_info_with_fallback(raw_url, ydl_opts)
+            hit_bot = hit_bot or hit_bot2
 
-            if not info or not isinstance(info, dict):
-                return None, [], "플레이리스트 정보를 불러올 수 없습니다. 링크가 비공개이거나 삭제되었는지 확인해 주세요."
+        if not info or not isinstance(info, dict):
+            if hit_bot:
+                return None, [], format_ytdlp_bot_check_guidance()
+            return None, [], "플레이리스트 정보를 불러올 수 없습니다. 링크가 비공개이거나 삭제되었는지 확인해 주세요."
 
-            raw_entries = info.get("entries")
-            if raw_entries is None and info.get("title"):
-                # 단일 영상인 경우
-                raw_entries = [info]
+        raw_entries = info.get("entries")
+        if raw_entries is None and info.get("title"):
+            # 단일 영상인 경우
+            raw_entries = [info]
 
-            entries = [e for e in (raw_entries or []) if isinstance(e, dict)]
-            if not entries:
-                return None, [], "플레이리스트에 수록된 곡이 없거나 접근할 수 없습니다."
+        entries = [e for e in (raw_entries or []) if isinstance(e, dict)]
+        if not entries:
+            if hit_bot:
+                return None, [], format_ytdlp_bot_check_guidance()
+            return None, [], "플레이리스트에 수록된 곡이 없거나 접근할 수 없습니다."
 
-            pl_title = str(info.get("title") or f"{plat} 플레이리스트").strip()[:50]
-            uploader = str(info.get("uploader") or info.get("channel") or plat).strip()
-            pl_desc = str(info.get("description") or f"{plat}에서 가져온 플레이리스트 ({uploader})").strip()[:120]
-            pl_emoji = "📺" if plat == "YouTube" else "☁️"
+        pl_title = str(info.get("title") or f"{plat} 플레이리스트").strip()[:50]
+        uploader = str(info.get("uploader") or info.get("channel") or plat).strip()
+        pl_desc = str(info.get("description") or f"{plat}에서 가져온 플레이리스트 ({uploader})").strip()[:120]
+        pl_emoji = "📺" if plat == "YouTube" else "☁️"
 
-            # 플레이리스트 썸네일
-            pl_image = None
-            thumbs = info.get("thumbnails")
-            if isinstance(thumbs, list) and thumbs:
-                pl_image = thumbs[-1].get("url")
-            elif info.get("thumbnail"):
-                pl_image = info.get("thumbnail")
+        # 플레이리스트 썸네일
+        pl_image = None
+        thumbs = info.get("thumbnails")
+        if isinstance(thumbs, list) and thumbs:
+            pl_image = thumbs[-1].get("url")
+        elif info.get("thumbnail"):
+            pl_image = info.get("thumbnail")
 
-            for entry in entries:
-                if len(tracks) >= max_tracks:
-                    break
+        for entry in entries:
+            if len(tracks) >= max_tracks:
+                break
 
-                t_id = entry.get("id")
-                t_title = str(entry.get("title") or "").strip()[:100]
-                t_title_low = t_title.lower()
+            t_id = entry.get("id")
+            t_title = str(entry.get("title") or "").strip()[:100]
+            t_title_low = t_title.lower()
 
-                # 삭제되거나 비공개 처리된 영상, 유효하지 않은 항목은 자동 건너뛰기
-                if plat == "YouTube":
-                    if not t_id or not t_title or t_title_low in (
-                        "[deleted video]", "[private video]", "deleted video", "private video", "none", "null"
-                    ):
-                        continue
-                elif plat == "SoundCloud":
-                    cand_sc = str(entry.get("webpage_url") or entry.get("url") or "").strip()
-                    if not cand_sc.startswith("http") or not t_title:
-                        continue
+            # 삭제되거나 비공개 처리된 영상, 유효하지 않은 항목은 자동 건너뛰기
+            if plat == "YouTube":
+                if not t_id or not t_title or t_title_low in (
+                    "[deleted video]", "[private video]", "deleted video", "private video", "none", "null"
+                ):
+                    continue
+            elif plat == "SoundCloud":
+                cand_sc = str(entry.get("webpage_url") or entry.get("url") or "").strip()
+                if not cand_sc.startswith("http") or not t_title:
+                    continue
 
-                t_title = t_title or f"트랙 #{len(tracks) + 1}"
-                t_artist = str(entry.get("uploader") or entry.get("channel") or entry.get("artist") or uploader).strip()[:80]
+            t_title = t_title or f"트랙 #{len(tracks) + 1}"
+            t_artist = str(entry.get("uploader") or entry.get("channel") or entry.get("artist") or uploader).strip()[:80]
 
-                if plat == "YouTube":
-                    t_url = f"https://www.youtube.com/watch?v={t_id}"
-                elif plat == "SoundCloud":
-                    cand_sc = str(entry.get("webpage_url") or entry.get("url") or "").strip()
-                    t_url = cand_sc if cand_sc.startswith("http") else ""
-                else:
-                    t_url = ""
+            if plat == "YouTube":
+                t_url = f"https://www.youtube.com/watch?v={t_id}"
+            elif plat == "SoundCloud":
+                cand_sc = str(entry.get("webpage_url") or entry.get("url") or "").strip()
+                t_url = cand_sc if cand_sc.startswith("http") else ""
+            else:
+                t_url = ""
 
-                t_image = None
-                e_thumbs = entry.get("thumbnails")
-                if isinstance(e_thumbs, list) and e_thumbs:
-                    t_image = e_thumbs[-1].get("url")
-                elif entry.get("thumbnail"):
-                    t_image = entry.get("thumbnail")
+            t_image = None
+            e_thumbs = entry.get("thumbnails")
+            if isinstance(e_thumbs, list) and e_thumbs:
+                t_image = e_thumbs[-1].get("url")
+            elif entry.get("thumbnail"):
+                t_image = entry.get("thumbnail")
 
-                urls = build_platform_search_urls(t_title, t_artist)
-                yt_u = t_url if (plat == "YouTube" and t_url.startswith("http")) else urls["yt_url"]
-                sp_u = urls["sp_url"]
-                sc_u = t_url if (plat == "SoundCloud" and t_url.startswith("http")) else urls["sc_url"]
-                main_u = t_url if t_url.startswith("http") else (yt_u if plat == "YouTube" else (sp_u if plat == "Spotify" else sc_u))
+            urls = build_platform_search_urls(t_title, t_artist)
+            yt_u = t_url if (plat == "YouTube" and t_url.startswith("http")) else urls["yt_url"]
+            sp_u = urls["sp_url"]
+            sc_u = t_url if (plat == "SoundCloud" and t_url.startswith("http")) else urls["sc_url"]
+            main_u = t_url if t_url.startswith("http") else (yt_u if plat == "YouTube" else (sp_u if plat == "Spotify" else sc_u))
 
-                trk = normalize_playlist_track({
-                    "id": f"trk_{int(time.time())}_{len(tracks) + 1}_{random.randint(100, 999)}",
-                    "title": t_title,
-                    "artist": t_artist,
-                    "platform": plat,
-                    "url": main_u,
-                    "yt_url": yt_u,
-                    "sp_url": sp_u,
-                    "sc_url": sc_u,
-                    "image": t_image or pl_image,
-                    "memo": f"{plat} '{pl_title}' 플리에서 가져옴",
-                    "added_at": now_str,
-                })
-                tracks.append(trk)
-
-            meta = {
-                "title": pl_title,
-                "desc": pl_desc,
-                "emoji": pl_emoji,
+            trk = normalize_playlist_track({
+                "id": f"trk_{int(time.time())}_{len(tracks) + 1}_{random.randint(100, 999)}",
+                "title": t_title,
+                "artist": t_artist,
                 "platform": plat,
-                "image": pl_image,
-                "source_url": raw_url,
-                "total_count": len(entries)
-            }
-            return meta, tracks, None
+                "url": main_u,
+                "yt_url": yt_u,
+                "sp_url": sp_u,
+                "sc_url": sc_u,
+                "image": t_image or pl_image,
+                "memo": f"{plat} '{pl_title}' 플리에서 가져옴",
+                "added_at": now_str,
+            })
+            tracks.append(trk)
+
+        meta = {
+            "title": pl_title,
+            "desc": pl_desc,
+            "emoji": pl_emoji,
+            "platform": plat,
+            "image": pl_image,
+            "source_url": raw_url,
+            "total_count": len(entries)
+        }
+        return meta, tracks, None
 
     except Exception as e:
+        if is_ytdlp_bot_check_error(e):
+            return None, [], format_ytdlp_bot_check_guidance()
         return None, [], f"{plat} 플레이리스트 추출 중 오류가 발생했습니다: {e}"
 
 
@@ -16566,74 +16906,82 @@ def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tup
             # 5순위: 최후의 수단으로 audio 검색
             add_candidate(f"ytsearch3:{base_query} audio")
 
-        ydl_opts = {
+        ydl_base_opts = {
             "format": "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
             "noplaylist": True,
-            "quiet": True,
-            "no_warnings": True,
-            "no_color": True,
             "ignoreerrors": True,
             "socket_timeout": 12,
             "default_search": "ytsearch",
-            "logger": _QuietYdlLogger(),
         }
 
         last_err = None
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            for target in candidates:
-                try:
-                    info = ydl.extract_info(target, download=False)
-                    if not info:
-                        continue
-
-                    raw_list = info.get("entries") if isinstance(info, dict) and "entries" in info else [info]
-                    candidate_entries = [e for e in (raw_list or []) if isinstance(e, dict)]
-                    if not candidate_entries:
-                        continue
-
-                    for cur_entry in candidate_entries:
-                        if cur_entry.get("live_status") == "is_upcoming":
-                            continue
-                        stream_url = cur_entry.get("url")
-                        if not stream_url:
-                            formats = cur_entry.get("formats") or []
-                            audio_formats = [f for f in formats if f.get("url") and f.get("acodec") != "none"]
-                            if audio_formats:
-                                audio_formats.sort(key=lambda f: f.get("abr") or f.get("tbr") or 0, reverse=True)
-                                stream_url = audio_formats[0].get("url")
-                            elif formats and formats[-1].get("url"):
-                                stream_url = formats[-1].get("url")
-
-                        if not stream_url:
-                            continue
-
-                        duration = int(cur_entry.get("duration") or 0)
-                        webpage_url = cur_entry.get("webpage_url") or cur_entry.get("url") or raw_url
-                        thumb = cur_entry.get("thumbnail") or norm.get("image")
-                        ext_title = cur_entry.get("title") or title
-                        ext_uploader = cur_entry.get("uploader") or cur_entry.get("channel") or artist
-
-                        http_headers = cur_entry.get("http_headers") or {}
-                        user_agent = http_headers.get("User-Agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-
-                        result_meta = {
-                            "stream_url": stream_url,
-                            "title": title if title and "직접 등록" not in title else ext_title,
-                            "stream_title": ext_title,
-                            "artist": artist if artist != "아티스트 미지정" else ext_uploader,
-                            "duration": duration,
-                            "webpage_url": webpage_url,
-                            "image": thumb,
-                            "http_headers": http_headers,
-                            "user_agent": user_agent,
-                            "_from_cache": False,
-                        }
-                        _put_cached_voice_stream(cache_key, result_meta)
-                        return result_meta, None
-                except Exception as e:
-                    last_err = str(e)
+        yt_bot_blocked = False
+        for target in candidates:
+            is_yt = is_youtube_ytdlp_target(target)
+            # 유튜브 전 클라이언트 폴백이 이미 봇 확인으로 차단된 경우 중복 ytsearch 재시도를 건너뛰고 SoundCloud 폴백으로 즉시 전환
+            if yt_bot_blocked and is_yt and target.lower().startswith("ytsearch"):
+                continue
+            try:
+                info, err_txt, hit_bot = extract_ytdlp_info_with_fallback(target, ydl_base_opts)
+                if err_txt:
+                    last_err = err_txt
+                if hit_bot and is_yt:
+                    yt_bot_blocked = True
+                if not info:
                     continue
 
+                raw_list = info.get("entries") if isinstance(info, dict) and "entries" in info else [info]
+                candidate_entries = [e for e in (raw_list or []) if isinstance(e, dict)]
+                if not candidate_entries:
+                    continue
+
+                for cur_entry in candidate_entries:
+                    if cur_entry.get("live_status") == "is_upcoming":
+                        continue
+                    stream_url = cur_entry.get("url")
+                    if not stream_url:
+                        formats = cur_entry.get("formats") or []
+                        audio_formats = [f for f in formats if f.get("url") and f.get("acodec") != "none"]
+                        if audio_formats:
+                            audio_formats.sort(key=lambda f: f.get("abr") or f.get("tbr") or 0, reverse=True)
+                            stream_url = audio_formats[0].get("url")
+                        elif formats and formats[-1].get("url"):
+                            stream_url = formats[-1].get("url")
+
+                    if not stream_url:
+                        continue
+
+                    duration = int(cur_entry.get("duration") or 0)
+                    webpage_url = cur_entry.get("webpage_url") or cur_entry.get("url") or raw_url
+                    thumb = cur_entry.get("thumbnail") or norm.get("image")
+                    ext_title = cur_entry.get("title") or title
+                    ext_uploader = cur_entry.get("uploader") or cur_entry.get("channel") or artist
+
+                    http_headers = cur_entry.get("http_headers") or {}
+                    user_agent = http_headers.get("User-Agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+                    result_meta = {
+                        "stream_url": stream_url,
+                        "title": title if title and "직접 등록" not in title else ext_title,
+                        "stream_title": ext_title,
+                        "artist": artist if artist != "아티스트 미지정" else ext_uploader,
+                        "duration": duration,
+                        "webpage_url": webpage_url,
+                        "image": thumb,
+                        "http_headers": http_headers,
+                        "user_agent": user_agent,
+                        "_from_cache": False,
+                    }
+                    _put_cached_voice_stream(cache_key, result_meta)
+                    return result_meta, None
+            except Exception as e:
+                last_err = str(e)
+                if is_yt and is_ytdlp_bot_check_error(e):
+                    yt_bot_blocked = True
+                continue
+
+        if yt_bot_blocked:
+            return None, format_ytdlp_bot_check_guidance()
         return None, f"오디오 스트림을 추출하지 못했습니다. ({last_err or '검색 결과 없음'})"
     finally:
         if own_ev is not None:
