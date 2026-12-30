@@ -17473,21 +17473,33 @@ def save_reaction_role_entry(
     title: str = "반응 역할 선택",
     description: str = "",
     mode: str = "multiple",
-    creator_id: Optional[int] = None
+    creator_id: Optional[int] = None,
+    trigger_mode: str = "both",
+    show_role_list: Optional[bool] = None,
+    source_message_id: Optional[int] = None,
 ):
     """반응역할 메시지 정보를 DB에 안전하게 저장합니다."""
     rr_map = data.setdefault("reaction_roles", {})
     mid_str = str(message_id)
-    rr_map[mid_str] = {
+    tm_norm = str(trigger_mode or "both").lower()
+    if tm_norm not in ("button", "emoji", "both"):
+        tm_norm = "both"
+    entry = {
         "guild_id": int(guild_id),
         "channel_id": int(channel_id),
         "title": title or "반응 역할 선택",
         "description": description or "",
         "mode": mode if mode in ("multiple", "unique") else "multiple",
+        "trigger_mode": tm_norm,
         "roles": roles,
         "created_at": get_today_str(),
-        "creator_id": int(creator_id) if creator_id else None
+        "creator_id": int(creator_id) if creator_id else None,
     }
+    if show_role_list is not None:
+        entry["show_role_list"] = bool(show_role_list)
+    if source_message_id:
+        entry["source_message_id"] = int(source_message_id)
+    rr_map[mid_str] = entry
     return rr_map[mid_str]
 
 

@@ -1164,8 +1164,9 @@ class RoleSecurityAndRewardCapsTests(unittest.IsolatedAsyncioTestCase):
             target_ch.fetch_message = AsyncMock(return_value=attach_target)
             modal = roles_cog.AttachExistingMessageModal(studio)
             modal.msg_link_or_id._value = "444"
+            modal.attach_mode._value = "emoji"
             modal.r_emoji._value = "📢"
-            modal.r_desc._value = "메모"
+            modal.r_btn_label._value = "알림 버튼"
             with (
                 patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_target]),
                 patch.object(core, "load_data", return_value={}),
@@ -1473,6 +1474,285 @@ class RoleSecurityAndRewardCapsTests(unittest.IsolatedAsyncioTestCase):
             after_del_cfg = community_core.get_welcome_config(core.load_data(), guild.id)
             self.assertIsNone(after_del_cfg["auto_role_revoke_role_id"])
             self.assertNotIn(role_rev.id, after_del_cfg["auto_role_ids"])
+
+    async def test_role_mapping_button_only_emoji_only_and_attach_existing_buttons(self):
+        def _collect_btn_cids(nodes):
+            out = set()
+            for n in (nodes or []):
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == 2 and n.get("custom_id"):
+                    out.add(str(n["custom_id"]))
+                if isinstance(n.get("components"), list):
+                    out.update(_collect_btn_cids(n["components"]))
+                if isinstance(n.get("accessory"), dict):
+                    out.update(_collect_btn_cids([n["accessory"]]))
+            return out
+
+        role_admin_top = _FakeRole(99, "AdminTop", 100)
+        role_bot_top = _FakeRole(98, "BotTop", 90)
+        role_a = _FakeRole(11, "공지알림", 10)
+        role_b = _FakeRole(12, "게임알림", 10)
+        role_c = _FakeRole(13, "이벤트알림", 10)
+        roles_by_id = {11: role_a, 12: role_b, 13: role_c, 98: role_bot_top, 99: role_admin_top}
+
+        perms_no_react = discord.Permissions(send_messages=True, embed_links=True, add_reactions=False)
+        perms_with_react = discord.Permissions(send_messages=True, embed_links=True, add_reactions=True)
+        target_ch = MagicMock(spec=discord.TextChannel)
+        target_ch.id = 555
+        target_ch.mention = "<#555>"
+        target_ch.permissions_for = MagicMock(return_value=perms_no_react)
+
+        bot_me = SimpleNamespace(
+            id=999,
+            top_role=role_bot_top,
+            guild_permissions=discord.Permissions(manage_roles=True),
+        )
+        member_user = MagicMock(spec=discord.Member)
+        member_user.id = 888
+        member_user.bot = False
+        member_user.roles = []
+        member_user.add_roles = AsyncMock()
+        member_user.remove_roles = AsyncMock()
+
+        guild = SimpleNamespace(
+            id=7007,
+            name="버튼역할서버",
+            icon=None,
+            emojis=[],
+            me=bot_me,
+            get_role=lambda rid: roles_by_id.get(int(rid)),
+            get_channel=lambda cid: target_ch if int(cid) == 555 else None,
+            get_member=lambda uid: bot_me if uid == 999 else (member_user if uid == 888 else None),
+        )
+        admin_user = MagicMock(spec=discord.Member)
+        admin_user.id = 777
+        admin_user.top_role = role_admin_top
+        admin_user.guild_permissions = discord.Permissions(administrator=True, manage_roles=True)
+        admin_user.guild = guild
+        guild.owner = admin_user
+
+        fake_client = SimpleNamespace(user=SimpleNamespace(id=999), get_guild=lambda gid: guild if gid == 7007 else None, add_view=MagicMock())
+        inter = SimpleNamespace(
+            guild=guild,
+            channel=target_ch,
+            channel_id=555,
+            user=admin_user,
+            client=fake_client,
+            response=SimpleNamespace(is_done=lambda: False),
+        )
+
+        db: dict = {}
+
+        def _load():
+            return db
+
+        def _save(d):
+            if d is not db:
+                db.clear()
+                db.update(d)
+
+        studio = roles_cog.ReactionRoleStudioView(guild, admin_user)
+        builder = roles_cog.ReactionRoleBuilderView(studio, "알림 설정", "버튼으로 선택", "multiple", trigger_mode="button")
+        builder.target_channel = target_ch
+
+        with (
+            patch.object(core, "safe_defer", new=AsyncMock()),
+            patch.object(core, "safe_send_response", new=AsyncMock()) as mock_send,
+            patch.object(core, "safe_edit_response", new=AsyncMock()),
+            patch.object(core, "load_data", side_effect=_load),
+            patch.object(core, "get_cached_data_ro", side_effect=_load),
+            patch.object(core, "save_data", side_effect=_save),
+            patch.object(asyncio, "sleep", new=AsyncMock()),
+        ):
+            # 1) button-only builder accepts mapping with NO emoji
+            add_modal = roles_cog.AddRoleMappingModal(builder)
+            add_modal.m_btn_label._value = "공지 받기"
+            add_modal.m_emoji._value = ""
+            add_modal.m_desc._value = "중요 공지"
+            with (
+                patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_a]),
+                patch.object(roles_cog.discord.ui.Select, "values", new_callable=PropertyMock, return_value=["primary"]),
+            ):
+                await add_modal.on_submit(inter)
+            self.assertEqual(len(builder.roles_list), 1)
+            self.assertEqual(builder.roles_list[0]["emoji"], "")
+            self.assertIn("버튼만", builder.build_builder_embed().description)
+            self.assertIn("[공지 받기]", builder.build_builder_embed().fields[0].value)
+
+            # Publish succeeds WITHOUT add_reactions permission and skips add_reaction
+            sent_btn_panel = SimpleNamespace(
+                id=10001,
+                jump_url="https://discord.com/channels/7007/555/10001",
+                add_reaction=AsyncMock(),
+            )
+            with patch.object(core, "send_v2", new=AsyncMock(return_value=sent_btn_panel)) as mock_send_v2:
+                await builder.publish_btn.callback(inter)
+            mock_send_v2.assert_awaited_once()
+            pub_view = mock_send_v2.call_args.kwargs["view"]
+            self.assertIsInstance(pub_view, roles_cog.ReactionRolePanelV2View)
+            self.assertIn(f"rr_btn_{role_a.id}", _collect_btn_cids(pub_view.to_components()))
+            sent_btn_panel.add_reaction.assert_not_awaited()
+            self.assertEqual(db["reaction_roles"]["10001"]["trigger_mode"], "button")
+
+            # on_raw_reaction_add ignores stray reactions on button-only panel
+            rr_cog = roles_cog.Roles(fake_client)
+            payload = SimpleNamespace(
+                guild_id=7007,
+                channel_id=555,
+                message_id=10001,
+                user_id=888,
+                member=member_user,
+                emoji=SimpleNamespace(id=None, name="📢"),
+            )
+            await rr_cog.on_raw_reaction_add(payload)
+            member_user.add_roles.assert_not_awaited()
+
+            # 2) toggle_trigger_btn cycles button -> both -> emoji -> button
+            self.assertEqual(builder.trigger_mode, "button")
+            await builder.toggle_trigger_btn.callback(inter)
+            self.assertEqual(builder.trigger_mode, "both")
+            self.assertEqual(builder.toggle_trigger_btn.label, "🔀 버튼+이모지")
+            await builder.toggle_trigger_btn.callback(inter)
+            self.assertEqual(builder.trigger_mode, "emoji")
+            self.assertEqual(builder.toggle_trigger_btn.label, "😀 이모지만")
+            await builder.toggle_trigger_btn.callback(inter)
+            self.assertEqual(builder.trigger_mode, "button")
+            self.assertEqual(builder.toggle_trigger_btn.label, "🔘 버튼만")
+
+            # 3) emoji-only builder rejects empty emoji; with emoji publishes NO buttons and blocks button clicks
+            emoji_builder = roles_cog.ReactionRoleBuilderView(studio, "이모지 전용", "반응 클릭", "multiple", trigger_mode="emoji")
+            emoji_builder.target_channel = target_ch
+            mock_send.reset_mock()
+            add_no_emo = roles_cog.AddRoleMappingModal(emoji_builder)
+            add_no_emo.m_btn_label._value = ""
+            add_no_emo.m_emoji._value = ""
+            add_no_emo.m_desc._value = ""
+            with (
+                patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_a]),
+                patch.object(roles_cog.discord.ui.Select, "values", new_callable=PropertyMock, return_value=["primary"]),
+            ):
+                await add_no_emo.on_submit(inter)
+            self.assertEqual(len(emoji_builder.roles_list), 0)
+            mock_send.assert_awaited()
+
+            add_with_emo = roles_cog.AddRoleMappingModal(emoji_builder)
+            add_with_emo.m_btn_label._value = ""
+            add_with_emo.m_emoji._value = "📢"
+            add_with_emo.m_desc._value = ""
+            with (
+                patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_a]),
+                patch.object(roles_cog.discord.ui.Select, "values", new_callable=PropertyMock, return_value=["primary"]),
+            ):
+                await add_with_emo.on_submit(inter)
+            self.assertEqual(len(emoji_builder.roles_list), 1)
+            target_ch.permissions_for = MagicMock(return_value=perms_with_react)
+            sent_emo_panel = SimpleNamespace(
+                id=10002,
+                jump_url="https://discord.com/channels/7007/555/10002",
+                add_reaction=AsyncMock(),
+            )
+            with patch.object(core, "send_v2", new=AsyncMock(return_value=sent_emo_panel)) as mock_send_v2:
+                await emoji_builder.publish_btn.callback(inter)
+            emo_view = mock_send_v2.call_args.kwargs["view"]
+            self.assertEqual(_collect_btn_cids(emo_view.to_components()), set())
+            sent_emo_panel.add_reaction.assert_awaited_once()
+            self.assertEqual(db["reaction_roles"]["10002"]["trigger_mode"], "emoji")
+
+            mock_send.reset_mock()
+            btn_probe = roles_cog.PersistentRoleButton(role_id=role_a.id, label="공지")
+            inter_btn = SimpleNamespace(
+                guild=guild,
+                user=member_user,
+                client=fake_client,
+                message=SimpleNamespace(id=10002),
+                response=SimpleNamespace(is_done=lambda: False),
+            )
+            await btn_probe.callback(inter_btn)
+            self.assertIn("이모지 전용", mock_send.call_args.args[1])
+
+            # 4) AttachExistingMessageModal (button, no emoji) edits existing bot V2 panel in-place
+            bot_v2_msg = SimpleNamespace(
+                id=10001,
+                author=SimpleNamespace(id=999),
+                flags=SimpleNamespace(is_components_v2=True),
+                jump_url="https://discord.com/channels/7007/555/10001",
+                edit=AsyncMock(),
+                add_reaction=AsyncMock(),
+            )
+            target_ch.fetch_message = AsyncMock(return_value=bot_v2_msg)
+            attach_bot = roles_cog.AttachExistingMessageModal(studio)
+            attach_bot.msg_link_or_id._value = "10001"
+            attach_bot.attach_mode._value = "button"
+            attach_bot.r_btn_label._value = "게임 받기"
+            attach_bot.r_emoji._value = ""
+            with patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_b]):
+                await attach_bot.on_submit(inter)
+            bot_v2_msg.edit.assert_awaited_once()
+            edited_v2 = bot_v2_msg.edit.call_args.kwargs["view"]
+            self.assertIsInstance(edited_v2, roles_cog.ReactionRolePanelV2View)
+            cids_after = _collect_btn_cids(edited_v2.to_components())
+            self.assertIn(f"rr_btn_{role_a.id}", cids_after)
+            self.assertIn(f"rr_btn_{role_b.id}", cids_after)
+            bot_v2_msg.add_reaction.assert_not_awaited()
+            self.assertEqual(len(db["reaction_roles"]["10001"]["roles"]), 2)
+
+            # 5) AttachExistingMessageModal (button, no emoji) on human message creates reply panel, then reuses it
+            human_msg = SimpleNamespace(
+                id=20001,
+                author=SimpleNamespace(id=12345),
+                flags=SimpleNamespace(is_components_v2=False),
+                jump_url="https://discord.com/channels/7007/555/20001",
+                edit=AsyncMock(),
+                add_reaction=AsyncMock(),
+            )
+            reply_panel_msg = SimpleNamespace(
+                id=20099,
+                jump_url="https://discord.com/channels/7007/555/20099",
+                edit=AsyncMock(),
+            )
+
+            async def _fetch_msg(mid):
+                if int(mid) == 20001:
+                    return human_msg
+                if int(mid) == 20099:
+                    return reply_panel_msg
+                raise AssertionError(f"unexpected mid {mid}")
+
+            target_ch.fetch_message = AsyncMock(side_effect=_fetch_msg)
+            attach_h1 = roles_cog.AttachExistingMessageModal(studio)
+            attach_h1.msg_link_or_id._value = "20001"
+            attach_h1.attach_mode._value = "button"
+            attach_h1.r_btn_label._value = "공지 버튼"
+            attach_h1.r_emoji._value = ""
+            with (
+                patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_a]),
+                patch.object(core, "send_v2", new=AsyncMock(return_value=reply_panel_msg)) as mock_reply_send,
+            ):
+                await attach_h1.on_submit(inter)
+            mock_reply_send.assert_awaited_once()
+            self.assertIs(mock_reply_send.call_args.kwargs.get("reference"), human_msg)
+            self.assertFalse(mock_reply_send.call_args.kwargs.get("mention_author"))
+            self.assertEqual(db["reaction_roles"]["20099"]["source_message_id"], 20001)
+            self.assertEqual(db["reaction_roles"]["20099"]["trigger_mode"], "button")
+
+            # Attach 2nd button to SAME human message -> edits reply panel in-place (no duplicate reply!)
+            attach_h2 = roles_cog.AttachExistingMessageModal(studio)
+            attach_h2.msg_link_or_id._value = "20001"
+            attach_h2.attach_mode._value = "button"
+            attach_h2.r_btn_label._value = "이벤트 버튼"
+            attach_h2.r_emoji._value = ""
+            with (
+                patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_c]),
+                patch.object(core, "send_v2", new=AsyncMock()) as mock_reply_send2,
+            ):
+                await attach_h2.on_submit(inter)
+            mock_reply_send2.assert_not_awaited()
+            reply_panel_msg.edit.assert_awaited_once()
+            reused_cids = _collect_btn_cids(reply_panel_msg.edit.call_args.kwargs["view"].to_components())
+            self.assertIn(f"rr_btn_{role_a.id}", reused_cids)
+            self.assertIn(f"rr_btn_{role_c.id}", reused_cids)
+            self.assertEqual(len(db["reaction_roles"]["20099"]["roles"]), 2)
 
 
 if __name__ == "__main__":

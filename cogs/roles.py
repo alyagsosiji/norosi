@@ -50,6 +50,15 @@ def _rr_emoji_key(entry_or_id: Any, emoji_name: str = "", emoji_disp: str = "") 
     return f"u:{raw}" if raw else ""
 
 
+def _rr_trigger_mode_label(trigger_mode: str) -> str:
+    tm = str(trigger_mode or "both").lower()
+    if tm == "button":
+        return "🔘 버튼만"
+    if tm == "emoji":
+        return "😀 이모지만"
+    return "🔀 버튼 + 이모지"
+
+
 def _save_rr_entry_locked(**kwargs) -> None:
     with core._DATA_LOCK:
         data = core.load_data()
@@ -223,6 +232,14 @@ class PersistentRoleButton(discord.ui.Button):
             )
             return
 
+        if str(panel_cfg.get("trigger_mode") or "both").lower() == "emoji":
+            await core.safe_send_response(
+                interaction,
+                "❌ 이모지 전용 패널입니다. 메시지의 이모지 반응을 클릭해 주세요.",
+                ephemeral=True,
+            )
+            return
+
         member = interaction.user
         role = guild.get_role(self.role_id)
         if not role:
@@ -337,6 +354,7 @@ class ReactionRolePanelV2View(core.SafeLayoutView):
         guild_name: str = "",
         guild_icon_url: Optional[str] = None,
         show_role_list: bool = True,
+        show_buttons: bool = True,
     ):
         r_list = list(roles_list or [])
         style_map = {
@@ -373,10 +391,13 @@ class ReactionRolePanelV2View(core.SafeLayoutView):
             role_lines = []
             for r_entry in r_list[:25]:
                 rid = r_entry.get("role_id")
-                em = r_entry.get("emoji") or "•"
+                em = r_entry.get("button_emoji") or r_entry.get("emoji") or ("🔘" if show_buttons else "•")
+                b_lbl = str(r_entry.get("button_label") or "").strip()
+                r_name = str(r_entry.get("role_name") or "").strip()
+                lbl_part = f" `[{b_lbl}]`" if (show_buttons and b_lbl and b_lbl != r_name) else ""
                 desc = f" — {r_entry['description']}" if r_entry.get("description") else ""
                 if rid:
-                    role_lines.append(f"{em} <@&{rid}>{desc}")
+                    role_lines.append(f"{em}{lbl_part} <@&{rid}>{desc}")
             if role_lines:
                 legend_text = "\n".join(role_lines)[:1500]
                 if len(r_list) > 6:
@@ -389,29 +410,30 @@ class ReactionRolePanelV2View(core.SafeLayoutView):
         items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
         items.append(discord.ui.TextDisplay(f"-# 🎭 {' · '.join(footer_parts)}"))
 
-        btns: list[PersistentRoleButton] = []
-        seen_role_ids: set[int] = set()
-        for r_entry in r_list[:25]:
-            rid = r_entry.get("role_id")
-            if not rid:
-                continue
-            rid_int = int(rid)
-            if rid_int in seen_role_ids:
-                continue
-            seen_role_ids.add(rid_int)
-            btn_label = r_entry.get("button_label") or r_entry.get("role_name") or "역할"
-            btn_emoji = r_entry.get("button_emoji") or r_entry.get("emoji")
-            style_val = str(r_entry.get("style", "primary")).lower()
-            btn_style = style_map.get(style_val, discord.ButtonStyle.primary)
-            btns.append(PersistentRoleButton(
-                role_id=rid_int,
-                label=btn_label,
-                emoji_str=btn_emoji,
-                style=btn_style,
-                custom_id=f"rr_btn_{rid_int}",
-            ))
-        for i in range(0, len(btns), 5):
-            items.append(discord.ui.ActionRow(*btns[i : i + 5]))
+        if show_buttons:
+            btns: list[PersistentRoleButton] = []
+            seen_role_ids: set[int] = set()
+            for r_entry in r_list[:25]:
+                rid = r_entry.get("role_id")
+                if not rid:
+                    continue
+                rid_int = int(rid)
+                if rid_int in seen_role_ids:
+                    continue
+                seen_role_ids.add(rid_int)
+                btn_label = r_entry.get("button_label") or r_entry.get("role_name") or "역할"
+                btn_emoji = r_entry.get("button_emoji") or r_entry.get("emoji")
+                style_val = str(r_entry.get("style", "primary")).lower()
+                btn_style = style_map.get(style_val, discord.ButtonStyle.primary)
+                btns.append(PersistentRoleButton(
+                    role_id=rid_int,
+                    label=btn_label,
+                    emoji_str=btn_emoji,
+                    style=btn_style,
+                    custom_id=f"rr_btn_{rid_int}",
+                ))
+            for i in range(0, len(btns), 5):
+                items.append(discord.ui.ActionRow(*btns[i : i + 5]))
 
         super().__init__(timeout=None)
         self.add_item(discord.ui.Container(*items, accent_color=0x5865F2))
@@ -443,12 +465,13 @@ class ReactionRolePanelV2View(core.SafeLayoutView):
 # ==========================================
 # 🎛️ 관리자용 대화형 스튜디오 UI & 모달들
 # ==========================================
-class ReactionRolePanelModal(core.SafeModal, title="➕ 새 반응역할 패널 생성"):
-    _modal_intro = '서버 멤버가 직접 역할을 선택할 수 있는 반응역할 패널을 생성합니다.'
+class ReactionRolePanelModal(core.SafeModal, title="➕ 새 역할 패널 생성"):
+    _modal_intro = '서버 멤버가 버튼 또는 이모지로 역할을 선택할 수 있는 패널을 생성합니다.'
     _modal_field_descriptions = {
-        'p_title': '반응역할 패널 상단 제목을 입력하세요.',
+        'p_title': '역할 패널 상단 제목을 입력하세요.',
         'p_desc': '역할 선택 안내 문구를 입력하세요.',
         'p_mode': '단일 선택(unique) 또는 다중 선택(multiple) 모드를 고르세요.',
+        'p_trigger': '멤버가 역할을 받을 방식(버튼만 / 버튼+이모지 / 이모지만)을 선택하세요.',
     }
     def __init__(self, studio_view: "ReactionRoleStudioView"):
         super().__init__()
@@ -459,8 +482,8 @@ class ReactionRolePanelModal(core.SafeModal, title="➕ 새 반응역할 패널 
             max_length=100,
         )
         self.p_desc = discord.ui.TextInput(
-            placeholder="예: 원하는 이모지를 클릭하여 역할을 받으세요!",
-            default="아래 이모지를 클릭하여 원하는 역할을 자유롭게 선택하세요!",
+            placeholder="예: 아래 버튼 또는 이모지를 눌러 원하는 역할을 받으세요!",
+            default="아래 버튼 또는 이모지를 눌러 원하는 역할을 선택하세요!",
             style=discord.TextStyle.paragraph,
             max_length=500,
         )
@@ -471,28 +494,40 @@ class ReactionRolePanelModal(core.SafeModal, title="➕ 새 반응역할 패널 
                 discord.RadioGroupOption(label="1️⃣ 단일 선택 (하나의 역할만 선택)", value="unique"),
             ],
         )
-        self.add_item(discord.ui.Label(text="반응역할 패널 제목", component=self.p_title))
+        self.p_trigger = discord.ui.RadioGroup(
+            required=True,
+            options=[
+                discord.RadioGroupOption(label="🔘 버튼만 사용 (이모지 없이도 가능)", value="button", default=True),
+                discord.RadioGroupOption(label="🔀 버튼 + 이모지 모두 사용", value="both"),
+                discord.RadioGroupOption(label="😀 이모지 반응만 사용 (버튼 없음)", value="emoji"),
+            ],
+        )
+        self.add_item(discord.ui.Label(text="역할 패널 제목", component=self.p_title))
         self.add_item(discord.ui.Label(text="안내 메시지 설명 문구", component=self.p_desc))
         self.add_item(discord.ui.Label(text="역할 선택 모드", component=self.p_mode))
+        self.add_item(discord.ui.Label(text="역할 수령 방식", component=self.p_trigger))
 
     async def on_submit(self, interaction: discord.Interaction):
         mode_val = "unique" if self.p_mode.value == "unique" else "multiple"
+        raw_trigger = str(self.p_trigger.value or "").lower()
+        trigger_val = raw_trigger if raw_trigger in ("button", "emoji", "both") else "button"
         builder_view = ReactionRoleBuilderView(
             studio_view=self.studio_view,
-            title=self.p_title.value.strip() or "반응역할 패널",
+            title=self.p_title.value.strip() or "역할 패널",
             description=self.p_desc.value.strip(),
-            mode=mode_val
+            mode=mode_val,
+            trigger_mode=trigger_val,
         )
         embed = builder_view.build_builder_embed()
         await core.safe_send_response(interaction, embed=embed, view=builder_view, ephemeral=True)
 
 
 class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지 매핑 추가"):
-    _modal_intro = '반응역할 패널에 추가할 역할과 버튼 이름·이모지·색상을 설정합니다.'
+    _modal_intro = '역할 패널에 추가할 역할과 버튼 이름·색상·이모지를 설정합니다. (버튼만 방식은 이모지 생략 가능)'
     _modal_field_descriptions = {
         'm_role': '클릭 시 지급/회수할 서버 역할을 선택하세요.',
         'm_btn_label': '버튼에 표시할 텍스트입니다. 비우면 역할 이름을 사용합니다.',
-        'm_emoji': '버튼 및 리액션에 사용할 이모지입니다. (선택)',
+        'm_emoji': '버튼/리액션 이모지입니다. (버튼만 방식에서는 생략 가능 · 이모지만 방식에서는 필수)',
         'm_style': '버튼 색상 스타일을 선택하세요.',
         'm_desc': '패널 목록에 함께 표시할 짧은 역할 설명입니다. (선택)',
     }
@@ -574,8 +609,17 @@ class AddRoleMappingModal(core.SafeModal, title="➕ 역할 및 버튼/이모지
             await core.safe_send_response(interaction, reason, ephemeral=True)
             return
 
-        # 이모지 파싱 (비어있을 수 있음)
+        # 이모지 파싱 (이모지만 방식에서는 필수, 버튼만/하이브리드는 선택)
+        trigger_mode = str(getattr(self.builder_view, "trigger_mode", "both") or "both").lower()
         emoji_input = (self.m_emoji.value or "").strip()
+        if trigger_mode == "emoji" and not emoji_input:
+            await core.safe_send_response(
+                interaction,
+                "❌ '이모지만' 방식에서는 리액션에 사용할 이모지를 입력해야 합니다.\n"
+                "-# 이모지 없이 버튼으로 추가하려면 빌더에서 방식을 **`🔘 버튼만`** 으로 바꿔주세요.",
+                ephemeral=True,
+            )
+            return
         emoji_obj, emoji_disp, emoji_id = None, "", None
         if emoji_input:
             emoji_obj, emoji_disp, emoji_id = core.parse_emoji_for_reaction(emoji_input, guild)
@@ -776,6 +820,8 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패�
             description=self.m_desc.value.strip(),
             mode="multiple",
             creator_id=interaction.user.id,
+            trigger_mode="both" if emoji_obj else "button",
+            show_role_list=False,
         )
 
         # 이모지가 입력된 경우 리액션도 추가
@@ -799,18 +845,36 @@ class QuickRoleButtonModal(core.SafeModal, title="🚀 간편 역할 버튼 패�
 
 
 class ReactionRoleBuilderView(core.SafeView):
-    """역할-이모지 매핑을 추가하고 최종 발행하는 빌더 뷰"""
+    """역할(버튼·이모지·하이브리드) 매핑을 추가하고 최종 발행하는 빌더 뷰"""
     _v2_collapsible_mode = "all"
     _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("publish_btn",)
-    def __init__(self, studio_view: "ReactionRoleStudioView", title: str, description: str, mode: str):
+    def __init__(
+        self,
+        studio_view: "ReactionRoleStudioView",
+        title: str,
+        description: str,
+        mode: str,
+        trigger_mode: str = "both",
+    ):
         super().__init__(timeout=600)
         self.studio_view = studio_view
         self.title = title
         self.description = description
         self.mode = mode
+        tm = str(trigger_mode or "both").lower()
+        self.trigger_mode = tm if tm in ("button", "emoji", "both") else "both"
         self.roles_list: list[dict] = []
         self.target_channel: Optional[discord.TextChannel] = None
+        self._sync_trigger_button_label()
+
+    def _sync_trigger_button_label(self) -> None:
+        if self.trigger_mode == "button":
+            self.toggle_trigger_btn.label = "🔘 버튼만"
+        elif self.trigger_mode == "emoji":
+            self.toggle_trigger_btn.label = "😀 이모지만"
+        else:
+            self.toggle_trigger_btn.label = "🔀 버튼+이모지"
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -822,11 +886,12 @@ class ReactionRoleBuilderView(core.SafeView):
 
     def build_builder_embed(self) -> discord.Embed:
         embed = discord.Embed(
-            title="🛠️ 반응역할 패널 제작 스튜디오",
+            title="🛠️ 역할 패널 제작 스튜디오",
             description=(
                 f"• **패널 제목:** `{self.title}`\n"
                 f"• **안내 문구:** {self.description}\n"
                 f"• **선택 모드:** `{'단일 선택' if self.mode == 'unique' else '다중 선택'}`\n"
+                f"• **수령 방식:** `{_rr_trigger_mode_label(self.trigger_mode)}`\n"
                 f"• **발행 대상 채널:** {self.target_channel.mention if self.target_channel else '*(미선택)*'}"
             ),
             color=discord.Color.blue()
@@ -836,7 +901,13 @@ class ReactionRoleBuilderView(core.SafeView):
             lines = []
             for idx, r in enumerate(self.roles_list, start=1):
                 desc_p = f" ({r['description']})" if r.get('description') else ""
-                lines.append(f"`#{idx}` {r['emoji']} ➔ <@&{r['role_id']}> (`{r['role_name']}`){desc_p}")
+                b_lbl = str(r.get("button_label") or r.get("role_name") or "역할").strip()
+                if self.trigger_mode == "emoji":
+                    em_disp = r.get("emoji") or "⚠️ 이모지 미지정"
+                    lines.append(f"`#{idx}` {em_disp} ➔ <@&{r['role_id']}> (`{r['role_name']}`){desc_p}")
+                else:
+                    em_disp = r.get("button_emoji") or r.get("emoji") or "🔘"
+                    lines.append(f"`#{idx}` {em_disp} `[{b_lbl}]` ➔ <@&{r['role_id']}> (`{r['role_name']}`){desc_p}")
             val_txt = "\n".join(lines)
             if len(val_txt) > 1020:
                 val_txt = val_txt[:1017] + "..."
@@ -861,14 +932,22 @@ class ReactionRoleBuilderView(core.SafeView):
 
         await core.safe_edit_response(interaction, embed=self.build_builder_embed(), view=self)
 
-    @discord.ui.button(label="➕ 역할-이모지 추가", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="➕ 역할 추가", style=discord.ButtonStyle.primary, row=1)
     async def add_role_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if len(self.roles_list) >= 20:
             await core.safe_send_response(interaction, "❌ 하나의 패널에는 최대 20개까지만 역할을 등록할 수 있습니다.", ephemeral=True)
             return
         await core.safe_send_modal(interaction, AddRoleMappingModal(self))
 
-    @discord.ui.button(label="🧹 마지막 매핑 삭제", style=discord.ButtonStyle.secondary, row=1)
+    @discord.ui.button(label="🔀 버튼+이모지", style=discord.ButtonStyle.secondary, row=1)
+    async def toggle_trigger_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        order = ("button", "both", "emoji")
+        cur_idx = order.index(self.trigger_mode) if self.trigger_mode in order else 1
+        self.trigger_mode = order[(cur_idx + 1) % len(order)]
+        self._sync_trigger_button_label()
+        await core.safe_edit_response(interaction, embed=self.build_builder_embed(), view=self)
+
+    @discord.ui.button(label="🧹 매핑 삭제", style=discord.ButtonStyle.secondary, row=1)
     async def pop_role_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         if not self.roles_list:
             await core.safe_send_response(interaction, "ℹ️ 삭제할 매핑이 없습니다.", ephemeral=True)
@@ -879,7 +958,7 @@ class ReactionRoleBuilderView(core.SafeView):
             view=self
         )
 
-    @discord.ui.button(label="🚀 이 채널에 패널 발행!", style=discord.ButtonStyle.success, row=1)
+    @discord.ui.button(label="🚀 패널 발행", style=discord.ButtonStyle.success, row=1)
     async def publish_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         guild = interaction.guild
         if not guild:
@@ -894,21 +973,37 @@ class ReactionRoleBuilderView(core.SafeView):
             return
 
         if not self.roles_list:
-            await core.safe_send_response(interaction, "❌ 최소 1개 이상의 역할-이모지 매핑을 추가해야 발행할 수 있습니다.", ephemeral=True)
+            await core.safe_send_response(interaction, "❌ 최소 1개 이상의 역할 매핑을 추가해야 발행할 수 있습니다.", ephemeral=True)
             return
+
+        if self.trigger_mode == "emoji":
+            missing_emoji = [r.get("role_name") or str(r.get("role_id")) for r in self.roles_list if not str(r.get("emoji") or "").strip()]
+            if missing_emoji:
+                names = ", ".join(missing_emoji[:5])
+                await core.safe_send_response(
+                    interaction,
+                    f"❌ '이모지만' 방식에서는 모든 매핑에 이모지가 필요합니다. (미지정: `{names}`)\n"
+                    "-# 방식을 **`🔘 버튼만`** 으로 바꾸거나 해당 역할을 삭제 후 이모지와 함께 다시 추가해 주세요.",
+                    ephemeral=True,
+                )
+                return
 
         await core.safe_defer(interaction, ephemeral=True)
 
-        # 봇 권한 검증 (채널 메시지 작성 및 리액션 권한)
+        # 봇 권한 검증 (이모지 리액션이 필요한 경우에만 반응 추가 권한 확인)
         bot_member = await _safe_get_bot_member(guild, interaction.client.user)
         if not bot_member:
             await core.safe_send_response(interaction, "❌ 봇 멤버 정보를 조회하지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
             return
         ch_perms = self.target_channel.permissions_for(bot_member)
-        if not ch_perms.send_messages or not ch_perms.add_reactions or not ch_perms.embed_links:
+        need_reactions = (self.trigger_mode in ("emoji", "both")) and any(str(r.get("emoji") or "").strip() for r in self.roles_list)
+        if not ch_perms.send_messages or not ch_perms.embed_links or (need_reactions and not ch_perms.add_reactions):
+            req_list = "**'메시지 보내기'**, **'링크 첨부(임베드)'**"
+            if need_reactions:
+                req_list += ", **'반응 추가하기'**"
             await core.safe_send_response(
                 interaction,
-                f"🚨 봇에게 {self.target_channel.mention} 채널에서 **'메시지 보내기'**, **'반응 추가하기'**, **'링크 첨부(임베드)'** 권한이 부족합니다.",
+                f"🚨 봇에게 {self.target_channel.mention} 채널에서 {req_list} 권한이 부족합니다.",
                 ephemeral=True,
             )
             return
@@ -923,6 +1018,7 @@ class ReactionRoleBuilderView(core.SafeView):
             guild_name=guild.name,
             guild_icon_url=g_icon_url,
             show_role_list=True,
+            show_buttons=(self.trigger_mode != "emoji"),
         )
 
         try:
@@ -942,26 +1038,32 @@ class ReactionRoleBuilderView(core.SafeView):
             description=self.description,
             mode=self.mode,
             creator_id=interaction.user.id,
+            trigger_mode=self.trigger_mode,
+            show_role_list=True,
         )
 
-        # 3. 봇이 이모지 자동 리액션 추가
+        # 3. 이모지 반응이 활성화된 방식에서만 자동 리액션 추가
         failed_emojis = []
-        for r_entry in self.roles_list:
-            emoji_input = r_entry.get("emoji")
-            emoji_obj, _, _ = core.parse_emoji_for_reaction(emoji_input, guild)
-            try:
-                if emoji_obj:
-                    await panel_msg.add_reaction(emoji_obj)
-                    await asyncio.sleep(0.3)  # 디스코드 속도 제한(Rate Limit) 방어 딜레이
-            except Exception as e:
-                failed_emojis.append(f"{emoji_input}: {e}")
+        if self.trigger_mode in ("emoji", "both"):
+            for r_entry in self.roles_list:
+                emoji_input = str(r_entry.get("emoji") or "").strip()
+                if not emoji_input:
+                    continue
+                emoji_obj, _, _ = core.parse_emoji_for_reaction(emoji_input, guild)
+                try:
+                    if emoji_obj:
+                        await panel_msg.add_reaction(emoji_obj)
+                        await asyncio.sleep(0.3)  # 디스코드 속도 제한(Rate Limit) 방어 딜레이
+                except Exception as e:
+                    failed_emojis.append(f"{emoji_input}: {e}")
 
         jump_url = panel_msg.jump_url
         warn_msg = f"\n⚠️ 일부 이모지 반응 실패: `{', '.join(failed_emojis)}`" if failed_emojis else ""
 
         await core.safe_edit_response(interaction, content=(
-                f"🎉 **반응역할 패널이 성공적으로 발행되었습니다!**\n\n"
+                f"🎉 **역할 패널이 성공적으로 발행되었습니다!**\n\n"
                 f"• **게시 채널:** {self.target_channel.mention}\n"
+                f"• **수령 방식:** `{_rr_trigger_mode_label(self.trigger_mode)}`\n"
                 f"• **등록된 역할:** 총 `{len(self.roles_list)}개`\n"
                 f"• **메시지 링크:** [👉 발행된 메시지 바로가기]({jump_url}){warn_msg}"
             ),
@@ -970,13 +1072,14 @@ class ReactionRoleBuilderView(core.SafeView):
         )
 
 
-class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에 반응역할 연결"):
-    _modal_intro = '이미 전송된 메시지에 이모지 반응역할 매핑을 연결합니다.'
+class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에 역할 매핑 추가"):
+    _modal_intro = '이미 전송된 메시지에 버튼, 이모지 또는 둘 다로 역할 매핑을 추가합니다.'
     _modal_field_descriptions = {
         'msg_link_or_id': '대상 메시지 링크 또는 숫자 메시지 ID를 입력하세요.',
-        'role_select': '이모지 반응 시 지급할 서버 역할을 선택하세요.',
-        'r_emoji': '메시지에 달아둘 이모지를 입력하세요.',
-        'r_desc': '관리 목록용 역할 메모입니다. (선택)',
+        'role_select': '버튼/이모지 클릭 시 지급할 서버 역할을 선택하세요.',
+        'attach_mode': '봇 패널은 직접 버튼을 추가하고, 다른 사람 메시지는 답장 버튼 패널로 연결합니다.',
+        'r_btn_label': '버튼에 표시할 이름입니다. 비우면 역할 이름을 사용합니다. (선택)',
+        'r_emoji': '이모지입니다. (버튼만 추가 시 비워도 됩니다)',
     }
     def __init__(self, studio_view: "ReactionRoleStudioView"):
         super().__init__()
@@ -992,20 +1095,29 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
             max_values=1,
             required=True,
         )
-        self.r_emoji = discord.ui.TextInput(
-            placeholder="예: 🎮 또는 <:custom:123456>",
-            max_length=100,
+        self.attach_mode = discord.ui.RadioGroup(
             required=True,
+            options=[
+                discord.RadioGroupOption(label="🔘 버튼으로 추가 (봇 패널 직접 · 타 메시지는 답장)", value="button", default=True),
+                discord.RadioGroupOption(label="😀 이모지 반응으로 추가", value="emoji"),
+                discord.RadioGroupOption(label="🔀 버튼 + 이모지 모두 추가", value="both"),
+            ],
         )
-        self.r_desc = discord.ui.TextInput(
-            placeholder="예: 주말 게임 내전 알림",
+        self.r_btn_label = discord.ui.TextInput(
+            placeholder="비워두면 역할 이름 사용",
             required=False,
+            max_length=50,
+        )
+        self.r_emoji = discord.ui.TextInput(
+            placeholder="예: 🎮 또는 <:custom:123456> (버튼만 추가 시 생략 가능)",
             max_length=100,
+            required=False,
         )
         self.add_item(discord.ui.Label(text="기존 메시지 링크 또는 메시지 ID", component=self.msg_link_or_id))
         self.add_item(discord.ui.Label(text="지급할 역할 선택", component=self.role_select))
-        self.add_item(discord.ui.Label(text="클릭할 이모지", component=self.r_emoji))
-        self.add_item(discord.ui.Label(text="역할 한 줄 설명 (선택 사항)", component=self.r_desc))
+        self.add_item(discord.ui.Label(text="연결 방식", component=self.attach_mode))
+        self.add_item(discord.ui.Label(text="버튼 이름 (선택 · 비우면 역할 이름)", component=self.r_btn_label))
+        self.add_item(discord.ui.Label(text="이모지 (버튼만 추가 시 비워도 됨)", component=self.r_emoji))
 
     async def on_submit(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -1075,73 +1187,450 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
             await core.safe_send_response(interaction, reason, ephemeral=True)
             return
 
-        emoji_obj, emoji_disp, emoji_id = core.parse_emoji_for_reaction(self.r_emoji.value.strip(), guild)
-        if not emoji_obj:
-            await core.safe_send_response(interaction, "❌ 올바른 이모지를 입력해 주세요.", ephemeral=True)
+        emoji_input = (self.r_emoji.value or "").strip()
+        raw_mode = str(self.attach_mode.value or "").lower()
+        if raw_mode in ("button", "emoji", "both"):
+            attach_mode = raw_mode
+        else:
+            attach_mode = "emoji" if emoji_input else "button"
+
+        if attach_mode in ("emoji", "both") and not emoji_input:
+            await core.safe_send_response(
+                interaction,
+                "❌ 이모지 연결 방식에서는 사용할 이모지를 입력해야 합니다.\n"
+                "-# 이모지 없이 연결하려면 연결 방식을 **`🔘 버튼으로 추가`** 로 선택해 주세요.",
+                ephemeral=True,
+            )
             return
 
+        emoji_obj, emoji_disp, emoji_id = None, "", None
+        if emoji_input:
+            emoji_obj, emoji_disp, emoji_id = core.parse_emoji_for_reaction(emoji_input, guild)
+            if not emoji_obj:
+                await core.safe_send_response(interaction, "❌ 올바른 이모지를 입력해 주세요.", ephemeral=True)
+                return
+
+        btn_label = (self.r_btn_label.value or "").strip() or target_role.name
         mid_str = str(message_id)
-        role_payload = {
-            "emoji": emoji_disp,
-            "emoji_name": emoji_obj.name if hasattr(emoji_obj, "name") else str(emoji_obj),
-            "emoji_id": emoji_id,
+        emoji_name = emoji_obj.name if hasattr(emoji_obj, "name") else str(emoji_obj or "")
+
+        # ------------------------------------------------------------------
+        # Path 1: 이모지 반응만 추가
+        # ------------------------------------------------------------------
+        if attach_mode == "emoji":
+            role_payload = {
+                "emoji": emoji_disp,
+                "emoji_name": emoji_name,
+                "emoji_id": emoji_id,
+                "role_id": target_role.id,
+                "role_name": target_role.name,
+                "description": "",
+            }
+
+            def _attach_emoji_locked() -> tuple[bool, int]:
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    rr_map = core.ensure_dict_path(data, "reaction_roles")
+                    if mid_str not in rr_map:
+                        rr_map[mid_str] = {
+                            "guild_id": guild.id,
+                            "channel_id": channel.id,
+                            "title": "기존 메시지 반응 역할",
+                            "description": "",
+                            "mode": "multiple",
+                            "trigger_mode": "emoji",
+                            "roles": [],
+                            "created_at": core.get_today_str(),
+                            "creator_id": interaction.user.id,
+                        }
+                    cfg_local = rr_map[mid_str]
+                    if int(cfg_local.get("guild_id", guild.id) or guild.id) != guild.id:
+                        return False, -1
+                    if any(int(r.get("role_id", 0) or 0) == target_role.id for r in cfg_local["roles"]):
+                        return False, len(cfg_local["roles"])
+                    new_ekey = _rr_emoji_key(role_payload)
+                    if new_ekey and any(_rr_emoji_key(r) == new_ekey for r in cfg_local["roles"]):
+                        return False, -2
+                    if str(cfg_local.get("trigger_mode") or "both").lower() == "button":
+                        cfg_local["trigger_mode"] = "both"
+                    cfg_local["roles"].append(role_payload)
+                    core.save_data(data)
+                    return True, len(cfg_local["roles"])
+
+            attached_ok, total_roles_cnt = await asyncio.to_thread(_attach_emoji_locked)
+            if not attached_ok:
+                if total_roles_cnt == -1:
+                    await core.safe_send_response(interaction, "❌ 다른 서버에 등록된 반응역할 메시지는 수정할 수 없습니다.", ephemeral=True)
+                elif total_roles_cnt == -2:
+                    await core.safe_send_response(interaction, f"⚠️ 이미 해당 메시지에 바인딩된 이모지입니다: {emoji_disp}", ephemeral=True)
+                else:
+                    await core.safe_send_response(interaction, f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`", ephemeral=True)
+                return
+
+            try:
+                await target_msg.add_reaction(emoji_obj)
+            except Exception as e:
+                await core.safe_send_response(interaction, f"⚠️ DB에는 등록되었으나 메시지에 이모지 추가 실패: `{e}`", ephemeral=True)
+                return
+
+            await core.safe_send_response(
+                interaction,
+                (
+                    f"✅ **기존 메시지에 반응역할을 추가했습니다.**\n\n"
+                    f"• **메시지:** [👉 바로가기]({target_msg.jump_url})\n"
+                    f"• **연결 방식:** `{_rr_trigger_mode_label('emoji')}`\n"
+                    f"• **추가된 이모지:** {emoji_disp}\n"
+                    f"• **지급 역할:** {target_role.mention} (`{target_role.name}`)\n"
+                    f"• **총 등록 역할 수:** `{total_roles_cnt}개`"
+                ),
+                ephemeral=True,
+            )
+            return
+
+        # ------------------------------------------------------------------
+        # Path 2 / Path 3: 버튼만 또는 버튼 + 이모지 추가
+        # ------------------------------------------------------------------
+        bot_id = getattr(getattr(interaction.client, "user", None), "id", None)
+        target_author_id = getattr(getattr(target_msg, "author", None), "id", None)
+        is_bot_msg = bool(bot_id and target_author_id and int(target_author_id) == int(bot_id))
+        is_v2_msg = bool(getattr(getattr(target_msg, "flags", None), "is_components_v2", False))
+        g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
+
+        data_snap = await asyncio.to_thread(core.load_data)
+        rr_snap = core.safe_get_dict(data_snap, "reaction_roles")
+        existing_cfg_raw = rr_snap.get(mid_str)
+        already_in_rr_map = isinstance(existing_cfg_raw, dict)
+        cfg_snap = dict(existing_cfg_raw) if already_in_rr_map else {}
+        if already_in_rr_map and int(cfg_snap.get("guild_id", guild.id) or guild.id) != guild.id:
+            await core.safe_send_response(interaction, "❌ 다른 서버에 등록된 반응역할 메시지는 수정할 수 없습니다.", ephemeral=True)
+            return
+
+        role_btn_payload = {
+            "emoji": emoji_disp if attach_mode == "both" else "",
+            "emoji_name": emoji_name if attach_mode == "both" else "",
+            "emoji_id": emoji_id if attach_mode == "both" else None,
+            "button_emoji": emoji_disp,
+            "button_label": btn_label,
+            "style": "primary",
             "role_id": target_role.id,
             "role_name": target_role.name,
-            "description": self.r_desc.value.strip()
+            "description": "",
         }
 
-        def _attach_existing_locked() -> tuple[bool, int]:
+        # Path 2: 봇이 보낸 V1 메시지 또는 DB에 등록된 봇 V2 패널 -> 원본 메시지 직접 편집
+        if is_bot_msg and (not is_v2_msg or already_in_rr_map):
+            existing_roles = [dict(r) for r in (cfg_snap.get("roles") or []) if isinstance(r, dict)]
+            if any(int(r.get("role_id", 0) or 0) == target_role.id for r in existing_roles):
+                await core.safe_send_response(interaction, f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`", ephemeral=True)
+                return
+            if attach_mode == "both":
+                new_ekey = _rr_emoji_key(role_btn_payload)
+                if new_ekey and any(_rr_emoji_key(r) == new_ekey for r in existing_roles):
+                    await core.safe_send_response(interaction, f"⚠️ 이미 해당 메시지에 바인딩된 이모지입니다: {emoji_disp}", ephemeral=True)
+                    return
+            if len(existing_roles) >= 25:
+                await core.safe_send_response(interaction, "❌ 하나의 메시지에는 최대 25개의 버튼까지만 추가할 수 있습니다.", ephemeral=True)
+                return
+
+            updated_roles = existing_roles + [role_btn_payload]
+            prev_tm = str(cfg_snap.get("trigger_mode") or "both").lower() if already_in_rr_map else "button"
+            new_tm = "both" if (attach_mode == "both" or prev_tm in ("emoji", "both")) else "button"
+            panel_title = str(cfg_snap.get("title") or "🎭 역할 선택")
+            panel_desc = str(cfg_snap.get("description") or "")
+            panel_mode = str(cfg_snap.get("mode") or "multiple")
+            show_list = cfg_snap.get("show_role_list")
+            if show_list is None:
+                show_list = bool(not panel_desc or len(panel_desc.strip()) < 15)
+
+            try:
+                if is_v2_msg:
+                    v2_panel = ReactionRolePanelV2View(
+                        updated_roles,
+                        title=panel_title,
+                        description=panel_desc,
+                        mode=panel_mode,
+                        guild_name=guild.name,
+                        guild_icon_url=g_icon_url,
+                        show_role_list=bool(show_list),
+                        show_buttons=True,
+                    )
+                    await target_msg.edit(view=v2_panel)
+                else:
+                    await target_msg.edit(view=PersistentReactionRoleView(updated_roles))
+            except Exception as e:
+                await core.safe_send_response(interaction, f"⚠️ 메시지에 버튼을 추가하지 못했습니다: `{e}`", ephemeral=True)
+                return
+
+            def _commit_inplace_locked() -> tuple[bool, int]:
+                with core._DATA_LOCK:
+                    data = core.load_data()
+                    rr_map = core.ensure_dict_path(data, "reaction_roles")
+                    if mid_str not in rr_map:
+                        rr_map[mid_str] = {
+                            "guild_id": guild.id,
+                            "channel_id": channel.id,
+                            "title": panel_title,
+                            "description": panel_desc,
+                            "mode": panel_mode if panel_mode in ("multiple", "unique") else "multiple",
+                            "trigger_mode": new_tm,
+                            "show_role_list": bool(show_list),
+                            "roles": [],
+                            "created_at": core.get_today_str(),
+                            "creator_id": interaction.user.id,
+                        }
+                    cfg_local = rr_map[mid_str]
+                    if int(cfg_local.get("guild_id", guild.id) or guild.id) != guild.id:
+                        return False, -1
+                    cur_roles = cfg_local.setdefault("roles", [])
+                    if any(int(r.get("role_id", 0) or 0) == target_role.id for r in cur_roles):
+                        return False, -3
+                    if attach_mode == "both":
+                        nek = _rr_emoji_key(role_btn_payload)
+                        if nek and any(_rr_emoji_key(r) == nek for r in cur_roles):
+                            return False, -2
+                    if len(cur_roles) >= 25:
+                        return False, -4
+                    cur_roles.append(role_btn_payload)
+                    cfg_local["trigger_mode"] = "both" if (
+                        attach_mode == "both" or str(cfg_local.get("trigger_mode") or "both").lower() in ("emoji", "both")
+                    ) else "button"
+                    core.save_data(data)
+                    return True, len(cur_roles)
+
+            ok_save, total_roles_cnt = await asyncio.to_thread(_commit_inplace_locked)
+            if not ok_save:
+                if total_roles_cnt == -2:
+                    await core.safe_send_response(interaction, f"⚠️ 이미 해당 메시지에 바인딩된 이모지입니다: {emoji_disp}", ephemeral=True)
+                elif total_roles_cnt == -3:
+                    await core.safe_send_response(interaction, f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`", ephemeral=True)
+                elif total_roles_cnt == -4:
+                    await core.safe_send_response(interaction, "❌ 하나의 메시지에는 최대 25개의 버튼까지만 추가할 수 있습니다.", ephemeral=True)
+                else:
+                    await core.safe_send_response(interaction, "❌ 다른 서버에 등록된 반응역할 메시지는 수정할 수 없습니다.", ephemeral=True)
+                return
+
+            if hasattr(interaction.client, "add_view"):
+                try:
+                    interaction.client.add_view(PersistentReactionRoleView(updated_roles), message_id=target_msg.id)
+                except Exception:
+                    pass
+
+            warn_txt = ""
+            if attach_mode == "both" and emoji_obj:
+                try:
+                    await target_msg.add_reaction(emoji_obj)
+                except Exception as e:
+                    warn_txt = f"\n⚠️ 이모지 반응 추가 실패: `{e}`"
+
+            em_line = f"• **이모지:** {emoji_disp}\n" if emoji_disp else ""
+            await core.safe_send_response(
+                interaction,
+                (
+                    f"✅ **기존 메시지에 역할 버튼을 직접 추가했습니다.**\n\n"
+                    f"• **메시지:** [👉 바로가기]({target_msg.jump_url})\n"
+                    f"• **연결 방식:** `{_rr_trigger_mode_label(new_tm)}`\n"
+                    f"• **버튼 이름:** `{btn_label}`\n"
+                    f"{em_line}"
+                    f"• **지급 역할:** {target_role.mention} (`{target_role.name}`)\n"
+                    f"• **총 등록 역할 수:** `{total_roles_cnt}개`{warn_txt}"
+                ),
+                ephemeral=True,
+            )
+            return
+
+        # Path 3: 다른 유저의 메시지 (또는 미등록 V2 메시지) -> 답장 버튼 패널 생성/재사용 편집
+        if attach_mode == "both" and already_in_rr_map:
+            src_roles = cfg_snap.get("roles") or []
+            if any(int(r.get("role_id", 0) or 0) == target_role.id for r in src_roles if isinstance(r, dict)):
+                await core.safe_send_response(interaction, f"⚠️ 이미 원본 메시지에 바인딩된 역할입니다: `{target_role.name}`", ephemeral=True)
+                return
+            nek = _rr_emoji_key(role_btn_payload)
+            if nek and any(_rr_emoji_key(r) == nek for r in src_roles if isinstance(r, dict)):
+                await core.safe_send_response(interaction, f"⚠️ 이미 원본 메시지에 바인딩된 이모지입니다: {emoji_disp}", ephemeral=True)
+                return
+
+        linked_reply_mid: Optional[int] = None
+        if already_in_rr_map and cfg_snap.get("button_reply_message_id"):
+            try:
+                linked_reply_mid = int(cfg_snap["button_reply_message_id"])
+            except (TypeError, ValueError):
+                linked_reply_mid = None
+        if not linked_reply_mid:
+            for cand_mid_s, cand_cfg in rr_snap.items():
+                if not isinstance(cand_cfg, dict):
+                    continue
+                if (
+                    int(cand_cfg.get("guild_id", 0) or 0) == guild.id
+                    and int(cand_cfg.get("channel_id", 0) or 0) == channel.id
+                    and int(cand_cfg.get("source_message_id", 0) or 0) == message_id
+                    and str(cand_mid_s).isdigit()
+                ):
+                    linked_reply_mid = int(cand_mid_s)
+                    break
+
+        existing_reply_msg = None
+        if linked_reply_mid:
+            try:
+                existing_reply_msg = await channel.fetch_message(linked_reply_mid)
+            except Exception:
+                existing_reply_msg = None
+
+        btn_only_payload = {
+            "emoji": "",
+            "emoji_name": "",
+            "emoji_id": None,
+            "button_emoji": emoji_disp,
+            "button_label": btn_label,
+            "style": "primary",
+            "role_id": target_role.id,
+            "role_name": target_role.name,
+            "description": "",
+        }
+
+        reused_reply = False
+        reply_roles_final: list[dict] = []
+        if existing_reply_msg is not None and str(existing_reply_msg.id) in rr_snap:
+            reply_cfg = dict(rr_snap.get(str(existing_reply_msg.id)) or {})
+            reply_roles = [dict(r) for r in (reply_cfg.get("roles") or []) if isinstance(r, dict)]
+            if any(int(r.get("role_id", 0) or 0) == target_role.id for r in reply_roles):
+                await core.safe_send_response(interaction, f"⚠️ 이미 연결된 버튼 패널에 등록된 역할입니다: `{target_role.name}`", ephemeral=True)
+                return
+            if len(reply_roles) >= 25:
+                await core.safe_send_response(interaction, "❌ 연결된 버튼 패널에는 최대 25개까지만 버튼을 추가할 수 있습니다.", ephemeral=True)
+                return
+            reply_roles_final = reply_roles + [btn_only_payload]
+            v2_reply = ReactionRolePanelV2View(
+                reply_roles_final,
+                title=str(reply_cfg.get("title") or "🎭 역할 선택"),
+                description=str(reply_cfg.get("description") or ""),
+                mode=str(reply_cfg.get("mode") or "multiple"),
+                guild_name=guild.name,
+                guild_icon_url=g_icon_url,
+                show_role_list=False,
+                show_buttons=True,
+            )
+            try:
+                await existing_reply_msg.edit(view=v2_reply)
+            except Exception as e:
+                await core.safe_send_response(interaction, f"⚠️ 기존 답장 버튼 패널 수정 실패: `{e}`", ephemeral=True)
+                return
+            btn_msg = existing_reply_msg
+            reused_reply = True
+        else:
+            reply_roles_final = [btn_only_payload]
+            v2_reply = ReactionRolePanelV2View(
+                reply_roles_final,
+                title="🎭 역할 선택",
+                description="",
+                mode="multiple",
+                guild_name=guild.name,
+                guild_icon_url=g_icon_url,
+                show_role_list=False,
+                show_buttons=True,
+            )
+            try:
+                btn_msg = await core.send_v2(channel, view=v2_reply, reference=target_msg, mention_author=False)
+            except Exception as e:
+                await core.safe_send_response(interaction, core.format_user_error(e, action="답장 버튼 패널 전송"), ephemeral=True)
+                return
+
+        reply_mid_str = str(btn_msg.id)
+
+        def _commit_reply_and_source_locked() -> int:
             with core._DATA_LOCK:
                 data = core.load_data()
                 rr_map = core.ensure_dict_path(data, "reaction_roles")
-                if mid_str not in rr_map:
-                    rr_map[mid_str] = {
-                        "guild_id": guild.id,
-                        "channel_id": channel.id,
-                        "title": "기존 메시지 반응 역할",
+                if reused_reply and reply_mid_str in rr_map and isinstance(rr_map[reply_mid_str], dict):
+                    r_cfg = rr_map[reply_mid_str]
+                    r_roles = r_cfg.setdefault("roles", [])
+                    if not any(int(r.get("role_id", 0) or 0) == target_role.id for r in r_roles):
+                        r_roles.append(btn_only_payload)
+                    r_cfg["trigger_mode"] = "button"
+                    r_cfg["source_message_id"] = int(message_id)
+                    total_btn_cnt = len(r_roles)
+                else:
+                    core.save_reaction_role_entry(
+                        data=data,
+                        message_id=btn_msg.id,
+                        guild_id=guild.id,
+                        channel_id=channel.id,
+                        roles=[btn_only_payload],
+                        title="🎭 역할 선택",
+                        description="",
+                        mode="multiple",
+                        creator_id=interaction.user.id,
+                        trigger_mode="button",
+                        show_role_list=False,
+                        source_message_id=message_id,
+                    )
+                    total_btn_cnt = 1
+
+                if attach_mode == "both":
+                    if mid_str not in rr_map or not isinstance(rr_map[mid_str], dict):
+                        rr_map[mid_str] = {
+                            "guild_id": guild.id,
+                            "channel_id": channel.id,
+                            "title": "기존 메시지 반응 역할",
+                            "description": "",
+                            "mode": "multiple",
+                            "trigger_mode": "emoji",
+                            "roles": [],
+                            "created_at": core.get_today_str(),
+                            "creator_id": interaction.user.id,
+                        }
+                    src_cfg = rr_map[mid_str]
+                    src_cfg["button_reply_message_id"] = int(btn_msg.id)
+                    s_roles = src_cfg.setdefault("roles", [])
+                    emoji_role_entry = {
+                        "emoji": emoji_disp,
+                        "emoji_name": emoji_name,
+                        "emoji_id": emoji_id,
+                        "role_id": target_role.id,
+                        "role_name": target_role.name,
                         "description": "",
-                        "mode": "multiple",
-                        "roles": [],
-                        "created_at": core.get_today_str(),
-                        "creator_id": interaction.user.id
                     }
-                cfg_local = rr_map[mid_str]
-                if int(cfg_local.get("guild_id", guild.id) or guild.id) != guild.id:
-                    return False, -1
-                if any(r["role_id"] == target_role.id for r in cfg_local["roles"]):
-                    return False, len(cfg_local["roles"])
-                new_ekey = _rr_emoji_key(role_payload)
-                if new_ekey and any(_rr_emoji_key(r) == new_ekey for r in cfg_local["roles"]):
-                    return False, -2
-                cfg_local["roles"].append(role_payload)
+                    nek_s = _rr_emoji_key(emoji_role_entry)
+                    if not any(int(r.get("role_id", 0) or 0) == target_role.id for r in s_roles) and (
+                        not nek_s or not any(_rr_emoji_key(r) == nek_s for r in s_roles)
+                    ):
+                        s_roles.append(emoji_role_entry)
+                elif mid_str in rr_map and isinstance(rr_map[mid_str], dict):
+                    rr_map[mid_str]["button_reply_message_id"] = int(btn_msg.id)
+
                 core.save_data(data)
-                return True, len(cfg_local["roles"])
+                return total_btn_cnt
 
-        attached_ok, total_roles_cnt = await asyncio.to_thread(_attach_existing_locked)
-        if not attached_ok:
-            if total_roles_cnt == -1:
-                await core.safe_send_response(interaction, "❌ 다른 서버에 등록된 반응역할 메시지는 수정할 수 없습니다.", ephemeral=True)
-            elif total_roles_cnt == -2:
-                await core.safe_send_response(interaction, f"⚠️ 이미 해당 메시지에 바인딩된 이모지입니다: {emoji_disp}", ephemeral=True)
-            else:
-                await core.safe_send_response(interaction, f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`", ephemeral=True)
-            return
+        total_btn_cnt = await asyncio.to_thread(_commit_reply_and_source_locked)
+        if hasattr(interaction.client, "add_view"):
+            try:
+                interaction.client.add_view(PersistentReactionRoleView(reply_roles_final), message_id=btn_msg.id)
+            except Exception:
+                pass
 
-        # 봇이 메시지에 이모지 반응 추가
-        try:
-            await target_msg.add_reaction(emoji_obj)
-        except Exception as e:
-            await core.safe_send_response(interaction, f"⚠️ DB에는 등록되었으나 메시지에 이모지 추가 실패: `{e}`", ephemeral=True)
-            return
+        warn_txt = ""
+        if attach_mode == "both" and emoji_obj:
+            try:
+                await target_msg.add_reaction(emoji_obj)
+            except Exception as e:
+                warn_txt = f"\n⚠️ 원본 메시지 이모지 반응 추가 실패: `{e}`"
 
+        action_note = (
+            "기존 답장 버튼 패널에 새 버튼을 이어서 추가했습니다."
+            if reused_reply
+            else "Discord 정책상 다른 사람의 메시지는 직접 수정할 수 없어, 답장 형태로 역할 버튼 패널을 연결했습니다. (같은 메시지에 추가 연결하면 이 패널에 버튼이 이어서 붙습니다.)"
+        )
+        em_line = f"• **이모지:** {emoji_disp}\n" if (attach_mode == "both" and emoji_disp) else ""
         await core.safe_send_response(
             interaction,
             (
-                f"✅ **기존 메시지에 반응역할을 추가했습니다.**\n\n"
-                f"• **메시지:** [👉 바로가기]({target_msg.jump_url})\n"
-                f"• **추가된 이모지:** {emoji_disp}\n"
+                f"✅ **{action_note}**\n\n"
+                f"• **원본 메시지:** [👉 바로가기]({target_msg.jump_url})\n"
+                f"• **버튼 패널:** [👉 바로가기]({getattr(btn_msg, 'jump_url', target_msg.jump_url)})\n"
+                f"• **연결 방식:** `{_rr_trigger_mode_label(attach_mode)}`\n"
+                f"• **버튼 이름:** `{btn_label}`\n"
+                f"{em_line}"
                 f"• **지급 역할:** {target_role.mention} (`{target_role.name}`)\n"
-                f"• **총 등록 역할 수:** `{total_roles_cnt}개`"
+                f"• **패널 버튼 수:** `{total_btn_cnt}개`{warn_txt}"
             ),
             ephemeral=True,
         )
@@ -1257,13 +1746,20 @@ class ReactionRoleListView(core.SafeView):
             ch_id = cfg.get("channel_id")
             roles_p = []
             for r in cfg.get("roles", []):
-                roles_p.append(f"{r['emoji']} <@&{r['role_id']}>")
+                em_p = r.get("button_emoji") or r.get("emoji")
+                if em_p:
+                    roles_p.append(f"{em_p} <@&{r['role_id']}>")
+                else:
+                    b_lbl = str(r.get("button_label") or r.get("role_name") or "버튼").replace("`", "")
+                    roles_p.append(f"🔘 `{b_lbl}` <@&{r['role_id']}>")
             roles_text = " • ".join(roles_p) if roles_p else "*(역할 없음)*"
 
             jump_link = f"https://discord.com/channels/{self.guild_id}/{ch_id}/{mid}"
+            tm_lbl = _rr_trigger_mode_label(cfg.get("trigger_mode", "both"))
+            mode_lbl = "단일 선택" if cfg.get("mode") == "unique" else "다중 선택"
             field_val = (
                 f"• **채널:** <#{ch_id}> ([🔗 메시지 바로가기]({jump_link}))\n"
-                f"• **모드:** `{'단일 선택' if cfg.get('mode') == 'unique' else '다중 선택'}`\n"
+                f"• **방식:** `{tm_lbl}` · **모드:** `{mode_lbl}`\n"
                 f"• **배정 역할:** {roles_text}\n"
                 f"• **등록일:** `{cfg.get('created_at', '-')}`"
             )
@@ -3171,6 +3667,8 @@ class Roles(commands.Cog, name="역할"):
             description=본문,
             mode=mode_val,
             creator_id=interaction.user.id,
+            trigger_mode="both" if any(r.get("emoji") for r in roles_list) else "button",
+            show_role_list=False,
         )
 
         # 이모지가 지정된 경우 리액션 추가
@@ -3435,6 +3933,8 @@ class Roles(commands.Cog, name="역할"):
             return
 
         config = rr_map[mid_str]
+        if str(config.get("trigger_mode") or "both").lower() == "button":
+            return
         roles_list = config.get("roles", [])
 
         # 3. 매칭되는 역할 찾기
@@ -3541,6 +4041,8 @@ class Roles(commands.Cog, name="역할"):
             return
 
         config = rr_map[mid_str]
+        if str(config.get("trigger_mode") or "both").lower() == "button":
+            return
         roles_list = config.get("roles", [])
 
         # 3. 매칭되는 역할 찾기

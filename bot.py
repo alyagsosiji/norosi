@@ -921,6 +921,8 @@ class NorosiBot(commands.Bot):
             for mid_s, cfg in core.as_dict(cached_d.get("reaction_roles")).items():
                 if not isinstance(cfg, dict):
                     continue
+                if str(cfg.get("trigger_mode") or "both").lower() == "emoji":
+                    continue
                 r_list = cfg.get("roles", [])
                 if r_list and str(mid_s).isdigit():
                     self.add_view(PersistentReactionRoleView(r_list), message_id=int(mid_s))
@@ -1444,6 +1446,8 @@ class NorosiBot(commands.Bot):
             cached_d = core.get_cached_data_ro()
             for mid_s, cfg in core.as_dict(cached_d.get("reaction_roles")).items():
                 if not isinstance(cfg, dict):
+                    continue
+                if str(cfg.get("trigger_mode") or "both").lower() == "emoji":
                     continue
                 r_list = cfg.get("roles", [])
                 if r_list and str(mid_s).isdigit():
