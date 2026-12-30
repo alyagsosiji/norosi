@@ -425,6 +425,8 @@ class GachaReportView(core.SafeView):
     """프로세카 · 원신 · 스타레일 3대 가챠 통합 통계 리포트 (내 가챠 성적표)"""
     _v2_hero_cta = ("btn_sum",)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(
         self,
@@ -586,6 +588,8 @@ class ProfileCustomHexModal(core.SafeModal, title="🎨 프로필 카드 배경 
 class ProfileCardCustomView(core.SafeView):
     """프로필 카드 PNG 배경 색상(프리셋·HEX) 및 대표 게임 우선순위 커스텀 뷰"""
     _v2_hero_cta = ("직접 HEX 색상 입력",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(
         self,
@@ -1270,6 +1274,8 @@ class LotteryStudioView(core.SafeView):
 # 2. 통합 자산 랭킹 뷰
 # ==========================================
 class EconomyLeaderboardView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 0,

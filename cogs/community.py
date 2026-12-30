@@ -876,6 +876,8 @@ class StickyDetailConfigView(core.SafeView):
     """자동 고정 메시지 상세 설정 패널 (갱신 방식·몇 개 메시지 이후·마지막 메시지 몇 초 뒤·색상·제목/본문 선택)"""
     _v2_overflow_mode = "none"
     _v2_hero_cta = ("btn_edit_modal",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(
         self,
@@ -1344,6 +1346,8 @@ class LinkPreviewChannelIgnoreSelect(discord.ui.ChannelSelect):
 
 class LinkPreviewConfigView(core.SafeView):
     _v2_hero_cta = ("toggle_enabled",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, author_id: int = 0, guild: Optional[discord.Guild] = None, cfg: Optional[dict] = None):
         super().__init__(timeout=300)
         self.author_id = author_id
@@ -2082,6 +2086,8 @@ class RelayArchiveSelect(discord.ui.Select):
 
 
 class RelayArchiveView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, novels_or_guild=None, guild_id_or_novels=0, initial_idx: int = 0):
         super().__init__(timeout=600)
         self.current_idx = max(0, int(initial_idx or 0))
@@ -3648,6 +3654,8 @@ class EventCreateModal(core.SafeModal, title="🗓️ 새 예약 이벤트 생�
 
 class EventHubView(core.SafeView):
     _v2_hero_cta = ("norosi:EventHubView:create",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """서버 예약 이벤트(RSVP) 목록 조회 및 새 이벤트 생성 허브 뷰"""
 
     def __init__(
@@ -5133,6 +5141,8 @@ class CountdownCreateModal(core.SafeModal, title="⏳ 실시간 카운트다운 
 
 
 class CountdownStudioView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 0,

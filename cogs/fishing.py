@@ -399,6 +399,8 @@ class FishingBaitSelect(discord.ui.Select):
 class FishingCastView(core.SafeView):
     """무결점 낚시 출조 & 입질 타이밍 미니게임 뷰"""
     _v2_hero_cta = ("btn_cast", "btn_pull")
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             "row": 4,
@@ -1499,6 +1501,8 @@ async def _return_to_fishing_cast(
 
 class FishingBannerView(core.SafeView):
     """글로벌 낚시터 배너 열람 & [봇 주인 전용] 자동 로테이션/고정 배너 제어 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 1,
@@ -1866,6 +1870,8 @@ class FishingBagSelect(discord.ui.Select):
 
 class FishingBagView(core.SafeView):
     _v2_hero_cta = ('btn_sell_one',)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 1,
@@ -2510,6 +2516,8 @@ class FishingPokedexSortSelect(discord.ui.Select):
 class FishingPokedexView(core.SafeView):
     _v2_hero_cta = ("btn_search",)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(
         self,
         user: discord.abc.User,
@@ -3396,6 +3404,8 @@ class FishingShopSelect(discord.ui.Select):
 
 class FishingShopView(core.SafeView):
     _v2_hero_cta = ('btn_cat_market',)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 1,
@@ -3745,6 +3755,8 @@ class FishingRankerSelect(discord.ui.Select):
 
 class FishingRankingView(core.SafeView):
     _v2_hero_cta = ('btn_open_tourney',)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 0,
@@ -4083,6 +4095,8 @@ class FishingQuestView(core.SafeView):
 class FishingPokedexMilestoneView(core.SafeView):
     """낚시 도감 수역별·전체 수집 마일스톤 보상 & 시즌 칭호 수령 뷰"""
     _v2_hero_cta = ("btn_claim",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(self, user: discord.abc.User, guild_id: int = 0, status: Optional[Dict[str, Any]] = None):
         super().__init__(timeout=300)
@@ -4229,6 +4243,8 @@ class FishingTournamentStartModal(core.SafeModal, title="🏆 커스텀 낚시 �
 
 class FishingTournamentView(core.SafeView):
     _v2_hero_cta = ("btn_go_fish",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             "row": 0,
@@ -4541,6 +4557,8 @@ class FishingTournamentView(core.SafeView):
 class FishingMarketView(core.SafeView):
     _v2_hero_cta = ('btn_sell_featured',)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.abc.User, guild_id: int = 0):
         super().__init__(timeout=None)
         self.user = user
@@ -4812,6 +4830,8 @@ def _resolve_user_or_stub(interaction: discord.Interaction, uid: int, fallback_n
 
 class FishingDuelView(core.SafeView):
     _v2_hero_cta = ("btn_accept", "btn_throw")
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     MAX_ROUNDS = 3
 
     def __init__(

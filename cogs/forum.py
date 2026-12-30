@@ -192,7 +192,9 @@ class ForumBoardPanelV2View(core.SafeLayoutView):
         st = stats or {"total": 0, "open": 0, "solved": 0, "pinned": 0}
 
         header_lines = [f"## {eff_title}", eff_desc]
-        if guidelines:
+        board_coll_rules: List[dict] = []
+        fold_guidelines = bool(guidelines) and (len(guidelines) >= 100 or guidelines.count("\n") >= 3)
+        if guidelines and not fold_guidelines:
             header_lines.append(f"\n> 📋 **작성 가이드라인**\n> {guidelines.replace(chr(10), chr(10) + '> ')}")
         if tags:
             tag_preview = " ".join(f"`{t.get('emoji', '🏷️')} {t.get('name', '')}`" for t in tags[:10])
@@ -211,24 +213,58 @@ class ForumBoardPanelV2View(core.SafeLayoutView):
         else:
             container_items.append(discord.ui.TextDisplay(header_md))
 
+        if fold_guidelines:
+            guide_md = f"> 📋 **작성 가이드라인**\n> {guidelines.replace(chr(10), chr(10) + '> ')}"[:1800]
+            container_items.append(discord.ui.TextDisplay(guide_md))
+            board_coll_rules.append({
+                "match_content": guide_md,
+                "items": [{
+                    "label": "📋 게시판 작성 가이드라인",
+                    "description": core.summarize_v2_collapsible_description(guidelines, max_len=80),
+                    "expanded": False,
+                    "components": [{"type": 10, "content": guide_md}],
+                }],
+            })
+
         container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
 
         # 고정글 및 최근 게시글 요약 인덱스
         index_lines: List[str] = []
         pins = list(pinned_posts or [])[:5]
         recents = [p for p in (recent_posts or []) if not p.get("pinned")][:5]
-        if pins:
+        pin_lines = [_format_post_summary_line(p, b) for p in pins]
+        recent_lines = [_format_post_summary_line(p, b) for p in recents]
+        if pin_lines:
             index_lines.append("### 📌 상단 고정 게시글")
-            for p in pins:
-                index_lines.append(_format_post_summary_line(p, b))
-        if recents:
+            index_lines.extend(pin_lines)
+        if recent_lines:
             index_lines.append("### 🆕 최근 게시글")
-            for p in recents:
-                index_lines.append(_format_post_summary_line(p, b))
+            index_lines.extend(recent_lines)
         if not index_lines:
             index_lines.append("-# 아직 등록된 게시글이 없습니다. 아래 **새 게시글 작성** 버튼으로 첫 글을 올려 보세요!")
 
-        container_items.append(discord.ui.TextDisplay("\n".join(index_lines)[:3500]))
+        index_md = "\n".join(index_lines)[:3500]
+        container_items.append(discord.ui.TextDisplay(index_md))
+        if (pin_lines and recent_lines) or len(recent_lines) >= 5:
+            idx_items: List[dict] = []
+            if pin_lines:
+                p_body = "\n".join(pin_lines)[:1600]
+                idx_items.append({
+                    "label": f"📌 상단 고정 게시글 ({len(pin_lines)}건)",
+                    "description": core.summarize_v2_collapsible_description(p_body, max_len=80),
+                    "expanded": True,
+                    "components": [{"type": 10, "content": p_body}],
+                })
+            if recent_lines:
+                r_body = "\n".join(recent_lines)[:1600]
+                idx_items.append({
+                    "label": f"🆕 최근 게시글 ({len(recent_lines)}건)",
+                    "description": core.summarize_v2_collapsible_description(r_body, max_len=80),
+                    "expanded": False,
+                    "components": [{"type": 10, "content": r_body}],
+                })
+            if idx_items:
+                board_coll_rules.append({"match_content": index_md, "items": idx_items})
         container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
 
         meta_parts = [
@@ -284,6 +320,8 @@ class ForumBoardPanelV2View(core.SafeLayoutView):
         container_items.append(discord.ui.ActionRow(self.btn_refresh, self.btn_manage))
 
         super().__init__(timeout=None)
+        if board_coll_rules:
+            self._v2_layout_collapsibles = board_coll_rules
         self.add_item(discord.ui.Container(*container_items, accent_color=0x5865F2))
 
 
@@ -343,11 +381,42 @@ class ForumPostControlV2View(core.SafeLayoutView):
 
         container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
         container_items.append(discord.ui.TextDisplay(body_txt))
+        post_coll_rules: List[dict] = []
+        if len(body_txt) >= 360:
+            lead_intro, body_secs = core._split_v2_description_sections(body_txt)
+            if len(body_secs) >= 2:
+                sec_items = [
+                    {
+                        "label": core.strip_v2_collapsible_plain_text(sn, max_len=100, strip_trailing_colon=True) or f"섹션 {i + 1}",
+                        "description": core.summarize_v2_collapsible_description(sv, max_len=80),
+                        "expanded": (i == 0 and not lead_intro),
+                        "components": [{"type": 10, "content": sv[:1600]}],
+                    }
+                    for i, (sn, sv) in enumerate(body_secs[:10])
+                    if sv
+                ]
+                if sec_items:
+                    post_coll_rules.append({
+                        "match_content": body_txt,
+                        "lead_content": lead_intro,
+                        "items": sec_items,
+                    })
 
         att_urls = list(p.get("attachment_urls") or [])
         if att_urls:
             att_lines = [f"📎 첨부 {idx + 1}: {u}" for idx, u in enumerate(att_urls[:4])]
-            container_items.append(discord.ui.TextDisplay("\n".join(att_lines)[:1000]))
+            att_md = "\n".join(att_lines)[:1000]
+            container_items.append(discord.ui.TextDisplay(att_md))
+            if len(att_lines) >= 2:
+                post_coll_rules.append({
+                    "match_content": att_md,
+                    "items": [{
+                        "label": f"📎 첨부 링크 ({len(att_lines)}개)",
+                        "description": core.summarize_v2_collapsible_description(att_md, max_len=80),
+                        "expanded": False,
+                        "components": [{"type": 10, "content": att_md}],
+                    }],
+                })
 
         container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
         board_name = str(b.get("name") or "스레드 포럼")
@@ -407,6 +476,8 @@ class ForumPostControlV2View(core.SafeLayoutView):
 
         accent = 0x57F287 if is_solved else (0x607D8B if is_locked else 0x5865F2)
         super().__init__(timeout=None)
+        if post_coll_rules:
+            self._v2_layout_collapsibles = post_coll_rules
         self.add_item(discord.ui.Container(*container_items, accent_color=accent))
 
 
@@ -1224,6 +1295,8 @@ class ForumPostBrowserView(core.SafeView):
     """태그/상태/정렬/키워드 검색을 지원하는 인터랙티브 포럼 게시글 탐색기"""
     _v2_hero_cta = ("btn_new_post",)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(self, guild: Optional[discord.Guild] = None, board: Optional[dict] = None, *, per_page: int = 8):
         super().__init__(timeout=300)
@@ -1624,6 +1697,8 @@ class ForumAddTagModal(core.SafeModal, title="🏷️ 새 포럼 태그 추가")
 class ForumTagManageView(core.SafeView):
     _v2_hero_cta = ("btn_add_tag",)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(
         self,
@@ -1909,6 +1984,8 @@ class ForumBoardDeleteConfirmView(core.SafeView):
 class ForumBoardStudioView(core.SafeView):
     """서버 관리자용 스레드 포럼 통합 스튜디오"""
     _v2_hero_cta = ("btn_new_board", "btn_publish_panel")
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             "row": 2,

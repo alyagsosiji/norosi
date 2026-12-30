@@ -1683,6 +1683,8 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
 
 class ReactionRoleListView(core.SafeView):
     _v2_hero_cta = ("cleanup_dead_btn",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """현재 서버에 등록된 반응역할 목록 열람 및 삭제 지원 뷰"""
     def __init__(self, guild_id: int = 0, entries: Optional[list[tuple[str, dict]]] = None):
         super().__init__(timeout=300)

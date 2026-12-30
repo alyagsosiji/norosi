@@ -197,6 +197,8 @@ class MusicLibraryPaginationView(core.SafeView):
     """음악 보관함 페이징 + 음성방 바로 재생 + 곡 삭제 + 랜덤 셔플 버튼 (개인 및 파트너 공유 보관함 겸용)"""
     _v2_hero_cta = ("play_voice_btn",)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, title_str: str = "❤️ 음악 보관함", music_list: list | None = None, items_per_page: int = 5, owner_id: int = 0):
         super().__init__(timeout=600)
         self.title_str = title_str
@@ -579,6 +581,8 @@ class MusicScheduleAddModal(core.SafeModal, title="⏰ 새 맞춤 음악 추천 
 
 class MusicScheduleHubView(core.SafeView):
     _v2_hero_cta = ("add_btn",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """슬래시 인자 없이도 버튼과 모달로 음악 알림 타이머를 추가·삭제할 수 있는 관리 뷰 (현재 서버 타이머만 표시)"""
     def __init__(self, schedules: list, default_channel: discord.abc.GuildChannel, guild: discord.Guild = None):
         super().__init__(timeout=600)
@@ -2812,6 +2816,8 @@ class VoiceQuickPlayModal(core.SafeModal, title="➕ 즉석 곡 재생 / 대기�
 class VoiceQueueView(core.SafeView):
     """현재 음성채널 재생 대기열 전체 조회·우선 예약·곡 제거·중복 정리·플리 저장 인터랙티브 매니저"""
     _v2_hero_cta = ("play_selected_btn",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             "row": 0,
@@ -3088,6 +3094,8 @@ class VoicePlayerControlView(core.SafeView):
     - Row 4: [헤드셋] [재연결] [24/7] [새로고침]
     """
     _v2_hero_cta = ("pause_resume_btn",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             "row": 1,
@@ -3861,6 +3869,8 @@ MOOD_RADIO_MAP: dict[str, dict] = {st["key"]: st for st in MOOD_RADIO_STATIONS}
 
 class MoodRadioView(core.SafeView):
     _v2_hero_cta = ("norosi:MoodRadioView:play",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             "row": 2,
@@ -5019,6 +5029,8 @@ class PlaylistConvenienceView(core.SafeView):
 class PlaylistTrackDetailView(core.SafeView):
     """플레이리스트 내 개별 곡 선택 시: 3대 플랫폼 바로 듣기 + 이 곡부터 음성채널 재생 + 순번 이동(⬆️/⬇️/⏫) + 삭제 뷰"""
     _v2_hero_cta = ('play_from_here_btn',)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 1,

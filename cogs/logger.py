@@ -6826,7 +6826,27 @@ class AnnouncementV2View(core.SafeLayoutView):
         else:
             items.append(discord.ui.TextDisplay(header_md))
         items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-        items.append(discord.ui.TextDisplay(str(content or "-")[:3200]))
+        body_md = str(content or "-")[:3200]
+        items.append(discord.ui.TextDisplay(body_md))
+        ann_coll_rules: list[dict] = []
+        lead_intro, ann_secs = core._split_v2_description_sections(body_md)
+        if len(ann_secs) >= 2 or (bool(lead_intro) and len(ann_secs) >= 1 and (len(ann_secs[0][1]) >= 240 or ann_secs[0][1].count("\n") >= 5)):
+            ann_items = [
+                {
+                    "label": core.strip_v2_collapsible_plain_text(sn, max_len=100, strip_trailing_colon=True) or f"항목 {i + 1}",
+                    "description": core.summarize_v2_collapsible_description(sv, max_len=80),
+                    "expanded": (i == 0 and not lead_intro),
+                    "components": [{"type": 10, "content": sv[:1600]}],
+                }
+                for i, (sn, sv) in enumerate(ann_secs[:10])
+                if sv
+            ]
+            if ann_items:
+                ann_coll_rules.append({
+                    "match_content": body_md,
+                    "lead_content": lead_intro,
+                    "items": ann_items,
+                })
         if isinstance(banner_url, str) and banner_url.startswith(("http://", "https://", "attachment://")):
             g_desc = str(banner_description).strip()[:1024] if banner_description and str(banner_description).strip() else None
             items.append(discord.ui.MediaGallery(discord.MediaGalleryItem(banner_url, description=g_desc)))
@@ -6835,6 +6855,8 @@ class AnnouncementV2View(core.SafeLayoutView):
             items.append(discord.ui.TextDisplay(f"-# {' · '.join(footer_parts)}"))
 
         super().__init__(timeout=None)
+        if ann_coll_rules:
+            self._v2_layout_collapsibles = ann_coll_rules
         self.add_item(discord.ui.Container(*items, accent_color=accent_color, spoiler=bool(spoiler)))
 
 
@@ -7076,7 +7098,8 @@ class AnnouncementPreviewView(core.SafeView):
             mention_content=mention_content,
         )
         try:
-            sent_msg = await target_ch.send(
+            sent_msg = await core.send_v2(
+                target_ch,
                 view=v2_view,
                 allowed_mentions=discord.AllowedMentions(everyone=bool(mention_content), roles=False, users=False),
             )
@@ -7251,6 +7274,8 @@ def _scan_inactive_members(
 
 class InactiveUserListView(core.SafeView):
     _v2_hero_cta = ("download_btn",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, author: discord.Member, guild: discord.Guild, days_threshold: int, inactive_list: list, total_members: int):
         super().__init__(timeout=300)
         self.author = author
@@ -8290,6 +8315,8 @@ class ChatArchivePurgeConfirmView(core.SafeView):
 class ChatArchiveHubView(core.SafeView):
     """[서버 관리자 전용] 채팅 내역 추출·아카이브(삭제된 채널 포함)·자동백업·감사로그 역추출 허브"""
     _v2_hero_cta = ("btn_export_live",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             "row": 4,

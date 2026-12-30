@@ -1240,6 +1240,8 @@ class NotifyDndTimeModal(core.SafeModal, title="🌙 방해금지(DND) 시간 �
 class PersonalNotifySettingsView(core.SafeView):
     """출석 · 농장 · 주간추첨 · 생일(당일/D-1) · 일정 · 배너 구독 · 방해금지 통합 개인 알림 설정 뷰"""
     _v2_hero_cta = ("dnd_cycle",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             "groups": (
@@ -2237,6 +2239,8 @@ class DDayCategoryPickView(core.SafeView):
 
 
 class DDayChannelSetupView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 3,
@@ -2985,6 +2989,8 @@ class SecretDDayAddModal(core.SafeModal, title="🔒 비밀 디데이 & 타임�
 
 class SecretDDayHubView(core.SafeView):
     """/비밀디데이 명령어를 옵션 없이 쳐도 버튼과 모달로 추가/삭제할 수 있는 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.User, s_ddays: dict):
         super().__init__(timeout=600)
         self.user = user
@@ -3178,6 +3184,8 @@ class PartnerDDayAddModal(core.SafeModal, title="💖 파트너 공동 D-Day 추
 class PartnerHubView(core.SafeView):
     """파트너 정보 확인, 공동 디데이 모달 추가/삭제, 공유 음악 보관함 열기를 한 곳에서 조작하는 뷰"""
     _v2_hero_cta = ("add_partner_dday_btn",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, user: discord.User, partner_id: str, data: dict):
         super().__init__(timeout=600)
         self.user = user
@@ -6148,6 +6156,8 @@ class BirthdayBoardView(core.SafeView):
 
 class ServerBirthdayCountdownView(core.SafeView):
     """서버별 생일 카운트다운 전용 인터랙티브 컴포넌트 (멤버 선택 · 기간 필터 · 애니메이션 효과 미리보기)."""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 1,

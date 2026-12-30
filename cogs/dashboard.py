@@ -2501,6 +2501,8 @@ def search_dashboard_features(dashboard_view: "MasterDashboardView", kw: str) ->
 class DashboardSearchResultView(core.SafeView):
     """통합 기능 검색 결과 즉시 실행 뷰 (최대 10개 원클릭 버튼 + 다시 검색 + 설정 홈)"""
     _v2_hero_cta = ("norosi:DashboardSearchResultView:again",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(
         self,
@@ -3208,6 +3210,8 @@ class GuildFeatureToggleView(core.SafeView):
     """
     _v2_hero_cta = ('toggle_overview',)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(
         self,

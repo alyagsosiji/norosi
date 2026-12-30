@@ -33,6 +33,8 @@ def _progress_bar(done: int, total: int, width: int = 8) -> str:
 # 1. ☀️ 오늘의 일일 루틴 통합 허브
 # ==========================================
 class DailyRoutineHubView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 0,
@@ -289,6 +291,8 @@ class DailyRoutineHubView(core.SafeView):
 # 2. 💱 크리스탈 ⇄ 낚시 골드 환전소
 # ==========================================
 class CurrencyExchangeView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 0,
@@ -433,6 +437,8 @@ class CurrencyExchangeView(core.SafeView):
 class WeeklyMissionView(core.SafeView):
     _v2_overflow_mode = "none"
     _v2_hero_cta = ("btn_claim",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,
@@ -554,6 +560,8 @@ class WeeklyMissionView(core.SafeView):
 # ==========================================
 class ShowcaseView(core.SafeView):
     _v2_hero_cta = ("btn_summary",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 1,
@@ -1423,6 +1431,8 @@ class BingoGameView(core.SafeView):
 class MiniBattleHubView(core.SafeView):
     _v2_hero_cta = ("btn_dice_free",)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, user: Optional[discord.abc.User] = None):
         super().__init__(timeout=300)
         self.user = user

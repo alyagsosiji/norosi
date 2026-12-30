@@ -298,7 +298,7 @@ async def _sync_posted_ticket_panel_message(guild: Any, cfg: Dict[str, Any]) -> 
         btn_label = str(cfg.get("button_label") or ticket_core.DEFAULT_TICKET_BUTTON_LABEL)
         if core.is_v2_message(panel_msg):
             g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
-            await panel_msg.edit(view=TicketPanelV2View(
+            await core.edit_v2(panel_msg, view=TicketPanelV2View(
                 title=cfg.get("panel_title"),
                 description=cfg.get("panel_desc"),
                 button_label=btn_label,
@@ -485,7 +485,7 @@ async def _refresh_ticket_welcome_message(
         try:
             target_msg = await channel.fetch_message(msg_id)
             if core.is_v2_message(target_msg):
-                await target_msg.edit(view=v2_view)
+                await core.edit_v2(target_msg, view=v2_view)
             else:
                 await target_msg.edit(embed=_build_ticket_welcome_embed(rec, cfg))
         except Exception:
@@ -902,7 +902,7 @@ async def _execute_ticket_close_interaction(
         try:
             if close_embed and txt_file:
                 close_v2 = TicketCloseSummaryV2View(close_embed, getattr(txt_file, "filename", None))
-                await interaction.followup.send(view=close_v2, file=txt_file, wait=True)
+                await core.send_v2(interaction.followup, view=close_v2, file=txt_file, wait=True)
             else:
                 await interaction.followup.send(msg)
         except Exception as send_err:
@@ -1266,7 +1266,7 @@ class TicketCreateModal(core.SafeModal, title="📩 1:1 비공개 문의 티켓 
                 send_kw: Dict[str, Any] = {"view": welcome_v2}
                 if uploaded_files:
                     send_kw["files"] = uploaded_files
-                sent_welcome = await created_ch.send(**send_kw)
+                sent_welcome = await core.send_v2(created_ch, **send_kw)
                 welcome_v2.message = sent_welcome
                 sent_mid = getattr(sent_welcome, "id", None)
                 if sent_mid:
@@ -1657,7 +1657,17 @@ class TicketPanelV2View(core.SafeLayoutView):
 
         self.btn_open_ticket.callback = _open_cb
 
-        header_md = f"## {eff_title}\n{eff_desc}"
+        coll_rules: List[dict] = []
+        lead_intro, desc_secs = core._split_v2_description_sections(eff_desc)
+        use_sec_fold = len(desc_secs) >= 2
+        use_long_fold = (not use_sec_fold) and (len(eff_desc) >= 260 or eff_desc.count("\n") >= 6)
+        if use_sec_fold:
+            header_md = f"## {eff_title}" + (f"\n{lead_intro}" if lead_intro else "")
+        elif use_long_fold:
+            header_md = f"## {eff_title}"
+        else:
+            header_md = f"## {eff_title}\n{eff_desc}"
+
         container_items: List[discord.ui.Item] = []
         if thumbnail_url:
             container_items.append(discord.ui.Section(
@@ -1666,6 +1676,33 @@ class TicketPanelV2View(core.SafeLayoutView):
             ))
         else:
             container_items.append(discord.ui.TextDisplay(header_md))
+        if use_sec_fold:
+            detail_md = "\n\n".join(f"### {sn}\n{sv}" for sn, sv in desc_secs[:10])[:2400]
+            container_items.append(discord.ui.TextDisplay(detail_md))
+            coll_rules.append({
+                "match_content": detail_md,
+                "items": [
+                    {
+                        "label": core.strip_v2_collapsible_plain_text(sn, max_len=100, strip_trailing_colon=True) or f"안내 {i + 1}",
+                        "description": core.summarize_v2_collapsible_description(sv, max_len=80),
+                        "expanded": (i == 0 and not lead_intro),
+                        "components": [{"type": 10, "content": sv[:1600]}],
+                    }
+                    for i, (sn, sv) in enumerate(desc_secs[:10])
+                    if sv
+                ],
+            })
+        elif use_long_fold:
+            container_items.append(discord.ui.TextDisplay(eff_desc))
+            coll_rules.append({
+                "match_content": eff_desc,
+                "items": [{
+                    "label": "📋 티켓 이용 안내",
+                    "description": core.summarize_v2_collapsible_description(eff_desc, max_len=80),
+                    "expanded": False,
+                    "components": [{"type": 10, "content": eff_desc}],
+                }],
+            })
         container_items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
         p_name_clean = str(panel_name or "").strip()
         p_suffix = (
@@ -1679,6 +1716,8 @@ class TicketPanelV2View(core.SafeLayoutView):
         container_items.append(discord.ui.ActionRow(self.btn_open_ticket))
 
         super().__init__(timeout=None)
+        if coll_rules:
+            self._v2_layout_collapsibles = coll_rules
         self.add_item(discord.ui.Container(*container_items, accent_color=0x5865F2))
 
 
@@ -1825,7 +1864,19 @@ class TicketWelcomeV2View(core.SafeLayoutView):
         else:
             items.append(discord.ui.TextDisplay(header_text))
         items.append(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-        items.append(discord.ui.TextDisplay(f"**📝 문의 내용**\n>>> {details_txt}"))
+        details_md = f"**📝 문의 내용**\n>>> {details_txt}"
+        items.append(discord.ui.TextDisplay(details_md))
+        welcome_coll_rules: List[dict] = []
+        if len(details_txt) >= 320 or details_txt.count("\n") >= 7:
+            welcome_coll_rules.append({
+                "match_content": details_md,
+                "items": [{
+                    "label": "📝 문의 내용 상세",
+                    "description": core.summarize_v2_collapsible_description(details_txt, max_len=80),
+                    "expanded": False,
+                    "components": [{"type": 10, "content": details_md}],
+                }],
+            })
 
         img_fns = [fn for fn in (eff_image_filenames or []) if fn][:10]
         if img_fns:
@@ -1894,6 +1945,8 @@ class TicketWelcomeV2View(core.SafeLayoutView):
         items.append(discord.ui.ActionRow(self.btn_reopen, self.btn_export_txt, self.btn_delete))
 
         super().__init__(timeout=None)
+        if welcome_coll_rules:
+            self._v2_layout_collapsibles = welcome_coll_rules
         accent = 0x22C55E if status == "open" else 0x64748B
         self.add_item(discord.ui.Container(*items, accent_color=accent))
 
@@ -1908,9 +1961,26 @@ class TicketCloseSummaryV2View(core.SafeLayoutView):
     ):
         title_txt = str(getattr(close_embed, "title", None) or "🔒 티켓 종료 및 대화록 저장 완료")
         desc_txt = str(getattr(close_embed, "description", None) or "티켓이 종료되었습니다.")
-        items: List[discord.ui.Item] = [
-            discord.ui.TextDisplay(f"## {title_txt}\n{desc_txt}"[:2500]),
-        ]
+        close_coll_rules: List[dict] = []
+        if len(desc_txt) >= 320 or desc_txt.count("\n") >= 7:
+            body_md = desc_txt[:2200]
+            items: List[discord.ui.Item] = [
+                discord.ui.TextDisplay(f"## {title_txt}"[:250]),
+                discord.ui.TextDisplay(body_md),
+            ]
+            close_coll_rules.append({
+                "match_content": body_md,
+                "items": [{
+                    "label": "📋 티켓 종료 요약 상세",
+                    "description": core.summarize_v2_collapsible_description(body_md, max_len=80),
+                    "expanded": False,
+                    "components": [{"type": 10, "content": body_md[:1600]}],
+                }],
+            })
+        else:
+            items = [
+                discord.ui.TextDisplay(f"## {title_txt}\n{desc_txt}"[:2500]),
+            ]
         if transcript_filename:
             items.append(discord.ui.File(f"attachment://{transcript_filename}"))
 
@@ -1938,6 +2008,8 @@ class TicketCloseSummaryV2View(core.SafeLayoutView):
         items.append(discord.ui.ActionRow(btn_reopen, btn_delete))
 
         super().__init__(timeout=None)
+        if close_coll_rules:
+            self._v2_layout_collapsibles = close_coll_rules
         self.add_item(discord.ui.Container(*items, accent_color=0xEF4444))
 
 
@@ -2313,7 +2385,7 @@ class TicketPanelManagerView(core.SafeView):
             panel_name=cfg.get("name"),
         )
         try:
-            sent_panel = await target_ch.send(view=p_view)
+            sent_panel = await core.send_v2(target_ch, view=p_view)
         except discord.Forbidden:
             await interaction.followup.send(
                 f"🚨 <#{target_ch.id}> 채널에 티켓 패널을 보낼 권한(`메시지 보내기` / `임베드 링크`)이 없습니다.",
@@ -2886,7 +2958,7 @@ class TicketGroupCog(commands.GroupCog, name="티켓", description="🎫 1:1 비
             panel_name=cfg.get("name"),
         )
         try:
-            msg = await target_ch.send(view=view)
+            msg = await core.send_v2(target_ch, view=view)
         except discord.Forbidden:
             if created_panel_id:
                 await asyncio.to_thread(ticket_core.delete_ticket_panel, interaction.guild.id, created_panel_id)

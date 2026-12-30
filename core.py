@@ -3455,10 +3455,56 @@ class SafeLayoutView(discord.ui.LayoutView):
         _flush_ars()
         return out
 
+    @staticmethod
+    def _apply_layout_collapsibles(comps: list[dict], rules: Sequence[dict]) -> list[dict]:
+        """SafeLayoutView Container 내부의 지정 TextDisplay를 V2 Collapsible(type 24)로 안전하게 변환합니다."""
+        if not isinstance(comps, list) or not rules:
+            return comps
+        rule_map: dict[str, dict] = {}
+        for r in rules:
+            if isinstance(r, dict) and isinstance(r.get("match_content"), str) and r["match_content"]:
+                rule_map[r["match_content"]] = r
+        if not rule_map:
+            return comps
+        cur_budget = _count_v2_components(comps)
+        out: list[dict] = []
+        for node in comps:
+            if isinstance(node, dict) and node.get("type") == 17 and isinstance(node.get("components"), list):
+                new_kids: list[dict] = []
+                changed = False
+                for kid in node["components"]:
+                    if isinstance(kid, dict) and kid.get("type") == 10 and kid.get("content") in rule_map:
+                        spec = rule_map[kid["content"]]
+                        coll = build_v2_collapsible(spec.get("items") or [])
+                        lead_txt = str(spec.get("lead_content") or "").strip()
+                        if coll is not None:
+                            added_cost = _count_v2_components([coll]) + (1 if lead_txt else 0) - 1
+                            if cur_budget + added_cost <= 40:
+                                if lead_txt:
+                                    new_kids.append({"type": 10, "content": lead_txt})
+                                new_kids.append(coll)
+                                cur_budget += added_cost
+                                changed = True
+                                continue
+                    new_kids.append(kid)
+                if changed:
+                    new_node = dict(node)
+                    new_node["components"] = new_kids
+                    out.append(new_node)
+                    continue
+            out.append(node)
+        return out
+
     def to_components(self):
         self._normalize_layout_children()
         comps = super().to_components()
         orig_row_sigs = self._collect_layout_button_row_sigs(comps) if isinstance(comps, list) else set()
+        if (
+            _is_v2_collapsible_enabled()
+            and not getattr(self, "_v2_collapsible_disabled", False)
+            and getattr(self, "_v2_layout_collapsibles", None)
+        ):
+            comps = self._apply_layout_collapsibles(comps, self._v2_layout_collapsibles)
         if (getattr(self, "_v2_collapsible_disabled", False) or not _is_v2_collapsible_enabled()) and has_v2_collapsible(comps):
             comps = flatten_v2_collapsibles(comps)
         if (
@@ -5021,16 +5067,16 @@ def build_v2_components_from_payload(
         action_comp_est = _count_v2_components(action_rows[:5])
         existing_comp_est = _count_v2_components(top_prefix) + _count_v2_components(containers) + max(0, len(emb_list) - idx - 1) * 3
 
-        # description 전용 마크다운 섹션(### / ## / 단독 **제목**) 자동 감지: 필드가 없거나 1개 이하일 때만 적용
+        # description 마크다운 섹션(### / ## / 단독 **제목**) 자동 감지: 필드가 없거나 2개 이하일 때도 병합 적용
         desc_sections: list[tuple[str, str]] = []
         render_desc = emb_desc
-        if eff_mode != "none" and not parsed_fields and emb_desc:
+        if eff_mode != "none" and len(parsed_fields) <= 2 and emb_desc:
             lead_intro, cand_secs = _split_v2_description_sections(emb_desc)
             if cand_secs:
                 sec_total_chars = sum(len(sn) + len(sv) for sn, sv in cand_secs)
                 has_dense_sec = any(len(sv) >= 240 or sv.count("\n") >= 5 for _, sv in cand_secs)
                 can_use_desc_secs = (
-                    (eff_mode in ("accordion", "all") and (len(cand_secs) >= 2 or (bool(lead_intro) and (len(cand_secs[0][1]) >= 120 or cand_secs[0][1].count("\n") >= 3))))
+                    (eff_mode in ("accordion", "all") and (len(cand_secs) >= 2 or (bool(lead_intro) and (len(cand_secs[0][1]) >= 120 or cand_secs[0][1].count("\n") >= 3)) or (bool(parsed_fields) and len(cand_secs) >= 1)))
                     or (eff_mode == "auto" and (
                         len(cand_secs) >= 3
                         or (len(cand_secs) >= 2 and sec_total_chars >= 280)
@@ -5106,8 +5152,8 @@ def build_v2_components_from_payload(
             if header_md:
                 c_items.append({"type": 10, "content": header_md})
 
-        section_source = parsed_fields if parsed_fields else desc_sections
-        is_from_desc = (not parsed_fields) and bool(desc_sections)
+        section_source = (list(desc_sections) + list(parsed_fields)) if desc_sections else parsed_fields
+        is_from_desc = bool(desc_sections)
 
         if section_source:
             def _format_field_md(fname_raw: str, fval_raw: str) -> str:
@@ -5155,15 +5201,15 @@ def build_v2_components_from_payload(
                         keep_open = 0
                     total_fld_chars = sum(len(fn) + len(fv) for fn, fv in named_pairs)
                     secondary_pairs = named_pairs[keep_open:]
-                    has_long_secondary = any(len(fv) >= 360 or fv.count("\n") >= 7 for _, fv in secondary_pairs)
+                    has_long_secondary = any(len(fv) >= 240 or fv.count("\n") >= 5 for _, fv in secondary_pairs)
                     if secondary_pairs and (
                         len(named_pairs) >= 4
-                        or (len(named_pairs) >= 3 and total_fld_chars >= 520)
-                        or (is_from_desc and len(named_pairs) >= 3 and total_fld_chars >= 480)
+                        or (len(named_pairs) >= 3 and total_fld_chars >= 320)
+                        or (is_from_desc and len(named_pairs) >= 2 and total_fld_chars >= 280)
                         or has_long_secondary
                     ):
                         should_fold = True
-                    elif len(named_pairs) == 1 and has_open_summary_above and (len(named_pairs[0][1]) >= 360 or named_pairs[0][1].count("\n") >= 7):
+                    elif len(named_pairs) == 1 and has_open_summary_above and (len(named_pairs[0][1]) >= 240 or named_pairs[0][1].count("\n") >= 5):
                         keep_open = 0
                         should_fold = True
 

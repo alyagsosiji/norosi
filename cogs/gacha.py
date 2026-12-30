@@ -3884,6 +3884,8 @@ class OwnerSelectTicketAmountModal(core.SafeModal, title="🎟️ [봇주 전용
 class OwnerSelectTicketGrantView(core.SafeView):
     """[봇주인 전용] 셀렉트 리스트 가챠 특수 티켓 지급·회수·보유자 관리 패널"""
     _v2_hero_cta = ('custom_modal_btn',)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 1,
@@ -4446,6 +4448,8 @@ class CharacterRankView(core.SafeView):
 
 class RerollSimulatorView(core.SafeView):
     _v2_hero_cta = ("auto_reroll_until_hit", "reroll_once")
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """보관함/랭킹/쿨타임 영향 없이 10연차와 픽업 저격 확률을 체험하는 리세마라 연습 시뮬레이터 뷰"""
 
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, pickup_cfg: dict | None = None, banner_type: str | None = None, initial_drawn: list | None = None):
@@ -4738,6 +4742,8 @@ class RerollSimulatorView(core.SafeView):
 
 class DestinyRerollView(core.SafeView):
     _v2_hero_cta = ("confirm_set",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """일일 1회 '운명 다시 뽑기': 최대 3세트의 10연차를 굴려보고 가장 마음에 드는 1세트를 확정 수령하는 뷰"""
 
     def __init__(self, user: discord.User | None = None, guild_id: int = 0, pickup_cfg: dict | None = None, banner_type: str | None = None, first_set: list[dict] | None = None):
@@ -5123,6 +5129,8 @@ class GachaRankingView(core.SafeView):
 
 class CardTradeAcceptView(core.SafeView):
     _v2_hero_cta = ("accept_trade",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     """유저 간 1:1 카드 교환 상대방 수락/거절 및 양측 일러스트 미리보기 인터랙티브 뷰 (수락 시 신청자 크리스탈 100 소모)"""
     def __init__(self, guild_id: int = 0, requester: discord.User | None = None, target: discord.User | None = None, req_card: dict | None = None, tgt_card: dict | None = None):
         super().__init__(timeout=300)
@@ -5480,6 +5488,8 @@ class InteractiveCardTradeStudioView(core.SafeView):
 
 class CardIllustToggleView(core.SafeView):
     """보유 카드 일러스트 감상 — ★3·★4 기본 특훈 전(Normal) 표시 및 특훈 전·후 버튼 전환, 잠금(🔒) 토글, 마스터 랭크 바로가기 뷰"""
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 0,

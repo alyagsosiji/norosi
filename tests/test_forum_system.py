@@ -412,6 +412,27 @@ def _ensure_discord_available() -> bool:
         core_stub.send_v2 = AsyncMock(side_effect=_stub_send_v2)
         core_stub.edit_v2 = AsyncMock(side_effect=_stub_edit_v2)
         core_stub.sanitize_attachment_filename = lambda name: (name or "file.bin").replace("/", "_")
+        core_stub.strip_v2_collapsible_plain_text = lambda text, max_len=100, strip_trailing_colon=False: str(text or "").strip()[:max_len]
+        core_stub.summarize_v2_collapsible_description = lambda text, max_len=80: (str(text or "").splitlines()[0] if str(text or "").strip() else "")[:max_len]
+
+        def _stub_split_sections(md):
+            lines = str(md or "").splitlines()
+            lead, secs, cur_h, cur_b = [], [], None, []
+            for ln in lines:
+                s = ln.strip()
+                if s.startswith("### "):
+                    if cur_h is not None:
+                        secs.append((cur_h, "\n".join(cur_b).strip()))
+                    cur_h, cur_b = s[4:].strip(), []
+                elif cur_h is None:
+                    lead.append(ln)
+                else:
+                    cur_b.append(ln)
+            if cur_h is not None:
+                secs.append((cur_h, "\n".join(cur_b).strip()))
+            return "\n".join(lead).strip(), secs
+
+        core_stub._split_v2_description_sections = _stub_split_sections
         sys.modules["core"] = core_stub
     return False
 
@@ -930,6 +951,117 @@ class TestForumCogFlowsAndInvariants(unittest.TestCase):
         if HAS_REAL_DISCORD:
             self.assertTrue(core.is_v2_message(types.SimpleNamespace(flags=types.SimpleNamespace(value=(1 << 15)))))
             self.assertFalse(core.is_v2_message(types.SimpleNamespace(flags=types.SimpleNamespace(components_v2=False, value=(1 << 15)))))
+
+    def test_v2_collapsible_coverage_across_layout_views_and_cogs(self):
+        """전 기능 V2 Collapsible(접기) 적용, SafeLayoutView 라우팅, 혼합 description+fields 접기 회귀 검증"""
+        board = {
+            "id": "b_coll",
+            "title": "질문 게시판",
+            "description": "자유롭게 질문하세요.",
+            "guidelines": "1. 질문 전 검색해 주세요.\n2. 에러 로그를 첨부해 주세요.\n3. 해결되면 해결됨 버튼을 눌러 주세요.\n4. 서로 존중하며 대화해 주세요.",
+            "tags": [{"id": "t1", "name": "질문", "emoji": "❓"}],
+        }
+        pin_post = {"post_no": 1, "thread_id": 1001, "title": "필독 공지", "status": "open", "pinned": True, "tag_ids": ["t1"], "upvoters": [1]}
+        rec_post = {"post_no": 2, "thread_id": 1002, "title": "최근 질문", "status": "open", "pinned": False, "tag_ids": ["t1"], "upvoters": []}
+        long_body = (
+            "문제 발생 개요 요약입니다.\n\n"
+            "### 1. 발생 환경\n" + ("환경 상세 설명입니다. " * 16) + "\n\n"
+            "### 2. 재현 절차\n" + ("재현 단계 상세입니다. " * 16)
+        )
+        post_rec = {
+            "post_no": 7,
+            "thread_id": 2001,
+            "board_id": "b_coll",
+            "title": "복합 오류 제보",
+            "body": long_body,
+            "author_id": 42,
+            "status": "open",
+            "attachment_urls": ["https://example.com/1.png", "https://example.com/2.png"],
+        }
+
+        async def _build_views():
+            bp_v = forum_cog.ForumBoardPanelV2View(board, guild_name="테스트", pinned_posts=[pin_post], recent_posts=[rec_post])
+            pc_v = forum_cog.ForumPostControlV2View(post_rec, board)
+            return bp_v, pc_v
+
+        bp_view, pc_view = asyncio.run(_build_views())
+        self.assertGreaterEqual(len(getattr(bp_view, "_v2_layout_collapsibles", [])), 2)
+        self.assertGreaterEqual(len(getattr(pc_view, "_v2_layout_collapsibles", [])), 2)
+
+        if HAS_REAL_DISCORD:
+            prev_enabled = core._V2_COLLAPSIBLE_API_ENABLED
+            prev_until = core._V2_COLLAPSIBLE_DISABLED_UNTIL
+            core._V2_COLLAPSIBLE_API_ENABLED = True
+            core._V2_COLLAPSIBLE_DISABLED_UNTIL = 0.0
+            try:
+                bp_comps = bp_view.to_components()
+                self.assertTrue(core.has_v2_collapsible(bp_comps))
+                self.assertLessEqual(core._count_v2_components(bp_comps), 40)
+                bp_view._v2_collapsible_disabled = True
+                self.assertFalse(core.has_v2_collapsible(bp_view.to_components()))
+
+                pc_comps = pc_view.to_components()
+                self.assertTrue(core.has_v2_collapsible(pc_comps))
+                self.assertLessEqual(core._count_v2_components(pc_comps), 40)
+                pc_view._v2_collapsible_disabled = True
+                self.assertFalse(core.has_v2_collapsible(pc_view.to_components()))
+
+                mixed_emb = discord.Embed(
+                    title="📊 통합 현황",
+                    description=(
+                        "상단 핵심 요약입니다.\n\n"
+                        "### 1. 진행 현황\n" + ("진행 내역 상세 데이터 " * 8) + "\n\n"
+                        "### 2. 예정 일정\n" + ("예정 일정 상세 데이터 " * 8)
+                    ),
+                )
+                mixed_emb.add_field(name="📌 추가 안내", value="상세 확인 후 버튼을 눌러 주세요.")
+                v2_mixed = core.build_v2_components_from_payload([mixed_emb], collapsible_mode="all")
+                self.assertTrue(core.has_v2_collapsible(v2_mixed))
+                self.assertLessEqual(core._count_v2_components(v2_mixed), 40)
+
+                short_emb = discord.Embed(title="간단 카드", description="요약")
+                short_emb.add_field(name="항목 A", value="값 A")
+                short_emb.add_field(name="항목 B", value="값 B")
+                v2_short = core.build_v2_components_from_payload([short_emb])
+                self.assertFalse(core.has_v2_collapsible(v2_short))
+            finally:
+                core._V2_COLLAPSIBLE_API_ENABLED = prev_enabled
+                core._V2_COLLAPSIBLE_DISABLED_UNTIL = prev_until
+
+        # 4) core.py 혼합 description+fields 및 SafeLayoutView._apply_layout_collapsibles 존재 검증
+        core_src = (BASE_DIR / "core.py").read_text(encoding="utf-8")
+        self.assertIn("def _apply_layout_collapsibles(", core_src)
+        self.assertIn("len(parsed_fields) <= 2", core_src)
+
+        # 4) 전 cogs/*.py 정적 검증: 모든 SafeLayoutView Collapsible 지원 + 원시 .send/.edit 우회 0건 + 다중 필드 SafeView 누락 0건
+        import re
+        layout_pat = re.compile(
+            r'\.(?:send|edit)\([^)]*view\s*=\s*(?:TicketPanelV2View|TicketWelcomeV2View|TicketCloseSummaryV2View|AnnouncementV2View|SuggestionResultV2View|ReactionRolePanelV2View|ForumBoardPanelV2View|ForumPostControlV2View|v2_view|p_view|welcome_v2|close_v2|board_v2|post_v2)'
+        )
+        for p in sorted((BASE_DIR / "cogs").glob("*.py")):
+            src = p.read_text(encoding="utf-8")
+            for idx, line in enumerate(src.splitlines(), 1):
+                if layout_pat.search(line) and not any(
+                    ok in line for ok in ("core.send_v2", "core.edit_v2", "safe_edit_response", "safe_send_response")
+                ):
+                    self.fail(f"{p.name}:{idx} bypasses V2 routing for SafeLayoutView: {line.strip()}")
+            tree = ast.parse(src, filename=str(p))
+            for node in tree.body:
+                if not isinstance(node, ast.ClassDef):
+                    continue
+                bases = [ast.unparse(b) for b in node.bases]
+                seg = ast.get_source_segment(src, node) or ""
+                if any("SafeLayoutView" in b for b in bases):
+                    self.assertTrue(
+                        "_v2_layout_collapsibles" in seg or "build_v2_collapsible" in seg,
+                        f"{p.name}:{node.name} SafeLayoutView missing V2 Collapsible support",
+                    )
+                if any("SafeView" in b for b in bases) and seg.count("add_field(") >= 3:
+                    self.assertIn(
+                        "_v2_collapsible_mode",
+                        seg,
+                        f"{p.name}:{node.name} multi-field SafeView missing _v2_collapsible_mode",
+                    )
 
 
 if __name__ == "__main__":

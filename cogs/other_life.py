@@ -1239,6 +1239,8 @@ class OtherLifeChronicleView(core.SafeView):
 # ==========================================
 class OtherLifeRankingView(core.SafeView):
     _v2_hero_cta = ("btn_play",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0):
         super().__init__(timeout=300)
         self.user = user
@@ -1299,6 +1301,8 @@ class OtherLifeRankingView(core.SafeView):
 # ==========================================
 class OtherLifeGameView(core.SafeView):
     _v2_hero_cta = ("start_life", "quick_new_life", "resume_life", "quiet_year")
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'groups': (

@@ -919,6 +919,8 @@ class GenshinInventorySearchModal(core.SafeModal, title="🔍 원신 보관함 �
 
 class GenshinInventoryView(core.SafeView):
     _v2_hero_cta = ('search',)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 2,
@@ -1251,6 +1253,8 @@ class GenshinInventoryView(core.SafeView):
 
 class GenshinItemDetailView(core.SafeView):
     _v2_hero_cta = ('lvup',)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 0,
@@ -1536,6 +1540,8 @@ class GenshinPokedexSearchModal(core.SafeModal, title="🔍 원신 도감 이름
 class GenshinPokedexView(core.SafeView):
     _v2_hero_cta = ("search",)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(
         self,
         guild_id: int = 0,
@@ -1848,6 +1854,8 @@ class GenshinPokedexView(core.SafeView):
 
 
 class GenshinShopView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, guild_id: int = 0, user: discord.User | None = None, parent_gacha_view=None):
         super().__init__(timeout=300)
         self.guild_id = guild_id
@@ -2171,6 +2179,8 @@ class GenshinPartyView(core.SafeView):
 class GenshinRankingView(core.SafeView):
     _v2_hero_cta = ("norosi:GenshinRankingView:tab_ranking",)
     _v2_overflow_mode = "none"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
 
     def __init__(self, guild_id: int = 0, mode: str = "ranking"):
         super().__init__(timeout=300)
@@ -2312,6 +2322,8 @@ _GENSHIN_RATE_BTN_LABELS = {
 
 
 class GenshinRateView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, banner_key: str = "char1"):
         super().__init__(timeout=600)
         self.banner_key = banner_key

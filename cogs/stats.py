@@ -2127,6 +2127,8 @@ class RecruitEditModal(core.SafeModal, title="✏️ 파티 모집 정보 수정
 
 class RecruitLobbyView(core.SafeView):
     _v2_hero_cta = ('join_btn',)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 0,
@@ -6690,6 +6692,7 @@ class SuggestionResultV2View(core.SafeLayoutView):
         sugg_title = str(rec.get("title") or "건의")[:100]
         sugg_body = str(rec.get("content") or "-")[:1000]
 
+        summary_md = f"**내용 요약**\n>>> {sugg_body}"
         items: List[discord.ui.Item] = [
             discord.ui.TextDisplay(
                 f"## {cat_meta.get('emoji', '📝')} 건의 접수 완료 — {sugg_title}\n"
@@ -6698,8 +6701,19 @@ class SuggestionResultV2View(core.SafeLayoutView):
                 f"• **회신 방식:** {reply_txt}"
             ),
             discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small),
-            discord.ui.TextDisplay(f"**내용 요약**\n>>> {sugg_body}"),
+            discord.ui.TextDisplay(summary_md),
         ]
+        sugg_coll_rules: List[dict] = []
+        if len(sugg_body) >= 320 or sugg_body.count("\n") >= 7:
+            sugg_coll_rules.append({
+                "match_content": summary_md,
+                "items": [{
+                    "label": "📝 건의 내용 요약",
+                    "description": core.summarize_v2_collapsible_description(sugg_body, max_len=80),
+                    "expanded": False,
+                    "components": [{"type": 10, "content": summary_md}],
+                }],
+            })
         media_url = rec.get("attachment_url")
         att_name = str(rec.get("attachment_name") or "첨부 파일")
         if isinstance(media_url, str) and media_url.startswith("https://"):
@@ -6713,6 +6727,8 @@ class SuggestionResultV2View(core.SafeLayoutView):
         items.append(discord.ui.TextDisplay("-# 운영진이 확인 후 안내해 드릴게요. 소중한 의견 감사합니다!"))
 
         super().__init__(timeout=None)
+        if sugg_coll_rules:
+            self._v2_layout_collapsibles = sugg_coll_rules
         self.add_item(discord.ui.Container(*items, accent_color=0x38BDF8))
 
 
@@ -6873,11 +6889,13 @@ class SuggestionSubmitModal(core.SafeModal):
             reply_email=norm_email,
             reply_method=reply_method,
         )
-        await interaction.followup.send(view=SuggestionResultV2View(entry), ephemeral=True)
+        await core.send_v2(interaction.followup, view=SuggestionResultV2View(entry), ephemeral=True, wait=True)
 
 
 class SuggestionTypeSelectView(core.SafeView):
     _v2_hero_cta = ("public_btn",)
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(
         self,
         bot=None,

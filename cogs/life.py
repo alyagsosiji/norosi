@@ -221,7 +221,8 @@ class FarmPlantSelect(discord.ui.Select):
 
 
 class FarmView(core.SafeView):
-    _v2_collapsible_mode = "auto"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(self, user: Optional[discord.abc.User] = None, guild_id: int = 0, overview: Optional[Dict[str, Any]] = None):
         super().__init__(timeout=300)
         self.user = user
@@ -409,6 +410,8 @@ class FarmView(core.SafeView):
 # 2. 서버 공동 농장 View
 # ==========================================
 class CommunityFarmView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 1,
@@ -599,7 +602,8 @@ class PetSelect(discord.ui.Select):
 
 
 class PetCareView(core.SafeView):
-    _v2_collapsible_mode = "auto"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     def __init__(
         self,
         user: Optional[discord.abc.User] = None,
@@ -835,7 +839,8 @@ class EatDishSelect(discord.ui.Select):
 
 
 class CookingView(core.SafeView):
-    _v2_collapsible_mode = "auto"
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_hero_cta = ("norosi:CookingView:toggle_auto_eat",)
     def __init__(
         self,
@@ -963,6 +968,8 @@ class CookingView(core.SafeView):
 # 5. 생활 통합 대시보드 View
 # ==========================================
 class LifeDashboardView(core.SafeView):
+    _v2_collapsible_mode = "all"
+    _v2_collapsible_keep_open = 1
     _v2_overflow_menus = (
         {
             'row': 0,
