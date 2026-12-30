@@ -3812,6 +3812,82 @@ async def _fetch_member_avatar_bytes(member: discord.abc.User) -> Optional[bytes
         return None
 
 
+_BANNER_EMOJI_BYTES_CACHE: dict[str, Optional[bytes]] = {}
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+async def _fetch_banner_emoji_images(texts: list[str]) -> dict[str, bytes]:
+    """배너 텍스트에 포함된 커스텀/유니코드 이모지 PNG를 캐시·병렬 다운로드합니다."""
+    try:
+        targets = community_core.extract_banner_emoji_fetch_targets(texts, max_items=24)
+    except Exception:
+        return {}
+    if not targets:
+        return {}
+
+    result: dict[str, bytes] = {}
+    missing: list[tuple[str, list[str]]] = []
+    for ckey, urls in targets:
+        if ckey in _BANNER_EMOJI_BYTES_CACHE:
+            cached = _BANNER_EMOJI_BYTES_CACHE[ckey]
+            if cached:
+                result[ckey] = cached
+        else:
+            missing.append((ckey, urls))
+
+    if not missing:
+        return result
+
+    try:
+        import aiohttp
+    except Exception:
+        return result
+
+    async def _download_one(session: Any, ckey: str, urls: list[str]) -> tuple[str, Optional[bytes]]:
+        for url in urls:
+            try:
+                async with session.get(url) as resp:
+                    if resp.status != 200:
+                        continue
+                    cl = resp.content_length
+                    if cl is not None and cl > 65536:
+                        continue
+                    buf = bytearray()
+                    too_big = False
+                    async for chunk in resp.content.iter_chunked(8192):
+                        buf.extend(chunk)
+                        if len(buf) > 65536:
+                            too_big = True
+                            break
+                    if too_big or not buf.startswith(_PNG_SIG):
+                        continue
+                    return ckey, bytes(buf)
+            except Exception:
+                continue
+        return ckey, None
+
+    try:
+        timeout = aiohttp.ClientTimeout(total=2.5)
+        connector = aiohttp.TCPConnector(limit=8)
+        async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+            fetched = await asyncio.gather(
+                *(_download_one(session, ckey, urls) for ckey, urls in missing),
+                return_exceptions=True,
+            )
+        for item in fetched:
+            if not isinstance(item, tuple) or len(item) != 2:
+                continue
+            ckey, raw_png = item
+            if len(_BANNER_EMOJI_BYTES_CACHE) >= 512:
+                _BANNER_EMOJI_BYTES_CACHE.pop(next(iter(_BANNER_EMOJI_BYTES_CACHE)), None)
+            _BANNER_EMOJI_BYTES_CACHE[ckey] = raw_png
+            if raw_png:
+                result[ckey] = raw_png
+    except Exception:
+        pass
+    return result
+
+
 def _resolve_welcome_member_names(guild: Optional[discord.Guild], member: Any) -> tuple[str, str]:
     """서버 닉네임(nick) > 글로벌 이름 > display_name > 아이디(name) 우선순위로 표시 이름과 폴백 아이디를 반환합니다."""
     src = member
@@ -4419,10 +4495,15 @@ class WelcomeConfigView(core.SafeView):
         guild = interaction.guild
         member = interaction.user
         u_name, u_fallback = _resolve_welcome_member_names(guild, member)
-        av_bytes = await _fetch_member_avatar_bytes(member)
         m_count = int(getattr(guild, "member_count", 0) or len(getattr(guild, "members", []) or []) or 1)
         file_obj = None
         if self.cfg.get("banner_enabled", True):
+            w_sub = str(self.cfg.get("welcome_card_subtitle") or self.cfg.get("banner_subtitle") or "")
+            w_badge = str(self.cfg.get("welcome_card_badge") or "")
+            av_bytes, emoji_images = await asyncio.gather(
+                _fetch_member_avatar_bytes(member),
+                _fetch_banner_emoji_images([guild.name, u_name, u_fallback, w_badge, w_sub]),
+            )
             png_bytes = await asyncio.to_thread(
                 community_core.render_welcome_banner_png,
                 guild.name,
@@ -4431,9 +4512,10 @@ class WelcomeConfigView(core.SafeView):
                 av_bytes,
                 is_goodbye=False,
                 accent_hex=str(self.cfg.get("accent_color") or "#5865F2"),
-                subtitle=str(self.cfg.get("welcome_card_subtitle") or self.cfg.get("banner_subtitle") or ""),
-                badge_text=str(self.cfg.get("welcome_card_badge") or ""),
+                subtitle=w_sub,
+                badge_text=w_badge,
                 fallback_name=u_fallback,
+                emoji_images=emoji_images,
             )
             if png_bytes:
                 import io
@@ -4459,10 +4541,16 @@ class WelcomeConfigView(core.SafeView):
         guild = interaction.guild
         member = interaction.user
         u_name, u_fallback = _resolve_welcome_member_names(guild, member)
-        av_bytes = await _fetch_member_avatar_bytes(member)
         m_count = int(getattr(guild, "member_count", 0) or len(getattr(guild, "members", []) or []) or 1)
         file_obj = None
         if self.cfg.get("banner_enabled", True):
+            w_sub = str(self.cfg.get("welcome_card_subtitle") or self.cfg.get("banner_subtitle") or "")
+            g_sub = str(self.cfg.get("goodbye_card_subtitle") or "")
+            g_badge = str(self.cfg.get("goodbye_card_badge") or "")
+            av_bytes, emoji_images = await asyncio.gather(
+                _fetch_member_avatar_bytes(member),
+                _fetch_banner_emoji_images([guild.name, u_name, u_fallback, g_badge, g_sub, w_sub]),
+            )
             png_bytes = await asyncio.to_thread(
                 community_core.render_welcome_banner_png,
                 guild.name,
@@ -4471,10 +4559,11 @@ class WelcomeConfigView(core.SafeView):
                 av_bytes,
                 is_goodbye=True,
                 accent_hex="#ED4245",
-                subtitle=str(self.cfg.get("welcome_card_subtitle") or self.cfg.get("banner_subtitle") or ""),
-                goodbye_subtitle=str(self.cfg.get("goodbye_card_subtitle") or ""),
-                badge_text=str(self.cfg.get("goodbye_card_badge") or ""),
+                subtitle=w_sub,
+                goodbye_subtitle=g_sub,
+                badge_text=g_badge,
                 fallback_name=u_fallback,
+                emoji_images=emoji_images,
             )
             if png_bytes:
                 import io
@@ -7080,8 +7169,13 @@ class CommunityCog(commands.Cog):
         file_obj = None
         if w_cfg.get("banner_enabled", True):
             u_name, u_fallback = _resolve_welcome_member_names(guild, member)
-            av_bytes = await _fetch_member_avatar_bytes(member)
             m_count = int(getattr(guild, "member_count", 0) or len(getattr(guild, "members", []) or []) or 1)
+            w_sub = str(w_cfg.get("welcome_card_subtitle") or w_cfg.get("banner_subtitle") or "")
+            w_badge = str(w_cfg.get("welcome_card_badge") or "")
+            av_bytes, emoji_images = await asyncio.gather(
+                _fetch_member_avatar_bytes(member),
+                _fetch_banner_emoji_images([guild.name, u_name, u_fallback, w_badge, w_sub]),
+            )
             png_bytes = await asyncio.to_thread(
                 community_core.render_welcome_banner_png,
                 guild.name,
@@ -7090,9 +7184,10 @@ class CommunityCog(commands.Cog):
                 av_bytes,
                 is_goodbye=False,
                 accent_hex=str(w_cfg.get("accent_color") or "#5865F2"),
-                subtitle=str(w_cfg.get("welcome_card_subtitle") or w_cfg.get("banner_subtitle") or ""),
-                badge_text=str(w_cfg.get("welcome_card_badge") or ""),
+                subtitle=w_sub,
+                badge_text=w_badge,
                 fallback_name=u_fallback,
+                emoji_images=emoji_images,
             )
             if png_bytes:
                 import io
@@ -7133,8 +7228,14 @@ class CommunityCog(commands.Cog):
         file_obj = None
         if w_cfg.get("banner_enabled", True):
             u_name, u_fallback = _resolve_welcome_member_names(guild, member)
-            av_bytes = await _fetch_member_avatar_bytes(member)
             m_count = int(getattr(guild, "member_count", 0) or len(getattr(guild, "members", []) or []) or 1)
+            w_sub = str(w_cfg.get("welcome_card_subtitle") or w_cfg.get("banner_subtitle") or "")
+            g_sub = str(w_cfg.get("goodbye_card_subtitle") or "")
+            g_badge = str(w_cfg.get("goodbye_card_badge") or "")
+            av_bytes, emoji_images = await asyncio.gather(
+                _fetch_member_avatar_bytes(member),
+                _fetch_banner_emoji_images([guild.name, u_name, u_fallback, g_badge, g_sub, w_sub]),
+            )
             png_bytes = await asyncio.to_thread(
                 community_core.render_welcome_banner_png,
                 guild.name,
@@ -7143,10 +7244,11 @@ class CommunityCog(commands.Cog):
                 av_bytes,
                 is_goodbye=True,
                 accent_hex=str(w_cfg.get("accent_color") or "#5865F2"),
-                subtitle=str(w_cfg.get("welcome_card_subtitle") or w_cfg.get("banner_subtitle") or ""),
-                goodbye_subtitle=str(w_cfg.get("goodbye_card_subtitle") or ""),
-                badge_text=str(w_cfg.get("goodbye_card_badge") or ""),
+                subtitle=w_sub,
+                goodbye_subtitle=g_sub,
+                badge_text=g_badge,
                 fallback_name=u_fallback,
+                emoji_images=emoji_images,
             )
             if png_bytes:
                 import io
