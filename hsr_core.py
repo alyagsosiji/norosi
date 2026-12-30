@@ -940,11 +940,14 @@ def load_hsr_kr_db(force_refresh: bool = False) -> tuple[list[dict], list[dict]]
                     pass
                 return HSR_CHARS, HSR_LIGHT_CONES
 
+        retry_ts = time.time() - HSR_CACHE_TTL + 300.0
         if HSR_CHARS and HSR_LIGHT_CONES:
+            retry_relics = HSR_RELICS if HSR_RELICS else _normalize_fallback()[2]
+            _set_db_state(HSR_CHARS, HSR_LIGHT_CONES, retry_ts, retry_relics)
             return HSR_CHARS, HSR_LIGHT_CONES
 
         fb_c, fb_l, fb_r = _normalize_fallback()
-        _set_db_state(fb_c, fb_l, now - HSR_CACHE_TTL + 300.0, fb_r)
+        _set_db_state(fb_c, fb_l, retry_ts, fb_r)
         return HSR_CHARS, HSR_LIGHT_CONES
 
 
@@ -1066,6 +1069,32 @@ def _compress_hsr_if_needed(raw_bytes: bytes, base_name: str, is_splash: bool) -
         return raw_bytes, f"{base_name}.png"
 
 
+_MAX_HSR_IMAGE_BYTES = 12 * 1024 * 1024
+
+
+def _is_valid_image_response(resp: Any, min_bytes: int, max_bytes: int = _MAX_HSR_IMAGE_BYTES) -> bool:
+    """HTTP 200 이미지 응답 여부(Content-Type 및 크기 상·하한)를 검증해 HTML 오류 페이지 캐시 오염을 방지합니다."""
+    if getattr(resp, "status_code", None) != 200:
+        return False
+    content = getattr(resp, "content", None)
+    if not isinstance(content, (bytes, bytearray)):
+        return False
+    size = len(content)
+    if size <= min_bytes or size > max_bytes:
+        return False
+    headers = getattr(resp, "headers", None) or {}
+    raw_ctype = ""
+    if hasattr(headers, "items"):
+        for k, v in headers.items():
+            if str(k).lower() == "content-type":
+                raw_ctype = str(v or "")
+                break
+    ctype = raw_ctype.split(";", 1)[0].strip().lower()
+    if not ctype:
+        return True
+    return ctype.startswith("image/") or ctype in ("application/octet-stream", "binary/octet-stream")
+
+
 def fetch_hsr_item_image_bytes(item: dict, splash: bool = True) -> tuple[bytes | None, str]:
     cache_key = f"{'sp' if splash else 'ic'}:{item.get('kind')}:{item.get('id')}"
     base_n = f"hsr_{item.get('kind')}_{item.get('id')}"
@@ -1085,7 +1114,7 @@ def fetch_hsr_item_image_bytes(item: dict, splash: bool = True) -> tuple[bytes |
     for url in urls:
         try:
             r = sess.get(url, timeout=10)
-            if r.status_code == 200 and len(r.content) > 512:
+            if _is_valid_image_response(r, min_bytes=512):
                 raw_bytes = r.content
                 break
         except Exception:
@@ -1116,7 +1145,7 @@ def fetch_hsr_thumb_bytes(item: dict) -> bytes | None:
     for url in urls:
         try:
             r = sess.get(url, timeout=8)
-            if r.status_code == 200 and len(r.content) > 512:
+            if _is_valid_image_response(r, min_bytes=512):
                 raw = r.content
                 break
         except Exception:
@@ -1274,13 +1303,16 @@ def build_hsr_10pull_grid_bytes(drawn: list[dict], banner_key: str = "char1", he
             try:
                 with Image.open(io.BytesIO(tb)) as _raw_art:
                     art = _raw_art.convert("RGBA")
-                pad_art = 8 if kind in ("lc", "relic") else 4
-                max_aw = card_w - pad_art * 2
-                max_ah = img_area_h - 12
-                art.thumbnail((max_aw, max_ah), Image.Resampling.LANCZOS)
-                ax = (card_w - art.width) // 2
-                ay = (img_area_h - art.height) // 2 + 4
-                card_im.alpha_composite(art, (ax, ay))
+                try:
+                    pad_art = 8 if kind in ("lc", "relic") else 4
+                    max_aw = card_w - pad_art * 2
+                    max_ah = img_area_h - 12
+                    art.thumbnail((max_aw, max_ah), Image.Resampling.LANCZOS)
+                    ax = (card_w - art.width) // 2
+                    ay = (img_area_h - art.height) // 2 + 4
+                    card_im.alpha_composite(art, (ax, ay))
+                finally:
+                    art.close()
             except Exception:
                 pass
 

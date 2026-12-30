@@ -2,6 +2,7 @@ import os
 import re
 import copy
 import time
+import shlex
 import random
 import asyncio
 import queue
@@ -1246,9 +1247,9 @@ def _build_ffmpeg_audio_options(
     """배속·음향 프리셋·탐색 시점(seek)을 안전하게 조합한 FFmpeg 옵션을 생성합니다."""
     before_parts = ["-reconnect 1", "-reconnect_streamed 1", "-reconnect_delay_max 5", "-nostdin"]
     if user_agent:
-        safe_ua = str(user_agent).replace('"', "").replace("\r", "").replace("\n", "").strip()
+        safe_ua = str(user_agent).replace("\r", "").replace("\n", "").replace("\x00", "").strip()
         if safe_ua:
-            before_parts.append(f'-user_agent "{safe_ua}"')
+            before_parts.append(f"-user_agent {shlex.quote(safe_ua)}")
     clean_seek = max(0, int(seek_sec or 0))
     if clean_seek > 0:
         before_parts.append(f"-ss {clean_seek}")
@@ -2393,7 +2394,7 @@ class GuildVoicePlaylistPlayer:
         # 1순위: FFmpeg PCM 오디오 + 5초 무지연 사전 버퍼링 + 실시간 볼륨 조절기 (디스코드 권장 최고음질)
         # 2순위: FFmpegOpusAudio 폴백
         stream_url_str = str(stream_meta.get("stream_url") or "")
-        if not core.is_safe_external_url(stream_url_str):
+        if not await asyncio.to_thread(core.is_safe_external_url, stream_url_str):
             raise RuntimeError("안전하지 않은 오디오 스트림 URL이 차단되었습니다.")
         try:
             raw_audio = discord.FFmpegPCMAudio(
@@ -7240,7 +7241,7 @@ class MusicCog(commands.Cog):
             await core.safe_send_response(interaction, "❌ 서버 관리 권한(`서버 관리`)이 있는 유저만 음악 추천 설정을 변경할 수 있습니다.", ephemeral=True)
             return
 
-        if 플레이리스트링크 and not _is_allowed_music_playlist_url(플레이리스트링크):
+        if 플레이리스트링크 and not await asyncio.to_thread(_is_allowed_music_playlist_url, 플레이리스트링크):
             await core.safe_send_response(
                 interaction,
                 content="❌ 플레이리스트 링크는 **YouTube, Spotify** 또는 **SoundCloud** 주소여야 합니다.",
