@@ -32,11 +32,23 @@ function toSafeNum(val) {
 
 function isLoopbackRequest(req) {
   const headers = (req && req.headers) || {};
-  for (const hdr of ["x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip"]) {
-    const raw = String(headers[hdr] || "").trim();
-    if (raw) {
-      const first = raw.split(",")[0].trim().toLowerCase();
-      if (!LOOPBACK_ADDRS.has(first)) return false;
+  const proxyHeaders = new Set([
+    "x-forwarded-for",
+    "forwarded",
+    "cf-connecting-ip",
+    "x-real-ip",
+    "true-client-ip",
+  ]);
+  for (const [key, val] of Object.entries(headers)) {
+    if (!proxyHeaders.has(String(key || "").trim().toLowerCase())) continue;
+    const values = Array.isArray(val) ? val : [val];
+    for (const item of values) {
+      const raw = String(item || "").trim();
+      if (!raw) continue;
+      const hops = raw.split(",").map((part) => part.trim().toLowerCase());
+      if (!hops.length || hops.some((hop) => !hop || !LOOPBACK_ADDRS.has(hop))) {
+        return false;
+      }
     }
   }
   const remote = req && req.socket ? req.socket.remoteAddress : "";

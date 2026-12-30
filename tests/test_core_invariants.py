@@ -7658,7 +7658,7 @@ class TestFishingBanners(unittest.TestCase):
                 inter = types.SimpleNamespace(
                     guild=guild,
                     guild_id=100,
-                    user=types.SimpleNamespace(id=101, display_name="관리자"),
+                    user=types.SimpleNamespace(id=101, display_name="관리자", guild_permissions=discord.Permissions(administrator=True)),
                     response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
                     followup=types.SimpleNamespace(send=AsyncMock()),
                 )
@@ -8580,7 +8580,7 @@ class TestFishingBanners(unittest.TestCase):
                 inter_lbl = types.SimpleNamespace(
                     guild=guild,
                     guild_id=100,
-                    user=types.SimpleNamespace(id=101, display_name="관리자"),
+                    user=types.SimpleNamespace(id=101, display_name="관리자", guild_permissions=discord.Permissions(administrator=True)),
                     response=types.SimpleNamespace(is_done=lambda: False, defer=AsyncMock(), send_message=AsyncMock()),
                     followup=types.SimpleNamespace(send=AsyncMock()),
                 )
@@ -13207,7 +13207,7 @@ class TestFullCodebaseAuditRemediations(unittest.TestCase):
             self.assertEqual(pv_p2.btn_open_ticket.custom_id, f"norosi:TicketPanelView:open_ticket:{p2['id']}")
 
             # 6) SafeView reconstruction in guild & DM contexts + delete protection
-            sample_user = types.SimpleNamespace(id=101, display_name="관리자", name="admin", mention="<@101>")
+            sample_user = types.SimpleNamespace(id=101, display_name="관리자", name="admin", mention="<@101>", guild_permissions=discord.Permissions(administrator=True))
             sample_guild = types.SimpleNamespace(id=100, name="테스트서버", icon=None, get_channel=lambda _cid: None, get_role=lambda _rid: None)
             inter_guild = types.SimpleNamespace(user=sample_user, guild=sample_guild, guild_id=100, channel=None, channel_id=0, client=MagicMock(), message=None, data={})
             inter_dm = types.SimpleNamespace(user=sample_user, guild=None, guild_id=None, channel=None, channel_id=0, client=MagicMock(), message=None, data={})

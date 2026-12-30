@@ -346,7 +346,7 @@ def update_ticket_panel(
     guild_id: int | str,
     panel_id: Optional[str] = None,
     **updates,
-) -> Dict[str, Any]:
+) -> Optional[Dict[str, Any]]:
     g_key = str(guild_id or 0)
     with core._DATA_LOCK:
         data = core.load_data()
@@ -354,7 +354,9 @@ def update_ticket_panel(
         counter, panels, _ = _load_guild_ticket_bundle(g_key, data=data)
         norm_pid = normalize_panel_id(panel_id)
         if norm_pid not in panels:
-            norm_pid = DEFAULT_TICKET_PANEL_ID
+            if norm_pid != DEFAULT_TICKET_PANEL_ID:
+                return None
+            panels[DEFAULT_TICKET_PANEL_ID] = _normalize_panel_dict(DEFAULT_TICKET_PANEL_ID, {}, counter=counter)
         cur = copy.deepcopy(panels[norm_pid])
         for k, v in updates.items():
             if k == "counter":
@@ -399,7 +401,7 @@ def update_ticket_config(
     guild_id: int | str,
     panel_id: Optional[str] = None,
     **updates,
-) -> Dict[str, Any]:
+) -> Optional[Dict[str, Any]]:
     return update_ticket_panel(guild_id, panel_id=panel_id, **updates)
 
 

@@ -574,6 +574,8 @@ def water_partner_farm(guild_id: int, user_id: int, user_name: str = "유저") -
             return False, "❌ 올바른 파트너가 등록되어 있지 않습니다."
 
         p_prof = core.ensure_user_profile(data, p_uid, f"파트너({p_uid})")
+        if str(p_prof.get("partner_id") or "").strip() != str(user_id):
+            return False, "💔 상대방과의 상호 파트너 연결이 확인되지 않습니다. `/파트너`에서 연결 상태를 다시 확인해 주세요."
         p_name = p_prof.get("name") or f"<@{p_uid}>"
         rb["last_partner_water_date"] = today
 
@@ -595,24 +597,32 @@ def water_partner_farm(guild_id: int, user_id: int, user_name: str = "유저") -
             watered_cnt += 1
         w_ok = watered_cnt > 0
 
-        # 우정 보너스 지급 (양쪽 모두, 단일 락/단일 저장으로 원자성 보장)
+        # 우정 보너스 지급 (양쪽 모두, 단 파트너 수신 보너스는 1일 1회 상한 적용해 파트너 재등록 어뷰징 차단)
         fu_me = fishing_core.ensure_fishing_user(data, guild_id, user_id, user_name)
         fu_pt = fishing_core.ensure_fishing_user(data, guild_id, p_uid, p_name)
+        p_rb = _ensure_routine_bucket(p_prof)
+        partner_got_bonus = p_rb.get("last_partner_water_received_date") != today
 
         prof["crystals"] = int(prof.get("crystals", 0) or 0) + PARTNER_WATER_BONUS_CRYSTALS
         fu_me["gold"] = int(fu_me.get("gold", 0) or 0) + PARTNER_WATER_BONUS_GOLD
-        p_prof["crystals"] = int(p_prof.get("crystals", 0) or 0) + PARTNER_WATER_BONUS_CRYSTALS
-        fu_pt["gold"] = int(fu_pt.get("gold", 0) or 0) + PARTNER_WATER_BONUS_GOLD
+        if partner_got_bonus:
+            p_rb["last_partner_water_received_date"] = today
+            p_prof["crystals"] = int(p_prof.get("crystals", 0) or 0) + PARTNER_WATER_BONUS_CRYSTALS
+            fu_pt["gold"] = int(fu_pt.get("gold", 0) or 0) + PARTNER_WATER_BONUS_GOLD
         prof["last_fish_life_date"] = today
 
         record_weekly_activity(data, user_id, user_name, "partner_water", 1)
         core.save_data(data)
 
     water_note = "파트너의 성장 중인 밭에 물을 주었습니다!" if w_ok else "파트너의 농장을 응원 방문했습니다! *(현재 물이 필요한 작물은 없었지만 우정 보너스가 지급됩니다)*"
-    return True, (
-        f"💑 **{water_note}**\n"
-        f"• 나 & <@{p_uid}> 모두 우정 보너스 **`+{PARTNER_WATER_BONUS_CRYSTALS}💎` · `+{PARTNER_WATER_BONUS_GOLD}🪙`** 획득!"
-    )
+    if partner_got_bonus:
+        bonus_line = f"• 나 & <@{p_uid}> 모두 우정 보너스 **`+{PARTNER_WATER_BONUS_CRYSTALS}💎` · `+{PARTNER_WATER_BONUS_GOLD}🪙`** 획득!"
+    else:
+        bonus_line = (
+            f"• 나 우정 보너스 **`+{PARTNER_WATER_BONUS_CRYSTALS}💎` · `+{PARTNER_WATER_BONUS_GOLD}🪙`** 획득! "
+            f"*(<@{p_uid}>님은 오늘 파트너 물주기 수령 한도에 도달해 중복 지급이 제외되었습니다)*"
+        )
+    return True, f"💑 **{water_note}**\n{bonus_line}"
 
 
 # ==========================================
