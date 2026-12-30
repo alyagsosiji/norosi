@@ -29,17 +29,18 @@ def _ensure_discord_available() -> bool:
     abc_mod = types.ModuleType("discord.abc")
 
     class HTTPException(Exception):
-        def __init__(self, status: int = 400, msg: str = "http error"):
+        def __init__(self, response=400, msg: str = "http error"):
             super().__init__(msg)
-            self.status = status
+            self.response = response
+            self.status = response if isinstance(response, int) else int(getattr(response, "status", 400))
 
     class Forbidden(HTTPException):
-        def __init__(self, msg: str = "forbidden"):
-            super().__init__(403, msg)
+        def __init__(self, response=403, msg: str = "forbidden"):
+            super().__init__(response, msg)
 
     class NotFound(HTTPException):
-        def __init__(self, msg: str = "not found"):
-            super().__init__(404, msg)
+        def __init__(self, response=404, msg: str = "not found"):
+            super().__init__(response, msg)
 
     class ButtonStyle:
         primary = 1
@@ -158,9 +159,13 @@ def _ensure_discord_available() -> bool:
 
     class Select(_BaseComp):
         def __init__(self, **kwargs):
+            self._values = list(kwargs.pop("values", []))
             kwargs.setdefault("options", [])
-            kwargs.setdefault("values", [])
             super().__init__(**kwargs)
+
+        @property
+        def values(self):
+            return self._values
 
     class ChannelSelect(Select):
         pass
@@ -170,13 +175,21 @@ def _ensure_discord_available() -> bool:
 
     class TextInput(_BaseComp):
         def __init__(self, **kwargs):
-            kwargs.setdefault("value", kwargs.get("default", ""))
+            self._value = kwargs.pop("value", kwargs.get("default", ""))
             super().__init__(**kwargs)
+
+        @property
+        def value(self):
+            return self._value
 
     class FileUpload(_BaseComp):
         def __init__(self, **kwargs):
-            kwargs.setdefault("values", [])
+            self._values = list(kwargs.pop("values", []))
             super().__init__(**kwargs)
+
+        @property
+        def values(self):
+            return self._values
 
     class Label(_BaseComp):
         def __init__(self, *, text="", description=None, component=None):
@@ -713,7 +726,10 @@ class TestForumCogFlowsAndInvariants(unittest.TestCase):
                 dur = kwargs.get("auto_archive_duration")
                 attempts.append(dur)
                 if dur in (10080, 4320):
-                    raise discord.HTTPException(400, "boost required")
+                    raise discord.HTTPException(
+                        types.SimpleNamespace(status=400, reason="Bad Request"),
+                        "boost required",
+                    )
                 return thread
 
             starter_msg = MagicMock()
@@ -757,11 +773,11 @@ class TestForumCogFlowsAndInvariants(unittest.TestCase):
             inter.response = MagicMock(is_done=MagicMock(return_value=False))
 
             modal = forum_cog.ForumCreatePostModal(board, is_mod=False)
-            modal.post_title.value = "스레드 포럼 테스트 글"
-            modal.post_body.value = "본문 내용입니다 @everyone"
+            modal.post_title._value = "스레드 포럼 테스트 글"
+            modal.post_body._value = "본문 내용입니다 @everyone"
             if modal.tag_select is not None:
-                modal.tag_select.values = [board["tags"][0]["id"]]
-            modal.attachments_upload.values = []
+                modal.tag_select._values = [board["tags"][0]["id"]]
+            modal.attachments_upload._values = []
 
             with patch.object(core, "safe_defer", new=AsyncMock()):
                 await modal.on_submit(inter)

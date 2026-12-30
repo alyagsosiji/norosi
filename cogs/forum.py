@@ -572,6 +572,12 @@ async def sync_post_displays(
 
 class ForumCreatePostModal(core.SafeModal, title="📝 새 포럼 게시글 작성"):
     _modal_intro = "제목과 본문을 입력하면 전용 스레드 게시글이 즉시 생성됩니다."
+    _modal_field_descriptions = {
+        "tag_select": "게시글 성격에 맞는 분류 태그를 최대 3개까지 선택하세요.",
+        "post_title": "핵심 내용이 한눈에 드러나는 게시글 제목을 입력하세요.",
+        "post_body": "질문·정보·건의 내용을 자세히 작성해 주세요.",
+        "attachments_upload": "스크린샷·이미지·자료를 최대 4개까지 첨부할 수 있습니다. (선택)",
+    }
 
     def __init__(self, board: dict, *, is_mod: bool = False):
         super().__init__()
@@ -861,6 +867,10 @@ class ForumCreatePostModal(core.SafeModal, title="📝 새 포럼 게시글 작�
 
 class ForumEditPostModal(core.SafeModal, title="✏️ 포럼 게시글 수정"):
     _modal_intro = "게시글 제목과 본문을 수정하면 스레드 제목·카드·게시판 목록이 함께 갱신됩니다."
+    _modal_field_descriptions = {
+        "post_title": "수정할 게시글 제목을 입력하세요. (최대 80자)",
+        "post_body": "수정할 게시글 본문 내용을 입력하세요. (최대 3500자)",
+    }
 
     def __init__(self, post: dict):
         super().__init__()
@@ -1185,6 +1195,11 @@ class ForumPostMoreView(core.SafeView):
 # ==============================================================================
 
 class ForumSearchModal(core.SafeModal, title="🔍 포럼 게시글 검색"):
+    _modal_intro = "제목·본문·작성자 또는 글 번호(#12)로 게시글을 빠르게 찾을 수 있습니다."
+    _modal_field_descriptions = {
+        "keyword": "검색할 키워드 또는 글 번호를 입력하세요. 비우면 검색 필터가 해제됩니다.",
+    }
+
     def __init__(self, browser_view: "ForumPostBrowserView"):
         super().__init__()
         self.browser_view = browser_view
@@ -1333,15 +1348,15 @@ class ForumPostBrowserView(core.SafeView):
         self.add_item(btn_next)
 
         # Row 3: 핵심 액션
-        btn_new = discord.ui.Button(label="📝 새 게시글 작성", style=discord.ButtonStyle.primary, custom_id="btn_new_post", row=3)
-        btn_search = discord.ui.Button(label="🔍 키워드 검색", style=discord.ButtonStyle.secondary, row=3)
-        btn_reset = discord.ui.Button(label="🔄 필터 초기화", style=discord.ButtonStyle.secondary, row=3)
+        btn_new = discord.ui.Button(label="📝 새 글 작성", style=discord.ButtonStyle.primary, custom_id="btn_new_post", row=3)
+        btn_search = discord.ui.Button(label="🔍 검색", style=discord.ButtonStyle.secondary, row=3)
+        btn_reset = discord.ui.Button(label="🔄 초기화", style=discord.ButtonStyle.secondary, row=3)
 
         async def _on_new(inter: discord.Interaction):
             await _handle_board_create_click(inter, self.board_id)
 
         async def _on_search(inter: discord.Interaction):
-            await inter.response.send_modal(ForumSearchModal(self))
+            await core.safe_send_modal(inter, ForumSearchModal(self))
 
         async def _on_reset(inter: discord.Interaction):
             self.tag_filter = "__all__"
@@ -1381,6 +1396,12 @@ class ForumPostBrowserView(core.SafeView):
 
 class ForumCreateBoardModal(core.SafeModal, title="➕ 새 스레드 포럼 게시판 만들기"):
     _modal_intro = "선택한 일반 텍스트 채널에 스레드 기반 포럼 게시판을 생성합니다."
+    _modal_field_descriptions = {
+        "board_name": "스튜디오와 목록에 표시될 게시판 이름입니다. (최대 40자)",
+        "board_title": "채널 포럼 패널 상단에 크게 표시될 제목입니다.",
+        "board_desc": "유저에게 포럼 용도를 안내할 소개 문구입니다. (선택)",
+        "board_guidelines": "글 작성 시 지켜야 할 규칙이나 양식을 안내합니다. (선택)",
+    }
 
     def __init__(self, studio_view: "ForumBoardStudioView", channel_id: int, channel_name: str):
         super().__init__()
@@ -1434,13 +1455,22 @@ class ForumCreateBoardModal(core.SafeModal, title="➕ 새 스레드 포럼 게�
         if not ok or not created:
             await interaction.followup.send(msg, ephemeral=True)
             return
-        pub_ok, pub_msg = await publish_or_refresh_board_panel(guild, created["id"], reposition=False)
+        _pub_ok, pub_msg = await publish_or_refresh_board_panel(guild, created["id"], reposition=False)
         self.studio_view.selected_board_id = created["id"]
         await self.studio_view.sync_studio_message(guild)
         await interaction.followup.send(f"{msg}\n{pub_msg}", ephemeral=True)
 
 
 class ForumEditBoardModal(core.SafeModal, title="✏️ 포럼 게시판 정보 수정"):
+    _modal_intro = "게시판 이름·패널 제목·안내 문구·글쓰기 버튼 이름을 실시간으로 수정합니다."
+    _modal_field_descriptions = {
+        "board_name": "게시판 식별 및 관리 목록에 표시될 이름입니다.",
+        "board_title": "포럼 패널 상단에 표시될 제목입니다.",
+        "board_desc": "포럼 패널 본문에 표시될 안내 문구입니다.",
+        "board_guidelines": "게시글 작성 가이드라인 안내 문구입니다. (선택)",
+        "button_label": "포럼 패널의 새 글 작성 버튼에 표시될 문구입니다.",
+    }
+
     def __init__(self, studio_view: "ForumBoardStudioView", board: dict):
         super().__init__()
         self.studio_view = studio_view
@@ -1496,6 +1526,12 @@ class ForumEditBoardModal(core.SafeModal, title="✏️ 포럼 게시판 정보 
 
 
 class ForumCooldownSlowmodeModal(core.SafeModal, title="⏱️ 쿨다운 · 슬로우모드 설정"):
+    _modal_intro = "게시글 도배 방지 쿨다운과 스레드 내부 댓글 슬로우모드를 초 단위로 설정합니다."
+    _modal_field_descriptions = {
+        "cooldown_sec": "유저가 연속으로 글을 작성할 수 없는 대기 시간(0~3600초)입니다.",
+        "slowmode_sec": "새로 생성되는 게시글 스레드에 적용할 슬로우모드(0~21600초)입니다.",
+    }
+
     def __init__(self, studio_view: "ForumBoardStudioView", board: dict):
         super().__init__()
         self.studio_view = studio_view
@@ -1542,6 +1578,13 @@ class ForumCooldownSlowmodeModal(core.SafeModal, title="⏱️ 쿨다운 · 슬�
 
 
 class ForumAddTagModal(core.SafeModal, title="🏷️ 새 포럼 태그 추가"):
+    _modal_intro = "게시글 분류와 검색에 사용할 새 포럼 태그를 추가합니다."
+    _modal_field_descriptions = {
+        "tag_name": "태그 목록과 게시글 배지에 표시될 이름입니다. (최대 20자)",
+        "tag_emoji": "태그 앞에 표시할 이모지입니다. 비우면 🏷️가 적용됩니다.",
+        "mod_only": "관리자만 부여할 수 있는 전용 태그면 '예'를 입력하세요.",
+    }
+
     def __init__(self, tag_view: "ForumTagManageView", board_id: str):
         super().__init__()
         self.tag_view = tag_view
@@ -1684,7 +1727,7 @@ class ForumTagManageView(core.SafeView):
             if not _is_guild_admin(inter.user, inter.client):
                 await core.safe_send_response(inter, "❌ **서버 관리자** 권한이 필요합니다.", ephemeral=True)
                 return
-            await inter.response.send_modal(ForumAddTagModal(self, self.board_id))
+            await core.safe_send_modal(inter, ForumAddTagModal(self, self.board_id))
 
         btn_add.callback = _on_add
         self.add_item(btn_add)
@@ -1729,8 +1772,9 @@ class ForumChannelPickView(core.SafeView):
             if not ok_p:
                 await core.safe_send_response(inter, err_p, ephemeral=True)
                 return
-            await inter.response.send_modal(
-                ForumCreateBoardModal(self.studio_view, ch.id, getattr(real_ch, "name", "포럼"))
+            await core.safe_send_modal(
+                inter,
+                ForumCreateBoardModal(self.studio_view, ch.id, getattr(real_ch, "name", "포럼")),
             )
 
         ch_sel.callback = _on_pick
@@ -1981,21 +2025,21 @@ class ForumBoardStudioView(core.SafeView):
 
         # Row 1: 핵심 버튼
         btn_new = discord.ui.Button(
-            label="➕ 새 포럼 게시판",
+            label="➕ 새 포럼",
             style=discord.ButtonStyle.success,
             custom_id="btn_new_board",
             disabled=len(boards) >= forum_core.MAX_BOARDS_PER_GUILD,
             row=1,
         )
         btn_pub = discord.ui.Button(
-            label="📢 패널 게시 · 갱신",
+            label="📢 패널 게시",
             style=discord.ButtonStyle.primary,
             custom_id="btn_publish_panel",
             disabled=cur is None,
             row=1,
         )
         btn_edit = discord.ui.Button(
-            label="✏️ 제목 · 안내",
+            label="✏️ 제목·안내",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_edit_board",
             disabled=cur is None,
@@ -2011,49 +2055,49 @@ class ForumBoardStudioView(core.SafeView):
 
         # Row 2 & 3: 세부 옵션 버튼 (V2 Overflow Menu로 깔끔하게 묶임)
         btn_req_tag = discord.ui.Button(
-            label="🏷️ 태그 필수 전환",
+            label="🏷️ 태그 필수",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_toggle_req_tag",
             disabled=cur is None,
             row=2,
         )
         btn_bottom = discord.ui.Button(
-            label="⬇️ 패널 하단유지 전환",
+            label="⬇️ 하단 유지",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_toggle_bottom",
             disabled=cur is None,
             row=2,
         )
         btn_fonly = discord.ui.Button(
-            label="🔒 포럼 전용모드 전환",
+            label="🔒 전용 모드",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_toggle_forum_only",
             disabled=cur is None,
             row=2,
         )
         btn_arch = discord.ui.Button(
-            label="📦 자동보관 시간 변경",
+            label="📦 자동 보관",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_cycle_archive",
             disabled=cur is None,
             row=2,
         )
         btn_roles = discord.ui.Button(
-            label="🛡️ 역할 권한 설정",
+            label="🛡️ 역할 권한",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_roles",
             disabled=cur is None,
             row=3,
         )
         btn_cd = discord.ui.Button(
-            label="⏱️ 쿨다운 · 슬로우모드",
+            label="⏱️ 쿨다운",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_cooldown",
             disabled=cur is None,
             row=3,
         )
         btn_del = discord.ui.Button(
-            label="🗑️ 게시판 삭제",
+            label="🗑️ 삭제",
             style=discord.ButtonStyle.danger,
             custom_id="btn_delete_board",
             disabled=cur is None,
@@ -2086,7 +2130,7 @@ class ForumBoardStudioView(core.SafeView):
             if not b:
                 await core.safe_send_response(inter, "❌ 게시판을 찾을 수 없습니다.", ephemeral=True)
                 return
-            await inter.response.send_modal(ForumEditBoardModal(self, b))
+            await core.safe_send_modal(inter, ForumEditBoardModal(self, b))
 
         async def _cb_tags(inter: discord.Interaction):
             if not _is_guild_admin(inter.user, inter.client):
@@ -2163,7 +2207,7 @@ class ForumBoardStudioView(core.SafeView):
             b = await asyncio.to_thread(forum_core.get_board, self.guild.id, self.selected_board_id)
             if not b:
                 return
-            await inter.response.send_modal(ForumCooldownSlowmodeModal(self, b))
+            await core.safe_send_modal(inter, ForumCooldownSlowmodeModal(self, b))
 
         async def _cb_del(inter: discord.Interaction):
             if not _is_guild_admin(inter.user, inter.client):
@@ -2235,7 +2279,7 @@ async def _handle_board_create_click(interaction: discord.Interaction, board_id:
                 ephemeral=True,
             )
             return
-    await interaction.response.send_modal(ForumCreatePostModal(board, is_mod=is_mod))
+    await core.safe_send_modal(interaction, ForumCreatePostModal(board, is_mod=is_mod))
 
 
 async def _handle_board_browse_click(interaction: discord.Interaction, board_id: str) -> None:
@@ -2339,7 +2383,7 @@ async def _handle_post_edit_click(interaction: discord.Interaction, thread_id: i
     if not forum_core.can_manage_post(interaction.user.id, post, is_mod=is_mod):
         await core.safe_send_response(interaction, "❌ 게시글 작성자 또는 포럼 관리자만 수정할 수 있습니다.", ephemeral=True)
         return
-    await interaction.response.send_modal(ForumEditPostModal(post))
+    await core.safe_send_modal(interaction, ForumEditPostModal(post))
 
 
 async def _handle_post_tags_click(interaction: discord.Interaction, thread_id: int) -> None:
