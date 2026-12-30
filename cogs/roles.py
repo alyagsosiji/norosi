@@ -449,12 +449,12 @@ class ReactionRolePanelV2View(core.SafeLayoutView):
                 new_kids = []
                 for kid in node["components"]:
                     if isinstance(kid, dict) and kid.get("type") == 10 and kid.get("content") == legend_txt:
-                        new_kids.append({
-                            "type": 24,
-                            "summary": summary_txt,
+                        coll = core.build_v2_collapsible([{
+                            "label": summary_txt,
                             "expanded": False,
                             "components": [kid],
-                        })
+                        }])
+                        new_kids.append(coll if coll is not None else kid)
                     else:
                         new_kids.append(kid)
                 node["components"] = new_kids

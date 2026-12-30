@@ -587,6 +587,12 @@ async def _edit_sticky_message(
                 pass
     try:
         live_msg = await channel.fetch_message(int(message_id))
+        if bool(cfg.get("use_embed", True)):
+            try:
+                await core.edit_v2(live_msg, embed=_build_sticky_embed(cfg), content=None)
+                return True
+            except Exception:
+                pass
         await live_msg.edit(**payload)
         return True
     except Exception:
@@ -7559,7 +7565,8 @@ class CommunityCog(commands.Cog):
                         room_info = active_rooms_map.get(str(before_id))
                         if isinstance(room_info, dict) and int(room_info.get("owner_id") or 0) == member.id:
                             try:
-                                await old_vc.send(
+                                await core.send_v2(
+                                    old_vc,
                                     content=(
                                         f"👑 방장({member.mention})님이 퇴장했습니다! "
                                         "방에 남아 계신 멤버 중 누구든 아래 **[👑 방장 인계받기]** 버튼을 누르면 새 방장이 될 수 있습니다."

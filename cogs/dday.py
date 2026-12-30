@@ -2552,7 +2552,8 @@ class DDayChannelSetupView(core.SafeView):
             guild=interaction.guild,
             parent_board_view=self,
         )
-        await interaction.followup.send(
+        await core.send_v2(
+            interaction.followup,
             "✏️ 이 서버에서 수정할 D-Day 일정을 아래 메뉴에서 선택하세요 (연결된 전광판 채널 이름도 자동 반영됩니다):",
             view=edit_view,
             ephemeral=True,
@@ -2572,7 +2573,8 @@ class DDayChannelSetupView(core.SafeView):
             guild=interaction.guild,
             parent_board_view=self,
         )
-        await interaction.followup.send(
+        await core.send_v2(
+            interaction.followup,
             "🗑️ 이 서버에서 삭제할 D-Day 일정을 선택하세요 (연결된 전광판 채널도 함께 삭제됩니다):",
             view=del_view,
             ephemeral=True,
@@ -2832,7 +2834,8 @@ class DDayListBoardView(core.SafeView):
             guild=interaction.guild,
             parent_board_view=self,
         )
-        await interaction.followup.send(
+        await core.send_v2(
+            interaction.followup,
             "✏️ 이 서버에서 수정할 D-Day 일정을 아래 메뉴에서 선택하세요 (연결된 전광판 채널 이름도 자동 반영됩니다):",
             view=edit_view,
             ephemeral=True,
@@ -2855,7 +2858,13 @@ class DDayListBoardView(core.SafeView):
             await interaction.followup.send("📭 이 서버에 등록된 D-Day 일정이 없습니다.", ephemeral=True)
             return
         del_view = DDayDeleteView(ddays, self.bot_instance, guild=interaction.guild, parent_board_view=self)
-        await interaction.followup.send("🗑️ 이 서버에서 삭제할 D-Day 일정을 아래 메뉴에서 선택하세요 (연결된 전광판 채널도 함께 정리됩니다):", view=del_view, ephemeral=True, wait=True)
+        await core.send_v2(
+            interaction.followup,
+            "🗑️ 이 서버에서 삭제할 D-Day 일정을 아래 메뉴에서 선택하세요 (연결된 전광판 채널도 함께 정리됩니다):",
+            view=del_view,
+            ephemeral=True,
+            wait=True,
+        )
 
     @discord.ui.button(label="📺 채널·알림", style=discord.ButtonStyle.primary, row=2)
     async def channel_setup_btn(self, interaction: discord.Interaction, button: discord.ui.Button):

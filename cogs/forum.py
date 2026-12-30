@@ -458,7 +458,7 @@ async def publish_or_refresh_board_panel(
         if old_mid and not reposition:
             try:
                 old_msg = await channel.fetch_message(int(old_mid))
-                await old_msg.edit(view=panel_view, allowed_mentions=discord.AllowedMentions.none())
+                await core.edit_v2(old_msg, view=panel_view, allowed_mentions=discord.AllowedMentions.none())
                 return True, f"✅ <#{channel.id}> 포럼 패널을 최신 상태로 갱신했습니다."
             except discord.NotFound:
                 old_mid = None
@@ -468,7 +468,7 @@ async def publish_or_refresh_board_panel(
                 old_mid = None
 
         try:
-            new_msg = await channel.send(view=panel_view, allowed_mentions=discord.AllowedMentions.none())
+            new_msg = await core.send_v2(channel, view=panel_view, allowed_mentions=discord.AllowedMentions.none())
         except discord.Forbidden:
             return False, f"🚨 <#{channel.id}> 채널에 포럼 패널을 보낼 권한이 부족합니다."
         except Exception as e:
@@ -539,7 +539,7 @@ async def sync_post_displays(
         post_view = ForumPostControlV2View(post, board, author_avatar_url=avatar_url)
         try:
             h_msg = await thread.fetch_message(int(header_mid))
-            await h_msg.edit(view=post_view, allowed_mentions=discord.AllowedMentions.none())
+            await core.edit_v2(h_msg, view=post_view, allowed_mentions=discord.AllowedMentions.none())
         except Exception:
             pass
 
@@ -551,7 +551,8 @@ async def sync_post_displays(
         if parent_ch is not None and hasattr(parent_ch, "fetch_message"):
             try:
                 s_msg = await parent_ch.fetch_message(int(starter_mid))
-                await s_msg.edit(
+                await core.edit_v2(
+                    s_msg,
                     embed=_build_starter_card_embed(post, board, guild),
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
@@ -727,7 +728,8 @@ class ForumCreatePostModal(core.SafeModal, title="📝 새 포럼 게시글 작�
             starter_msg = None
             thread = None
             try:
-                starter_msg = await parent_ch.send(
+                starter_msg = await core.send_v2(
+                    parent_ch,
                     embed=_build_starter_card_embed(draft_post, board, guild),
                     allowed_mentions=discord.AllowedMentions.none(),
                 )
@@ -814,7 +816,7 @@ class ForumCreatePostModal(core.SafeModal, title="📝 새 포럼 게시글 작�
                 pass
 
             post_view = ForumPostControlV2View(draft_post, board, author_avatar_url=avatar_url)
-            header_msg = await thread.send(view=post_view, allowed_mentions=discord.AllowedMentions.none())
+            header_msg = await core.send_v2(thread, view=post_view, allowed_mentions=discord.AllowedMentions.none())
             if uploaded_files:
                 try:
                     await thread.send(
@@ -1380,7 +1382,7 @@ class ForumPostBrowserView(core.SafeView):
         self._rebuild_items()
         embed = self.build_embed()
         if not interaction.response.is_done():
-            await core.edit_v2(interaction.response, embed=embed, view=self)
+            await core.safe_edit_response(interaction, embed=embed, view=self)
         elif self.message is not None:
             try:
                 await core.edit_v2(self.message, embed=embed, view=self)
@@ -2018,72 +2020,72 @@ class ForumBoardStudioView(core.SafeView):
             async def _on_select(inter: discord.Interaction):
                 self.selected_board_id = sel.values[0]
                 self._rebuild_items()
-                await core.edit_v2(inter.response, embed=self.build_embed(), view=self)
+                await core.safe_edit_response(inter, embed=self.build_embed(), view=self)
 
             sel.callback = _on_select
             self.add_item(sel)
 
-        # Row 1: 핵심 버튼
+        # Row 1: 핵심 버튼 (모바일 323px 안전 폭)
         btn_new = discord.ui.Button(
-            label="➕ 새 포럼",
+            label="➕ 새포럼",
             style=discord.ButtonStyle.success,
             custom_id="btn_new_board",
             disabled=len(boards) >= forum_core.MAX_BOARDS_PER_GUILD,
             row=1,
         )
         btn_pub = discord.ui.Button(
-            label="📢 패널 게시",
+            label="📢 게시",
             style=discord.ButtonStyle.primary,
             custom_id="btn_publish_panel",
             disabled=cur is None,
             row=1,
         )
         btn_edit = discord.ui.Button(
-            label="✏️ 제목·안내",
+            label="✏️ 안내",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_edit_board",
             disabled=cur is None,
             row=1,
         )
         btn_tags = discord.ui.Button(
-            label="🏷️ 태그 관리",
+            label="🏷️ 태그",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_manage_tags",
             disabled=cur is None,
             row=1,
         )
 
-        # Row 2 & 3: 세부 옵션 버튼 (V2 Overflow Menu로 깔끔하게 묶임)
+        # Row 2 & 3: 세부 옵션 버튼 (모바일 313px / 243px 안전 폭 + V2 Overflow Menu)
         btn_req_tag = discord.ui.Button(
-            label="🏷️ 태그 필수",
+            label="🏷️ 필수",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_toggle_req_tag",
             disabled=cur is None,
             row=2,
         )
         btn_bottom = discord.ui.Button(
-            label="⬇️ 하단 유지",
+            label="⬇️ 하단",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_toggle_bottom",
             disabled=cur is None,
             row=2,
         )
         btn_fonly = discord.ui.Button(
-            label="🔒 전용 모드",
+            label="🔒 전용",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_toggle_forum_only",
             disabled=cur is None,
             row=2,
         )
         btn_arch = discord.ui.Button(
-            label="📦 자동 보관",
+            label="📦 보관",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_cycle_archive",
             disabled=cur is None,
             row=2,
         )
         btn_roles = discord.ui.Button(
-            label="🛡️ 역할 권한",
+            label="🛡️ 권한",
             style=discord.ButtonStyle.secondary,
             custom_id="btn_roles",
             disabled=cur is None,
@@ -2405,7 +2407,13 @@ async def _handle_post_tags_click(interaction: discord.Interaction, thread_id: i
         await interaction.followup.send("❌ 게시글 작성자 또는 포럼 관리자만 태그를 변경할 수 있습니다.", ephemeral=True)
         return
     tv = ForumEditTagsView(post, board, is_mod=is_mod)
-    await interaction.followup.send("🏷️ 이 게시글에 적용할 태그를 선택해 주세요.", view=tv, ephemeral=True)
+    await core.send_v2(
+        interaction.followup,
+        "🏷️ 이 게시글에 적용할 태그를 선택해 주세요.",
+        view=tv,
+        ephemeral=True,
+        wait=True,
+    )
 
 
 async def _handle_post_more_click(interaction: discord.Interaction, thread_id: int) -> None:
@@ -2427,10 +2435,12 @@ async def _handle_post_more_click(interaction: discord.Interaction, thread_id: i
         await interaction.followup.send("❌ 게시글 작성자 또는 포럼 관리자만 관리 메뉴를 열 수 있습니다.", ephemeral=True)
         return
     mv = ForumPostMoreView(post, board, is_mod=is_mod)
-    await interaction.followup.send(
+    await core.send_v2(
+        interaction.followup,
         f"⚙️ **#{post.get('post_no', 1)} {post.get('title', '')}** 관리 메뉴",
         view=mv,
         ephemeral=True,
+        wait=True,
     )
 
 

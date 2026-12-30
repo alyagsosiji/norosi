@@ -389,10 +389,28 @@ def _ensure_discord_available() -> bool:
         core_stub.SafeView = View
         core_stub.SafeLayoutView = LayoutView
         core_stub.SafeModal = Modal
+        async def _stub_send_v2(target, content=None, **kw):
+            send_kw = dict(kw)
+            if content is not None:
+                send_kw["content"] = content
+            if hasattr(target, "send") and callable(target.send):
+                return await target.send(**send_kw)
+            if hasattr(target, "send_message") and callable(target.send_message):
+                return await target.send_message(**send_kw)
+            return await target(**send_kw)
+
+        async def _stub_edit_v2(target, **kw):
+            if hasattr(target, "edit") and callable(target.edit):
+                return await target.edit(**kw)
+            if hasattr(target, "edit_message") and callable(target.edit_message):
+                return await target.edit_message(**kw)
+            return await target(**kw)
+
         core_stub.safe_defer = AsyncMock()
         core_stub.safe_send_response = AsyncMock()
-        core_stub.send_v2 = AsyncMock()
-        core_stub.edit_v2 = AsyncMock()
+        core_stub.safe_edit_response = AsyncMock()
+        core_stub.send_v2 = AsyncMock(side_effect=_stub_send_v2)
+        core_stub.edit_v2 = AsyncMock(side_effect=_stub_edit_v2)
         core_stub.sanitize_attachment_filename = lambda name: (name or "file.bin").replace("/", "_")
         sys.modules["core"] = core_stub
     return False
@@ -866,6 +884,52 @@ class TestForumCogFlowsAndInvariants(unittest.TestCase):
                         "_v2_overflow_menus" in class_attrs or "_v2_overflow_mode" in class_attrs,
                         f"{node.name} dense view missing overflow policy",
                     )
+
+    def test_v2_routing_and_schema_regression_guards(self):
+        """V2 적용 누락/우회(raw followup.send/channel.send/s_msg.edit), 잘못된 type 24 스키마, edit_v2(response) 오호출 회귀 방지"""
+        # 1) cogs/forum.py: V2 우회 전송/수정 및 edit_v2(*.response) 금지
+        forum_src = (BASE_DIR / "cogs" / "forum.py").read_text(encoding="utf-8")
+        forum_tree = ast.parse(forum_src, filename="cogs/forum.py")
+        for node in ast.walk(forum_tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                attr = node.func.attr
+                kw_names = {kw.arg for kw in node.keywords if kw.arg}
+                if attr in ("send", "edit") and (kw_names & {"embed", "embeds", "view"}):
+                    self.fail(f"cogs/forum.py:{node.lineno} bypasses V2 helper via .{attr}({sorted(kw_names)})")
+                if attr == "edit_v2" and node.args:
+                    arg0 = ast.unparse(node.args[0])
+                    self.assertFalse(
+                        arg0.endswith(".response"),
+                        f"cogs/forum.py:{node.lineno} must use core.safe_edit_response instead of core.edit_v2({arg0})",
+                    )
+
+        # 2) cogs/roles.py: type 24 Collapsible은 반드시 core.build_v2_collapsible("items" 규격) 사용
+        roles_src = (BASE_DIR / "cogs" / "roles.py").read_text(encoding="utf-8")
+        self.assertIn("core.build_v2_collapsible(", roles_src)
+        self.assertNotIn('"summary": summary_txt', roles_src)
+
+        # 3) cogs/dday.py, cogs/fishing.py, cogs/music.py, cogs/community.py: SafeView V2 우회 전송 없음 확인
+        for rel in ("cogs/dday.py", "cogs/fishing.py", "cogs/music.py"):
+            src = (BASE_DIR / rel).read_text(encoding="utf-8")
+            tree = ast.parse(src, filename=rel)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "send":
+                    kw_names = {kw.arg for kw in node.keywords if kw.arg}
+                    if "view" in kw_names:
+                        self.fail(f"{rel}:{node.lineno} bypasses V2 via raw .send(..., view=...)")
+
+        comm_src = (BASE_DIR / "cogs" / "community.py").read_text(encoding="utf-8")
+        self.assertNotIn("await old_vc.send(", comm_src)
+        self.assertIn("await core.edit_v2(live_msg, embed=_build_sticky_embed(cfg), content=None)", comm_src)
+
+        # 4) core.py: is_v2_message 1<<15 비트 감지 및 edit_v2/send_v2 InteractionResponse 지원 확인
+        core_src = (BASE_DIR / "core.py").read_text(encoding="utf-8")
+        self.assertIn("fval & (1 << 15)", core_src)
+        self.assertIn('hasattr(target, "edit_message")', core_src)
+        self.assertIn('hasattr(target, "send_message")', core_src)
+        if HAS_REAL_DISCORD:
+            self.assertTrue(core.is_v2_message(types.SimpleNamespace(flags=types.SimpleNamespace(value=(1 << 15)))))
+            self.assertFalse(core.is_v2_message(types.SimpleNamespace(flags=types.SimpleNamespace(components_v2=False, value=(1 << 15)))))
 
 
 if __name__ == "__main__":

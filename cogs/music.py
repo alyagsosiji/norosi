@@ -6735,7 +6735,7 @@ class MusicCog(commands.Cog):
             else:
                 studio = PlaylistStudioView(interaction.user, target_user, data, initial_pl_id=selected_pl_id)
                 del_view = PlaylistTrackDeleteView(studio)
-                await interaction.followup.send(del_view.build_content(), view=del_view, ephemeral=True, wait=True)
+                await core.send_v2(interaction.followup, del_view.build_content(), view=del_view, ephemeral=True, wait=True)
                 return
 
         elif mode == "share":
@@ -6870,7 +6870,7 @@ class MusicCog(commands.Cog):
                 return
             studio = PlaylistStudioView(interaction.user, interaction.user, data, initial_pl_id=target_pl["id"])
             del_view = PlaylistTrackDeleteView(studio)
-            await interaction.followup.send(del_view.build_content(), view=del_view, ephemeral=True, wait=True)
+            await core.send_v2(interaction.followup, del_view.build_content(), view=del_view, ephemeral=True, wait=True)
             return
 
         raw_in = 곡.strip()

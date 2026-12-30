@@ -2299,10 +2299,12 @@ class FishingBagView(core.SafeView):
             return
         label = f"★{sel_item.get('rarity', 1)} {sel_item.get('name', '물고기')} ({float(sel_item.get('length_cm', 0)):.1f}cm)"
         gift_view = FishingGiftRecipientView(self.user, self.guild_id, fish_uid=sel_uid, fish_label=label)
-        await interaction.followup.send(
+        await core.send_v2(
+            interaction.followup,
             f"🎁 **{label}** 선물 대상을 아래에서 선택해 주세요!",
             view=gift_view,
             ephemeral=True,
+            wait=True,
         )
 
     @discord.ui.button(label="시세", style=discord.ButtonStyle.secondary, row=1)

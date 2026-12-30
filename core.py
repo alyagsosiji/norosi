@@ -1088,12 +1088,19 @@ def is_layout_view(view: Any) -> bool:
 
 
 def is_v2_message(msg: Any) -> bool:
-    """메시지의 flags.components_v2(구형 테스트 별칭 is_components_v2 포함)가 명시적 True인지 판별합니다."""
+    """메시지의 flags.components_v2(구형 테스트 별칭 is_components_v2 및 1<<15 비트 포함)가 활성화되었는지 판별합니다."""
     if msg is None:
         return False
     flags = getattr(msg, "flags", None)
     if flags is not None:
-        if getattr(flags, "components_v2", None) is True or getattr(flags, "is_components_v2", None) is True:
+        cv2 = getattr(flags, "components_v2", None)
+        icv2 = getattr(flags, "is_components_v2", None)
+        if cv2 is True or icv2 is True:
+            return True
+        if cv2 is False or icv2 is False:
+            return False
+        fval = getattr(flags, "value", None)
+        if isinstance(fval, int) and (fval & (1 << 15)):
             return True
     return False
 
@@ -1207,6 +1214,9 @@ def build_v2_send_kwargs(
         kwargs["view"] = view
         is_v2_out = True
     elif is_layout_view(view):
+        kwargs["view"] = view
+        is_v2_out = True
+    elif isinstance(view, SafeView) and getattr(view, "_v2_payload", None):
         kwargs["view"] = view
         is_v2_out = True
     elif view is None and (emb_list or media_items or spoiler):
@@ -1715,6 +1725,8 @@ async def send_v2(
             return await target(**v2_kw)
         if hasattr(target, "send") and callable(target.send):
             return await target.send(**v2_kw)
+        if hasattr(target, "send_message") and callable(target.send_message):
+            return await target.send_message(**v2_kw)
         if callable(target):
             return await target(**v2_kw)
         return None
@@ -1777,6 +1789,8 @@ async def edit_v2(
             return await target(**v2_kw)
         if hasattr(target, "edit") and callable(target.edit):
             return await target.edit(**v2_kw)
+        if hasattr(target, "edit_message") and callable(target.edit_message):
+            return await target.edit_message(**v2_kw)
         if callable(target):
             return await target(**v2_kw)
         return None
@@ -3296,16 +3310,16 @@ class SafeView(discord.ui.View):
         for child in self.children:
             if hasattr(child, "disabled"):
                 child.disabled = True
-        # 1순위: 메시지 직접 수정 / 2순위: 최근 인터랙션 토큰으로 수정 (나만 보기 메시지 대응)
+        # 1순위: 메시지 직접 수정 / 2순위: 최근 인터랙션 토큰으로 수정 (나만 보기 메시지 및 V2 보존 대응)
         try:
             if self.message is not None:
-                await self.message.edit(view=self)
+                await edit_v2(self.message, view=self)
                 return
         except Exception:
             pass
         try:
             if self._last_interaction is not None:
-                await self._last_interaction.edit_original_response(view=self)
+                await edit_v2(self._last_interaction.edit_original_response, view=self)
         except Exception:
             pass
 
