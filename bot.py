@@ -262,15 +262,33 @@ class NorosiBot(commands.Bot):
 
     @staticmethod
     def _is_loopback_request(request: Any) -> bool:
-        """원격 프록시 헤더 및 remote IP를 검사해 순수 로컬(loopback) 요청인지 판별합니다."""
+        """원격 프록시 헤더(모든 홉·중복 헤더 포함) 및 remote IP를 검사해 순수 로컬(loopback) 요청인지 판별합니다."""
         loopback_addrs = {"127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"}
+        proxy_hdrs = {"x-forwarded-for", "forwarded", "cf-connecting-ip", "x-real-ip", "true-client-ip"}
         headers = getattr(request, "headers", None) or {}
-        for hdr in ("X-Forwarded-For", "Forwarded", "CF-Connecting-IP", "X-Real-IP"):
-            val = str(headers.get(hdr) or "").strip()
-            if val:
-                first = val.split(",")[0].strip().lower()
-                if first not in loopback_addrs:
-                    return False
+
+        raw_values: list[str] = []
+        if hasattr(headers, "items"):
+            for k, v in headers.items():
+                if str(k).strip().lower() in proxy_hdrs:
+                    if isinstance(v, (list, tuple)):
+                        raw_values.extend(str(item or "") for item in v)
+                    else:
+                        raw_values.append(str(v or ""))
+        else:
+            for hdr in ("X-Forwarded-For", "Forwarded", "CF-Connecting-IP", "X-Real-IP", "True-Client-IP"):
+                val = headers.get(hdr)
+                if val is not None:
+                    raw_values.append(str(val))
+
+        for raw_val in raw_values:
+            cleaned = raw_val.strip()
+            if not cleaned:
+                continue
+            hops = [part.strip().lower() for part in cleaned.split(",")]
+            if not hops or any((not hop) or (hop not in loopback_addrs) for hop in hops):
+                return False
+
         remote = getattr(request, "remote", None)
         if remote is None or str(remote).strip() == "":
             # 단위 테스트(SimpleNamespace) 등 remote 미지정 로컬 호출 허용
@@ -379,11 +397,17 @@ class NorosiBot(commands.Bot):
         try:
             parsed = urllib.parse.urlparse(s)
             host = (parsed.hostname or "").lower()
-            if parsed.scheme == "https" and host in {
-                "github.com",
-                "avatars.githubusercontent.com",
-                "github.githubassets.com",
-            }:
+            if (
+                parsed.scheme == "https"
+                and not parsed.username
+                and not parsed.password
+                and parsed.port in (None, 443)
+                and host in {
+                    "github.com",
+                    "avatars.githubusercontent.com",
+                    "github.githubassets.com",
+                }
+            ):
                 return s
         except Exception:
             pass
