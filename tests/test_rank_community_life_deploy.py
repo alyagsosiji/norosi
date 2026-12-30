@@ -198,6 +198,72 @@ class TestRankCommunityLifeDeployHardening(unittest.TestCase):
         self.assertIn("UMask=0077", setup_txt)
         self.assertIn("ExecStart=$VENV_PY -u $APP_DIR/bot.py", setup_txt)
 
+    def test_welcome_banner_nickname_rendering_aliases_and_unicode_fallback(self):
+        import io
+        import types
+        from PIL import Image
+        from cogs import community as community_cog
+
+        # 1) Single-pass alias substitution without double-replacement
+        rendered = community_core.format_welcome_text(
+            "{username}|{Username}|{닉}|{닉네임}|{nick}|{nickname}|{서버}|{인원수}|{unknown}",
+            user_mention="<@1>",
+            username="유저{server}",
+            server_name="테스트{count}",
+            member_count=1234,
+        )
+        self.assertEqual(
+            rendered,
+            "유저{server}|유저{server}|유저{server}|유저{server}|유저{server}|유저{server}|테스트{count}|1,234|{unknown}",
+        )
+
+        # 2) Banner nickname strip (x=232..768, y=90..138) renders visible white pixels for all nickname types
+        def _count_bright_nick_px(png_bytes: bytes) -> int:
+            with Image.open(io.BytesIO(png_bytes)) as im:
+                rgb = im.convert("RGB")
+                try:
+                    crop = rgb.crop((232, 90, 768, 138))
+                    try:
+                        return sum(1 for r, g, b in crop.getdata() if r > 180 and g > 180 and b > 180)
+                    finally:
+                        crop.close()
+                finally:
+                    rgb.close()
+
+        cases = [
+            ("아시", "", "{닉}님 환영합니다!"),
+            ("✨あし🌸", "ashi", "{count}번째 멤버"),
+            ("初音ミク", "miku", "어서오세요"),
+            ("𝐀𝐥𝐲𝐚", "alya", "{닉네임}님 환영!"),
+            ("ᴋᴀᴍɪ", "kami", "{nick}님 입장!"),
+            ("🌸✨", "ashi_handle", "{username}님!"),
+            ("아주아주아주아주긴한글닉네임테스트입니다정말길어요", "long_u", "환영해요"),
+        ]
+        for nick, fb, sub in cases:
+            png = community_core.render_welcome_banner_png(
+                "테스트 서버",
+                nick,
+                42,
+                None,
+                subtitle=sub,
+                fallback_name=fb,
+            )
+            self.assertIsNotNone(png, f"PNG failed for {nick!r}")
+            bright_cnt = _count_bright_nick_px(png)
+            self.assertGreater(bright_cnt, 100, f"Nickname strip looks blank for {nick!r} (fb={fb!r}): {bright_cnt}px")
+
+        # 3) _resolve_welcome_member_names prefers server nick > global_name > display_name > handle
+        m_nick = types.SimpleNamespace(id=10, nick="서버별명", global_name="글로벌닉", display_name="서버별명", name="user_handle")
+        self.assertEqual(community_cog._resolve_welcome_member_names(None, m_nick), ("서버별명", "user_handle"))
+
+        m_global = types.SimpleNamespace(id=11, nick=None, global_name="글로벌닉", display_name="글로벌닉", name="user_handle2")
+        self.assertEqual(community_cog._resolve_welcome_member_names(None, m_global), ("글로벌닉", "user_handle2"))
+
+        fake_cached = types.SimpleNamespace(id=12, nick="캐시별명", global_name="글로벌", display_name="캐시별명", name="handle12")
+        fake_guild = types.SimpleNamespace(get_member=lambda uid: fake_cached if uid == 12 else None)
+        m_user_only = types.SimpleNamespace(id=12, display_name="글로벌", name="handle12")
+        self.assertEqual(community_cog._resolve_welcome_member_names(fake_guild, m_user_only), ("캐시별명", "handle12"))
+
 
 if __name__ == "__main__":
     unittest.main()

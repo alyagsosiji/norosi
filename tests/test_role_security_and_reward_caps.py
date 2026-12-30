@@ -1671,11 +1671,14 @@ class RoleSecurityAndRewardCapsTests(unittest.IsolatedAsyncioTestCase):
             await btn_probe.callback(inter_btn)
             self.assertIn("이모지 전용", mock_send.call_args.args[1])
 
-            # 4) AttachExistingMessageModal (button, no emoji) edits existing bot V2 panel in-place
+            # 4) AttachExistingMessageModal (button, no emoji) edits existing bot V2 panel in-place using real MessageFlags
             bot_v2_msg = SimpleNamespace(
                 id=10001,
                 author=SimpleNamespace(id=999),
-                flags=SimpleNamespace(is_components_v2=True),
+                flags=discord.MessageFlags(components_v2=True),
+                content="",
+                embeds=[],
+                components=[SimpleNamespace(type=discord.ComponentType.container)],
                 jump_url="https://discord.com/channels/7007/555/10001",
                 edit=AsyncMock(),
                 add_reaction=AsyncMock(),
@@ -1691,17 +1694,83 @@ class RoleSecurityAndRewardCapsTests(unittest.IsolatedAsyncioTestCase):
             bot_v2_msg.edit.assert_awaited_once()
             edited_v2 = bot_v2_msg.edit.call_args.kwargs["view"]
             self.assertIsInstance(edited_v2, roles_cog.ReactionRolePanelV2View)
+            edited_txt = core.extract_message_text(SimpleNamespace(embeds=[], components=edited_v2.to_components()))
+            self.assertIn("알림 설정", edited_txt)
+            self.assertIn("버튼으로 선택", edited_txt)
             cids_after = _collect_btn_cids(edited_v2.to_components())
             self.assertIn(f"rr_btn_{role_a.id}", cids_after)
             self.assertIn(f"rr_btn_{role_b.id}", cids_after)
             bot_v2_msg.add_reaction.assert_not_awaited()
             self.assertEqual(len(db["reaction_roles"]["10001"]["roles"]), 2)
 
+            # 4b) Damaged V2 panel recovery: bot V2 message missing container + already-bound role restores full panel UI
+            damaged_v2_msg = SimpleNamespace(
+                id=10001,
+                author=SimpleNamespace(id=999),
+                flags=discord.MessageFlags(components_v2=True),
+                content="",
+                embeds=[],
+                components=[],
+                jump_url="https://discord.com/channels/7007/555/10001",
+                edit=AsyncMock(),
+                add_reaction=AsyncMock(),
+            )
+            target_ch.fetch_message = AsyncMock(return_value=damaged_v2_msg)
+            attach_repair = roles_cog.AttachExistingMessageModal(studio)
+            attach_repair.msg_link_or_id._value = "10001"
+            attach_repair.attach_mode._value = "button"
+            attach_repair.r_btn_label._value = ""
+            attach_repair.r_emoji._value = ""
+            with patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_a]):
+                await attach_repair.on_submit(inter)
+            damaged_v2_msg.edit.assert_awaited_once()
+            repaired_v2 = damaged_v2_msg.edit.call_args.kwargs["view"]
+            self.assertIsInstance(repaired_v2, roles_cog.ReactionRolePanelV2View)
+            repaired_txt = core.extract_message_text(SimpleNamespace(embeds=[], components=repaired_v2.to_components()))
+            self.assertIn("알림 설정", repaired_txt)
+            self.assertIn("버튼으로 선택", repaired_txt)
+            repaired_cids = _collect_btn_cids(repaired_v2.to_components())
+            self.assertIn(f"rr_btn_{role_a.id}", repaired_cids)
+            self.assertIn(f"rr_btn_{role_b.id}", repaired_cids)
+            self.assertEqual(len(db["reaction_roles"]["10001"]["roles"]), 2)
+
+            # 4c) Unregistered bot V2 message is NOT overwritten; attaches reply button panel instead
+            unreg_bot_v2_msg = SimpleNamespace(
+                id=30001,
+                author=SimpleNamespace(id=999),
+                flags=discord.MessageFlags(components_v2=True),
+                content="",
+                embeds=[],
+                components=[SimpleNamespace(type=discord.ComponentType.container)],
+                jump_url="https://discord.com/channels/7007/555/30001",
+                edit=AsyncMock(),
+                add_reaction=AsyncMock(),
+            )
+            unreg_reply_msg = SimpleNamespace(
+                id=30099,
+                jump_url="https://discord.com/channels/7007/555/30099",
+                edit=AsyncMock(),
+            )
+            target_ch.fetch_message = AsyncMock(return_value=unreg_bot_v2_msg)
+            attach_unreg = roles_cog.AttachExistingMessageModal(studio)
+            attach_unreg.msg_link_or_id._value = "30001"
+            attach_unreg.attach_mode._value = "button"
+            attach_unreg.r_btn_label._value = "안내 버튼"
+            attach_unreg.r_emoji._value = ""
+            with (
+                patch.object(roles_cog.discord.ui.RoleSelect, "values", new_callable=PropertyMock, return_value=[role_a]),
+                patch.object(core, "send_v2", new=AsyncMock(return_value=unreg_reply_msg)) as mock_unreg_reply,
+            ):
+                await attach_unreg.on_submit(inter)
+            unreg_bot_v2_msg.edit.assert_not_awaited()
+            mock_unreg_reply.assert_awaited_once()
+            self.assertIs(mock_unreg_reply.call_args.kwargs.get("reference"), unreg_bot_v2_msg)
+
             # 5) AttachExistingMessageModal (button, no emoji) on human message creates reply panel, then reuses it
             human_msg = SimpleNamespace(
                 id=20001,
                 author=SimpleNamespace(id=12345),
-                flags=SimpleNamespace(is_components_v2=False),
+                flags=discord.MessageFlags(),
                 jump_url="https://discord.com/channels/7007/555/20001",
                 edit=AsyncMock(),
                 add_reaction=AsyncMock(),

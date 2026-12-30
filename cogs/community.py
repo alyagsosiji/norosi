@@ -3812,6 +3812,34 @@ async def _fetch_member_avatar_bytes(member: discord.abc.User) -> Optional[bytes
         return None
 
 
+def _resolve_welcome_member_names(guild: Optional[discord.Guild], member: Any) -> tuple[str, str]:
+    """서버 닉네임(nick) > 글로벌 이름 > display_name > 아이디(name) 우선순위로 표시 이름과 폴백 아이디를 반환합니다."""
+    src = member
+    mid = getattr(member, "id", None)
+    if guild and mid is not None and hasattr(guild, "get_member"):
+        has_nick = bool(getattr(member, "nick", None))
+        if not has_nick or not isinstance(member, discord.Member):
+            try:
+                cached_m = guild.get_member(int(mid))
+                if cached_m is not None:
+                    src = cached_m
+            except Exception:
+                pass
+    nick = str(getattr(src, "nick", None) or "").strip()
+    global_name = str(getattr(src, "global_name", None) or "").strip()
+    display_name = str(getattr(src, "display_name", None) or "").strip()
+    handle = str(getattr(src, "name", None) or "").strip()
+    if not display_name and src is not member:
+        display_name = str(getattr(member, "display_name", None) or "").strip()
+    if not global_name and src is not member:
+        global_name = str(getattr(member, "global_name", None) or "").strip()
+    if not handle and src is not member:
+        handle = str(getattr(member, "name", None) or "").strip()
+    primary = nick or global_name or display_name or handle or "신규 멤버"
+    fallback = handle if (handle and handle != primary) else (global_name if (global_name and global_name != primary) else "")
+    return primary, fallback
+
+
 def _build_welcome_or_goodbye_embed(
     guild: discord.Guild,
     member: discord.abc.User,
@@ -3822,7 +3850,7 @@ def _build_welcome_or_goodbye_embed(
 ) -> discord.Embed:
     m_count = int(getattr(guild, "member_count", 0) or len(getattr(guild, "members", []) or []) or 1)
     u_mention = getattr(member, "mention", str(member))
-    u_name = getattr(member, "display_name", str(member))
+    u_name, _ = _resolve_welcome_member_names(guild, member)
     template = cfg.get("goodbye_message") if is_goodbye else cfg.get("welcome_message")
     body = community_core.format_welcome_text(
         str(template or ""),
@@ -4300,7 +4328,7 @@ class WelcomeConfigView(core.SafeView):
                 f"💬 **[임베드 본문 멘트 미리보기]**\n"
                 f"• **환영 본문:** {c.get('welcome_message')}\n"
                 f"• **작별 본문:** {c.get('goodbye_message')}\n\n"
-                "💡 치환 변수: `{user}`(멘션), `{username}`(닉네임), `{server}`(서버명), `{count}`(현재 인원수) · 이미 등록된 역할을 1개만 다시 선택하면 개별 해제됩니다.\n"
+                "💡 치환 변수: `{user}`(멘션), `{username}` / `{닉네임}`(닉네임), `{server}`(서버명), `{count}`(현재 인원수) · 이미 등록된 역할을 1개만 다시 선택하면 개별 해제됩니다.\n"
                 f"{btn_guide}"
             ),
             color=color_val,
@@ -4390,6 +4418,7 @@ class WelcomeConfigView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         guild = interaction.guild
         member = interaction.user
+        u_name, u_fallback = _resolve_welcome_member_names(guild, member)
         av_bytes = await _fetch_member_avatar_bytes(member)
         m_count = int(getattr(guild, "member_count", 0) or len(getattr(guild, "members", []) or []) or 1)
         file_obj = None
@@ -4397,13 +4426,14 @@ class WelcomeConfigView(core.SafeView):
             png_bytes = await asyncio.to_thread(
                 community_core.render_welcome_banner_png,
                 guild.name,
-                member.display_name,
+                u_name,
                 m_count,
                 av_bytes,
                 is_goodbye=False,
                 accent_hex=str(self.cfg.get("accent_color") or "#5865F2"),
                 subtitle=str(self.cfg.get("welcome_card_subtitle") or self.cfg.get("banner_subtitle") or ""),
                 badge_text=str(self.cfg.get("welcome_card_badge") or ""),
+                fallback_name=u_fallback,
             )
             if png_bytes:
                 import io
@@ -4428,6 +4458,7 @@ class WelcomeConfigView(core.SafeView):
         await core.safe_defer(interaction, ephemeral=True)
         guild = interaction.guild
         member = interaction.user
+        u_name, u_fallback = _resolve_welcome_member_names(guild, member)
         av_bytes = await _fetch_member_avatar_bytes(member)
         m_count = int(getattr(guild, "member_count", 0) or len(getattr(guild, "members", []) or []) or 1)
         file_obj = None
@@ -4435,7 +4466,7 @@ class WelcomeConfigView(core.SafeView):
             png_bytes = await asyncio.to_thread(
                 community_core.render_welcome_banner_png,
                 guild.name,
-                member.display_name,
+                u_name,
                 m_count,
                 av_bytes,
                 is_goodbye=True,
@@ -4443,6 +4474,7 @@ class WelcomeConfigView(core.SafeView):
                 subtitle=str(self.cfg.get("welcome_card_subtitle") or self.cfg.get("banner_subtitle") or ""),
                 goodbye_subtitle=str(self.cfg.get("goodbye_card_subtitle") or ""),
                 badge_text=str(self.cfg.get("goodbye_card_badge") or ""),
+                fallback_name=u_fallback,
             )
             if png_bytes:
                 import io
@@ -7047,18 +7079,20 @@ class CommunityCog(commands.Cog):
 
         file_obj = None
         if w_cfg.get("banner_enabled", True):
+            u_name, u_fallback = _resolve_welcome_member_names(guild, member)
             av_bytes = await _fetch_member_avatar_bytes(member)
             m_count = int(getattr(guild, "member_count", 0) or len(getattr(guild, "members", []) or []) or 1)
             png_bytes = await asyncio.to_thread(
                 community_core.render_welcome_banner_png,
                 guild.name,
-                member.display_name,
+                u_name,
                 m_count,
                 av_bytes,
                 is_goodbye=False,
                 accent_hex=str(w_cfg.get("accent_color") or "#5865F2"),
                 subtitle=str(w_cfg.get("welcome_card_subtitle") or w_cfg.get("banner_subtitle") or ""),
                 badge_text=str(w_cfg.get("welcome_card_badge") or ""),
+                fallback_name=u_fallback,
             )
             if png_bytes:
                 import io
@@ -7098,12 +7132,13 @@ class CommunityCog(commands.Cog):
 
         file_obj = None
         if w_cfg.get("banner_enabled", True):
+            u_name, u_fallback = _resolve_welcome_member_names(guild, member)
             av_bytes = await _fetch_member_avatar_bytes(member)
             m_count = int(getattr(guild, "member_count", 0) or len(getattr(guild, "members", []) or []) or 1)
             png_bytes = await asyncio.to_thread(
                 community_core.render_welcome_banner_png,
                 guild.name,
-                member.display_name,
+                u_name,
                 m_count,
                 av_bytes,
                 is_goodbye=True,
@@ -7111,6 +7146,7 @@ class CommunityCog(commands.Cog):
                 subtitle=str(w_cfg.get("welcome_card_subtitle") or w_cfg.get("banner_subtitle") or ""),
                 goodbye_subtitle=str(w_cfg.get("goodbye_card_subtitle") or ""),
                 badge_text=str(w_cfg.get("goodbye_card_badge") or ""),
+                fallback_name=u_fallback,
             )
             if png_bytes:
                 import io

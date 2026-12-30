@@ -1293,7 +1293,16 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
         bot_id = getattr(getattr(interaction.client, "user", None), "id", None)
         target_author_id = getattr(getattr(target_msg, "author", None), "id", None)
         is_bot_msg = bool(bot_id and target_author_id and int(target_author_id) == int(bot_id))
-        is_v2_msg = bool(getattr(getattr(target_msg, "flags", None), "is_components_v2", False))
+        _v2_comp_types = (
+            getattr(discord.ComponentType, "container", 17),
+            getattr(discord.ComponentType, "text_display", 10),
+            getattr(discord.ComponentType, "section", 9),
+            17, 10, 9,
+        )
+        is_v2_msg = core.is_v2_message(target_msg) or (
+            not bool(getattr(target_msg, "content", None) or getattr(target_msg, "embeds", None))
+            and any(getattr(c, "type", None) in _v2_comp_types for c in (getattr(target_msg, "components", None) or []))
+        )
         g_icon_url = getattr(getattr(guild, "icon", None), "url", None)
 
         data_snap = await asyncio.to_thread(core.load_data)
@@ -1320,7 +1329,49 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
         # Path 2: 봇이 보낸 V1 메시지 또는 DB에 등록된 봇 V2 패널 -> 원본 메시지 직접 편집
         if is_bot_msg and (not is_v2_msg or already_in_rr_map):
             existing_roles = [dict(r) for r in (cfg_snap.get("roles") or []) if isinstance(r, dict)]
+            panel_title = str(cfg_snap.get("title") or "🎭 역할 선택")
+            panel_desc = str(cfg_snap.get("description") or "")
+            panel_mode = str(cfg_snap.get("mode") or "multiple")
+            show_list = cfg_snap.get("show_role_list")
+            if show_list is None:
+                show_list = bool(not panel_desc or len(panel_desc.strip()) < 15)
+
             if any(int(r.get("role_id", 0) or 0) == target_role.id for r in existing_roles):
+                has_v2_container = any(
+                    getattr(c, "type", None) in (getattr(discord.ComponentType, "container", 17), 17)
+                    for c in (getattr(target_msg, "components", None) or [])
+                )
+                if is_v2_msg and already_in_rr_map and not has_v2_container:
+                    v2_repair = ReactionRolePanelV2View(
+                        existing_roles,
+                        title=panel_title,
+                        description=panel_desc,
+                        mode=panel_mode,
+                        guild_name=guild.name,
+                        guild_icon_url=g_icon_url,
+                        show_role_list=bool(show_list),
+                        show_buttons=True,
+                    )
+                    try:
+                        await core.edit_v2(target_msg, view=v2_repair)
+                    except Exception as e:
+                        await core.safe_send_response(interaction, f"⚠️ 역할 패널 UI 복구에 실패했습니다: `{e}`", ephemeral=True)
+                        return
+                    if hasattr(interaction.client, "add_view"):
+                        try:
+                            interaction.client.add_view(PersistentReactionRoleView(existing_roles), message_id=target_msg.id)
+                        except Exception:
+                            pass
+                    await core.safe_send_response(
+                        interaction,
+                        (
+                            f"✅ **사라졌던 역할 패널 카드 UI를 원래 내용으로 복구했습니다.**\n"
+                            f"• **메시지:** [👉 바로가기]({target_msg.jump_url})\n"
+                            f"• **등록 역할 수:** `{len(existing_roles)}개`"
+                        ),
+                        ephemeral=True,
+                    )
+                    return
                 await core.safe_send_response(interaction, f"⚠️ 이미 해당 메시지에 바인딩된 역할입니다: `{target_role.name}`", ephemeral=True)
                 return
             if attach_mode == "both":
@@ -1335,12 +1386,6 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
             updated_roles = existing_roles + [role_btn_payload]
             prev_tm = str(cfg_snap.get("trigger_mode") or "both").lower() if already_in_rr_map else "button"
             new_tm = "both" if (attach_mode == "both" or prev_tm in ("emoji", "both")) else "button"
-            panel_title = str(cfg_snap.get("title") or "🎭 역할 선택")
-            panel_desc = str(cfg_snap.get("description") or "")
-            panel_mode = str(cfg_snap.get("mode") or "multiple")
-            show_list = cfg_snap.get("show_role_list")
-            if show_list is None:
-                show_list = bool(not panel_desc or len(panel_desc.strip()) < 15)
 
             try:
                 if is_v2_msg:
@@ -1354,7 +1399,7 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
                         show_role_list=bool(show_list),
                         show_buttons=True,
                     )
-                    await target_msg.edit(view=v2_panel)
+                    await core.edit_v2(target_msg, view=v2_panel)
                 else:
                     await target_msg.edit(view=PersistentReactionRoleView(updated_roles))
             except Exception as e:
@@ -1510,7 +1555,7 @@ class AttachExistingMessageModal(core.SafeModal, title="🔗 기존 메시지에
                 show_buttons=True,
             )
             try:
-                await existing_reply_msg.edit(view=v2_reply)
+                await core.edit_v2(existing_reply_msg, view=v2_reply)
             except Exception as e:
                 await core.safe_send_response(interaction, f"⚠️ 기존 답장 버튼 패널 수정 실패: `{e}`", ephemeral=True)
                 return

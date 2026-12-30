@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import collections
 import datetime
+import os
 import re
+import threading
 import time
+import unicodedata
 import urllib.parse
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 import core
 
@@ -1550,6 +1553,37 @@ def save_welcome_config(data: dict, guild_id: int, cfg: dict) -> dict:
     return entry
 
 
+_WELCOME_VAR_ALIASES: dict[str, str] = {
+    "user": "user",
+    "mention": "user",
+    "유저": "user",
+    "멘션": "user",
+    "username": "username",
+    "nick": "username",
+    "nickname": "username",
+    "name": "username",
+    "display_name": "username",
+    "displayname": "username",
+    "member": "username",
+    "닉": "username",
+    "닉네임": "username",
+    "별명": "username",
+    "이름": "username",
+    "유저명": "username",
+    "멤버": "username",
+    "사용자": "username",
+    "server": "server",
+    "guild": "server",
+    "서버": "server",
+    "서버명": "server",
+    "count": "count",
+    "member_count": "count",
+    "인원": "count",
+    "인원수": "count",
+    "멤버수": "count",
+}
+
+
 def format_welcome_text(
     template: str,
     *,
@@ -1570,11 +1604,281 @@ def format_welcome_text(
         "server": safe_server,
         "count": cnt_str,
     }
-    return re.sub(
-        r"\{(user|username|server|count)\}",
-        lambda m: replacements[m.group(1)],
-        base,
-    )
+
+    def _replace_token(match: re.Match[str]) -> str:
+        raw_key = match.group(1).strip().lower()
+        canonical = _WELCOME_VAR_ALIASES.get(raw_key)
+        if canonical is None:
+            return match.group(0)
+        return replacements[canonical]
+
+    return re.sub(r"\{\s*([^{}\s]+)\s*\}", _replace_token, base)
+
+
+_SMALL_CAPS_MAP = str.maketrans({
+    "ᴀ": "A", "ʙ": "B", "ᴄ": "C", "ᴅ": "D", "ᴇ": "E", "ꜰ": "F", "ɢ": "G",
+    "ʜ": "H", "ɪ": "I", "ᴊ": "J", "ᴋ": "K", "ʟ": "L", "ᴍ": "M", "ɴ": "N",
+    "ᴏ": "O", "ᴘ": "P", "ǫ": "Q", "ꞯ": "Q", "ʀ": "R", "ꜱ": "S", "ᴛ": "T",
+    "ᴜ": "U", "ᴠ": "V", "ᴡ": "W", "ʏ": "Y", "ᴢ": "Z",
+})
+_BANNER_FONT_CHAIN_LOCK = threading.Lock()
+_BANNER_FONT_CHAIN_CACHE: dict[tuple[int, bool], list[tuple[Any, tuple[tuple[int, int], bytes]]]] = {}
+_BANNER_GLYPH_CACHE: dict[tuple[int, str], bool] = {}
+
+
+def _get_banner_font_chain(size: int, bold: bool = True) -> list[tuple[Any, tuple[tuple[int, int], bytes]]]:
+    """한글·일본어·한자·라틴 확장·기호 닉네임을 빠짐없이 렌더링하기 위한 캐시된 다중 폰트 폴백 체인."""
+    cache_key = (int(size), bool(bold))
+    with _BANNER_FONT_CHAIN_LOCK:
+        cached = _BANNER_FONT_CHAIN_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
+    try:
+        from PIL import ImageFont
+    except Exception:
+        return []
+
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    bundled_bold = os.path.join(base_dir, "assets", "fonts", "NanumGothic-Bold.ttf")
+    bundled_reg = os.path.join(base_dir, "assets", "fonts", "NanumGothic-Regular.ttf")
+
+    if bold:
+        candidates: list[tuple[str, int]] = [
+            (bundled_bold, 0),
+            (bundled_reg, 0),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 1),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 0),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 1),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc", 1),
+            ("/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf", 0),
+            ("/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf", 0),
+            ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
+            ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+            ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf", 0),
+            ("/usr/share/fonts/truetype/symbola/Symbola.ttf", 0),
+            ("/usr/share/fonts/opentype/unifont/unifont_sample.otf", 0),
+            ("/usr/share/fonts/truetype/unifont/unifont.ttf", 0),
+            ("C:\\Windows\\Fonts\\malgunbd.ttf", 0),
+            ("C:\\Windows\\Fonts\\YuGothB.ttc", 0),
+            ("C:\\Windows\\Fonts\\meiryo.ttc", 0),
+            ("C:\\Windows\\Fonts\\seguisym.ttf", 0),
+            ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0),
+            ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+        ]
+    else:
+        candidates = [
+            (bundled_reg, 0),
+            (bundled_bold, 0),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 1),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 1),
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 0),
+            ("/usr/share/fonts/truetype/nanum/NanumGothic.ttf", 0),
+            ("/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf", 0),
+            ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
+            ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+            ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
+            ("/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf", 0),
+            ("/usr/share/fonts/truetype/symbola/Symbola.ttf", 0),
+            ("/usr/share/fonts/opentype/unifont/unifont_sample.otf", 0),
+            ("/usr/share/fonts/truetype/unifont/unifont.ttf", 0),
+            ("C:\\Windows\\Fonts\\malgun.ttf", 0),
+            ("C:\\Windows\\Fonts\\YuGothR.ttc", 0),
+            ("C:\\Windows\\Fonts\\meiryo.ttc", 0),
+            ("C:\\Windows\\Fonts\\seguisym.ttf", 0),
+            ("/System/Library/Fonts/AppleSDGothicNeo.ttc", 0),
+            ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+        ]
+
+    chain: list[tuple[Any, tuple[tuple[int, int], bytes]]] = []
+    seen: set[tuple[str, int]] = set()
+    for fp, idx in candidates:
+        if (fp, idx) in seen or not os.path.exists(fp):
+            continue
+        seen.add((fp, idx))
+        try:
+            font_obj = ImageFont.truetype(fp, int(size), index=idx)
+        except Exception:
+            try:
+                font_obj = ImageFont.truetype(fp, int(size))
+            except Exception:
+                continue
+        try:
+            nd = font_obj.getmask("\U000ffffe")
+            nd_sig = (nd.size, bytes(nd))
+        except Exception:
+            nd_sig = ((0, 0), b"")
+        chain.append((font_obj, nd_sig))
+
+    if not chain:
+        fb = core._get_grid_font(int(size), bold=bold)
+        if fb is not None:
+            try:
+                nd = fb.getmask("\U000ffffe")
+                nd_sig = (nd.size, bytes(nd))
+            except Exception:
+                nd_sig = ((0, 0), b"")
+            chain.append((fb, nd_sig))
+
+    with _BANNER_FONT_CHAIN_LOCK:
+        _BANNER_FONT_CHAIN_CACHE[cache_key] = chain
+    return chain
+
+
+def _font_has_real_glyph(font: Any, nd_sig: tuple[tuple[int, int], bytes], ch: str) -> bool:
+    if not ch:
+        return False
+    if ch.isspace():
+        return True
+    gk = (id(font), ch)
+    cached = _BANNER_GLYPH_CACHE.get(gk)
+    if cached is not None:
+        return cached
+    ok = False
+    try:
+        m = font.getmask(ch)
+        if m.size[0] > 0 and m.size[1] > 0:
+            raw_b = bytes(m)
+            if any(raw_b) and (m.size, raw_b) != nd_sig:
+                ok = True
+    except Exception:
+        ok = False
+    with _BANNER_FONT_CHAIN_LOCK:
+        if len(_BANNER_GLYPH_CACHE) >= 8192:
+            _BANNER_GLYPH_CACHE.clear()
+        _BANNER_GLYPH_CACHE[gk] = ok
+    return ok
+
+
+def _find_font_for_char(ch: str, chain: list[tuple[Any, tuple[tuple[int, int], bytes]]]) -> Any:
+    for font_obj, nd_sig in chain:
+        if _font_has_real_glyph(font_obj, nd_sig, ch):
+            return font_obj
+    return None
+
+
+def _resolve_multifont_runs(text: str, chain: list[tuple[Any, tuple[tuple[int, int], bytes]]]) -> list[tuple[str, Any]]:
+    if not text or not chain:
+        return []
+    raw_pairs: list[tuple[str, Any]] = []
+
+    def _append_char(ch: str) -> None:
+        if ch in ("\n", "\r", "\t"):
+            ch = " "
+        cat = unicodedata.category(ch)
+        if cat in ("Cf", "Cc") and ch != " ":
+            return
+        if ch == " ":
+            raw_pairs.append((" ", chain[0][0]))
+            return
+        f_hit = _find_font_for_char(ch, chain)
+        if f_hit is not None:
+            raw_pairs.append((ch, f_hit))
+            return
+        norm = unicodedata.normalize("NFKC", ch).translate(_SMALL_CAPS_MAP)
+        if norm != ch:
+            for nch in norm:
+                if unicodedata.category(nch) in ("Cf", "Cc"):
+                    continue
+                nf_hit = _find_font_for_char(nch, chain)
+                if nf_hit is not None:
+                    raw_pairs.append((nch, nf_hit))
+
+    for ch in str(text):
+        _append_char(ch)
+
+    # 앞뒤 공백 제거 및 연속 공백 1칸으로 정리
+    cleaned: list[tuple[str, Any]] = []
+    prev_space = True
+    for ch, f_obj in raw_pairs:
+        if ch == " ":
+            if not prev_space:
+                cleaned.append((" ", f_obj))
+                prev_space = True
+        else:
+            cleaned.append((ch, f_obj))
+            prev_space = False
+    while cleaned and cleaned[-1][0] == " ":
+        cleaned.pop()
+
+    runs: list[tuple[str, Any]] = []
+    for ch, f_obj in cleaned:
+        if runs and runs[-1][1] is f_obj:
+            runs[-1] = (runs[-1][0] + ch, f_obj)
+        else:
+            runs.append((ch, f_obj))
+    return runs
+
+
+def _measure_seg(draw: Any, seg: str, font: Any) -> float:
+    if not seg:
+        return 0.0
+    try:
+        return float(draw.textlength(seg, font=font))
+    except Exception:
+        try:
+            bb = draw.textbbox((0, 0), seg, font=font)
+            return float(max(0, bb[2] - bb[0]))
+        except Exception:
+            return float(len(seg) * 10)
+
+
+def _measure_multifont_runs(draw: Any, runs: list[tuple[str, Any]]) -> float:
+    return sum(_measure_seg(draw, seg, f_obj) for seg, f_obj in runs)
+
+
+def _truncate_multifont_runs(
+    draw: Any,
+    runs: list[tuple[str, Any]],
+    max_width: float,
+    chain: list[tuple[Any, tuple[tuple[int, int], bytes]]],
+) -> list[tuple[str, Any]]:
+    if not runs or _measure_multifont_runs(draw, runs) <= max_width:
+        return runs
+    ell_runs = _resolve_multifont_runs("…", chain) or _resolve_multifont_runs("...", chain)
+    ell_w = _measure_multifont_runs(draw, ell_runs)
+    budget = max(0.0, max_width - ell_w)
+
+    out_chars: list[tuple[str, Any]] = []
+    cur_w = 0.0
+    for seg, f_obj in runs:
+        for ch in seg:
+            cw = _measure_seg(draw, ch, f_obj)
+            if out_chars and cur_w + cw > budget:
+                while out_chars and out_chars[-1][0] == " ":
+                    out_chars.pop()
+                merged: list[tuple[str, Any]] = []
+                for oc, of in out_chars:
+                    if merged and merged[-1][1] is of:
+                        merged[-1] = (merged[-1][0] + oc, of)
+                    else:
+                        merged.append((oc, of))
+                return merged + ell_runs
+            out_chars.append((ch, f_obj))
+            cur_w += cw
+    return runs
+
+
+def _draw_multifont_text(
+    draw: Any,
+    x: float,
+    y: float,
+    runs: list[tuple[str, Any]],
+    *,
+    fill: tuple[int, int, int, int],
+    anchor_v: str = "m",
+) -> float:
+    cur_x = float(x)
+    anc = f"l{anchor_v}"
+    for seg, f_obj in runs:
+        draw.text((cur_x, y), seg, fill=fill, font=f_obj, anchor=anc)
+        cur_x += _measure_seg(draw, seg, f_obj)
+    return cur_x - float(x)
 
 
 def render_welcome_banner_png(
@@ -1588,6 +1892,7 @@ def render_welcome_banner_png(
     subtitle: str = "",
     goodbye_subtitle: str = "",
     badge_text: str = "",
+    fallback_name: str = "",
 ) -> Optional[bytes]:
     """신규 입장 또는 퇴장 멤버용 800x260 고해상도 PNG 환영/작별 배너 카드를 생성합니다."""
     import io
@@ -1624,6 +1929,46 @@ def render_welcome_banner_png(
         overlay = None
         draw = ImageDraw.Draw(img)
 
+        # 닉네임 가시성 보장 (다중 폰트 폴백 + NFKC 정규화 + 폴백 아이디 + 자동 크기 조절)
+        tx = 232
+        max_text_w = 536.0
+        name_candidates = [
+            str(member_name or "").strip(),
+            str(fallback_name or "").strip(),
+            "신규 멤버",
+        ]
+        name_chain = _get_banner_font_chain(36, bold=True)
+        name_runs: list[tuple[str, Any]] = []
+        visible_disp_name = "신규 멤버"
+
+        def _pick_fitted_name(cand: str) -> tuple[list[tuple[str, Any]], list[tuple[Any, tuple[tuple[int, int], bytes]]], str]:
+            if not cand:
+                return [], name_chain, ""
+            chosen_runs: list[tuple[str, Any]] = []
+            chosen_chain = name_chain
+            for sz in (36, 32, 28, 24, 22):
+                ch_list = _get_banner_font_chain(sz, bold=True)
+                runs = _resolve_multifont_runs(cand, ch_list)
+                vis = "".join(s for s, _ in runs).strip()
+                if not vis:
+                    return [], ch_list, ""
+                chosen_runs = runs
+                chosen_chain = ch_list
+                if _measure_multifont_runs(draw, runs) <= max_text_w:
+                    return runs, ch_list, vis
+            trunc = _truncate_multifont_runs(draw, chosen_runs, max_text_w, chosen_chain)
+            return trunc, chosen_chain, "".join(s for s, _ in chosen_runs).strip()
+
+        for cand in name_candidates:
+            cand_runs, cand_chain, cand_vis = _pick_fitted_name(cand)
+            if cand_vis and cand_runs:
+                name_runs = cand_runs
+                name_chain = cand_chain
+                visible_disp_name = cand_vis
+                break
+        if not visible_disp_name:
+            visible_disp_name = "신규 멤버"
+
         # 원형 아바타 (148x148)
         av_size = 148
         av_x, av_y = 54, (H - av_size) // 2
@@ -1644,39 +1989,43 @@ def render_welcome_banner_png(
         if avatar_img is None:
             avatar_img = Image.new("RGBA", (av_size, av_size), (*accent_rgb, 255))
             av_d = ImageDraw.Draw(avatar_img)
-            init_font = core._get_grid_font(56, bold=True)
-            initial_ch = (str(member_name or "N").strip()[:1] or "N").upper()
+            init_chain = _get_banner_font_chain(56, bold=True)
+            init_src = (visible_disp_name.strip()[:1] or "N")
+            init_up = init_src.upper()
+            init_font = _find_font_for_char(init_up, init_chain) if init_chain else None
+            if init_font is not None:
+                initial_ch = init_up
+            else:
+                init_font = _find_font_for_char(init_src, init_chain) if init_chain else None
+                initial_ch = init_src if init_font is not None else "N"
+                if init_font is None and init_chain:
+                    init_font = init_chain[0][0]
             av_d.text((av_size // 2, av_size // 2), initial_ch, fill=(255, 255, 255, 255), font=init_font, anchor="mm")
 
         mask = Image.new("L", (av_size, av_size), 0)
         ImageDraw.Draw(mask).ellipse((0, 0, av_size, av_size), fill=255)
         img.paste(avatar_img, (av_x, av_y), mask)
 
-        # 우측 텍스트 영역
-        tx = 232
-        f_badge = core._get_grid_font(17, bold=True)
-        f_name = core._get_grid_font(36, bold=True)
-        f_sub = core._get_grid_font(20, bold=False)
-        f_meta = core._get_grid_font(16, bold=True)
+        # 우측 텍스트 영역 (배지 / 닉네임 / 서브 문구 / 메타)
+        badge_chain = _get_banner_font_chain(17, bold=True)
+        sub_chain = _get_banner_font_chain(20, bold=False)
+        meta_chain = _get_banner_font_chain(16, bold=True)
 
-        disp_name = str(member_name or "신규 멤버").strip()[:22]
         raw_badge = badge_text.strip() if badge_text and badge_text.strip() else (DEFAULT_GOODBYE_BADGE if is_goodbye else DEFAULT_WELCOME_BADGE)
         badge_txt = format_welcome_text(
             raw_badge,
-            user_mention=disp_name,
-            username=disp_name,
+            user_mention=visible_disp_name,
+            username=visible_disp_name,
             server_name=str(guild_name or "서버"),
             member_count=member_count,
-        )[:36]
-        try:
-            bbox = draw.textbbox((0, 0), badge_txt, font=f_badge)
-            badge_w = max(180, min(520, (bbox[2] - bbox[0]) + 32))
-        except Exception:
-            badge_w = 290
+        )
+        badge_runs = _truncate_multifont_runs(draw, _resolve_multifont_runs(badge_txt, badge_chain), 492.0, badge_chain)
+        badge_text_w = _measure_multifont_runs(draw, badge_runs)
+        badge_w = max(180, min(520, int(badge_text_w) + 32))
         draw.rounded_rectangle((tx, 44, tx + badge_w, 76), radius=10, fill=(*accent_rgb, 45), outline=(*accent_rgb, 190), width=1)
-        draw.text((tx + 14, 60), badge_txt, fill=(*accent_rgb, 255), font=f_badge, anchor="lm")
+        _draw_multifont_text(draw, tx + 14, 60, badge_runs, fill=(*accent_rgb, 255), anchor_v="m")
 
-        draw.text((tx, 114), disp_name, fill=(255, 255, 255, 255), font=f_name, anchor="lm")
+        _draw_multifont_text(draw, tx, 114, name_runs, fill=(255, 255, 255, 255), anchor_v="m")
 
         if is_goodbye:
             raw_sub = goodbye_subtitle or subtitle or DEFAULT_GOODBYE_SUBTITLE
@@ -1684,16 +2033,18 @@ def render_welcome_banner_png(
             raw_sub = subtitle or DEFAULT_WELCOME_SUBTITLE
         sub_line = format_welcome_text(
             raw_sub,
-            user_mention=disp_name,
-            username=disp_name,
+            user_mention=visible_disp_name,
+            username=visible_disp_name,
             server_name=str(guild_name or "서버"),
             member_count=member_count,
-        )[:44]
-        draw.text((tx, 162), sub_line, fill=(200, 206, 224, 255), font=f_sub, anchor="lm")
+        )
+        sub_runs = _truncate_multifont_runs(draw, _resolve_multifont_runs(sub_line, sub_chain), max_text_w, sub_chain)
+        _draw_multifont_text(draw, tx, 162, sub_runs, fill=(200, 206, 224, 255), anchor_v="m")
 
         now_str = datetime.datetime.now(core.KST).strftime("%Y.%m.%d %H:%M KST")
         meta_txt = f"{str(guild_name or 'Server')[:20]}  ·  MEMBER #{max(1, int(member_count or 1)):,}  ·  {now_str}"
-        draw.text((tx, 204), meta_txt, fill=(142, 150, 175, 255), font=f_meta, anchor="lm")
+        meta_runs = _truncate_multifont_runs(draw, _resolve_multifont_runs(meta_txt, meta_chain), max_text_w, meta_chain)
+        _draw_multifont_text(draw, tx, 204, meta_runs, fill=(142, 150, 175, 255), anchor_v="m")
 
         out = io.BytesIO()
         img.save(out, format="PNG", optimize=True)
