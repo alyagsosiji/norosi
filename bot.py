@@ -3529,7 +3529,7 @@ class NorosiBot(commands.Bot):
             "스냅샷": "백업",
             "버전": "버전",
             "현재버전": "현재버전",
-            "업데이트": "업데이트",
+            "무로시": "무로시",
             "업뎃공지": "업뎃공지",
             "sync": "sync",
             "동기화": "sync",
@@ -3580,7 +3580,7 @@ class NorosiBot(commands.Bot):
                     "• `배너 [프로세카|원신|스타레일|낚시] [모드]` — 전역 배너 조회/전환\n"
                     "• `전송 <#채널|ID> <메시지>` · `dm <ID|멘션> <메시지>`\n\n"
                     "**⚡ 기존 주인 명령어 (`!` 없이 입력)**\n"
-                    "• `운영` · `점검` · `백업` · `버전` · `업데이트` · `업뎃공지` · `sync` · `차단유저/서버`"
+                    "• `운영` · `점검` · `백업` · `버전` · `무로시` · `업뎃공지` · `sync` · `차단유저/서버`"
                 ),
                 color=0x0F172A,
                 timestamp=datetime.datetime.now(core.KST),
@@ -4755,7 +4755,7 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
 
 
 class OwnerVersionUpdateView(core.SafeView):
-    """!현재버전 및 !업데이트 화면에서 대기 중인 업데이트를 원클릭 반영하거나 전체 재시작·새로고침하는 봇 주인 전용 뷰"""
+    """!현재버전 및 !무로시 화면에서 대기 중인 업데이트를 원클릭 반영하거나 전체 재시작·새로고침하는 봇 주인 전용 뷰"""
     _v2_hero_cta = ('btn_apply_update',)
     _v2_overflow_mode = "none"
 
@@ -6287,7 +6287,7 @@ def resolve_owner_prefix_help_category(query: str = "") -> str:
         return "overview"
     if any(k in q for k in ("운영", "리포트", "통계", "콘솔", "점검", "백업", "스냅샷", "복원", "봇상태", "상태", "ops")):
         return "ops"
-    if any(k in q for k in ("버전", "현재버전", "업데이트", "업뎃", "sync", "싱크", "동기화", "리로드", "deploy")):
+    if any(k in q for k in ("버전", "현재버전", "업데이트", "무로시", "업뎃", "sync", "싱크", "동기화", "리로드", "deploy")):
         if "공지" in q:
             return "notice"
         return "deploy"
@@ -6343,7 +6343,7 @@ def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -
             value=(
                 "• **`!현재버전`** ➔ 현재 실행 중인 Git 커밋과 GitHub 최신 원격 커밋 비교\n"
                 "• **`!버전 [커밋해시]`** ➔ 각 버전별 상세 변경점·패치노트 탐색기 오픈\n"
-                "• **`!업데이트 [재시작]`** ➔ 자동 백업 후 GitHub 최신 커밋 Pull & 18개 코그 무중단 핫리로드\n"
+                "• **`!무로시 [재시작]`** ➔ 자동 백업 후 GitHub 최신 커밋 Pull & 18개 코그 무중단 핫리로드\n"
                 "• **`!sync [길드|정리|리로드]`** ➔ 슬래시(`/`) 명령어 글로벌 단일화 또는 현재 서버 즉시 등록"
             ),
             inline=False,
@@ -6363,7 +6363,7 @@ def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -
             name="🧭 추천 점검 · 업데이트 표준 워크플로우",
             value=(
                 "`1단계` **`!점검 켜기 10분후 신규 기능 업데이트`** ➔ 일반 유저 명령/버튼 안전 차단\n"
-                "`2단계` **`!업데이트`** ➔ 사전 DB 자동 스냅샷(`pre_update`) + 최신 GitHub 코드 무중단 반영\n"
+                "`2단계` **`!무로시`** ➔ 사전 DB 자동 스냅샷(`pre_update`) + 최신 GitHub 코드 무중단 반영\n"
                 "`3단계` **봇 주인 계정으로 `/설정` 주요 기능 정상 작동 테스트**\n"
                 "`4단계` **`!점검 끄기`** ➔ 점검 해제 후 **`!업뎃공지 수정`** 으로 패치노트 검수 및 공지 발송"
             ),
@@ -6422,11 +6422,11 @@ def build_owner_prefix_help_embed(category: str = "overview", query: str = "") -
             inline=False,
         )
         emb.add_field(
-            name="🚀 `!업데이트` (GitHub 원격 커밋 반영 & 핫리로드)",
+            name="🚀 `!무로시` (GitHub 원격 커밋 반영 & 핫리로드)",
             value=(
                 "• **사용법:**\n"
-                "  - `!업데이트` : `git pull` 후 코어 모듈 14종 + 코그 18종을 봇 종료 없이 **무중단 핫리로드**합니다. (`bot.py` 본체 변경 감지 시에만 자동 재기동)\n"
-                "  - `!업데이트 재시작` (또는 `!업데이트 restart`) : 코드 반영 후 봇 프로세스를 무조건 클린 재기동(`os.execv`)합니다.\n"
+                "  - `!무로시` : `git pull` 후 코어 모듈 14종 + 코그 18종을 봇 종료 없이 **무중단 핫리로드**합니다. (`bot.py` 본체 변경 감지 시에만 자동 재기동)\n"
+                "  - `!무로시 재시작` (또는 `!무로시 restart`) : 코드 반영 후 봇 프로세스를 무조건 클린 재기동(`os.execv`)합니다.\n"
                 "• **안전 장치:** 업데이트 직전 `pre_update` DB 압축 스냅샷을 자동 생성하며, 리로드 중 수 초간 핫리로드 가드가 작동해 데이터 충돌을 방지합니다."
             ),
             inline=False,
@@ -6960,7 +6960,7 @@ async def current_version_command(ctx: commands.Context):
     await core.send_v2(ctx, embed=embed, view=view)
 
 
-@bot.command(name="업데이트")
+@bot.command(name="무로시")
 async def apply_github_updates_command(ctx: commands.Context, *args):
     """[봇 주인 전용] GitHub 원격 저장소에 쌓인 커밋을 가져와 봇에 일괄 반영합니다."""
     if not await bot.is_bot_owner_user(ctx.author):

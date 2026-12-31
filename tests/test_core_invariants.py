@@ -1332,11 +1332,18 @@ class TestCoreInvariants(unittest.TestCase):
                 self.assertEqual(bot_mod.resolve_owner_prefix_help_category(""), "overview")
                 self.assertEqual(bot_mod.resolve_owner_prefix_help_category("점검"), "ops")
                 self.assertEqual(bot_mod.resolve_owner_prefix_help_category("업데이트"), "deploy")
+                self.assertEqual(bot_mod.resolve_owner_prefix_help_category("무로시"), "deploy")
                 self.assertEqual(bot_mod.resolve_owner_prefix_help_category("업뎃공지"), "notice")
                 self.assertEqual(bot_mod.resolve_owner_prefix_help_category("후원자"), "member")
+                self.assertIsNotNone(bot_mod.bot.get_command("무로시"))
+                self.assertIsNone(bot_mod.bot.get_command("업데이트"))
                 for cat_key in ("overview", "ops", "deploy", "notice", "member"):
                     h_emb = bot_mod.build_owner_prefix_help_embed(cat_key, "테스트")
                     self.assertGreaterEqual(len(h_emb.fields), 2)
+                    if cat_key in ("overview", "deploy"):
+                        joined_fields = "\n".join(f"{f.name}\n{f.value}" for f in h_emb.fields)
+                        self.assertIn("!무로시", joined_fields)
+                        self.assertNotRegex(joined_fields, r"!업데이트(?!공지)")
                 h_view = bot_mod.OwnerPrefixHelpView(category="ops")
                 self.assertEqual(h_view.category, "ops")
         finally:
