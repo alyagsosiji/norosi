@@ -167,6 +167,7 @@ class NorosiBot(commands.Bot):
             intents=intents,
             help_command=None,
             tree_cls=NorosiCommandTree,
+            max_messages=10000,
             allowed_mentions=discord.AllowedMentions(everyone=False),
         )
         self.start_time = datetime.datetime.now(core.KST)

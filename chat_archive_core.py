@@ -22,6 +22,7 @@ MAX_EXPORT_BYTES = 15 * 1024 * 1024  # 15 MiB (20 MiB 기본 업로드 한도 �
 
 _PRUNE_INTERVAL_INSERTS = 200
 _insert_counts: dict[int, int] = {}
+_audit_snap_insert_counts: dict[int, int] = {}
 
 DEFAULT_RETENTION_DAYS = 90
 MIN_RETENTION_DAYS = 1
@@ -30,6 +31,9 @@ MAX_RETENTION_DAYS = 3650
 DEFAULT_MAX_MESSAGES_PER_GUILD = 50000
 MIN_MAX_MESSAGES_PER_GUILD = 500
 MAX_MAX_MESSAGES_PER_GUILD = 200000
+
+DEFAULT_AUDIT_SNAPSHOT_RETENTION_DAYS = 14
+DEFAULT_AUDIT_SNAPSHOT_MAX_PER_GUILD = 50000
 
 _GUILD_ARCHIVE_CFG_KEY = "chat_archive_configs"
 
@@ -100,6 +104,32 @@ def _init_schema_on_conn(conn: sqlite3.Connection) -> None:
             ON archived_messages (guild_id, created_at);
         CREATE INDEX IF NOT EXISTS idx_arch_msg_author
             ON archived_messages (author_id);
+
+        CREATE TABLE IF NOT EXISTS audit_message_snapshots (
+            message_id INTEGER PRIMARY KEY,
+            guild_id INTEGER NOT NULL,
+            channel_id INTEGER NOT NULL,
+            author_id INTEGER NOT NULL DEFAULT 0,
+            author_name TEXT NOT NULL DEFAULT '',
+            author_display_name TEXT NOT NULL DEFAULT '',
+            author_mention TEXT NOT NULL DEFAULT '',
+            author_avatar TEXT,
+            is_bot INTEGER NOT NULL DEFAULT 0,
+            content TEXT NOT NULL DEFAULT '',
+            att_str TEXT NOT NULL DEFAULT '',
+            img_url TEXT,
+            stickers_json TEXT NOT NULL DEFAULT '[]',
+            embeds_summary_json TEXT NOT NULL DEFAULT '[]',
+            poll_question TEXT,
+            ref_message_id INTEGER,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            created_unix INTEGER,
+            created_hms TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_audit_snap_guild_ts
+            ON audit_message_snapshots (guild_id, updated_at, message_id);
         """
     )
 
@@ -503,6 +533,354 @@ def _row_to_msg_dict(row: sqlite3.Row) -> dict[str, Any]:
         "is_deleted": bool(row["is_deleted"]),
         "deleted_at": int(row["deleted_at"]) if row["deleted_at"] else None,
     }
+
+
+def _audit_snap_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    author_id = int(row["author_id"] or 0)
+    author_name = str(row["author_name"] or "알 수 없음")
+    author_disp = str(row["author_display_name"] or author_name or "알 수 없음")
+    author_mention = str(row["author_mention"] or (f"<@{author_id}>" if author_id else author_disp))
+    return {
+        "id": int(row["message_id"]),
+        "guild_id": int(row["guild_id"]),
+        "channel_id": int(row["channel_id"]),
+        "author_id": author_id or None,
+        "author_name": author_name,
+        "author_display_name": author_disp,
+        "author_mention": author_mention,
+        "author_avatar": row["author_avatar"] or None,
+        "is_bot": bool(row["is_bot"]),
+        "content": str(row["content"] or ""),
+        "att_str": str(row["att_str"] or ""),
+        "img_url": row["img_url"] or None,
+        "stickers": _from_json_list(row["stickers_json"]),
+        "embeds_summary": _from_json_list(row["embeds_summary_json"]),
+        "poll_question": row["poll_question"] or None,
+        "ref_message_id": int(row["ref_message_id"]) if row["ref_message_id"] else None,
+        "pinned": bool(row["pinned"]),
+        "created_unix": int(row["created_unix"]) if row["created_unix"] else None,
+        "created_hms": str(row["created_hms"] or ""),
+    }
+
+
+def _archived_row_to_audit_snap(row: sqlite3.Row) -> dict[str, Any]:
+    author_id = int(row["author_id"] or 0)
+    author_name = str(row["author_name"] or "알 수 없음")
+    author_disp = str(row["author_display_name"] or author_name or "알 수 없음")
+    atts = _from_json_list(row["attachments_json"])
+    att_str = "\n".join(f"• {a}" for a in atts[:10]) if atts else ""
+    emb_s = str(row["embeds_summary"] or "").strip()
+    created_ts = int(row["created_at"]) if row["created_at"] else None
+    created_hms = ""
+    if created_ts:
+        try:
+            created_hms = datetime.datetime.fromtimestamp(created_ts, tz=core.KST).strftime("%H:%M:%S")
+        except Exception:
+            created_hms = ""
+    return {
+        "id": int(row["message_id"]),
+        "guild_id": int(row["guild_id"]),
+        "channel_id": int(row["channel_id"]),
+        "author_id": author_id or None,
+        "author_name": author_name,
+        "author_display_name": author_disp,
+        "author_mention": f"<@{author_id}>" if author_id else author_disp,
+        "author_avatar": None,
+        "is_bot": bool(row["is_bot"]),
+        "content": str(row["content"] or ""),
+        "att_str": att_str,
+        "img_url": None,
+        "stickers": [f"`{s}`" for s in _from_json_list(row["stickers_json"])],
+        "embeds_summary": [emb_s] if emb_s else [],
+        "poll_question": None,
+        "ref_message_id": int(row["reply_to_id"]) if row["reply_to_id"] else None,
+        "pinned": False,
+        "created_unix": created_ts,
+        "created_hms": created_hms,
+    }
+
+
+def upsert_audit_snapshot(
+    snap: dict[str, Any],
+    *,
+    retention_days: int = DEFAULT_AUDIT_SNAPSHOT_RETENTION_DAYS,
+    max_messages: int = DEFAULT_AUDIT_SNAPSHOT_MAX_PER_GUILD,
+    db_path: Optional[str] = None,
+) -> None:
+    """감사로그 복원 전용 메시지 스냅샷을 SQLite에 영구 보관합니다 (봇 재시작·장시간 경과 대응)."""
+    if not isinstance(snap, dict):
+        return
+    mid = int(snap.get("id") or 0)
+    gid = int(snap.get("guild_id") or 0)
+    cid = int(snap.get("channel_id") or 0)
+    if not (mid and gid and cid):
+        return
+    now_ts = int(time.time())
+    safe_content = core.redact_secrets(str(snap.get("content") or ""))[:4000]
+    safe_att = core.redact_secrets(str(snap.get("att_str") or ""))[:2000]
+    stickers_json = _to_json_list(snap.get("stickers") or [])
+    embeds_json = _to_json_list(snap.get("embeds_summary") or [])
+
+    should_prune = False
+    with _ARCHIVE_LOCK:
+        conn = _open_ready_conn(db_path)
+        try:
+            conn.execute(
+                """
+                INSERT INTO audit_message_snapshots (
+                    message_id, guild_id, channel_id,
+                    author_id, author_name, author_display_name, author_mention, author_avatar,
+                    is_bot, content, att_str, img_url,
+                    stickers_json, embeds_summary_json, poll_question, ref_message_id,
+                    pinned, created_unix, created_hms, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(message_id) DO UPDATE SET
+                    author_display_name = CASE WHEN excluded.author_display_name != '' THEN excluded.author_display_name ELSE audit_message_snapshots.author_display_name END,
+                    author_avatar = COALESCE(excluded.author_avatar, audit_message_snapshots.author_avatar),
+                    content = excluded.content,
+                    att_str = excluded.att_str,
+                    img_url = excluded.img_url,
+                    stickers_json = excluded.stickers_json,
+                    embeds_summary_json = excluded.embeds_summary_json,
+                    poll_question = COALESCE(excluded.poll_question, audit_message_snapshots.poll_question),
+                    pinned = excluded.pinned,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    mid,
+                    gid,
+                    cid,
+                    int(snap.get("author_id") or 0),
+                    str(snap.get("author_name") or "")[:100],
+                    str(snap.get("author_display_name") or snap.get("author_name") or "알 수 없음")[:100],
+                    str(snap.get("author_mention") or "")[:64],
+                    str(snap.get("author_avatar") or "")[:500] or None,
+                    1 if snap.get("is_bot") else 0,
+                    safe_content,
+                    safe_att,
+                    str(snap.get("img_url") or "")[:500] or None,
+                    stickers_json,
+                    embeds_json,
+                    str(snap.get("poll_question") or "")[:300] or None,
+                    int(snap["ref_message_id"]) if snap.get("ref_message_id") else None,
+                    1 if snap.get("pinned") else 0,
+                    int(snap["created_unix"]) if snap.get("created_unix") else None,
+                    str(snap.get("created_hms") or "")[:16],
+                    now_ts,
+                ),
+            )
+        finally:
+            conn.close()
+
+        cnt = _audit_snap_insert_counts.get(gid, 0) + 1
+        if cnt >= _PRUNE_INTERVAL_INSERTS:
+            _audit_snap_insert_counts[gid] = 0
+            should_prune = True
+        else:
+            _audit_snap_insert_counts[gid] = cnt
+
+    if should_prune:
+        prune_audit_snapshots(
+            gid,
+            retention_days=retention_days,
+            max_messages=max_messages,
+            db_path=db_path,
+        )
+
+
+def get_audit_snapshot(
+    message_id: int,
+    *,
+    db_path: Optional[str] = None,
+) -> Optional[dict[str, Any]]:
+    """단일 메시지 스냅샷을 audit_message_snapshots -> archived_messages 순으로 조회합니다."""
+    if not message_id:
+        return None
+    mid = int(message_id)
+    with _ARCHIVE_LOCK:
+        conn = _open_ready_conn(db_path)
+        try:
+            row = conn.execute(
+                "SELECT * FROM audit_message_snapshots WHERE message_id = ?",
+                (mid,),
+            ).fetchone()
+            if row is not None:
+                return _audit_snap_row_to_dict(row)
+            arch_row = conn.execute(
+                "SELECT * FROM archived_messages WHERE message_id = ?",
+                (mid,),
+            ).fetchone()
+            if arch_row is not None:
+                return _archived_row_to_audit_snap(arch_row)
+            return None
+        finally:
+            conn.close()
+
+
+def get_audit_snapshots_bulk(
+    message_ids: Iterable[int],
+    *,
+    db_path: Optional[str] = None,
+) -> dict[int, dict[str, Any]]:
+    """여러 메시지 ID의 스냅샷을 일괄 조회합니다 (대량 삭제 복원용)."""
+    ids = [int(m) for m in message_ids if m]
+    if not ids:
+        return {}
+    result: dict[int, dict[str, Any]] = {}
+    with _ARCHIVE_LOCK:
+        conn = _open_ready_conn(db_path)
+        try:
+            for offset in range(0, len(ids), 500):
+                batch = ids[offset : offset + 500]
+                ph = ",".join("?" for _ in batch)
+                for row in conn.execute(
+                    f"SELECT * FROM audit_message_snapshots WHERE message_id IN ({ph})",
+                    tuple(batch),
+                ).fetchall():
+                    d = _audit_snap_row_to_dict(row)
+                    result[d["id"]] = d
+            missing = [m for m in ids if m not in result]
+            for offset in range(0, len(missing), 500):
+                batch = missing[offset : offset + 500]
+                ph = ",".join("?" for _ in batch)
+                for row in conn.execute(
+                    f"SELECT * FROM archived_messages WHERE message_id IN ({ph})",
+                    tuple(batch),
+                ).fetchall():
+                    d = _archived_row_to_audit_snap(row)
+                    result[d["id"]] = d
+            return result
+        finally:
+            conn.close()
+
+
+def update_audit_snapshot_content(
+    message_id: int,
+    *,
+    content: Optional[str] = None,
+    att_str: Optional[str] = None,
+    img_url: Optional[str] = None,
+    pinned: Optional[bool] = None,
+    db_path: Optional[str] = None,
+) -> bool:
+    """수정·고정 이벤트 발생 시 영구 스냅샷의 최신 본문/첨부/고정 상태를 갱신합니다."""
+    if not message_id:
+        return False
+    sets = ["updated_at = ?"]
+    params: list[Any] = [int(time.time())]
+    if content is not None:
+        sets.append("content = ?")
+        params.append(core.redact_secrets(str(content))[:4000])
+    if att_str is not None:
+        sets.append("att_str = ?")
+        params.append(core.redact_secrets(str(att_str))[:2000])
+    if img_url is not None:
+        sets.append("img_url = ?")
+        params.append(str(img_url)[:500] or None)
+    if pinned is not None:
+        sets.append("pinned = ?")
+        params.append(1 if pinned else 0)
+    params.append(int(message_id))
+    with _ARCHIVE_LOCK:
+        conn = _open_ready_conn(db_path)
+        try:
+            cur = conn.execute(
+                f"UPDATE audit_message_snapshots SET {', '.join(sets)} WHERE message_id = ?",
+                tuple(params),
+            )
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def delete_audit_snapshots(
+    message_ids: Iterable[int],
+    *,
+    db_path: Optional[str] = None,
+) -> int:
+    """삭제가 처리된 메시지의 임시 감사 스냅샷을 정리합니다."""
+    ids = [int(m) for m in message_ids if m]
+    if not ids:
+        return 0
+    with _ARCHIVE_LOCK:
+        conn = _open_ready_conn(db_path)
+        try:
+            deleted = 0
+            conn.execute("BEGIN IMMEDIATE;")
+            for offset in range(0, len(ids), 500):
+                batch = ids[offset : offset + 500]
+                ph = ",".join("?" for _ in batch)
+                cur = conn.execute(
+                    f"DELETE FROM audit_message_snapshots WHERE message_id IN ({ph})",
+                    tuple(batch),
+                )
+                deleted += max(0, cur.rowcount)
+            conn.execute("COMMIT;")
+            return deleted
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def prune_audit_snapshots(
+    guild_id: int,
+    *,
+    retention_days: int = DEFAULT_AUDIT_SNAPSHOT_RETENTION_DAYS,
+    max_messages: int = DEFAULT_AUDIT_SNAPSHOT_MAX_PER_GUILD,
+    db_path: Optional[str] = None,
+) -> int:
+    """보존 기간 만료 및 서버당 상한 초과 감사 스냅샷을 정리합니다."""
+    if not guild_id:
+        return 0
+    gid = int(guild_id)
+    days = _clamp_int(retention_days, DEFAULT_AUDIT_SNAPSHOT_RETENTION_DAYS, 1, 90)
+    cap = _clamp_int(max_messages, DEFAULT_AUDIT_SNAPSHOT_MAX_PER_GUILD, 1, 200000)
+    cutoff = int(time.time()) - days * 86400
+    deleted = 0
+    with _ARCHIVE_LOCK:
+        conn = _open_ready_conn(db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            cur1 = conn.execute(
+                "DELETE FROM audit_message_snapshots WHERE guild_id = ? AND updated_at < ?",
+                (gid, cutoff),
+            )
+            deleted += max(0, cur1.rowcount)
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM audit_message_snapshots WHERE guild_id = ?",
+                (gid,),
+            ).fetchone()
+            total = int(row["cnt"]) if row else 0
+            if total > cap:
+                excess = total - cap
+                cur2 = conn.execute(
+                    """
+                    DELETE FROM audit_message_snapshots
+                    WHERE message_id IN (
+                        SELECT message_id FROM audit_message_snapshots
+                        WHERE guild_id = ?
+                        ORDER BY updated_at ASC, message_id ASC
+                        LIMIT ?
+                    )
+                    """,
+                    (gid, excess),
+                )
+                deleted += max(0, cur2.rowcount)
+            conn.execute("COMMIT;")
+            return deleted
+        except Exception:
+            try:
+                conn.execute("ROLLBACK;")
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
 
 
 def list_archived_channels(
