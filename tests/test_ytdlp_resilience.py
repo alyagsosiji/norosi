@@ -37,6 +37,7 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
         with core._YTDLP_B64_COOKIE_LOCK:
             core._YTDLP_B64_COOKIE_CACHE["hash"] = ""
             core._YTDLP_B64_COOKIE_CACHE["path"] = ""
+        core.clear_ytdlp_client_cooldowns()
 
     def test_bot_check_error_detector_handles_unicode_smart_apostrophe(self):
         # 사용자 실제 GCP 로그 원문(유니코드 ’ 포함)
@@ -118,7 +119,7 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
                 clients = list(((self.opts.get("extractor_args") or {}).get("youtube") or {}).get("player_client") or [])
                 attempts.append(clients)
                 logger = self.opts.get("logger")
-                if clients == ["android_vr"]:
+                if clients == ["visionos", "ios_producer"]:
                     if logger:
                         logger.error("ERROR: [youtube] OvwJfuPraPg: Sign in to confirm you\u2019re not a bot.")
                     raise RuntimeError("Sign in to confirm you\u2019re not a bot.")
@@ -150,9 +151,9 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
             self.assertIsNone(err)
             self.assertFalse(hit_bot)
             self.assertEqual(info["id"], "OvwJfuPraPg")
-            self.assertEqual(attempts, [["android_vr"], ["tv_embedded", "tv"]])
+            self.assertEqual(attempts, [["visionos", "ios_producer"], ["tv_samsung", "tv_downgraded"]])
 
-            # 두 번째 호출은 방금 성공한 tv_embedded 프로필을 1순위로 즉시 시도
+            # 두 번째 호출은 방금 성공한 tv_samsung 프로필을 1순위로 즉시 시도
             attempts.clear()
             info2, err2, _ = core.extract_ytdlp_info_with_fallback(
                 "https://www.youtube.com/watch?v=OvwJfuPraPg",
@@ -160,7 +161,7 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
             )
             self.assertIsNone(err2)
             self.assertEqual(info2["id"], "OvwJfuPraPg")
-            self.assertEqual(attempts, [["tv_embedded", "tv"]])
+            self.assertEqual(attempts, [["tv_samsung", "tv_downgraded"]])
 
     def test_resolve_voice_stream_fast_failover_to_soundcloud_on_youtube_bot_block(self):
         seen_targets: list[str] = []
@@ -396,6 +397,247 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
             self.assertEqual(meta["source_platform"], "SoundCloud")
             self.assertFalse(any(core.is_youtube_ytdlp_target(t) for t in seen_targets))
             self.assertTrue(all(t.startswith("scsearch") for t in seen_targets))
+        core.invalidate_voice_stream_cache(track)
+
+    def test_build_ytdlp_options_injects_detected_js_runtimes_and_remote_components(self):
+        orig_js_cache = core._YTDLP_JS_RUNTIMES_CACHE
+        orig_ejs_cache = core._YTDLP_HAS_EJS_CACHE
+        try:
+            core._YTDLP_JS_RUNTIMES_CACHE = None
+            with patch.object(
+                core.shutil,
+                "which",
+                side_effect=lambda name: {"node": "/usr/bin/node", "bun": "/usr/bin/bun"}.get(name),
+            ):
+                detected = core._detect_ytdlp_js_runtimes()
+            self.assertEqual(detected, {"node": {"path": "/usr/bin/node"}})
+
+            core._YTDLP_JS_RUNTIMES_CACHE = {"node": {"path": "/usr/bin/node"}}
+            core._YTDLP_HAS_EJS_CACHE = False
+            with (
+                patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
+                patch.dict(os.environ, {"YTDLP_DISABLE_REMOTE_COMPONENTS": ""}, clear=False),
+            ):
+                opts = core.build_ytdlp_options(
+                    {"socket_timeout": 8},
+                    target="https://www.youtube.com/watch?v=abc123",
+                )
+                self.assertEqual(opts["js_runtimes"], {"node": {"path": "/usr/bin/node"}})
+                self.assertEqual(opts["remote_components"], ["ejs:github"])
+
+            core._YTDLP_HAS_EJS_CACHE = True
+            with patch.object(core, "resolve_ytdlp_cookie_options", return_value={}):
+                opts_ejs = core.build_ytdlp_options(
+                    {"socket_timeout": 8},
+                    target="https://www.youtube.com/watch?v=abc123",
+                )
+                self.assertNotIn("remote_components", opts_ejs)
+
+            with patch.object(core, "resolve_ytdlp_cookie_options", return_value={}):
+                opts_sc = core.build_ytdlp_options(
+                    {"socket_timeout": 8},
+                    target="scsearch1:test",
+                )
+                self.assertNotIn("js_runtimes", opts_sc)
+        finally:
+            core._YTDLP_JS_RUNTIMES_CACHE = orig_js_cache
+            core._YTDLP_HAS_EJS_CACHE = orig_ejs_cache
+
+    def test_playable_audio_stream_url_and_duration_extraction(self):
+        # Reject webpage URLs, non-audio extensions, and video-only formats
+        self.assertFalse(core._is_playable_audio_stream_url("https://www.youtube.com/watch?v=abc123"))
+        self.assertFalse(core._is_playable_audio_stream_url("https://youtu.be/abc123"))
+        self.assertFalse(core._is_playable_audio_stream_url("https://soundcloud.com/artist/track"))
+        self.assertFalse(core._is_playable_audio_stream_url("https://cdn.example.com/sb.mhtml", ext="mhtml"))
+        self.assertFalse(core._is_playable_audio_stream_url("https://cdn.example.com/video.mp4", ext="mp4", acodec="none"))
+        self.assertFalse(core._is_playable_audio_stream_url("ftp://cdn.example.com/audio.webm"))
+
+        # Accept CDN audio URLs
+        self.assertTrue(core._is_playable_audio_stream_url("https://rr1---sn.googlevideo.com/videoplayback?itag=251", ext="webm", acodec="opus"))
+        self.assertTrue(core._is_playable_audio_stream_url("https://playback.media-streaming.soundcloud.cloud/a/playlist.m3u8", ext="m3u8"))
+
+        # Duration extraction across formats
+        self.assertEqual(core._extract_entry_duration_seconds({"duration": 225.8}), 226)
+        self.assertEqual(core._extract_entry_duration_seconds({}, {"approxDurationMs": "183400"}), 183)
+        self.assertEqual(core._extract_entry_duration_seconds({"duration_string": "04:13"}), 253)
+        self.assertEqual(core._extract_entry_duration_seconds({"duration_string": "1:02:03"}), 3723)
+        self.assertEqual(core.normalize_playlist_track({"title": "A", "duration": "199.4"}).get("duration"), 199)
+        self.assertNotIn("duration", core.normalize_playlist_track({"title": "A", "duration": 0}))
+
+    def test_probe_voice_stream_url_direct_and_hls_and_html_guards(self):
+        import io
+        import urllib.error
+        import urllib.request
+
+        class _FakeResp:
+            def __init__(self, status: int, content_type: str, body: bytes):
+                self.status = status
+                self.headers = {"Content-Type": content_type}
+                self._body = body
+
+            def read(self, n=-1):
+                return self._body if n < 0 else self._body[:n]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        def _make_opener(handler):
+            return types.SimpleNamespace(open=lambda req, timeout=4.0: handler(req.full_url))
+
+        def _safe_host(url: str) -> bool:
+            return url.startswith("https://cdn.example.com/")
+
+        with patch.object(core, "is_safe_external_url", side_effect=_safe_host):
+            # Unsafe IP rejected immediately
+            ok_unsafe, reason_unsafe = core.probe_voice_stream_url("http://127.0.0.1/audio.mp3")
+            self.assertFalse(ok_unsafe)
+            self.assertEqual(reason_unsafe, "unsafe_url")
+
+            # Direct HTTP 403 rejected
+            def _h403(u):
+                raise urllib.error.HTTPError(u, 403, "Forbidden", {}, io.BytesIO(b""))
+
+            with patch.object(urllib.request, "build_opener", return_value=_make_opener(_h403)):
+                ok, reason = core.probe_voice_stream_url("https://cdn.example.com/audio.webm")
+                self.assertFalse(ok)
+                self.assertIn("403", reason)
+
+            # text/html 200 rejected
+            with patch.object(
+                urllib.request,
+                "build_opener",
+                return_value=_make_opener(lambda u: _FakeResp(200, "text/html; charset=utf-8", b"<html>nope</html>")),
+            ):
+                ok_html, reason_html = core.probe_voice_stream_url("https://cdn.example.com/page")
+                self.assertFalse(ok_html)
+                self.assertIn("HTML", reason_html)
+
+            # HLS playlist whose first media segment returns 403 is rejected
+            def _hls_bad_seg(u):
+                if u.endswith("playlist.m3u8"):
+                    return _FakeResp(200, "application/vnd.apple.mpegurl", b"#EXTM3U\n#EXTINF:10,\nseg0.ts\n")
+                raise urllib.error.HTTPError(u, 403, "Forbidden", {}, io.BytesIO(b""))
+
+            with patch.object(urllib.request, "build_opener", return_value=_make_opener(_hls_bad_seg)):
+                ok_hls_bad, reason_hls_bad = core.probe_voice_stream_url("https://cdn.example.com/playlist.m3u8")
+                self.assertFalse(ok_hls_bad)
+                self.assertIn("403", reason_hls_bad)
+
+            # HLS playlist whose first media segment returns 206 passes
+            def _hls_ok_seg(u):
+                if u.endswith("playlist.m3u8"):
+                    return _FakeResp(200, "application/vnd.apple.mpegurl", b"#EXTM3U\n#EXTINF:10,\nseg0.ts\n")
+                return _FakeResp(206, "audio/mp4", b"\x00\x00\x00\x18ftyp")
+
+            with patch.object(urllib.request, "build_opener", return_value=_make_opener(_hls_ok_seg)):
+                ok_hls_good, _ = core.probe_voice_stream_url("https://cdn.example.com/playlist.m3u8")
+                self.assertTrue(ok_hls_good)
+
+            # Direct 206 audio passes
+            with patch.object(
+                urllib.request,
+                "build_opener",
+                return_value=_make_opener(lambda u: _FakeResp(206, "audio/webm", b"\x1a\x45\xdf\xa3")),
+            ):
+                ok_direct, _ = core.probe_voice_stream_url("https://cdn.example.com/audio.webm")
+                self.assertTrue(ok_direct)
+
+    def test_resolve_voice_stream_rotates_on_403_probe_cooldowns_and_fails_over_to_soundcloud(self):
+        seen_calls: list[tuple[str, list[str]]] = []
+
+        class _FakeYDL:
+            def __init__(self, opts):
+                self.opts = opts
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def extract_info(self, target, download=False):
+                clients = list(((self.opts.get("extractor_args") or {}).get("youtube") or {}).get("player_client") or [])
+                seen_calls.append((target, clients))
+                if core.is_youtube_ytdlp_target(target):
+                    # Also include a webpage entry and storyboard format to verify filtering
+                    return {
+                        "entries": [
+                            {"_type": "url", "url": "https://www.youtube.com/watch?v=badpage", "title": "Bad"},
+                            {
+                                "id": "vid1",
+                                "title": "YT Blocked",
+                                "duration": 200,
+                                "formats": [
+                                    {"url": "https://cdn.example.com/sb.mhtml", "ext": "mhtml", "acodec": "none"},
+                                    {"url": "https://rr1.googlevideo.com/blocked", "ext": "webm", "acodec": "opus", "protocol": "https"},
+                                ],
+                            },
+                        ]
+                    }
+                return {
+                    "entries": [
+                        {
+                            "title": "Preview Track",
+                            "format_id": "hls_aac_preview",
+                            "url": "https://playback.media-streaming.soundcloud.cloud/preview.m3u8",
+                            "webpage_url": "https://soundcloud.com/a/preview",
+                            "duration": 30,
+                            "protocol": "m3u8_native",
+                        },
+                        {
+                            "title": "Overlong Loop Track",
+                            "format_id": "hls_aac_160k",
+                            "url": "https://playback.media-streaming.soundcloud.cloud/loop900.m3u8",
+                            "webpage_url": "https://soundcloud.com/a/loop900",
+                            "duration": 900,
+                            "protocol": "m3u8_native",
+                        },
+                        {
+                            "title": "Full SC Track",
+                            "format_id": "hls_aac_160k",
+                            "url": "https://playback.media-streaming.soundcloud.cloud/full.m3u8",
+                            "webpage_url": "https://soundcloud.com/a/full",
+                            "duration": 252.2,
+                            "protocol": "m3u8_native",
+                        },
+                    ]
+                }
+
+        def _fake_probe(url, http_headers=None, proxy="", timeout=4.0):
+            if "googlevideo.com" in url:
+                return False, "HTTP 403"
+            return True, "HTTP 206"
+
+        fake_mod = types.SimpleNamespace(YoutubeDL=_FakeYDL)
+        track = {
+            "id": "yt_probe_failover_1",
+            "title": "밤편지",
+            "artist": "아이유",
+            "platform": "YouTube",
+        }
+        core.invalidate_voice_stream_cache(track)
+        with (
+            patch.object(core, "yt_dlp", fake_mod),
+            patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
+            patch.object(core, "probe_voice_stream_url", side_effect=_fake_probe),
+            patch.dict(os.environ, {"YTDLP_YOUTUBE_CLIENTS": ""}, clear=False),
+        ):
+            meta, err = core.resolve_voice_stream_sync(track, bypass_cache=True, verify_stream=True)
+            self.assertIsNone(err)
+            self.assertIsNotNone(meta)
+            self.assertEqual(meta["source_platform"], "SoundCloud")
+            self.assertEqual(meta["stream_url"], "https://playback.media-streaming.soundcloud.cloud/full.m3u8")
+            self.assertEqual(meta["duration"], 252)
+            # Both failed YouTube profiles should be placed on cooldown
+            cooled = core.get_cooled_down_ytdlp_clients()
+            self.assertIn("visionos", cooled)
+            self.assertIn("tv_samsung", cooled)
+            # Verified rotation happened before SoundCloud fallback
+            yt_targets = [c for c in seen_calls if core.is_youtube_ytdlp_target(c[0])]
+            self.assertGreaterEqual(len(yt_targets), 2)
         core.invalidate_voice_stream_cache(track)
 
 

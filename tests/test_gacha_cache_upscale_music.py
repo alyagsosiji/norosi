@@ -534,6 +534,221 @@ class TestGachaCacheUpscaleMusic(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_jitter_free_audio_buffer_tracks_frames_reaps_process_and_fails_fast(self):
+        import threading
+
+        # 1) Normal frame counting + EOF reaps subprocess & invokes _check_process_returncode
+        chunks = [b"\x01" * 3840, b"\x02" * 3840, b""]
+        check_called = []
+
+        class _FakeProc:
+            def __init__(self):
+                self.poll_calls = 0
+                self.waited = False
+
+            def poll(self):
+                self.poll_calls += 1
+                return 8 if self.waited else None
+
+            def wait(self, timeout=None):
+                self.waited = True
+                return 8
+
+        class _FakeRawAudio:
+            def __init__(self):
+                self._idx = 0
+                self._process = _FakeProc()
+                self._current_error = None
+
+            def read(self):
+                c = chunks[self._idx]
+                self._idx += 1
+                return c
+
+            def _check_process_returncode(self):
+                check_called.append(True)
+                self._current_error = RuntimeError("FFmpeg exited with code 8.")
+
+            def is_opus(self):
+                return False
+
+            def cleanup(self):
+                pass
+
+        raw_ok = _FakeRawAudio()
+        buf_ok = music_cog.JitterFreeAudioBuffer(raw_ok, prefetch_frames=1, max_frames=10)
+        got = [buf_ok.read(), buf_ok.read(), buf_ok.read()]
+        buf_ok._thread.join(timeout=1.0)
+        self.assertEqual(buf_ok.frames_read, 2)
+        self.assertEqual(len(got[0]), 3840)
+        self.assertEqual(len(got[1]), 3840)
+        self.assertEqual(got[2], b"")
+        self.assertTrue(raw_ok._process.waited)
+        self.assertEqual(buf_ok._process_returncode, 8)
+        self.assertTrue(check_called)
+        self.assertIsInstance(buf_ok._current_error, RuntimeError)
+        buf_ok.cleanup()
+
+        # 2) Initial stall (frames_read == 0) stops after 35 empty polls instead of 500
+        stop_evt = threading.Event()
+
+        class _HangingSource:
+            def read(self):
+                stop_evt.wait(timeout=2.0)
+                return b""
+
+            def cleanup(self):
+                stop_evt.set()
+
+        buf_hang = music_cog.JitterFreeAudioBuffer(_HangingSource(), prefetch_frames=2, max_frames=10)
+        buf_hang._first_read_done = True
+        empty_silence_count = 0
+        with patch.object(buf_hang.queue, "get", side_effect=music_cog.queue.Empty):
+            for _ in range(40):
+                out = buf_hang.read()
+                if out == b"":
+                    break
+                empty_silence_count += 1
+        self.assertEqual(empty_silence_count, 34)
+        self.assertEqual(buf_hang.frames_read, 0)
+        buf_hang.cleanup()
+
+    def test_music_on_track_finished_recovers_zero_frame_or_fatal_stderr_and_refreshes_panel(self):
+        import time as _time
+        from unittest.mock import AsyncMock
+
+        async def _run():
+            fake_vc = MagicMock()
+            fake_vc.is_connected.return_value = True
+            fake_vc.channel = MagicMock(members=[types.SimpleNamespace(bot=False)])
+            fake_guild = MagicMock(id=998, voice_client=fake_vc)
+            player = music_cog.GuildVoicePlaylistPlayer(MagicMock(), fake_guild)
+            player.text_channel = MagicMock()
+            player.tracks = [
+                {"title": "곡A", "artist": "가수A", "platform": "YouTube", "url": "https://www.youtube.com/watch?v=aaaaaaaaaaa"},
+                {"title": "곡B", "artist": "가수B", "platform": "YouTube", "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb"},
+            ]
+            player.current_index = 0
+            player.is_playing_flag = True
+            player.track_started_at = _time.time() - 8.0
+            player.current_stream_meta = {
+                "duration": 0,
+                "_from_cache": False,
+                "yt_clients": ["visionos"],
+                "source_platform": "YouTube",
+            }
+            play_calls: list[dict] = []
+
+            async def _fake_play(*args, **kwargs):
+                play_calls.append({"idx": player.current_index, **kwargs})
+                return "started"
+
+            refresh_mock = AsyncMock()
+            report_mock = AsyncMock()
+            with (
+                patch.object(core, "invalidate_voice_stream_cache"),
+                patch.object(core, "demote_ytdlp_good_profile") as mock_demote,
+                patch.object(core, "mark_ytdlp_clients_cooldown") as mock_cool,
+                patch.object(player, "_play_current_index", side_effect=_fake_play),
+                patch.object(player, "refresh_control_panel", new=refresh_mock),
+                patch.object(player, "_report_playback_error", new=report_mock),
+            ):
+                # play_error=None and duration=0, yet frames_read=0 triggers recovery & refresh_panel=True
+                await player._on_track_finished(
+                    play_error=None,
+                    stderr_text="HTTP error 403 Forbidden",
+                    frames_read=0,
+                )
+                self.assertEqual(len(play_calls), 1)
+                self.assertTrue(play_calls[-1]["refresh_panel"])
+                self.assertEqual(play_calls[-1]["seek_sec"], 0)
+                mock_demote.assert_called_with(["visionos"])
+                mock_cool.assert_called_once()
+
+                # Also fatal stderr with < 50 frames triggers recovery even if play_error=None
+                await player._on_track_finished(
+                    play_error=None,
+                    stderr_text="Error opening input: Server returned 403 Forbidden",
+                    frames_read=10,
+                )
+                self.assertEqual(len(play_calls), 2)
+                self.assertTrue(play_calls[-1]["prefer_fallback_source"])
+
+                # Exhaust track 0 -> report & advance to track 1
+                await player._on_track_finished(play_error=None, stderr_text="HTTP error 403 Forbidden", frames_read=0)
+                self.assertEqual(play_calls[-1]["idx"], 1)
+                self.assertEqual(report_mock.await_count, 1)
+
+                # Exhaust track 1 -> circuit breaker trips and refreshes control panel
+                for _ in range(3):
+                    await player._on_track_finished(play_error=None, stderr_text="HTTP error 403 Forbidden", frames_read=0)
+                self.assertFalse(player.is_playing_flag)
+                self.assertGreaterEqual(refresh_mock.await_count, 1)
+                self.assertEqual(report_mock.await_count, 2)
+
+        asyncio.run(_run())
+
+    def test_music_start_playlist_failure_and_control_view_stopped_duration_fallback(self):
+        async def _run():
+            fake_vc = types.SimpleNamespace(
+                is_connected=lambda: True,
+                is_playing=lambda: False,
+                is_paused=lambda: False,
+                channel=types.SimpleNamespace(id=123, name="테스트음성방", mention="<#123>"),
+            )
+            fake_guild = types.SimpleNamespace(id=997, name="테스트서버", voice_client=fake_vc)
+            player = music_cog.GuildVoicePlaylistPlayer(MagicMock(), fake_guild)
+            owner = types.SimpleNamespace(id=1, display_name="테스터", name="테스터")
+            pl = {
+                "id": "pl_fail",
+                "name": "실패테스트",
+                "emoji": "🎵",
+                "platform": "YouTube",
+                "tracks": [{"id": "t1", "title": "실패곡", "artist": "가수", "url": "https://youtu.be/11111111111", "duration": 215}],
+            }
+
+            async def _fake_conn(vc_ch, self_deaf=True):
+                return True, "ok"
+
+            async def _fake_fail_resolve(track, **kwargs):
+                return None, "HTTP 403 Forbidden"
+
+            with (
+                patch.object(player, "ensure_connected", side_effect=_fake_conn),
+                patch.object(core, "resolve_voice_stream", side_effect=_fake_fail_resolve),
+            ):
+                ok, msg = await player.start_playlist(fake_vc.channel, None, owner, pl, start_index=0)
+
+            self.assertFalse(ok)
+            self.assertIn("403", msg)
+            self.assertFalse(player.is_playing_flag)
+
+            # Control view shows stopped status + error line (never fake live/길이 미상)
+            ctrl_emb = music_cog.VoicePlayerControlView(player).build_embed()
+            desc = ctrl_emb.description or ""
+            self.assertIn("⚠️ **재생 중단됨**", desc)
+            self.assertIn("재생 대기 중", desc)
+            self.assertIn("오류 사유", desc)
+            self.assertNotIn("🟢 **실시간 재생 중**", desc)
+            self.assertNotIn("길이 미상", desc)
+            self.assertNotIn("실시간 자동갱신", ctrl_emb.footer.text or "")
+
+            # When playing with missing stream_meta duration, falls back to track-level duration (215s -> 03:35)
+            player.is_playing_flag = True
+            player.current_stream_meta = {"duration": 0}
+            live_emb = music_cog.VoicePlayerControlView(player).build_embed()
+            self.assertIn("03:35", live_emb.description or "")
+            self.assertNotIn("길이 미상", live_emb.description or "")
+
+            # When playing live track with zero duration, shows 실시간 스트림 (not 길이 미상)
+            player.tracks[0].pop("duration", None)
+            player.current_stream_meta = {"duration": 0, "is_live": True}
+            radio_emb = music_cog.VoicePlayerControlView(player).build_embed()
+            self.assertIn("🔴 실시간 스트림", radio_emb.description or "")
+            self.assertNotIn("길이 미상", radio_emb.description or "")
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

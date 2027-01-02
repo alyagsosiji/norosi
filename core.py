@@ -24,6 +24,8 @@ import urllib.error
 import base64
 import hashlib
 import tempfile
+import shutil
+import importlib.util
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -9631,7 +9633,17 @@ def normalize_playlist_track(trk: dict) -> dict:
     if not raw_url.startswith("http"):
         raw_url = yt_url if plat == "YouTube" else (sp_url if plat == "Spotify" else sc_url)
 
-    return {
+    dur_int = 0
+    raw_dur = trk.get("duration")
+    if raw_dur is not None and raw_dur != "":
+        try:
+            parsed_dur = int(round(float(raw_dur)))
+            if parsed_dur > 0:
+                dur_int = parsed_dur
+        except (TypeError, ValueError):
+            dur_int = 0
+
+    norm_out = {
         "id": str(trk.get("id") or f"trk_{int(time.time())}_{random.randint(100, 999)}"),
         "title": title,
         "artist": artist,
@@ -9644,6 +9656,9 @@ def normalize_playlist_track(trk: dict) -> dict:
         "memo": str(trk.get("memo") or "").strip()[:100],
         "added_at": str(trk.get("added_at") or get_now_datetime_str()),
     }
+    if dur_int > 0:
+        norm_out["duration"] = dur_int
+    return norm_out
 
 
 def ensure_user_playlists(profile: dict, user_name: str = "") -> list:
@@ -15514,6 +15529,71 @@ _YTDLP_B64_COOKIE_CACHE: dict[str, str] = {"hash": "", "path": ""}
 _YTDLP_GOOD_PROFILE_LOCK = threading.Lock()
 _YTDLP_LAST_GOOD_PROFILE: dict[str, Any] = {"clients": None, "use_cookies": None, "ts": 0.0}
 _YTDLP_GOOD_PROFILE_TTL_SEC = 600.0
+_YTDLP_CLIENT_COOLDOWN_LOCK = threading.Lock()
+_YTDLP_CLIENT_COOLDOWN_UNTIL: dict[str, float] = {}
+_YTDLP_JS_RUNTIMES_CACHE: Optional[dict[str, dict[str, str]]] = None
+_YTDLP_HAS_EJS_CACHE: Optional[bool] = None
+
+
+def mark_ytdlp_clients_cooldown(clients: Optional[Sequence[str]], ttl_sec: float = 180.0) -> None:
+    """HTTP 401/403/429가 발생한 YouTube player_client를 일정 시간 쿨다운 처리합니다."""
+    if not clients:
+        return
+    exp = time.monotonic() + max(0.0, float(ttl_sec))
+    with _YTDLP_CLIENT_COOLDOWN_LOCK:
+        for c in clients:
+            key = str(c or "").strip().lower()
+            if key:
+                _YTDLP_CLIENT_COOLDOWN_UNTIL[key] = max(_YTDLP_CLIENT_COOLDOWN_UNTIL.get(key, 0.0), exp)
+
+
+def get_cooled_down_ytdlp_clients() -> set[str]:
+    """현재 쿨다운 중인 YouTube player_client 이름 집합을 반환합니다."""
+    now_m = time.monotonic()
+    active: set[str] = set()
+    with _YTDLP_CLIENT_COOLDOWN_LOCK:
+        expired = [k for k, exp in _YTDLP_CLIENT_COOLDOWN_UNTIL.items() if now_m >= exp]
+        for k in expired:
+            _YTDLP_CLIENT_COOLDOWN_UNTIL.pop(k, None)
+        active.update(_YTDLP_CLIENT_COOLDOWN_UNTIL.keys())
+    return active
+
+
+def clear_ytdlp_client_cooldowns() -> None:
+    """쿨다운 중인 YouTube player_client 캐시를 즉시 비웁니다."""
+    with _YTDLP_CLIENT_COOLDOWN_LOCK:
+        _YTDLP_CLIENT_COOLDOWN_UNTIL.clear()
+
+
+def _detect_ytdlp_js_runtimes() -> dict[str, dict[str, str]]:
+    """시스템에 설치된 yt-dlp 호환 최우선 단일 JS 런타임(deno > node > bun > quickjs)을 탐색·캐싱합니다."""
+    global _YTDLP_JS_RUNTIMES_CACHE
+    if _YTDLP_JS_RUNTIMES_CACHE is None:
+        detected: dict[str, dict[str, str]] = {}
+        for bin_name, rt_key in (
+            ("deno", "deno"),
+            ("node", "node"),
+            ("bun", "bun"),
+            ("quickjs", "quickjs"),
+            ("qjs", "quickjs"),
+        ):
+            path = shutil.which(bin_name)
+            if path:
+                detected[rt_key] = {"path": path}
+                break
+        _YTDLP_JS_RUNTIMES_CACHE = detected
+    return {k: dict(v) for k, v in _YTDLP_JS_RUNTIMES_CACHE.items()}
+
+
+def _has_ytdlp_ejs_package() -> bool:
+    """yt-dlp JS 챌린지 솔버 패키지(yt_dlp_ejs) 설치 여부를 캐싱 반환합니다."""
+    global _YTDLP_HAS_EJS_CACHE
+    if _YTDLP_HAS_EJS_CACHE is None:
+        try:
+            _YTDLP_HAS_EJS_CACHE = importlib.util.find_spec("yt_dlp_ejs") is not None
+        except Exception:
+            _YTDLP_HAS_EJS_CACHE = False
+    return bool(_YTDLP_HAS_EJS_CACHE)
 
 
 def demote_ytdlp_good_profile(clients: Optional[Sequence[str]] = None) -> None:
@@ -15684,14 +15764,15 @@ def get_ytdlp_youtube_client_profiles(has_cookies: bool) -> list[tuple[list[str]
     if has_cookies:
         return [
             (["web", "mweb", "tv"], True),
-            (["tv_embedded", "android_vr"], False),
-            (["ios", "mweb"], False),
+            (["tv_samsung", "tv_downgraded"], True),
+            (["visionos", "ios_producer"], False),
+            (["android_vr"], False),
         ]
     return [
+        (["visionos", "ios_producer"], False),
+        (["tv_samsung", "tv_downgraded"], False),
         (["android_vr"], False),
-        (["tv_embedded", "tv"], False),
-        (["ios", "mweb"], False),
-        (["web"], False),
+        (["web_safari", "web", "mweb"], False),
     ]
 
 
@@ -15720,6 +15801,16 @@ def build_ytdlp_options(
         opts["proxy"] = cookie_opts["proxy"]
 
     if youtube_clients or is_youtube_ytdlp_target(target):
+        if "js_runtimes" not in opts:
+            detected_js = _detect_ytdlp_js_runtimes()
+            if detected_js:
+                opts["js_runtimes"] = detected_js
+        if (
+            "remote_components" not in opts
+            and not _has_ytdlp_ejs_package()
+            and (os.getenv("YTDLP_DISABLE_REMOTE_COMPONENTS") or "").strip() != "1"
+        ):
+            opts["remote_components"] = ["ejs:github"]
         ext_args = copy.deepcopy(opts.get("extractor_args") or {})
         yt_args = dict(ext_args.get("youtube") or {})
         if youtube_clients:
@@ -15791,6 +15882,9 @@ def extract_ytdlp_info_with_fallback(
                 filtered_profiles.append((rem_clients, use_cookies))
         profiles = filtered_profiles
         if not profiles:
+            if profile_out is not None:
+                profile_out["failed_clients"] = []
+                profile_out["bot_blocked_clients"] = []
             return None, None, False
 
     # 최근 10분 내 성공한 클라이언트 프로필이 현재 프로필 목록에 있으면 최우선 시도
@@ -15810,6 +15904,14 @@ def extract_ytdlp_info_with_fallback(
     last_err: Optional[str] = None
     hit_bot_check = False
     fallback_empty_info: Any = None
+    failed_clients: list[str] = []
+    bot_blocked_clients: list[str] = []
+
+    def _record_unique(dst: list[str], items: Sequence[str]) -> None:
+        for item in items:
+            s = str(item or "").strip()
+            if s and s not in dst:
+                dst.append(s)
 
     for clients, use_cookies in profiles:
         cap_logger = _CapturingYdlLogger()
@@ -15832,23 +15934,38 @@ def extract_ytdlp_info_with_fallback(
                     profile_out["clients"] = list(clients)
                     profile_out["use_cookies"] = bool(use_cookies)
                     profile_out["proxy"] = str(opts.get("proxy") or "")
+                    profile_out["failed_clients"] = list(failed_clients)
+                    profile_out["bot_blocked_clients"] = list(bot_blocked_clients)
                 return info, None, False
             if isinstance(info, dict) and fallback_empty_info is None:
                 fallback_empty_info = info
+            _record_unique(failed_clients, clients)
+            all_log_errs = getattr(cap_logger, "errors", None) or ()
             if cap_logger.last_error:
                 last_err = cap_logger.last_error
-                if is_ytdlp_bot_check_error(cap_logger.last_error):
-                    hit_bot_check = True
-                    continue
+            if is_ytdlp_bot_check_error(cap_logger.last_error) or any(is_ytdlp_bot_check_error(m) for m in all_log_errs):
+                hit_bot_check = True
+                _record_unique(bot_blocked_clients, clients)
+                continue
         except Exception as e:
             err_txt = cap_logger.last_error or str(e)
             last_err = err_txt
-            if is_ytdlp_bot_check_error(err_txt) or is_ytdlp_bot_check_error(e):
+            _record_unique(failed_clients, clients)
+            all_log_errs = getattr(cap_logger, "errors", None) or ()
+            if (
+                is_ytdlp_bot_check_error(err_txt)
+                or is_ytdlp_bot_check_error(e)
+                or any(is_ytdlp_bot_check_error(m) for m in all_log_errs)
+            ):
                 hit_bot_check = True
+                _record_unique(bot_blocked_clients, clients)
                 continue
             # 403/429/player 추출 실패 등도 다음 클라이언트로 재시도
             continue
 
+    if profile_out is not None:
+        profile_out["failed_clients"] = list(failed_clients)
+        profile_out["bot_blocked_clients"] = list(bot_blocked_clients)
     return fallback_empty_info, last_err, hit_bot_check
 
 
@@ -16046,6 +16163,7 @@ def resolve_playlist_track_sync(raw_query_or_url: str, artist_hint: str = "", pr
     artist = artist_in or "아티스트 미지정"
     direct_url = raw if is_url else ""
     image_url = None
+    track_duration = 0
 
     # "아티스트 - 곡제목" 형태 자동 분리 (URL이 아닐 때)
     if not is_url and not artist_in and " - " in raw:
@@ -16074,6 +16192,9 @@ def resolve_playlist_track_sync(raw_query_or_url: str, artist_hint: str = "", pr
                             if isinstance(artists_raw, list):
                                 artist = ", ".join([a.get("name", "") for a in artists_raw if isinstance(a, dict) and a.get("name")]) or artist
                             direct_url = safe_get_dict(t_data, "external_urls").get("spotify") or raw
+                            dur_ms = int(t_data.get("duration_ms") or 0)
+                            if dur_ms > 0:
+                                track_duration = dur_ms // 1000
                             imgs = safe_get_dict(t_data, "album").get("images", [])
                             if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
                                 image_url = imgs[0].get("url")
@@ -16093,6 +16214,9 @@ def resolve_playlist_track_sync(raw_query_or_url: str, artist_hint: str = "", pr
                             if isinstance(artists_raw, list):
                                 artist = ", ".join([a.get("name", "") for a in artists_raw if isinstance(a, dict) and a.get("name")]) or artist
                             direct_url = safe_get_dict(t_data, "external_urls").get("spotify") or direct_url
+                            dur_ms = int(t_data.get("duration_ms") or 0)
+                            if dur_ms > 0:
+                                track_duration = dur_ms // 1000
                             imgs = safe_get_dict(t_data, "album").get("images", [])
                             if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
                                 image_url = imgs[0].get("url")
@@ -16128,6 +16252,7 @@ def resolve_playlist_track_sync(raw_query_or_url: str, artist_hint: str = "", pr
                         # 사용자가 직접 입력한 곡 제목과 아티스트명을 최우선 보존
                         if ext_artist and artist in ("아티스트 미지정", "-", ""):
                             artist = ext_artist
+                    track_duration = _extract_entry_duration_seconds(entry)
                     if entry.get("id") and plat == "YouTube":
                         direct_url = f"https://www.youtube.com/watch?v={entry['id']}"
                     elif ext_url and str(ext_url).startswith("http"):
@@ -16149,7 +16274,7 @@ def resolve_playlist_track_sync(raw_query_or_url: str, artist_hint: str = "", pr
     sc_url = direct_url if (plat == "SoundCloud" and direct_url.startswith("http")) else urls["sc_url"]
     main_url = direct_url if direct_url.startswith("http") else (yt_url if plat == "YouTube" else (sp_url if plat == "Spotify" else sc_url))
 
-    return normalize_playlist_track({
+    track_payload = {
         "id": f"trk_{int(time.time())}_{random.randint(100, 999)}",
         "title": title,
         "artist": artist,
@@ -16161,7 +16286,10 @@ def resolve_playlist_track_sync(raw_query_or_url: str, artist_hint: str = "", pr
         "image": image_url,
         "memo": memo,
         "added_at": get_now_datetime_str(),
-    })
+    }
+    if track_duration > 0:
+        track_payload["duration"] = track_duration
+    return normalize_playlist_track(track_payload)
 
 
 async def resolve_playlist_track(raw_query_or_url: str, artist_hint: str = "", preferred_platform: str = "YouTube", memo: str = "") -> dict:
@@ -16897,12 +17025,204 @@ def _put_cached_voice_stream(cache_key: str, meta: dict) -> None:
                 _VOICE_STREAM_CACHE.pop(oldest_k, None)
 
 
+_NON_AUDIO_STREAM_EXTS = frozenset({
+    "mhtml", "html", "htm", "jpg", "jpeg", "png", "webp", "gif", "svg",
+    "vtt", "srt", "ttml", "json", "json3",
+})
+_WEBPAGE_STREAM_HOSTS = (
+    "youtube.com",
+    "youtu.be",
+    "youtube-nocookie.com",
+    "soundcloud.com",
+    "spotify.com",
+)
+_PROBE_ALLOWED_HEADER_NAMES = frozenset({
+    "user-agent", "referer", "origin", "accept", "accept-language", "cookie",
+})
+
+
+def _extract_entry_duration_seconds(entry: Any, chosen_fmt: Optional[dict[str, Any]] = None) -> int:
+    """yt-dlp entry 또는 선택 포맷에서 재생 길이(초)를 정수로 추출합니다."""
+    if not isinstance(entry, dict):
+        return 0
+    for src in (entry, chosen_fmt):
+        if not isinstance(src, dict):
+            continue
+        raw_dur = src.get("duration")
+        if raw_dur is not None and raw_dur != "":
+            try:
+                val = int(round(float(raw_dur)))
+                if val > 0:
+                    return val
+            except (TypeError, ValueError):
+                pass
+    for src in (entry, chosen_fmt):
+        if not isinstance(src, dict):
+            continue
+        raw_ms = src.get("approxDurationMs")
+        if raw_ms is not None and raw_ms != "":
+            try:
+                val = int(round(float(raw_ms) / 1000.0))
+                if val > 0:
+                    return val
+            except (TypeError, ValueError):
+                pass
+    dur_str = str(entry.get("duration_string") or "").strip()
+    if dur_str:
+        parts = dur_str.split(":")
+        try:
+            nums = [int(p) for p in parts]
+            if len(nums) == 3 and all(n >= 0 for n in nums):
+                return nums[0] * 3600 + nums[1] * 60 + nums[2]
+            if len(nums) == 2 and all(n >= 0 for n in nums):
+                return nums[0] * 60 + nums[1]
+            if len(nums) == 1 and nums[0] > 0:
+                return nums[0]
+        except ValueError:
+            pass
+    return 0
+
+
+def _is_playable_audio_stream_url(url: str, *, ext: str = "", acodec: str = "") -> bool:
+    """추출된 URL이 웹페이지·스토리보드·비디오전용이 아닌 실제 재생 가능한 오디오 스트림인지 검증합니다."""
+    raw = str(url or "").strip()
+    if not raw.lower().startswith(("http://", "https://")):
+        return False
+    low_ext = str(ext or "").strip().lower().lstrip(".")
+    if low_ext in _NON_AUDIO_STREAM_EXTS:
+        return False
+    low_acodec = str(acodec or "").strip().lower()
+    if low_acodec == "none":
+        return False
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if not host:
+            return False
+        for blocked in _WEBPAGE_STREAM_HOSTS:
+            if host == blocked or host.endswith("." + blocked):
+                return False
+    except Exception:
+        return False
+    return True
+
+
+def _is_rejected_probe_http_code(code: int) -> bool:
+    return code in (401, 403, 404, 410, 429, 451) or code >= 500
+
+
+class _SafeProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, max_redirects: int = 3):
+        super().__init__()
+        self._max_redirects = max_redirects
+        self._count = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._count += 1
+        if self._count > self._max_redirects:
+            raise urllib.error.URLError("too_many_redirects")
+        abs_new = urllib.parse.urljoin(req.full_url, str(newurl or ""))
+        if not is_safe_external_url(abs_new):
+            raise urllib.error.URLError("unsafe_redirect")
+        return super().redirect_request(req, fp, code, msg, headers, abs_new)
+
+
+def _probe_single_stream_url(
+    url: str,
+    *,
+    http_headers: Optional[dict[str, Any]] = None,
+    proxy: str = "",
+    timeout: float = 4.0,
+    _depth: int = 0,
+) -> tuple[bool, str]:
+    if not is_safe_external_url(url):
+        return False, "unsafe_url"
+    handlers: list[Any] = [_SafeProbeRedirectHandler(max_redirects=3)]
+    clean_proxy = str(proxy or "").strip()
+    if clean_proxy.lower().startswith(("http://", "https://")):
+        handlers.append(urllib.request.ProxyHandler({"http": clean_proxy, "https": clean_proxy}))
+    opener = urllib.request.build_opener(*handlers)
+
+    req_hdrs: dict[str, str] = {"Range": "bytes=0-4095"}
+    if isinstance(http_headers, dict):
+        for hk, hv in http_headers.items():
+            ck = str(hk or "").replace("\r", "").replace("\n", "").replace("\x00", "").strip()
+            if ck.lower() not in _PROBE_ALLOWED_HEADER_NAMES:
+                continue
+            cv = str(hv or "").replace("\r", "").replace("\n", "").replace("\x00", "").strip()
+            if cv:
+                req_hdrs[ck] = cv
+    if not any(k.lower() == "user-agent" for k in req_hdrs):
+        req_hdrs["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+
+    req = urllib.request.Request(url, headers=req_hdrs, method="GET")
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", 200) or 200)
+            ct = str(resp.headers.get("Content-Type") or "").lower()
+            if _is_rejected_probe_http_code(status):
+                return False, f"HTTP {status}"
+            if "text/html" in ct:
+                return False, f"HTML {status}"
+            body = resp.read(4096) or b""
+            low_path = urllib.parse.urlparse(url).path.lower()
+            is_hls = (
+                body.lstrip().startswith(b"#EXTM3U")
+                or "mpegurl" in ct
+                or low_path.endswith(".m3u8")
+            )
+            if is_hls and _depth < 2:
+                text = body.decode("utf-8", errors="ignore")
+                next_uri = ""
+                for ln in text.splitlines():
+                    s_ln = ln.strip()
+                    if not s_ln or s_ln.startswith("#"):
+                        continue
+                    next_uri = urllib.parse.urljoin(url, s_ln)
+                    break
+                if next_uri:
+                    return _probe_single_stream_url(
+                        next_uri,
+                        http_headers=http_headers,
+                        proxy=clean_proxy,
+                        timeout=timeout,
+                        _depth=_depth + 1,
+                    )
+            return True, f"HTTP {status}"
+    except urllib.error.HTTPError as e:
+        code = int(getattr(e, "code", 0) or 0)
+        if _is_rejected_probe_http_code(code):
+            return False, f"HTTP {code}"
+        if code == 416:
+            return True, "HTTP 416"
+        return True, f"HTTP {code}"
+    except urllib.error.URLError as e:
+        reason_s = str(getattr(e, "reason", "") or "")
+        if reason_s in ("unsafe_redirect", "too_many_redirects"):
+            return False, "unsafe_url"
+        return True, f"net_skip:{type(e).__name__}"
+    except Exception as e:
+        return True, f"net_skip:{type(e).__name__}"
+
+
+def probe_voice_stream_url(
+    url: str,
+    *,
+    http_headers: Optional[dict[str, Any]] = None,
+    proxy: str = "",
+    timeout: float = 4.0,
+) -> tuple[bool, str]:
+    """실제 오디오 스트림 URL(또는 HLS 첫 세그먼트)에 SSRF 안전 경량 프로브를 보내 403/HTML 응답을 사전 차단합니다."""
+    return _probe_single_stream_url(url, http_headers=http_headers, proxy=proxy, timeout=timeout, _depth=0)
+
+
 def resolve_voice_stream_sync(
     track: dict,
     *,
     bypass_cache: bool = False,
     exclude_yt_clients: Optional[Sequence[str]] = None,
     prefer_fallback_source: bool = False,
+    verify_stream: Optional[bool] = None,
 ) -> tuple[dict | None, str | None]:
     """
     플레이리스트 트랙 객체(유튜브 / 스포티파이 / 사운드클라우드)로부터
@@ -16996,25 +17316,25 @@ def resolve_voice_stream_sync(
             add_candidate(f"scsearch3:{base_query}")
             if clean_query and clean_query != base_query:
                 add_candidate(f"scsearch3:{clean_query}")
-            add_candidate(f"ytsearch3:{base_query}")
+            add_candidate(f"ytsearch2:{base_query}")
             if clean_query and clean_query != base_query:
-                add_candidate(f"ytsearch3:{clean_query}")
+                add_candidate(f"ytsearch1:{clean_query}")
         else:
             # 유튜브 및 스포티파이 등:
             # 1순위: 가장 정확한 아티스트 + 곡제목 원본 검색 (official audio 같은 불필요한 수식어 없이 순수 검색)
-            add_candidate(f"ytsearch3:{base_query}")
+            add_candidate(f"ytsearch2:{base_query}")
             # 2순위: 괄호나 부제가 정리된 깔끔한 검색어
             if clean_query and clean_query != base_query:
-                add_candidate(f"ytsearch3:{clean_query}")
+                add_candidate(f"ytsearch1:{clean_query}")
             # 3순위: 제목 + 아티스트 순서 검색
             if clean_artist and not (clean_artist.lower() in title.lower()):
-                add_candidate(f"ytsearch3:{title} {clean_artist}")
+                add_candidate(f"ytsearch1:{title} {clean_artist}")
             # 4순위: 유튜브 403 차단 대비 사운드클라우드 자동 폴백
             add_candidate(f"scsearch3:{base_query}")
             if clean_query and clean_query != base_query:
                 add_candidate(f"scsearch3:{clean_query}")
             # 5순위: 최후의 수단으로 audio 검색
-            add_candidate(f"ytsearch3:{base_query} audio")
+            add_candidate(f"ytsearch1:{base_query} audio")
 
         if prefer_fallback_source:
             if plat == "SoundCloud":
@@ -17038,99 +17358,206 @@ def resolve_voice_stream_sync(
             "default_search": "ytsearch",
         }
 
+        should_verify = verify_stream if verify_stream is not None else bool(getattr(yt_dlp, "__file__", None))
+        local_excluded_yt: set[str] = {str(c).strip().lower() for c in (exclude_yt_clients or []) if str(c).strip()}
+        if not (os.getenv("YTDLP_YOUTUBE_CLIENTS") or "").strip():
+            local_excluded_yt.update(get_cooled_down_ytdlp_clients())
+
         last_err = None
         yt_bot_blocked = False
+        yt_stream_blocked = False
+        yt_probe_403_count = 0
         for target in candidates:
             is_yt = is_youtube_ytdlp_target(target)
-            # 유튜브 전 클라이언트 폴백이 이미 봇 확인으로 차단된 경우 중복 ytsearch 재시도를 건너뛰고 SoundCloud 폴백으로 즉시 전환
-            if yt_bot_blocked and is_yt and target.lower().startswith("ytsearch"):
+            # 유튜브 전 클라이언트 폴백이 이미 봇 확인/403 차단된 경우 중복 ytsearch 재시도를 건너뛰고 SoundCloud 폴백으로 즉시 전환
+            if (yt_bot_blocked or yt_stream_blocked) and is_yt and target.lower().startswith("ytsearch"):
                 continue
-            try:
-                prof_out: dict[str, Any] = {}
-                info, err_txt, hit_bot = extract_ytdlp_info_with_fallback(
-                    target,
-                    ydl_base_opts,
-                    exclude_clients=exclude_yt_clients if is_yt else None,
-                    profile_out=prof_out,
-                )
-                if err_txt:
-                    last_err = err_txt
-                if hit_bot and is_yt:
-                    yt_bot_blocked = True
-                if not info:
-                    continue
 
-                raw_list = info.get("entries") if isinstance(info, dict) and "entries" in info else [info]
-                candidate_entries = [e for e in (raw_list or []) if isinstance(e, dict)]
-                if not candidate_entries:
-                    continue
-
-                for cur_entry in candidate_entries:
-                    if cur_entry.get("live_status") == "is_upcoming":
-                        continue
-                    chosen_fmt: Optional[dict[str, Any]] = None
-                    stream_url = cur_entry.get("url")
-                    if not stream_url:
-                        formats = cur_entry.get("formats") or []
-                        audio_formats = [f for f in formats if isinstance(f, dict) and f.get("url") and f.get("acodec") != "none"]
-                        if audio_formats:
-                            audio_formats.sort(
-                                key=lambda f: (
-                                    0 if str(f.get("protocol") or "").lower() not in ("m3u8", "m3u8_native", "http_dash_segments") else 1,
-                                    -(f.get("abr") or f.get("tbr") or 0),
-                                )
-                            )
-                            chosen_fmt = audio_formats[0]
-                            stream_url = chosen_fmt.get("url")
-                        elif formats and isinstance(formats[-1], dict) and formats[-1].get("url"):
-                            chosen_fmt = formats[-1]
-                            stream_url = chosen_fmt.get("url")
-
-                    if not stream_url:
-                        continue
-
-                    duration = int(cur_entry.get("duration") or 0)
-                    webpage_url = cur_entry.get("webpage_url") or cur_entry.get("url") or raw_url
-                    thumb = cur_entry.get("thumbnail") or norm.get("image")
-                    ext_title = cur_entry.get("title") or title
-                    ext_uploader = cur_entry.get("uploader") or cur_entry.get("channel") or artist
-
-                    http_headers = dict(cur_entry.get("http_headers") or {})
-                    if chosen_fmt and isinstance(chosen_fmt.get("http_headers"), dict):
-                        for hk, hv in chosen_fmt["http_headers"].items():
-                            if hv and not http_headers.get(hk):
-                                http_headers[hk] = hv
-                    user_agent = http_headers.get("User-Agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                    chosen_protocol = str((chosen_fmt.get("protocol") if chosen_fmt else None) or cur_entry.get("protocol") or "")
-                    source_platform = (
-                        "SoundCloud"
-                        if ("soundcloud.com" in str(webpage_url).lower() or "sndcdn.com" in str(stream_url).lower())
-                        else "YouTube"
+            active_target = target
+            max_profile_tries = 2 if is_yt else 1
+            for _prof_try in range(max_profile_tries):
+                try:
+                    prof_out: dict[str, Any] = {}
+                    info, err_txt, hit_bot = extract_ytdlp_info_with_fallback(
+                        active_target,
+                        ydl_base_opts,
+                        exclude_clients=sorted(local_excluded_yt) if (is_yt and local_excluded_yt) else None,
+                        profile_out=prof_out,
                     )
+                    failed_yt: list[str] = []
+                    if is_yt:
+                        failed_yt = [str(c) for c in (prof_out.get("failed_clients") or []) if c]
+                        if failed_yt:
+                            local_excluded_yt.update(c.lower() for c in failed_yt)
+                        bot_yt = [str(c) for c in (prof_out.get("bot_blocked_clients") or []) if c]
+                        if bot_yt:
+                            yt_bot_blocked = True
+                            mark_ytdlp_clients_cooldown(bot_yt, ttl_sec=180.0)
+                    if err_txt:
+                        last_err = err_txt
+                    if hit_bot and is_yt:
+                        yt_bot_blocked = True
+                    if not info:
+                        if is_yt and (yt_probe_403_count > 0 or hit_bot or not err_txt):
+                            yt_stream_blocked = True
+                            if failed_yt:
+                                mark_ytdlp_clients_cooldown(failed_yt, ttl_sec=180.0)
+                        break
 
-                    result_meta = {
-                        "stream_url": stream_url,
-                        "title": title if title and "직접 등록" not in title else ext_title,
-                        "stream_title": ext_title,
-                        "artist": artist if artist != "아티스트 미지정" else ext_uploader,
-                        "duration": duration,
-                        "webpage_url": webpage_url,
-                        "image": thumb,
-                        "http_headers": http_headers,
-                        "user_agent": user_agent,
-                        "yt_clients": list(prof_out.get("clients") or []),
-                        "proxy": str(prof_out.get("proxy") or ""),
-                        "protocol": chosen_protocol,
-                        "source_platform": source_platform,
-                        "_from_cache": False,
-                    }
-                    _put_cached_voice_stream(cache_key, result_meta)
-                    return result_meta, None
-            except Exception as e:
-                last_err = str(e)
-                if is_yt and is_ytdlp_bot_check_error(e):
-                    yt_bot_blocked = True
-                continue
+                    raw_list = info.get("entries") if isinstance(info, dict) and "entries" in info else [info]
+                    candidate_entries = [e for e in (raw_list or []) if isinstance(e, dict)]
+                    if not candidate_entries:
+                        if is_yt and (yt_probe_403_count > 0 or hit_bot or not err_txt):
+                            yt_stream_blocked = True
+                            if failed_yt:
+                                mark_ytdlp_clients_cooldown(failed_yt, ttl_sec=180.0)
+                        break
+
+                    # 사운드클라우드 검색 시 30초 프리뷰(Go+) 및 장시간 루프보다 일반 길이 트랙을 우선 선택
+                    if active_target.lower().startswith("scsearch"):
+                        wants_long = any(
+                            k in base_query.lower()
+                            for k in ("hour", "시간", "mix", "믹스", "radio", "라디오", "playlist", "플레이리스트", "lofi", "lo-fi", "study", "집중", "bgm")
+                        )
+
+                        def _sc_entry_rank(ent: dict[str, Any]) -> tuple[int, int, int]:
+                            fmt_id_low = str(ent.get("format_id") or "").lower()
+                            e_url_low = str(ent.get("url") or "").lower()
+                            is_prev = ("preview" in fmt_id_low) or ("preview" in e_url_low)
+                            e_dur = _extract_entry_duration_seconds(ent)
+                            short_prev = 1 if (is_prev or (0 < e_dur <= 35)) else 0
+                            overlong_loop = 1 if (not wants_long and e_dur > 600) else 0
+                            return (short_prev, overlong_loop, 0 if e_dur > 0 else 1)
+
+                        candidate_entries.sort(key=_sc_entry_rank)
+
+                    retry_yt_profile = False
+                    for cur_entry in candidate_entries:
+                        if cur_entry.get("live_status") == "is_upcoming":
+                            continue
+                        if cur_entry.get("_type") in ("playlist", "multi_video", "url") and not cur_entry.get("formats"):
+                            continue
+
+                        chosen_fmt: Optional[dict[str, Any]] = None
+                        raw_stream_url = str(cur_entry.get("url") or "")
+                        entry_ext = str(cur_entry.get("ext") or "")
+                        entry_acodec = str(cur_entry.get("acodec") or "")
+                        stream_url = raw_stream_url if _is_playable_audio_stream_url(
+                            raw_stream_url, ext=entry_ext, acodec=entry_acodec
+                        ) else ""
+
+                        if not stream_url:
+                            formats = cur_entry.get("formats") or []
+                            audio_formats = [
+                                f for f in formats
+                                if isinstance(f, dict)
+                                and _is_playable_audio_stream_url(
+                                    str(f.get("url") or ""),
+                                    ext=str(f.get("ext") or ""),
+                                    acodec=str(f.get("acodec") or ""),
+                                )
+                            ]
+                            if audio_formats:
+                                audio_formats.sort(
+                                    key=lambda f: (
+                                        1 if ("preview" in str(f.get("format_id") or "").lower() or "preview" in str(f.get("url") or "").lower()) else 0,
+                                        0 if str(f.get("protocol") or "").lower() not in ("m3u8", "m3u8_native", "http_dash_segments") else 1,
+                                        -(f.get("abr") or f.get("tbr") or 0),
+                                    )
+                                )
+                                chosen_fmt = audio_formats[0]
+                                stream_url = str(chosen_fmt.get("url") or "")
+
+                        if not stream_url:
+                            continue
+
+                        http_headers = dict(cur_entry.get("http_headers") or {})
+                        if chosen_fmt and isinstance(chosen_fmt.get("http_headers"), dict):
+                            for hk, hv in chosen_fmt["http_headers"].items():
+                                if hv and not http_headers.get(hk):
+                                    http_headers[hk] = hv
+                        proxy_str = str(prof_out.get("proxy") or "")
+
+                        if should_verify:
+                            ok_probe, probe_reason = probe_voice_stream_url(
+                                stream_url,
+                                http_headers=http_headers,
+                                proxy=proxy_str,
+                            )
+                            if not ok_probe:
+                                last_err = f"스트림 접근 불가 ({probe_reason})"
+                                if is_yt:
+                                    used_clients = [str(c) for c in (prof_out.get("clients") or []) if c]
+                                    if used_clients:
+                                        demote_ytdlp_good_profile(used_clients)
+                                        local_excluded_yt.update(c.lower() for c in used_clients)
+                                    if any(code in probe_reason for code in ("403", "401", "429")):
+                                        yt_probe_403_count += 1
+                                        if used_clients:
+                                            mark_ytdlp_clients_cooldown(used_clients, ttl_sec=180.0)
+                                    if yt_probe_403_count >= 2:
+                                        yt_stream_blocked = True
+                                        if not prof_out.get("use_cookies"):
+                                            rem_unauth = [
+                                                c for grp, _ck in get_ytdlp_youtube_client_profiles(False) for c in grp
+                                            ]
+                                            if rem_unauth:
+                                                mark_ytdlp_clients_cooldown(rem_unauth, ttl_sec=180.0)
+                                        break
+                                    if used_clients:
+                                        if active_target.lower().startswith("ytsearch"):
+                                            wp = str(cur_entry.get("webpage_url") or "")
+                                            cleaned_wp = clean_youtube_url(wp) if wp else ""
+                                            if "watch?v=" in cleaned_wp:
+                                                active_target = cleaned_wp
+                                        retry_yt_profile = True
+                                    else:
+                                        yt_stream_blocked = True
+                                    break
+                                continue
+
+                        duration = _extract_entry_duration_seconds(cur_entry, chosen_fmt) or int(norm.get("duration") or 0)
+                        webpage_url = cur_entry.get("webpage_url") or cur_entry.get("url") or raw_url
+                        thumb = cur_entry.get("thumbnail") or norm.get("image")
+                        ext_title = cur_entry.get("title") or title
+                        ext_uploader = cur_entry.get("uploader") or cur_entry.get("channel") or artist
+                        user_agent = http_headers.get("User-Agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                        chosen_protocol = str((chosen_fmt.get("protocol") if chosen_fmt else None) or cur_entry.get("protocol") or "")
+                        source_platform = (
+                            "SoundCloud"
+                            if ("soundcloud.com" in str(webpage_url).lower() or "sndcdn.com" in str(stream_url).lower() or "soundcloud.cloud" in str(stream_url).lower())
+                            else "YouTube"
+                        )
+                        is_live_flag = bool(cur_entry.get("is_live") or cur_entry.get("live_status") == "is_live")
+
+                        result_meta = {
+                            "stream_url": stream_url,
+                            "title": title if title and "직접 등록" not in title else ext_title,
+                            "stream_title": ext_title,
+                            "artist": artist if artist != "아티스트 미지정" else ext_uploader,
+                            "duration": duration,
+                            "is_live": is_live_flag,
+                            "webpage_url": webpage_url,
+                            "image": thumb,
+                            "http_headers": http_headers,
+                            "user_agent": user_agent,
+                            "yt_clients": list(prof_out.get("clients") or []),
+                            "proxy": proxy_str,
+                            "protocol": chosen_protocol,
+                            "source_platform": source_platform,
+                            "_from_cache": False,
+                        }
+                        _put_cached_voice_stream(cache_key, result_meta)
+                        return result_meta, None
+
+                    if retry_yt_profile:
+                        continue
+                    break
+                except Exception as e:
+                    last_err = str(e)
+                    if is_yt and is_ytdlp_bot_check_error(e):
+                        yt_bot_blocked = True
+                    break
 
         if yt_bot_blocked:
             return None, format_ytdlp_bot_check_guidance()
@@ -17149,6 +17576,7 @@ async def resolve_voice_stream(
     bypass_cache: bool = False,
     exclude_yt_clients: Optional[Sequence[str]] = None,
     prefer_fallback_source: bool = False,
+    verify_stream: Optional[bool] = None,
 ) -> tuple[dict | None, str | None]:
     return await asyncio.to_thread(
         resolve_voice_stream_sync,
@@ -17156,6 +17584,7 @@ async def resolve_voice_stream(
         bypass_cache=bypass_cache,
         exclude_yt_clients=exclude_yt_clients,
         prefer_fallback_source=prefer_fallback_source,
+        verify_stream=verify_stream,
     )
 
 
