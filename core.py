@@ -15516,6 +15516,24 @@ _YTDLP_LAST_GOOD_PROFILE: dict[str, Any] = {"clients": None, "use_cookies": None
 _YTDLP_GOOD_PROFILE_TTL_SEC = 600.0
 
 
+def demote_ytdlp_good_profile(clients: Optional[Sequence[str]] = None) -> None:
+    """HTTP 403 등 스트리밍 실패가 발생한 YouTube player_client 캐시를 즉시 해제합니다."""
+    with _YTDLP_GOOD_PROFILE_LOCK:
+        if clients is None:
+            _YTDLP_LAST_GOOD_PROFILE["clients"] = None
+            _YTDLP_LAST_GOOD_PROFILE["use_cookies"] = None
+            _YTDLP_LAST_GOOD_PROFILE["ts"] = 0.0
+            return
+        cur = _YTDLP_LAST_GOOD_PROFILE.get("clients")
+        if not cur:
+            return
+        bad_set = {str(c).strip().lower() for c in clients if str(c).strip()}
+        if any(str(c).strip().lower() in bad_set for c in cur):
+            _YTDLP_LAST_GOOD_PROFILE["clients"] = None
+            _YTDLP_LAST_GOOD_PROFILE["use_cookies"] = None
+            _YTDLP_LAST_GOOD_PROFILE["ts"] = 0.0
+
+
 def is_ytdlp_bot_check_error(err: Any) -> bool:
     """yt-dlp 오류 문자열이 유튜브 봇 확인(로그인/쿠키 요구) 차단인지 판별합니다."""
     if not err:
@@ -15732,6 +15750,8 @@ def extract_ytdlp_info_with_fallback(
     base_opts: dict[str, Any],
     *,
     youtube_fallback: bool = True,
+    exclude_clients: Optional[Sequence[str]] = None,
+    profile_out: Optional[dict[str, Any]] = None,
 ) -> tuple[Any, Optional[str], bool]:
     """
     yt-dlp extract_info를 실행하며 YouTube 봇 확인 차단 시 다중 player_client / 쿠키 폴백을 자동 시도합니다.
@@ -15747,6 +15767,10 @@ def extract_ytdlp_info_with_fallback(
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(target, download=False)
             if _extract_info_has_usable_data(info):
+                if profile_out is not None:
+                    profile_out["clients"] = []
+                    profile_out["use_cookies"] = True
+                    profile_out["proxy"] = str(opts.get("proxy") or "")
                 return info, None, False
             err_txt = cap_logger.last_error or None
             return info if isinstance(info, dict) else None, err_txt, is_ytdlp_bot_check_error(err_txt)
@@ -15758,12 +15782,27 @@ def extract_ytdlp_info_with_fallback(
     has_cookies = bool(cookie_opts.get("cookiefile") or cookie_opts.get("cookiesfrombrowser"))
     profiles = get_ytdlp_youtube_client_profiles(has_cookies)
 
+    excluded = {str(c).strip().lower() for c in (exclude_clients or []) if str(c).strip()}
+    if excluded:
+        filtered_profiles: list[tuple[list[str], bool]] = []
+        for clients, use_cookies in profiles:
+            rem_clients = [c for c in clients if str(c).strip().lower() not in excluded]
+            if rem_clients:
+                filtered_profiles.append((rem_clients, use_cookies))
+        profiles = filtered_profiles
+        if not profiles:
+            return None, None, False
+
     # 최근 10분 내 성공한 클라이언트 프로필이 현재 프로필 목록에 있으면 최우선 시도
     with _YTDLP_GOOD_PROFILE_LOCK:
         good_ts = float(_YTDLP_LAST_GOOD_PROFILE.get("ts") or 0.0)
         good_clients = _YTDLP_LAST_GOOD_PROFILE.get("clients")
         good_cookies = _YTDLP_LAST_GOOD_PROFILE.get("use_cookies")
-    if good_clients and (time.monotonic() - good_ts) < _YTDLP_GOOD_PROFILE_TTL_SEC:
+    if (
+        good_clients
+        and (time.monotonic() - good_ts) < _YTDLP_GOOD_PROFILE_TTL_SEC
+        and not any(str(c).strip().lower() in excluded for c in good_clients)
+    ):
         good_pair = (list(good_clients), bool(good_cookies))
         if good_pair in profiles and profiles[0] != good_pair:
             profiles = [good_pair] + [p for p in profiles if p != good_pair]
@@ -15789,6 +15828,10 @@ def extract_ytdlp_info_with_fallback(
                     _YTDLP_LAST_GOOD_PROFILE["clients"] = list(clients)
                     _YTDLP_LAST_GOOD_PROFILE["use_cookies"] = bool(use_cookies)
                     _YTDLP_LAST_GOOD_PROFILE["ts"] = time.monotonic()
+                if profile_out is not None:
+                    profile_out["clients"] = list(clients)
+                    profile_out["use_cookies"] = bool(use_cookies)
+                    profile_out["proxy"] = str(opts.get("proxy") or "")
                 return info, None, False
             if isinstance(info, dict) and fallback_empty_info is None:
                 fallback_empty_info = info
@@ -16854,7 +16897,13 @@ def _put_cached_voice_stream(cache_key: str, meta: dict) -> None:
                 _VOICE_STREAM_CACHE.pop(oldest_k, None)
 
 
-def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tuple[dict | None, str | None]:
+def resolve_voice_stream_sync(
+    track: dict,
+    *,
+    bypass_cache: bool = False,
+    exclude_yt_clients: Optional[Sequence[str]] = None,
+    prefer_fallback_source: bool = False,
+) -> tuple[dict | None, str | None]:
     """
     플레이리스트 트랙 객체(유튜브 / 스포티파이 / 사운드클라우드)로부터
     디스코드 음성채널에서 즉시 재생 가능한 실제 오디오 스트림 URL(stream_url)과 메타데이터를 추출합니다.
@@ -16863,7 +16912,8 @@ def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tup
     - 스포티파이 트랙 또는 검색 링크: '곡제목 + 아티스트'로 유튜브/사운드클라우드 고음질 오디오 스트림 자동 매칭
     """
     cache_key = _voice_stream_cache_key(track)
-    if not bypass_cache:
+    force_fresh = bool(bypass_cache or exclude_yt_clients or prefer_fallback_source)
+    if not force_fresh:
         cached = _get_cached_voice_stream(cache_key)
         if cached is not None:
             return cached, None
@@ -16871,7 +16921,7 @@ def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tup
     # 동일 곡에 대한 중복 yt-dlp 호출(예: 백그라운드 프리페치 + 즉시 스킵) 병합 대기
     wait_ev: threading.Event | None = None
     own_ev: threading.Event | None = None
-    if not bypass_cache:
+    if not force_fresh:
         with _VOICE_STREAM_CACHE_LOCK:
             existing_ev = _VOICE_STREAM_INFLIGHT.get(cache_key)
             if existing_ev is not None:
@@ -16966,8 +17016,22 @@ def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tup
             # 5순위: 최후의 수단으로 audio 검색
             add_candidate(f"ytsearch3:{base_query} audio")
 
+        if prefer_fallback_source:
+            if plat == "SoundCloud":
+                alt_cands = [c for c in candidates if not c.lower().startswith("scsearch") and "soundcloud.com" not in c.lower()]
+            else:
+                alt_cands = [c for c in candidates if not is_youtube_ytdlp_target(c)]
+            if alt_cands:
+                candidates = alt_cands
+
         ydl_base_opts = {
-            "format": "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+            "format": (
+                "bestaudio[protocol^=http][protocol!*=m3u8][protocol!*=dash][acodec=opus]/"
+                "bestaudio[protocol^=http][protocol!*=m3u8][protocol!*=dash][ext=webm]/"
+                "bestaudio[protocol^=http][protocol!*=m3u8][protocol!*=dash][ext=m4a]/"
+                "bestaudio[protocol^=http][protocol!*=m3u8][protocol!*=dash]/"
+                "bestaudio[acodec=opus]/bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best"
+            ),
             "noplaylist": True,
             "ignoreerrors": True,
             "socket_timeout": 12,
@@ -16982,7 +17046,13 @@ def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tup
             if yt_bot_blocked and is_yt and target.lower().startswith("ytsearch"):
                 continue
             try:
-                info, err_txt, hit_bot = extract_ytdlp_info_with_fallback(target, ydl_base_opts)
+                prof_out: dict[str, Any] = {}
+                info, err_txt, hit_bot = extract_ytdlp_info_with_fallback(
+                    target,
+                    ydl_base_opts,
+                    exclude_clients=exclude_yt_clients if is_yt else None,
+                    profile_out=prof_out,
+                )
                 if err_txt:
                     last_err = err_txt
                 if hit_bot and is_yt:
@@ -16998,15 +17068,23 @@ def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tup
                 for cur_entry in candidate_entries:
                     if cur_entry.get("live_status") == "is_upcoming":
                         continue
+                    chosen_fmt: Optional[dict[str, Any]] = None
                     stream_url = cur_entry.get("url")
                     if not stream_url:
                         formats = cur_entry.get("formats") or []
-                        audio_formats = [f for f in formats if f.get("url") and f.get("acodec") != "none"]
+                        audio_formats = [f for f in formats if isinstance(f, dict) and f.get("url") and f.get("acodec") != "none"]
                         if audio_formats:
-                            audio_formats.sort(key=lambda f: f.get("abr") or f.get("tbr") or 0, reverse=True)
-                            stream_url = audio_formats[0].get("url")
-                        elif formats and formats[-1].get("url"):
-                            stream_url = formats[-1].get("url")
+                            audio_formats.sort(
+                                key=lambda f: (
+                                    0 if str(f.get("protocol") or "").lower() not in ("m3u8", "m3u8_native", "http_dash_segments") else 1,
+                                    -(f.get("abr") or f.get("tbr") or 0),
+                                )
+                            )
+                            chosen_fmt = audio_formats[0]
+                            stream_url = chosen_fmt.get("url")
+                        elif formats and isinstance(formats[-1], dict) and formats[-1].get("url"):
+                            chosen_fmt = formats[-1]
+                            stream_url = chosen_fmt.get("url")
 
                     if not stream_url:
                         continue
@@ -17017,8 +17095,18 @@ def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tup
                     ext_title = cur_entry.get("title") or title
                     ext_uploader = cur_entry.get("uploader") or cur_entry.get("channel") or artist
 
-                    http_headers = cur_entry.get("http_headers") or {}
+                    http_headers = dict(cur_entry.get("http_headers") or {})
+                    if chosen_fmt and isinstance(chosen_fmt.get("http_headers"), dict):
+                        for hk, hv in chosen_fmt["http_headers"].items():
+                            if hv and not http_headers.get(hk):
+                                http_headers[hk] = hv
                     user_agent = http_headers.get("User-Agent") or "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    chosen_protocol = str((chosen_fmt.get("protocol") if chosen_fmt else None) or cur_entry.get("protocol") or "")
+                    source_platform = (
+                        "SoundCloud"
+                        if ("soundcloud.com" in str(webpage_url).lower() or "sndcdn.com" in str(stream_url).lower())
+                        else "YouTube"
+                    )
 
                     result_meta = {
                         "stream_url": stream_url,
@@ -17030,6 +17118,10 @@ def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tup
                         "image": thumb,
                         "http_headers": http_headers,
                         "user_agent": user_agent,
+                        "yt_clients": list(prof_out.get("clients") or []),
+                        "proxy": str(prof_out.get("proxy") or ""),
+                        "protocol": chosen_protocol,
+                        "source_platform": source_platform,
                         "_from_cache": False,
                     }
                     _put_cached_voice_stream(cache_key, result_meta)
@@ -17051,8 +17143,20 @@ def resolve_voice_stream_sync(track: dict, *, bypass_cache: bool = False) -> tup
                     _VOICE_STREAM_INFLIGHT.pop(cache_key, None)
 
 
-async def resolve_voice_stream(track: dict, *, bypass_cache: bool = False) -> tuple[dict | None, str | None]:
-    return await asyncio.to_thread(resolve_voice_stream_sync, track, bypass_cache=bypass_cache)
+async def resolve_voice_stream(
+    track: dict,
+    *,
+    bypass_cache: bool = False,
+    exclude_yt_clients: Optional[Sequence[str]] = None,
+    prefer_fallback_source: bool = False,
+) -> tuple[dict | None, str | None]:
+    return await asyncio.to_thread(
+        resolve_voice_stream_sync,
+        track,
+        bypass_cache=bypass_cache,
+        exclude_yt_clients=exclude_yt_clients,
+        prefer_fallback_source=prefer_fallback_source,
+    )
 
 
 

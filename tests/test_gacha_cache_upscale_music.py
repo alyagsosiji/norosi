@@ -378,6 +378,162 @@ class TestGachaCacheUpscaleMusic(unittest.TestCase):
         self.assertTrue(found_stream_to_thread)
         self.assertTrue(found_playlist_to_thread)
 
+    def test_music_ffmpeg_headers_proxy_hls_and_error_summary(self):
+        # Allowlisted headers sanitized, non-allowlisted ignored, http_proxy allowed, socks5 ignored
+        before_http, _ = music_cog._build_ffmpeg_audio_options(
+            speed=1.0,
+            audio_filter="off",
+            seek_sec=0,
+            user_agent="Mozilla/5.0",
+            http_headers={
+                "Referer": "https://www.youtube.com/\r\nX-Evil: 1",
+                "Origin": "https://www.youtube.com",
+                "Host": "evil.example.com",
+                "X-Custom": "should-be-dropped",
+            },
+            http_proxy="http://127.0.0.1:8080\r\n--bad",
+            protocol="https",
+        )
+        toks_http = shlex.split(before_http)
+        self.assertIn("-reconnect_streamed", toks_http)
+        self.assertIn("-reconnect_on_network_error", toks_http)
+        self.assertIn("-headers", toks_http)
+        hdr_blob = toks_http[toks_http.index("-headers") + 1]
+        self.assertIn("Referer: https://www.youtube.com/X-Evil: 1\r\n", hdr_blob)
+        self.assertIn("Origin: https://www.youtube.com\r\n", hdr_blob)
+        self.assertNotIn("Host:", hdr_blob)
+        self.assertNotIn("X-Custom:", hdr_blob)
+        self.assertIn("-http_proxy", toks_http)
+        self.assertEqual(toks_http[toks_http.index("-http_proxy") + 1], "http://127.0.0.1:8080--bad")
+
+        before_hls, _ = music_cog._build_ffmpeg_audio_options(
+            http_proxy="socks5://127.0.0.1:1080",
+            protocol="m3u8_native",
+        )
+        toks_hls = shlex.split(before_hls)
+        self.assertNotIn("-reconnect_streamed", toks_hls)
+        self.assertIn("-reconnect_on_network_error", toks_hls)
+        self.assertNotIn("-http_proxy", toks_hls)
+
+        # Error classification & secret/URL redaction
+        recov_403, msg_403, blk_403 = music_cog._summarize_ffmpeg_playback_error(
+            RuntimeError("FFmpeg exited with code 8. Stderr: <no stderr>"),
+            "[http @ 0x1] HTTP error 403 Forbidden for https://rr1.googlevideo.com/videoplayback?sig=secret_token_abc",
+        )
+        self.assertTrue(recov_403)
+        self.assertTrue(blk_403)
+        self.assertIn("403", msg_403)
+        self.assertNotIn("googlevideo.com", msg_403)
+
+        recov_8, msg_8, blk_8 = music_cog._summarize_ffmpeg_playback_error(
+            RuntimeError("FFmpeg exited with code 8. Stderr: <no stderr>"),
+            "",
+        )
+        self.assertTrue(recov_8)
+        self.assertTrue(blk_8)
+        self.assertIn("code 8", msg_8)
+
+        recov_183, msg_183, blk_183 = music_cog._summarize_ffmpeg_playback_error(
+            RuntimeError("FFmpeg exited with code 183."),
+            "Failed to open segment 0 of playlist 0",
+        )
+        self.assertTrue(recov_183)
+        self.assertFalse(blk_183)
+        self.assertIn("183", msg_183)
+
+        # Secret redaction check
+        with patch.dict(os.environ, {"YTDLP_PO_TOKEN": "po_super_secret_token_999"}, clear=False):
+            _, msg_sec, _ = music_cog._summarize_ffmpeg_playback_error(
+                RuntimeError("boom po_super_secret_token_999 https://secret.example.com/a?b=1"),
+                "",
+            )
+            self.assertNotIn("po_super_secret_token_999", msg_sec)
+            self.assertNotIn("secret.example.com", msg_sec)
+
+    def test_music_player_self_healing_recovery_and_circuit_breaker(self):
+        import time as _time
+
+        async def _run():
+            fake_vc = MagicMock()
+            fake_vc.is_connected.return_value = True
+            fake_vc.channel = MagicMock(members=[types.SimpleNamespace(bot=False)])
+            fake_guild = MagicMock(id=999, voice_client=fake_vc)
+            fake_bot = MagicMock()
+            player = music_cog.GuildVoicePlaylistPlayer(fake_bot, fake_guild)
+            player.text_channel = MagicMock()
+            player.tracks = [
+                {"title": "곡1", "artist": "가수1", "platform": "YouTube", "url": "https://www.youtube.com/watch?v=11111111111"},
+                {"title": "곡2", "artist": "가수2", "platform": "YouTube", "url": "https://www.youtube.com/watch?v=22222222222"},
+            ]
+            player.current_index = 0
+            player.track_started_at = _time.time() - 0.5
+            player.current_stream_meta = {
+                "duration": 180,
+                "_from_cache": False,
+                "yt_clients": ["android_vr"],
+                "source_platform": "YouTube",
+            }
+            play_calls: list[dict] = []
+            report_calls: list[dict] = []
+
+            async def _fake_play(*args, **kwargs):
+                play_calls.append({"idx": player.current_index, **kwargs})
+
+            async def _fake_report(err_txt, **kwargs):
+                report_calls.append({"err": err_txt, **kwargs})
+
+            with (
+                patch.object(core, "invalidate_voice_stream_cache") as mock_inv,
+                patch.object(core, "demote_ytdlp_good_profile") as mock_demote,
+                patch.object(player, "_play_current_index", side_effect=_fake_play),
+                patch.object(player, "_report_playback_error", side_effect=_fake_report),
+            ):
+                err8 = RuntimeError("FFmpeg exited with code 8. Stderr: <no stderr>")
+                # Attempt 1: same track retry with exclude_yt_clients, no error notice yet
+                await player._on_track_finished(play_error=err8, stderr_text="HTTP error 403 Forbidden")
+                self.assertEqual(mock_inv.call_count, 1)
+                self.assertEqual(mock_demote.call_count, 1)
+                mock_demote.assert_called_with(["android_vr"])
+                self.assertEqual(len(report_calls), 0)
+                self.assertEqual(play_calls[-1]["idx"], 0)
+                self.assertEqual(play_calls[-1]["exclude_yt_clients"], ["android_vr"])
+                self.assertFalse(play_calls[-1]["prefer_fallback_source"])
+
+                # Attempt 2: same track retry with prefer_fallback_source=True, still no error spam
+                player.current_stream_meta = {
+                    "duration": 180,
+                    "_from_cache": False,
+                    "yt_clients": ["tv_embedded"],
+                    "source_platform": "YouTube",
+                }
+                await player._on_track_finished(play_error=err8, stderr_text="HTTP error 403 Forbidden")
+                self.assertEqual(len(report_calls), 0)
+                self.assertEqual(play_calls[-1]["idx"], 0)
+                self.assertTrue(play_calls[-1]["prefer_fallback_source"])
+                self.assertEqual(sorted(play_calls[-1]["exclude_yt_clients"]), ["android_vr", "tv_embedded"])
+
+                # Attempt 3: track 0 exhausted -> report once and advance to track 1
+                player.current_stream_meta = {
+                    "duration": 180,
+                    "_from_cache": False,
+                    "yt_clients": [],
+                    "source_platform": "SoundCloud",
+                }
+                await player._on_track_finished(play_error=err8, stderr_text="HTTP error 403 Forbidden")
+                self.assertEqual(len(report_calls), 1)
+                self.assertEqual(report_calls[-1].get("stopped_after_failures", 0), 0)
+                self.assertEqual(play_calls[-1]["idx"], 1)
+
+                # Exhaust track 1 -> consecutive error circuit breaker stops playback (max_consec=2)
+                for _ in range(3):
+                    await player._on_track_finished(play_error=err8, stderr_text="HTTP error 403 Forbidden")
+                self.assertEqual(len(report_calls), 2)
+                self.assertEqual(report_calls[-1].get("stopped_after_failures"), 2)
+                self.assertTrue(report_calls[-1].get("is_block"))
+                self.assertFalse(player.is_playing_flag)
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

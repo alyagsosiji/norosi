@@ -256,6 +256,148 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
             self.assertIn("cookies.txt", err)
             self.assertIn("YTDLP_COOKIES_FILE", err)
 
+    def test_demote_good_profile_exclude_clients_and_profile_out(self):
+        with core._YTDLP_GOOD_PROFILE_LOCK:
+            core._YTDLP_LAST_GOOD_PROFILE["clients"] = ["android_vr"]
+            core._YTDLP_LAST_GOOD_PROFILE["use_cookies"] = False
+            core._YTDLP_LAST_GOOD_PROFILE["ts"] = 9999999999.0
+
+        # 다른 클라이언트만 지정 시 유지
+        core.demote_ytdlp_good_profile(["ios"])
+        with core._YTDLP_GOOD_PROFILE_LOCK:
+            self.assertEqual(core._YTDLP_LAST_GOOD_PROFILE["clients"], ["android_vr"])
+
+        # 실패한 클라이언트 포함 시 즉시 초기화
+        core.demote_ytdlp_good_profile(["android_vr"])
+        with core._YTDLP_GOOD_PROFILE_LOCK:
+            self.assertIsNone(core._YTDLP_LAST_GOOD_PROFILE["clients"])
+            self.assertEqual(core._YTDLP_LAST_GOOD_PROFILE["ts"], 0.0)
+
+        seen_clients: list[list[str]] = []
+
+        class _FakeYDL:
+            def __init__(self, opts):
+                self.opts = opts
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def extract_info(self, target, download=False):
+                clients = list(((self.opts.get("extractor_args") or {}).get("youtube") or {}).get("player_client") or [])
+                seen_clients.append(clients)
+                return {
+                    "id": "abc123",
+                    "title": "Rotated Client Track",
+                    "formats": [
+                        {
+                            "url": "https://cdn.example.com/hls.m3u8",
+                            "acodec": "aac",
+                            "protocol": "m3u8_native",
+                            "abr": 256,
+                        },
+                        {
+                            "url": "https://cdn.example.com/direct.webm",
+                            "acodec": "opus",
+                            "protocol": "https",
+                            "abr": 128,
+                            "http_headers": {"Referer": "https://www.youtube.com/"},
+                        },
+                    ],
+                    "duration": 180,
+                }
+
+        fake_mod = types.SimpleNamespace(YoutubeDL=_FakeYDL)
+        prof_out: dict = {}
+        with (
+            patch.object(core, "yt_dlp", fake_mod),
+            patch.object(core, "resolve_ytdlp_cookie_options", return_value={"proxy": "http://127.0.0.1:8888"}),
+            patch.dict(os.environ, {"YTDLP_YOUTUBE_CLIENTS": "android_vr;tv_embedded"}, clear=False),
+        ):
+            info, err, _ = core.extract_ytdlp_info_with_fallback(
+                "https://www.youtube.com/watch?v=abc123",
+                {"socket_timeout": 8},
+                exclude_clients=["android_vr"],
+                profile_out=prof_out,
+            )
+            self.assertIsNone(err)
+            self.assertIsNotNone(info)
+            self.assertEqual(seen_clients, [["tv_embedded"]])
+            self.assertEqual(prof_out["clients"], ["tv_embedded"])
+            self.assertEqual(prof_out["proxy"], "http://127.0.0.1:8888")
+
+            track = {
+                "id": "yt_rot_1",
+                "title": "회전테스트",
+                "artist": "아티스트",
+                "platform": "YouTube",
+                "url": "https://www.youtube.com/watch?v=abc123",
+            }
+            seen_clients.clear()
+            meta, err2 = core.resolve_voice_stream_sync(track, exclude_yt_clients=["android_vr"])
+            self.assertIsNone(err2)
+            self.assertIsNotNone(meta)
+            # HLS 256kbps보다 직통 HTTPS 128kbps 우선 선택 검증
+            self.assertEqual(meta["stream_url"], "https://cdn.example.com/direct.webm")
+            self.assertEqual(meta["protocol"], "https")
+            self.assertEqual(meta["http_headers"].get("Referer"), "https://www.youtube.com/")
+            self.assertEqual(meta["yt_clients"], ["tv_embedded"])
+            self.assertEqual(meta["proxy"], "http://127.0.0.1:8888")
+            self.assertEqual(meta["source_platform"], "YouTube")
+            self.assertEqual(seen_clients, [["tv_embedded"]])
+            core.invalidate_voice_stream_cache(track)
+
+    def test_resolve_voice_stream_prefer_fallback_source_skips_youtube(self):
+        seen_targets: list[str] = []
+
+        class _FakeYDL:
+            def __init__(self, opts):
+                self.opts = opts
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def extract_info(self, target, download=False):
+                seen_targets.append(target)
+                return {
+                    "entries": [
+                        {
+                            "title": "SC Direct Failover",
+                            "uploader": "SC Artist",
+                            "url": "https://cf-media.sndcdn.com/failover.mp3",
+                            "webpage_url": "https://soundcloud.com/artist/failover",
+                            "protocol": "https",
+                            "duration": 195,
+                        }
+                    ]
+                }
+
+        fake_mod = types.SimpleNamespace(YoutubeDL=_FakeYDL)
+        track = {
+            "id": "yt_fb_1",
+            "title": "폴백곡",
+            "artist": "아티스트",
+            "platform": "YouTube",
+            "url": "https://www.youtube.com/watch?v=OvwJfuPraPg",
+        }
+        core.invalidate_voice_stream_cache(track)
+        with (
+            patch.object(core, "yt_dlp", fake_mod),
+            patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
+        ):
+            meta, err = core.resolve_voice_stream_sync(track, prefer_fallback_source=True)
+            self.assertIsNone(err)
+            self.assertIsNotNone(meta)
+            self.assertEqual(meta["source_platform"], "SoundCloud")
+            self.assertFalse(any(core.is_youtube_ytdlp_target(t) for t in seen_targets))
+            self.assertTrue(all(t.startswith("scsearch") for t in seen_targets))
+        core.invalidate_voice_stream_cache(track)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@ import shlex
 import random
 import asyncio
 import queue
+import tempfile
 import threading
 import datetime
 from typing import Optional
@@ -1242,18 +1243,53 @@ VOICE_AUDIO_FILTERS: dict[str, dict[str, str]] = {
 VOICE_AUDIO_FILTER_ORDER: tuple[str, ...] = ("off", "bass", "nightcore", "lofi", "vocal", "soft")
 
 
+_FFMPEG_ALLOWED_HEADER_NAMES: frozenset[str] = frozenset(
+    {"referer", "origin", "accept", "accept-language", "cookie"}
+)
+
+
 def _build_ffmpeg_audio_options(
     speed: float = 1.0,
     audio_filter: str = "off",
     seek_sec: int = 0,
     user_agent: Optional[str] = None,
+    *,
+    http_headers: Optional[dict] = None,
+    http_proxy: Optional[str] = None,
+    protocol: str = "",
 ) -> tuple[str, str]:
-    """배속·음향 프리셋·탐색 시점(seek)을 안전하게 조합한 FFmpeg 옵션을 생성합니다."""
-    before_parts = ["-reconnect 1", "-reconnect_streamed 1", "-reconnect_delay_max 5", "-nostdin"]
+    """배속·음향 프리셋·탐색 시점(seek)·헤더·프록시를 안전하게 조합한 FFmpeg 옵션을 생성합니다."""
+    is_hls = "m3u8" in str(protocol or "").lower()
+    if is_hls:
+        before_parts = ["-reconnect 1", "-reconnect_on_network_error 1", "-reconnect_delay_max 5", "-nostdin"]
+    else:
+        before_parts = [
+            "-reconnect 1",
+            "-reconnect_streamed 1",
+            "-reconnect_on_network_error 1",
+            "-reconnect_delay_max 5",
+            "-nostdin",
+        ]
     if user_agent:
         safe_ua = str(user_agent).replace("\r", "").replace("\n", "").replace("\x00", "").strip()
         if safe_ua:
             before_parts.append(f"-user_agent {shlex.quote(safe_ua)}")
+    if isinstance(http_headers, dict) and http_headers:
+        header_lines: list[str] = []
+        for raw_k, raw_v in http_headers.items():
+            clean_k = str(raw_k or "").replace("\r", "").replace("\n", "").replace("\x00", "").strip()
+            if clean_k.lower() not in _FFMPEG_ALLOWED_HEADER_NAMES:
+                continue
+            clean_v = str(raw_v or "").replace("\r", "").replace("\n", "").replace("\x00", "").strip()
+            if not clean_v:
+                continue
+            header_lines.append(f"{clean_k}: {clean_v}\r\n")
+        if header_lines:
+            before_parts.append(f"-headers {shlex.quote(''.join(header_lines))}")
+    if http_proxy:
+        safe_proxy = str(http_proxy).replace("\r", "").replace("\n", "").replace("\x00", "").strip()
+        if safe_proxy.lower().startswith(("http://", "https://")):
+            before_parts.append(f"-http_proxy {shlex.quote(safe_proxy)}")
     clean_seek = max(0, int(seek_sec or 0))
     if clean_seek > 0:
         before_parts.append(f"-ss {clean_seek}")
@@ -1276,6 +1312,61 @@ def _build_ffmpeg_audio_options(
     else:
         out_opts = "-vn"
     return before_opts, out_opts
+
+
+def _read_and_close_stderr_file(stderr_file) -> str:
+    """FFmpeg stderr 임시 파일을 안전하게 읽고 닫습니다."""
+    if stderr_file is None:
+        return ""
+    text = ""
+    try:
+        if not getattr(stderr_file, "closed", False):
+            try:
+                stderr_file.flush()
+            except Exception:
+                pass
+            stderr_file.seek(0)
+            raw = stderr_file.read(8192)
+            if isinstance(raw, (bytes, bytearray)):
+                text = raw.decode("utf-8", errors="replace").strip()
+            else:
+                text = str(raw or "").strip()
+    except Exception:
+        text = ""
+    finally:
+        try:
+            if not getattr(stderr_file, "closed", False):
+                stderr_file.close()
+        except Exception:
+            pass
+    return text
+
+
+def _summarize_ffmpeg_playback_error(play_error: Optional[Exception], stderr_text: str = "") -> tuple[bool, str, bool]:
+    """FFmpeg 오류 및 stderr를 분석해 (복구가능여부, 사용자친화사유, 차단/403여부)를 반환합니다."""
+    combined_raw = f"{play_error or ''}\n{stderr_text or ''}".strip()
+    redacted = core.redact_secrets(combined_raw)
+    cleaned = re.sub(r"https?://\S+", "<stream_url>", redacted).strip()
+    low = cleaned.lower()
+
+    if "403 forbidden" in low or "http error 403" in low:
+        return True, "HTTP 403 Forbidden — 원격 스트림 접근 거부(클라이언트/IP 차단 또는 서명 만료)", True
+    if "404 not found" in low or "http error 404" in low or "410 gone" in low or "http error 410" in low:
+        return True, "HTTP 404/410 — 오디오 스트림 주소 만료", False
+    if "429" in low or "too many requests" in low:
+        return True, "HTTP 429 — 일시적 요청 제한", True
+    if any(tok in low for tok in ("5xx", "http error 500", "http error 502", "http error 503", "http error 504")):
+        return True, "HTTP 5xx — 원격 오디오 서버 일시 오류", False
+    if "code 183" in low or "failed to open segment" in low:
+        return True, "HLS 세그먼트 스트림 수신 오류 (code 183)", False
+    if "code 8" in low or "4xx client error" in low:
+        return True, "HTTP 스트림 오류 (FFmpeg code 8) — 링크 만료 또는 403 접근 거부", True
+    if any(tok in low for tok in ("timed out", "connection reset", "broken pipe", "i/o error", "end of file")):
+        return True, "네트워크 연결 일시 끊김", False
+
+    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip() and ln.strip() != "<no stderr>"]
+    tail = " | ".join(lines[-2:]) if lines else ""
+    return bool(play_error), (tail[:220] or "알 수 없는 스트리밍 오류"), False
 
 
 LIVE_PANEL_REFRESH_INTERVAL_SEC: float = 5.0
@@ -1482,6 +1573,10 @@ class GuildVoicePlaylistPlayer:
         self._reconnect_failures: int = 0
         self._next_retry_at: float = 0.0
         self._cache_retry_track_idx: int = -1
+        self._track_recovery_idx: int = -1
+        self._track_recovery_attempts: int = 0
+        self._track_failed_yt_clients: set[str] = set()
+        self._consecutive_playback_errors: int = 0
 
         # 서버에 저장된 24/7 설정이 있으면 초기 상태 동기화
         try:
@@ -2152,6 +2247,11 @@ class GuildVoicePlaylistPlayer:
             self._stop_requested = False
             self._reconnect_failures = 0
             self._next_retry_at = 0.0
+            self._cache_retry_track_idx = -1
+            self._track_recovery_idx = -1
+            self._track_recovery_attempts = 0
+            self._track_failed_yt_clients.clear()
+            self._consecutive_playback_errors = 0
             if self.stay_247 and self.loop_mode == "off":
                 self.loop_mode = "all"
             self._play_generation += 1
@@ -2270,17 +2370,32 @@ class GuildVoicePlaylistPlayer:
         self._last_error_notify_at = now_ts
         return True
 
-    async def _report_playback_error(self, err_text: str):
-        """스트리밍 도중 오류 발생 시 텍스트 채널에 상태 안내"""
+    async def _report_playback_error(
+        self,
+        err_text: str,
+        *,
+        stopped_after_failures: int = 0,
+        is_block: bool = False,
+    ):
+        """스트리밍 복구 실패 시 텍스트 채널에 정제된 진단 안내를 전송합니다."""
         if not self.text_channel or not self._should_notify_error():
             return
         try:
+            safe_err = re.sub(r"https?://\S+", "<stream_url>", core.redact_secrets(str(err_text or "알 수 없는 스트리밍 오류"))).strip()
+            if stopped_after_failures > 0:
+                tail = f"⛔ 연속 `{stopped_after_failures}곡` 재생에 실패하여 자동 전환을 잠시 중단했습니다."
+                if is_block:
+                    tail += "\n💡 서버 IP에서 YouTube가 차단 중일 수 있습니다. `cookies.txt` 또는 `.env`의 `YTDLP_COOKIES_FILE` 설정을 권장합니다."
+                elif self.stay_247:
+                    tail += " *(24/7 상주 모드: 잠시 후 자동으로 재시도합니다)*"
+            else:
+                tail = "💡 자동으로 다음 순번 트랙으로 전환을 시도합니다."
             embed = discord.Embed(
                 title="⚠️ 오디오 스트리밍 안내",
                 description=(
-                    f"현재 곡 스트리밍 중 일시적인 연결 지연이 감지되었습니다.\n"
-                    f"```\n{err_text[:300]}\n```\n"
-                    f"💡 자동으로 다음 순번 트랙으로 전환을 시도합니다."
+                    f"현재 곡 스트리밍 복구에 실패했습니다.\n"
+                    f"```\n{safe_err[:300]}\n```\n"
+                    f"{tail}"
                 ),
                 color=0xE67E22
             )
@@ -2296,6 +2411,9 @@ class GuildVoicePlaylistPlayer:
         seek_sec: int = 0,
         bypass_cache: bool = False,
         refresh_panel: bool = True,
+        exclude_yt_clients: Optional[list[str]] = None,
+        prefer_fallback_source: bool = False,
+        is_recovery_retry: bool = False,
     ):
         if self._stop_requested or not self.tracks:
             return
@@ -2320,10 +2438,20 @@ class GuildVoicePlaylistPlayer:
                     await self.refresh_control_panel()
                 return
 
+        if not is_recovery_retry and self._track_recovery_idx != self.current_index:
+            self._track_recovery_idx = -1
+            self._track_recovery_attempts = 0
+            self._track_failed_yt_clients.clear()
+
         target_track = self.tracks[self.current_index]
         if bypass_cache:
             core.invalidate_voice_stream_cache(target_track)
-        stream_meta, err = await core.resolve_voice_stream(target_track, bypass_cache=bypass_cache)
+        resolve_kwargs: dict = {"bypass_cache": bypass_cache}
+        if exclude_yt_clients:
+            resolve_kwargs["exclude_yt_clients"] = exclude_yt_clients
+        if prefer_fallback_source:
+            resolve_kwargs["prefer_fallback_source"] = prefer_fallback_source
+        stream_meta, err = await core.resolve_voice_stream(target_track, **resolve_kwargs)
 
         # 스트림 변환 중 사용자가 스킵하거나 멈춘 경우 무시
         if my_gen != self._play_generation or self._stop_requested:
@@ -2374,7 +2502,7 @@ class GuildVoicePlaylistPlayer:
         self.is_paused_flag = False
         self._reconnect_failures = 0
         self._next_retry_at = 0.0
-        if not stream_meta.get("_from_cache"):
+        if not stream_meta.get("_from_cache") and not is_recovery_retry:
             self._cache_retry_track_idx = -1
 
         # 트랙 메타에 길이 정보가 없었다면 경량 캐싱하여 대기열 합산 표시 정확도 향상
@@ -2393,6 +2521,9 @@ class GuildVoicePlaylistPlayer:
             audio_filter=a_filter,
             seek_sec=int(self._track_seek_offset),
             user_agent=ua,
+            http_headers=stream_meta.get("http_headers"),
+            http_proxy=stream_meta.get("proxy"),
+            protocol=str(stream_meta.get("protocol") or ""),
         )
 
         # 1순위: FFmpeg PCM 오디오 + 5초 무지연 사전 버퍼링 + 실시간 볼륨 조절기 (디스코드 권장 최고음질)
@@ -2400,22 +2531,35 @@ class GuildVoicePlaylistPlayer:
         stream_url_str = str(stream_meta.get("stream_url") or "")
         if not await asyncio.to_thread(core.is_safe_external_url, stream_url_str):
             raise RuntimeError("안전하지 않은 오디오 스트림 URL이 차단되었습니다.")
+
+        stderr_file = tempfile.TemporaryFile(mode="w+b")
         try:
-            raw_audio = discord.FFmpegPCMAudio(
-                stream_url_str,
-                executable=ffmpeg_exe,
-                before_options=before_opts,
-                options=out_opts
-            )
-            buffered_audio = JitterFreeAudioBuffer(raw_audio, prefetch_frames=25, max_frames=250)
-            source = discord.PCMVolumeTransformer(buffered_audio, volume=max(0.05, min(self.volume, 2.0)))
+            try:
+                raw_audio = discord.FFmpegPCMAudio(
+                    stream_url_str,
+                    executable=ffmpeg_exe,
+                    before_options=before_opts,
+                    options=out_opts,
+                    stderr=stderr_file,
+                )
+                buffered_audio = JitterFreeAudioBuffer(raw_audio, prefetch_frames=25, max_frames=250)
+                source = discord.PCMVolumeTransformer(buffered_audio, volume=max(0.05, min(self.volume, 2.0)))
+            except Exception:
+                try:
+                    stderr_file.seek(0)
+                    stderr_file.truncate(0)
+                except Exception:
+                    pass
+                source = discord.FFmpegOpusAudio(
+                    stream_url_str,
+                    executable=ffmpeg_exe,
+                    before_options=before_opts,
+                    options=out_opts,
+                    stderr=stderr_file,
+                )
         except Exception:
-            source = discord.FFmpegOpusAudio(
-                stream_url_str,
-                executable=ffmpeg_exe,
-                before_options=before_opts,
-                options=out_opts
-            )
+            _read_and_close_stderr_file(stderr_file)
+            raise
 
         # 이미 재생 중이면 내부 stop 플래그를 보호하며 AudioPlayer 완전 종료까지 안전 대기
         await self._stop_voice_playback_safely(vc, my_gen, timeout=1.5)
@@ -2426,6 +2570,7 @@ class GuildVoicePlaylistPlayer:
                 source.cleanup()
             except Exception:
                 pass
+            _read_and_close_stderr_file(stderr_file)
             return
 
         # 발화 상태(Speaking Indicator) 사전 활성화로 첫 오디오 패킷 드롭 방지
@@ -2441,24 +2586,17 @@ class GuildVoicePlaylistPlayer:
                 source.cleanup()
             except Exception:
                 pass
+            _read_and_close_stderr_file(stderr_file)
             return
 
         def _after_track(play_error: Optional[Exception]):
-            # 이전 재생 세대의 콜백이거나 중지 상태면 즉시 무시
+            stderr_text = _read_and_close_stderr_file(stderr_file)
+            # 이전 재생 세대의 콜백이거나 중지 상태면 즉시 무시 (임시 stderr 파일은 위에서 반드시 닫음)
             if my_gen != self._play_generation or self._stop_requested:
                 return
-            if play_error:
-                print(f"⚠️ [음성 재생 오류] {play_error}", flush=True)
-                if self.text_channel:
-                    self.bot.loop.call_soon_threadsafe(
-                        lambda: core.spawn_background_task(
-                            self._report_playback_error(str(play_error)),
-                            name=f"music_err:{self.guild.id}",
-                        )
-                    )
             self.bot.loop.call_soon_threadsafe(
                 lambda: core.spawn_background_task(
-                    self._on_track_finished(my_gen),
+                    self._on_track_finished(my_gen, play_error=play_error, stderr_text=stderr_text),
                     name=f"music_finish:{self.guild.id}",
                 )
             )
@@ -2471,6 +2609,7 @@ class GuildVoicePlaylistPlayer:
                     source.cleanup()
                 except Exception:
                     pass
+                _read_and_close_stderr_file(stderr_file)
                 raise
             # 이전 AudioPlayer 스레드 종료가 지연된 경우 안전 중지 후 1회 재시도
             await self._stop_voice_playback_safely(vc, my_gen, timeout=1.5)
@@ -2479,6 +2618,7 @@ class GuildVoicePlaylistPlayer:
                     source.cleanup()
                 except Exception:
                     pass
+                _read_and_close_stderr_file(stderr_file)
                 return
             try:
                 vc.play(source, after=_after_track)
@@ -2487,12 +2627,14 @@ class GuildVoicePlaylistPlayer:
                     source.cleanup()
                 except Exception:
                     pass
+                _read_and_close_stderr_file(stderr_file)
                 raise
         except Exception:
             try:
                 source.cleanup()
             except Exception:
                 pass
+            _read_and_close_stderr_file(stderr_file)
             raise
 
         self._schedule_persist_247()
@@ -2511,7 +2653,13 @@ class GuildVoicePlaylistPlayer:
         if not initial and refresh_panel and self.auto_announce:
             await self.refresh_control_panel()
 
-    async def _on_track_finished(self, gen: Optional[int] = None):
+    async def _on_track_finished(
+        self,
+        gen: Optional[int] = None,
+        *,
+        play_error: Optional[Exception] = None,
+        stderr_text: str = "",
+    ):
         async with self._skip_lock:
             if gen is not None and gen != self._play_generation:
                 return
@@ -2522,25 +2670,86 @@ class GuildVoicePlaylistPlayer:
                 self.is_playing_flag = False
                 return
 
-            # 캐시된 스트림 URL이 조기 만료되어 2.5초 미만으로 끊긴 경우 1회 자동 캐시 갱신 후 복구 재생
             cur_meta = self.current_stream_meta or {}
             cur_dur = int(cur_meta.get("duration") or 0)
             played_wall = time.time() - self.track_started_at if self.track_started_at > 0 else 999.0
-            if (
-                cur_meta.get("_from_cache")
-                and cur_dur >= 15
-                and played_wall < 2.5
-                and self._cache_retry_track_idx != self.current_index
-                and self.current_track is not None
-            ):
-                self._cache_retry_track_idx = self.current_index
+            is_early_failure = (play_error is not None) or (cur_dur >= 15 and played_wall < 3.0)
+            failed_track_exhausted = False
+
+            if is_early_failure and self.current_track is not None:
                 core.invalidate_voice_stream_cache(self.current_track)
-                await self._play_current_index(
-                    initial=False,
-                    seek_sec=int(self._track_seek_offset),
-                    bypass_cache=True,
-                )
-                return
+                is_recov, reason_txt, is_block = _summarize_ffmpeg_playback_error(play_error, stderr_text)
+                if play_error is None and not stderr_text:
+                    is_recov = True
+                    reason_txt = "오디오 스트림 조기 종료 — 링크 만료 또는 원격 연결 중단"
+                print(f"⚠️ [음성 스트리밍 오류] {reason_txt} (played={played_wall:.1f}s)", flush=True)
+
+                if self._track_recovery_idx != self.current_index:
+                    self._track_recovery_idx = self.current_index
+                    self._track_recovery_attempts = 0
+                    self._track_failed_yt_clients = set()
+
+                failed_clients = cur_meta.get("yt_clients") or []
+                if not cur_meta.get("_from_cache") and failed_clients:
+                    core.demote_ytdlp_good_profile(failed_clients)
+                    self._track_failed_yt_clients.update(str(c) for c in failed_clients if c)
+
+                # 동일 곡 최대 2회 자동 자가 복구 (캐시 갱신 -> 대체 YouTube 클라이언트 -> SoundCloud/교차 소스 폴백)
+                if is_recov and self._track_recovery_attempts < 2:
+                    self._track_recovery_attempts += 1
+                    resume_seek = self.get_elapsed_seconds() if played_wall >= 5.0 else int(self._track_seek_offset)
+                    if cur_meta.get("_from_cache") and self._track_recovery_attempts == 1:
+                        self._cache_retry_track_idx = self.current_index
+                        next_exclude = None
+                        next_fallback = False
+                    elif (
+                        self._track_recovery_attempts == 1
+                        and cur_meta.get("source_platform") != "SoundCloud"
+                        and self._track_failed_yt_clients
+                    ):
+                        next_exclude = sorted(self._track_failed_yt_clients)
+                        next_fallback = False
+                    else:
+                        next_exclude = sorted(self._track_failed_yt_clients) or None
+                        next_fallback = True
+                    await self._play_current_index(
+                        initial=False,
+                        seek_sec=resume_seek,
+                        bypass_cache=True,
+                        exclude_yt_clients=next_exclude,
+                        prefer_fallback_source=next_fallback,
+                        is_recovery_retry=True,
+                        refresh_panel=False,
+                    )
+                    return
+
+                # 현재 곡의 모든 자가 복구 시도가 실패한 경우에만 연속 오류 집계 및 안내
+                failed_track_exhausted = True
+                self._consecutive_playback_errors += 1
+                self._track_recovery_idx = -1
+                self._track_recovery_attempts = 0
+                self._track_failed_yt_clients.clear()
+
+                max_consec = min(5, max(2, len(self.tracks)))
+                if self._consecutive_playback_errors >= max_consec:
+                    self.is_playing_flag = False
+                    if self.stay_247:
+                        self._reconnect_failures = min(self._reconnect_failures + 1, 6)
+                        backoff = min(300.0, 45.0 * (2 ** (self._reconnect_failures - 1)))
+                        self._next_retry_at = time.time() + backoff
+                    await self._report_playback_error(
+                        reason_txt,
+                        stopped_after_failures=self._consecutive_playback_errors,
+                        is_block=is_block,
+                    )
+                    return
+
+                await self._report_playback_error(reason_txt, is_block=is_block)
+            else:
+                self._consecutive_playback_errors = 0
+                self._track_recovery_idx = -1
+                self._track_recovery_attempts = 0
+                self._track_failed_yt_clients.clear()
 
             # 24/7 상주 모드가 꺼져 있을 때만 무인 음성채널 자동 퇴장 수행
             if not self.stay_247 and vc.channel:
@@ -2555,7 +2764,7 @@ class GuildVoicePlaylistPlayer:
                             pass
                     return
 
-            if self.loop_mode == "one":
+            if self.loop_mode == "one" and not failed_track_exhausted:
                 # 현재 순번 그대로 다시 재생
                 pass
             elif self.current_index + 1 < len(self.tracks):
@@ -2593,7 +2802,12 @@ class GuildVoicePlaylistPlayer:
             if not self.tracks:
                 return
             self._play_generation += 1
-            self.current_index = target_idx % len(self.tracks)
+            new_idx = target_idx % len(self.tracks)
+            if new_idx != self.current_index:
+                self._track_recovery_idx = -1
+                self._track_recovery_attempts = 0
+                self._track_failed_yt_clients.clear()
+            self.current_index = new_idx
             await self._play_current_index(
                 initial=False,
                 seek_sec=seek_sec,
@@ -2641,6 +2855,11 @@ class GuildVoicePlaylistPlayer:
         self._track_seek_offset = 0.0
         self._paused_at = 0.0
         self._paused_accumulated = 0.0
+        self._cache_retry_track_idx = -1
+        self._track_recovery_idx = -1
+        self._track_recovery_attempts = 0
+        self._track_failed_yt_clients.clear()
+        self._consecutive_playback_errors = 0
         self._cancel_prefetch()
         self._cancel_live_panel_task()
         if self._sleep_task and not self._sleep_task.done():
