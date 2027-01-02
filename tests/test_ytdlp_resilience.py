@@ -38,6 +38,8 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
             core._YTDLP_B64_COOKIE_CACHE["hash"] = ""
             core._YTDLP_B64_COOKIE_CACHE["path"] = ""
         core.clear_ytdlp_client_cooldowns()
+        core.set_ytdlp_prefer_ipv4(False)
+        core.clear_spotify_token_cache()
 
     def test_bot_check_error_detector_handles_unicode_smart_apostrophe(self):
         # 사용자 실제 GCP 로그 원문(유니코드 ’ 포함)
@@ -163,7 +165,7 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
             self.assertEqual(info2["id"], "OvwJfuPraPg")
             self.assertEqual(attempts, [["tv_samsung", "tv_downgraded"]])
 
-    def test_resolve_voice_stream_fast_failover_to_soundcloud_on_youtube_bot_block(self):
+    def test_resolve_voice_stream_no_soundcloud_fallback_on_youtube_bot_block(self):
         seen_targets: list[str] = []
 
         class _FakeYDL:
@@ -183,17 +185,7 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
                     if logger:
                         logger.error("ERROR: [youtube] OvwJfuPraPg: Sign in to confirm you\u2019re not a bot.")
                     return None
-                return {
-                    "entries": [
-                        {
-                            "title": "SoundCloud Fallback Track",
-                            "uploader": "SC Artist",
-                            "url": "https://cf-media.sndcdn.com/stream.mp3",
-                            "webpage_url": "https://soundcloud.com/artist/track",
-                            "duration": 205,
-                        }
-                    ]
-                }
+                raise AssertionError(f"Unexpected non-YouTube fallback target: {target}")
 
         fake_mod = types.SimpleNamespace(YoutubeDL=_FakeYDL)
         track = {
@@ -210,12 +202,12 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
             patch.dict(os.environ, {"YTDLP_YOUTUBE_CLIENTS": "android_vr,tv_embedded"}, clear=False),
         ):
             meta, err = core.resolve_voice_stream_sync(track, bypass_cache=True)
-            self.assertIsNone(err)
-            self.assertIsNotNone(meta)
-            self.assertEqual(meta["stream_url"], "https://cf-media.sndcdn.com/stream.mp3")
-            # 직접 URL 1회(2개 프로필) 실패 후 ytsearch 중복 시도를 건너뛰고 즉시 scsearch로 전환되었는지 검증
+            self.assertIsNone(meta)
+            self.assertIsNotNone(err)
+            self.assertIn("cookies.txt", err)
+            # 직접 URL 1회(2개 프로필) 실패 후 ytsearch 중복 시도를 건너뛰고 SoundCloud 폴백도 시도하지 않는지 검증
             self.assertFalse(any(t.startswith("ytsearch") for t in seen_targets))
-            self.assertTrue(any(t.startswith("scsearch") for t in seen_targets))
+            self.assertFalse(any(t.startswith("scsearch") for t in seen_targets))
         core.invalidate_voice_stream_cache(track)
 
     def test_resolve_voice_stream_returns_korean_cookie_guidance_when_all_blocked(self):
@@ -350,8 +342,41 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
             self.assertEqual(seen_clients, [["tv_embedded"]])
             core.invalidate_voice_stream_cache(track)
 
-    def test_resolve_voice_stream_prefer_fallback_source_skips_youtube(self):
+    def test_resolve_voice_stream_prefer_fallback_source_refines_via_spotify_and_researches_youtube(self):
         seen_targets: list[str] = []
+        http_calls: list[tuple[str, str]] = []
+
+        class _FakeResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        def _fake_post(url, **kwargs):
+            http_calls.append(("POST", url))
+            return _FakeResp(200, {"access_token": "tok_test", "expires_in": 3600})
+
+        def _fake_get(url, **kwargs):
+            http_calls.append(("GET", url))
+            if "api.spotify.com/v1/search" in url:
+                return _FakeResp(
+                    200,
+                    {
+                        "tracks": {
+                            "items": [
+                                {
+                                    "name": "밤편지",
+                                    "artists": [{"name": "아이유"}],
+                                    "duration_ms": 253000,
+                                    "external_urls": {"spotify": "https://open.spotify.com/track/sp123"},
+                                }
+                            ]
+                        }
+                    },
+                )
+            raise AssertionError(f"Unexpected HTTP GET: {url}")
 
         class _FakeYDL:
             def __init__(self, opts):
@@ -365,39 +390,83 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
 
             def extract_info(self, target, download=False):
                 seen_targets.append(target)
-                return {
-                    "entries": [
-                        {
-                            "title": "SC Direct Failover",
-                            "uploader": "SC Artist",
-                            "url": "https://cf-media.sndcdn.com/failover.mp3",
-                            "webpage_url": "https://soundcloud.com/artist/failover",
-                            "protocol": "https",
-                            "duration": 195,
-                        }
-                    ]
-                }
+                if target.startswith("ytsearch"):
+                    return {
+                        "entries": [
+                            {
+                                "id": "OvwJfuPraPg",
+                                "title": "Broken Original Upload",
+                                "url": "https://rr1---sn.googlevideo.com/broken.webm",
+                                "webpage_url": "https://www.youtube.com/watch?v=OvwJfuPraPg",
+                                "ext": "webm",
+                                "acodec": "opus",
+                                "protocol": "https",
+                                "duration": 253,
+                            },
+                            {
+                                "id": "ALT_VID_123",
+                                "title": "아이유 밤편지 Official Audio",
+                                "url": "https://rr1---sn.googlevideo.com/alt_ok.webm",
+                                "webpage_url": "https://www.youtube.com/watch?v=ALT_VID_123",
+                                "ext": "webm",
+                                "acodec": "opus",
+                                "protocol": "https",
+                                "duration": 253,
+                            },
+                        ]
+                    }
+                raise AssertionError(f"Unexpected target: {target}")
 
         fake_mod = types.SimpleNamespace(YoutubeDL=_FakeYDL)
-        track = {
+        # Part A: YouTube track + prefer_fallback_source=True -> Spotify refinement + alternate YouTube search (NO scsearch)
+        yt_track = {
             "id": "yt_fb_1",
-            "title": "폴백곡",
-            "artist": "아티스트",
+            "title": "밤편지",
+            "artist": "아이유",
             "platform": "YouTube",
             "url": "https://www.youtube.com/watch?v=OvwJfuPraPg",
         }
-        core.invalidate_voice_stream_cache(track)
+        core.invalidate_voice_stream_cache(yt_track)
+        with (
+            patch.object(core, "yt_dlp", fake_mod),
+            patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
+            patch.object(core, "SPOTIPY_CLIENT_ID", "cid"),
+            patch.object(core, "SPOTIPY_CLIENT_SECRET", "csec"),
+            patch.object(core.requests, "post", side_effect=_fake_post),
+            patch.object(core.requests, "get", side_effect=_fake_get),
+        ):
+            meta, err = core.resolve_voice_stream_sync(yt_track, prefer_fallback_source=True)
+            self.assertIsNone(err)
+            self.assertIsNotNone(meta)
+            self.assertEqual(meta["source_platform"], "YouTube")
+            self.assertTrue(meta["spotify_refined"])
+            self.assertEqual(meta["stream_url"], "https://rr1---sn.googlevideo.com/alt_ok.webm")
+            self.assertNotIn("https://www.youtube.com/watch?v=OvwJfuPraPg", seen_targets)
+            self.assertIn("ytsearch2:아이유 밤편지 official audio", seen_targets)
+            self.assertFalse(any(t.startswith("scsearch") for t in seen_targets))
+            self.assertTrue(any("api.spotify.com/v1/search" in u for _, u in http_calls))
+        core.invalidate_voice_stream_cache(yt_track)
+
+        # Part B: Explicit SoundCloud track + prefer_fallback_source=True -> skip scsearch and use YouTube
+        seen_targets.clear()
+        sc_track = {
+            "id": "sc_fb_1",
+            "title": "사클트랙",
+            "artist": "SC가수",
+            "platform": "SoundCloud",
+            "url": "https://soundcloud.com/scartist/sctrack",
+        }
+        core.invalidate_voice_stream_cache(sc_track)
         with (
             patch.object(core, "yt_dlp", fake_mod),
             patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
         ):
-            meta, err = core.resolve_voice_stream_sync(track, prefer_fallback_source=True)
-            self.assertIsNone(err)
-            self.assertIsNotNone(meta)
-            self.assertEqual(meta["source_platform"], "SoundCloud")
-            self.assertFalse(any(core.is_youtube_ytdlp_target(t) for t in seen_targets))
-            self.assertTrue(all(t.startswith("scsearch") for t in seen_targets))
-        core.invalidate_voice_stream_cache(track)
+            meta_sc, err_sc = core.resolve_voice_stream_sync(sc_track, prefer_fallback_source=True)
+            self.assertIsNone(err_sc)
+            self.assertIsNotNone(meta_sc)
+            self.assertEqual(meta_sc["source_platform"], "YouTube")
+            self.assertTrue(seen_targets and all(t.startswith("ytsearch") for t in seen_targets))
+        core.invalidate_voice_stream_cache(sc_track)
 
     def test_build_ytdlp_options_injects_detected_js_runtimes_and_remote_components(self):
         orig_js_cache = core._YTDLP_JS_RUNTIMES_CACHE
@@ -545,7 +614,7 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
                 ok_direct, _ = core.probe_voice_stream_url("https://cdn.example.com/audio.webm")
                 self.assertTrue(ok_direct)
 
-    def test_resolve_voice_stream_rotates_on_403_probe_cooldowns_and_fails_over_to_soundcloud(self):
+    def test_resolve_voice_stream_rotates_on_403_probe_cooldowns_without_soundcloud_fallback(self):
         seen_calls: list[tuple[str, list[str]]] = []
 
         class _FakeYDL:
@@ -626,19 +695,357 @@ class TestYtDlpBotCheckResilience(unittest.TestCase):
             patch.dict(os.environ, {"YTDLP_YOUTUBE_CLIENTS": ""}, clear=False),
         ):
             meta, err = core.resolve_voice_stream_sync(track, bypass_cache=True, verify_stream=True)
-            self.assertIsNone(err)
-            self.assertIsNotNone(meta)
-            self.assertEqual(meta["source_platform"], "SoundCloud")
-            self.assertEqual(meta["stream_url"], "https://playback.media-streaming.soundcloud.cloud/full.m3u8")
-            self.assertEqual(meta["duration"], 252)
+            self.assertIsNone(meta)
+            self.assertIsNotNone(err)
+            self.assertIn("403", err)
+            self.assertIn("cookies.txt", err)
             # Both failed YouTube profiles should be placed on cooldown
             cooled = core.get_cooled_down_ytdlp_clients()
             self.assertIn("visionos", cooled)
             self.assertIn("tv_samsung", cooled)
-            # Verified rotation happened before SoundCloud fallback
+            # Verified rotation happened and SoundCloud was NOT attempted
             yt_targets = [c for c in seen_calls if core.is_youtube_ytdlp_target(c[0])]
+            sc_targets = [c for c in seen_calls if c[0].startswith("scsearch")]
             self.assertGreaterEqual(len(yt_targets), 2)
+            self.assertEqual(sc_targets, [])
         core.invalidate_voice_stream_cache(track)
+
+        # Explicit SoundCloud track still ranks full tracks (252s) ahead of 30s preview & 900s loop
+        sc_track = {
+            "id": "sc_rank_1",
+            "title": "밤편지",
+            "artist": "아이유",
+            "platform": "SoundCloud",
+        }
+        core.invalidate_voice_stream_cache(sc_track)
+        with (
+            patch.object(core, "yt_dlp", fake_mod),
+            patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
+            patch.object(core, "probe_voice_stream_url", side_effect=_fake_probe),
+        ):
+            meta_sc, err_sc = core.resolve_voice_stream_sync(sc_track, bypass_cache=True, verify_stream=True)
+            self.assertIsNone(err_sc)
+            self.assertIsNotNone(meta_sc)
+            self.assertEqual(meta_sc["source_platform"], "SoundCloud")
+            self.assertEqual(meta_sc["stream_url"], "https://playback.media-streaming.soundcloud.cloud/full.m3u8")
+            self.assertEqual(meta_sc["duration"], 252)
+        core.invalidate_voice_stream_cache(sc_track)
+
+    def test_spotify_metadata_refinement_youtube_recovery_and_compilation_guard(self):
+        class _FakeResp:
+            def __init__(self, status_code: int, payload: dict | None = None, text: str = ""):
+                self.status_code = status_code
+                self._payload = payload or {}
+                self.text = text
+
+            def json(self):
+                return self._payload
+
+        # Test A: Single YouTube MV track fails format extraction -> Spotify refines -> alternate YT audio (NO scsearch, no client poisoning)
+        seen_targets_a: list[str] = []
+        seen_clients_a: list[tuple[str, list[str]]] = []
+
+        def _fake_post(url, **kwargs):
+            return _FakeResp(200, {"access_token": "tok_a", "expires_in": 3600})
+
+        def _fake_get_a(url, **kwargs):
+            if "api.spotify.com/v1/search" in url:
+                return _FakeResp(
+                    200,
+                    {
+                        "tracks": {
+                            "items": [
+                                {
+                                    "name": "Lemon",
+                                    "artists": [{"name": "Kenshi Yonezu"}],
+                                    "duration_ms": 255000,
+                                    "external_urls": {"spotify": "https://open.spotify.com/track/lemon123"},
+                                }
+                            ]
+                        }
+                    },
+                )
+            raise AssertionError(f"Unexpected GET: {url}")
+
+        class _FakeYDL_A:
+            def __init__(self, opts):
+                self.opts = opts
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def extract_info(self, target, download=False):
+                clients = list(((self.opts.get("extractor_args") or {}).get("youtube") or {}).get("player_client") or [])
+                seen_targets_a.append(target)
+                seen_clients_a.append((target, clients))
+                if target == "https://www.youtube.com/watch?v=SX_ViT4Ra7k":
+                    raise RuntimeError("ERROR: [youtube] SX_ViT4Ra7k: Requested format is not available.")
+                if target == "ytsearch2:Kenshi Yonezu Lemon official audio":
+                    return {
+                        "entries": [
+                            {
+                                "id": "SX_ViT4Ra7k",
+                                "title": "Lemon MV Broken",
+                                "url": "https://rr1---sn.googlevideo.com/broken_mv.webm",
+                                "webpage_url": "https://www.youtube.com/watch?v=SX_ViT4Ra7k",
+                                "ext": "webm",
+                                "acodec": "opus",
+                                "protocol": "https",
+                                "duration": 274,
+                            },
+                            {
+                                "id": "ALT_LEMON_1",
+                                "title": "Kenshi Yonezu - Lemon (Official Audio)",
+                                "url": "https://rr1---sn.googlevideo.com/lemon_audio.webm",
+                                "webpage_url": "https://www.youtube.com/watch?v=ALT_LEMON_1",
+                                "ext": "webm",
+                                "acodec": "opus",
+                                "protocol": "https",
+                                "duration": 255,
+                            },
+                        ]
+                    }
+                raise AssertionError(f"Unexpected target: {target}")
+
+        track_a = {
+            "id": "yt_single_mv_1",
+            "title": "[Official MV] 米津玄師 - Lemon (4K)",
+            "artist": "Kenshi Yonezu",
+            "url": "https://www.youtube.com/watch?v=SX_ViT4Ra7k",
+            "platform": "YouTube",
+        }
+        core.invalidate_voice_stream_cache(track_a)
+        with (
+            patch.object(core, "yt_dlp", types.SimpleNamespace(YoutubeDL=_FakeYDL_A)),
+            patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
+            patch.object(core, "SPOTIPY_CLIENT_ID", "cid"),
+            patch.object(core, "SPOTIPY_CLIENT_SECRET", "csec"),
+            patch.object(core.requests, "post", side_effect=_fake_post),
+            patch.object(core.requests, "get", side_effect=_fake_get_a),
+            patch.dict(os.environ, {"YTDLP_YOUTUBE_CLIENTS": "visionos;android_vr"}, clear=False),
+        ):
+            meta_a, err_a = core.resolve_voice_stream_sync(track_a, bypass_cache=True)
+            self.assertIsNone(err_a)
+            self.assertIsNotNone(meta_a)
+            self.assertEqual(meta_a["source_platform"], "YouTube")
+            self.assertTrue(meta_a["spotify_refined"])
+            self.assertEqual(meta_a["stream_url"], "https://rr1---sn.googlevideo.com/lemon_audio.webm")
+            self.assertIn("ytsearch2:Kenshi Yonezu Lemon official audio", seen_targets_a)
+            self.assertFalse(any(t.startswith("scsearch") for t in seen_targets_a))
+            # Video-level format error must NOT poison local_excluded_yt for the subsequent ytsearch
+            search_clients = [cl for tgt, cl in seen_clients_a if tgt == "ytsearch2:Kenshi Yonezu Lemon official audio"]
+            self.assertTrue(search_clients and search_clients[0] == ["visionos"])
+        core.invalidate_voice_stream_cache(track_a)
+
+        # Test B: Compilation / playlist title -> skip Spotify single-track lookup and NO scsearch
+        raw_comp_title = (
+            "[𝑷𝒍𝒂𝒚𝒍𝒊𝒔𝒕] 제이팝 듣는 당신을 위해 취향별 풀코스를🍽️ "
+            "J-POP 노래모음 | Mrs. GREEN APPLE, Aimyon, Yonezu Kenshi, tuki."
+        )
+        self.assertTrue(core._is_compilation_or_mix_title(raw_comp_title))
+        self.assertFalse(core._is_compilation_or_mix_title("Song Title (Remix)"))
+        seen_targets_b: list[str] = []
+
+        class _FakeYDL_B:
+            def __init__(self, opts):
+                self.opts = opts
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def extract_info(self, target, download=False):
+                seen_targets_b.append(target)
+                if core.is_youtube_ytdlp_target(target):
+                    raise RuntimeError("ERROR: [youtube] a6iAwTipJMQ: Requested format is not available.")
+                raise AssertionError(f"Unexpected non-YouTube target: {target}")
+
+        track_b = {
+            "id": "yt_comp_1",
+            "title": raw_comp_title,
+            "artist": "유자",
+            "url": "https://www.youtube.com/watch?v=a6iAwTipJMQ",
+            "platform": "YouTube",
+        }
+        core.invalidate_voice_stream_cache(track_b)
+        with (
+            patch.object(core, "yt_dlp", types.SimpleNamespace(YoutubeDL=_FakeYDL_B)),
+            patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
+            patch.object(core, "SPOTIPY_CLIENT_ID", "cid"),
+            patch.object(core, "SPOTIPY_CLIENT_SECRET", "csec"),
+            patch.object(core.requests, "post", side_effect=AssertionError("Spotify must not be called for compilations")),
+            patch.object(core.requests, "get", side_effect=AssertionError("Spotify must not be called for compilations")),
+        ):
+            meta_b, err_b = core.resolve_voice_stream_sync(track_b, bypass_cache=True)
+            self.assertIsNone(meta_b)
+            self.assertIsNotNone(err_b)
+            self.assertFalse(any(t.startswith("scsearch") for t in seen_targets_b))
+        core.invalidate_voice_stream_cache(track_b)
+
+        # Test C: Spotify track URL with missing title & no API keys -> embed fallback -> YouTube (NO scsearch)
+        import json as _json
+
+        embed_json = _json.dumps({
+            "props": {
+                "pageProps": {
+                    "state": {
+                        "data": {
+                            "entity": {
+                                "name": "Idol",
+                                "artists": [{"name": "YOASOBI"}],
+                                "duration": 213000,
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        embed_html = f'<html><script id="__NEXT_DATA__" type="application/json">{embed_json}</script></html>'
+        seen_targets_c: list[str] = []
+
+        class _FakeYDL_C:
+            def __init__(self, opts):
+                self.opts = opts
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def extract_info(self, target, download=False):
+                seen_targets_c.append(target)
+                if target.startswith("ytsearch"):
+                    return {
+                        "entries": [
+                            {
+                                "id": "ZRtdQ81jPUQ",
+                                "title": "YOASOBI Idol Official Audio",
+                                "url": "https://rr1---sn.googlevideo.com/idol.webm",
+                                "webpage_url": "https://www.youtube.com/watch?v=ZRtdQ81jPUQ",
+                                "ext": "webm",
+                                "acodec": "opus",
+                                "protocol": "https",
+                                "duration": 213,
+                            }
+                        ]
+                    }
+                raise AssertionError(f"Unexpected target: {target}")
+
+        track_c = {
+            "id": "sp_embed_1",
+            "title": "제목 없음",
+            "artist": "아티스트 미지정",
+            "url": "https://open.spotify.com/track/7ovUcF5uHTBRzUpB6ZFrlv",
+            "platform": "Spotify",
+        }
+        core.invalidate_voice_stream_cache(track_c)
+        with (
+            patch.object(core, "yt_dlp", types.SimpleNamespace(YoutubeDL=_FakeYDL_C)),
+            patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
+            patch.object(core, "SPOTIPY_CLIENT_ID", ""),
+            patch.object(core, "SPOTIPY_CLIENT_SECRET", ""),
+            patch.object(core.requests, "get", return_value=_FakeResp(200, text=embed_html)),
+        ):
+            meta_c, err_c = core.resolve_voice_stream_sync(track_c, bypass_cache=True)
+            self.assertIsNone(err_c)
+            self.assertIsNotNone(meta_c)
+            self.assertEqual(meta_c["source_platform"], "YouTube")
+            self.assertEqual(meta_c["stream_url"], "https://rr1---sn.googlevideo.com/idol.webm")
+            self.assertEqual(meta_c["title"], "YOASOBI Idol Official Audio" if "직접 등록" in meta_c["title"] else "Idol")
+            self.assertIn("ytsearch2:YOASOBI Idol", seen_targets_c)
+            self.assertFalse(any(t.startswith("scsearch") for t in seen_targets_c))
+        core.invalidate_voice_stream_cache(track_c)
+
+    def test_resolve_voice_stream_force_ipv4_applies_only_to_youtube_targets(self):
+        seen_opts: list[tuple[str, str | None]] = []
+
+        class _FakeYDL:
+            def __init__(self, opts):
+                self.opts = opts
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def extract_info(self, target, download=False):
+                seen_opts.append((target, self.opts.get("source_address")))
+                if target.startswith("scsearch"):
+                    return None
+                return {
+                    "entries": [
+                        {
+                            "id": "YT_IPV4_OK",
+                            "title": "YT IPv4 OK",
+                            "url": "https://rr1---sn.googlevideo.com/ipv4_ok.webm",
+                            "webpage_url": "https://www.youtube.com/watch?v=YT_IPV4_OK",
+                            "ext": "webm",
+                            "acodec": "opus",
+                            "duration": 200,
+                            "protocol": "https",
+                        }
+                    ]
+                }
+
+        track = {
+            "id": "sc_ipv4_1",
+            "title": "IPv4 테스트",
+            "artist": "가수",
+            "platform": "SoundCloud",
+        }
+        core.invalidate_voice_stream_cache(track)
+        with (
+            patch.object(core, "yt_dlp", types.SimpleNamespace(YoutubeDL=_FakeYDL)),
+            patch.object(core, "resolve_ytdlp_cookie_options", return_value={}),
+        ):
+            meta, err = core.resolve_voice_stream_sync(track, bypass_cache=True, force_ipv4=True)
+            self.assertIsNone(err)
+            self.assertIsNotNone(meta)
+            yt_addrs = [addr for tgt, addr in seen_opts if core.is_youtube_ytdlp_target(tgt)]
+            sc_addrs = [addr for tgt, addr in seen_opts if tgt.startswith("scsearch")]
+            self.assertTrue(yt_addrs and all(a == "0.0.0.0" for a in yt_addrs))
+            self.assertTrue(sc_addrs and all(a is None for a in sc_addrs))
+            self.assertTrue(meta.get("force_ipv4"))
+        core.invalidate_voice_stream_cache(track)
+
+    def test_safe_view_restore_voice_player_without_parent_cogs_music_attr(self):
+        import cogs
+        import cogs.music as music_mod
+
+        saved_attr = getattr(cogs, "music", None)
+        had_attr = hasattr(cogs, "music")
+        try:
+            if had_attr:
+                delattr(cogs, "music")
+            self.assertFalse(hasattr(cogs, "music"))
+
+            # Use real VoicePlayerControlView with a fake guild/interaction
+            fake_guild = types.SimpleNamespace(id=777123, name="복원테스트서버", voice_client=None)
+            fake_client = types.SimpleNamespace(loop=None)
+            fake_user = types.SimpleNamespace(id=1234, display_name="테스터", name="테스터")
+            fake_inter = types.SimpleNamespace(
+                client=fake_client,
+                guild=fake_guild,
+                guild_id=777123,
+                channel=None,
+                channel_id=0,
+                user=fake_user,
+                message=None,
+            )
+            restored = core.reconstruct_safe_view(music_mod.VoicePlayerControlView, fake_inter)
+            self.assertIsNotNone(restored)
+            self.assertIsInstance(restored, music_mod.VoicePlayerControlView)
+            self.assertIsNotNone(restored.player)
+        finally:
+            if had_attr:
+                cogs.music = saved_attr
 
 
 if __name__ == "__main__":

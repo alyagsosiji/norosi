@@ -24,7 +24,21 @@ from discord import app_commands
 from typing import Optional, Any
 from collections import OrderedDict, deque
 from aiohttp import web
+import importlib
 import core
+
+
+def _sync_extension_parent_attr(ext_name: str) -> None:
+    if "." not in str(ext_name or ""):
+        return
+    parent_name, child_name = ext_name.rsplit(".", 1)
+    parent_mod = sys.modules.get(parent_name)
+    child_mod = sys.modules.get(ext_name)
+    if parent_mod is not None and child_mod is not None:
+        try:
+            setattr(parent_mod, child_name, child_mod)
+        except Exception:
+            pass
 
 
 # ==========================================
@@ -924,6 +938,7 @@ class NorosiBot(commands.Bot):
                         await self.load_extension(ext)
                 else:
                     await self.load_extension(ext)
+                _sync_extension_parent_attr(ext)
                 if ext == "cogs.gacha" and self.get_cog("GachaCog") is None:
                     print(
                         "🚨 [파일 동기화 경고] 'cogs.gacha' 로드 후 GachaCog가 등록되지 않았습니다! "
@@ -1869,9 +1884,9 @@ class NorosiBot(commands.Bot):
                 if interaction.guild is None:
                     return
                 try:
-                    import cogs.music
-                    player = cogs.music.get_voice_player(self, interaction.guild)
-                    view = cogs.music.VoicePlayerControlView(player)
+                    _music_mod = importlib.import_module("cogs.music")
+                    player = _music_mod.get_voice_player(self, interaction.guild)
+                    view = _music_mod.VoicePlayerControlView(player)
                     view.message = msg
                     target_btn = None
 
@@ -3874,6 +3889,7 @@ class NorosiBot(commands.Bot):
                 return
             try:
                 await self.reload_extension(cand)
+                _sync_extension_parent_attr(cand)
                 self.refresh_views_after_reload()
                 await _send_reply(f"♻️ `{cand}` 모듈을 성공적으로 리로드했습니다.")
             except Exception as e:
@@ -4295,6 +4311,7 @@ class SyncControlView(core.SafeView):
         for ext in ext_keys:
             try:
                 await bot.reload_extension(ext)
+                _sync_extension_parent_attr(ext)
                 reloaded.append(ext)
             except Exception as e:
                 failed.append(f"{ext}: {e}")
@@ -4579,6 +4596,17 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
                     timeout=180,
                 )
                 out = ((p.stdout or "") + ("\n" + p.stderr if p.stderr else "")).strip()
+                if p.returncode == 0:
+                    try:
+                        subprocess.run(
+                            [sys.executable, "-m", "pip", "install", "-q", "-U", "yt-dlp[default]"],
+                            cwd=repo_dir,
+                            capture_output=True,
+                            text=True,
+                            timeout=120,
+                        )
+                    except Exception:
+                        pass
                 return p.returncode, out
             except Exception as exc:
                 return 1, str(exc)
@@ -4650,8 +4678,6 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
                             "_PERSIST_THREAD",
                             "_SAVE_GENERATION",
                             "_LAST_FB_PUT_GEN",
-                            "_VOICE_STREAM_CACHE",
-                            "_VOICE_STREAM_CACHE_LOCK",
                             "PROSEKA_KR_CARDS",
                             "PROSEKA_KR_COSTUMES",
                             "ACTIVE_POMODORO_TASKS",
@@ -4702,6 +4728,7 @@ async def execute_github_update(force_restart: bool = False) -> tuple[discord.Em
         for ext in ext_keys:
             try:
                 await bot.reload_extension(ext)
+                _sync_extension_parent_attr(ext)
                 reloaded_cogs.append(ext)
             except Exception as e:
                 failed_cogs.append(f"`{ext}`: {e}")
@@ -7004,6 +7031,7 @@ async def sync_guild_command(ctx: commands.Context, *args):
         for ext in ext_keys:
             try:
                 await bot.reload_extension(ext)
+                _sync_extension_parent_attr(ext)
             except Exception as e:
                 print(f"⚠️ [{ext}] 리로드 실패: {e}", flush=True)
         bot.refresh_views_after_reload()

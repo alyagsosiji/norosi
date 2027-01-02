@@ -25,7 +25,10 @@ import base64
 import hashlib
 import tempfile
 import shutil
+import importlib
 import importlib.util
+import ssl
+import unicodedata
 
 try:
     from PIL import Image, ImageDraw, ImageFont
@@ -5906,11 +5909,11 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
                 kwargs[name] = "자유 멀티"
             elif name == "studio_view":
                 if view_cls.__name__ == "ReactionRoleBuilderView":
-                    import cogs.roles
-                    kwargs[name] = cogs.roles.ReactionRoleStudioView(interaction.guild, orig_user)
+                    _roles_mod = importlib.import_module("cogs.roles")
+                    kwargs[name] = _roles_mod.ReactionRoleStudioView(interaction.guild, orig_user)
                 else:
-                    import cogs.music
-                    kwargs[name] = cogs.music.PlaylistStudioView(orig_user, interaction.user, _data())
+                    _music_mod = importlib.import_module("cogs.music")
+                    kwargs[name] = _music_mod.PlaylistStudioView(orig_user, interaction.user, _data())
             elif name == "title_str":
                 kwargs[name] = "🎵 음악 보관함"
             elif name == "days_threshold":
@@ -5958,8 +5961,8 @@ def reconstruct_safe_view(view_cls_or_name: type[SafeView | SafeLayoutView] | st
             elif name in ("month",):
                 kwargs[name] = datetime.datetime.now(KST).month
             elif name in ("player",):
-                import cogs.music
-                kwargs[name] = cogs.music.get_voice_player(interaction.client, interaction.guild) if interaction.guild else None
+                _music_mod = importlib.import_module("cogs.music")
+                kwargs[name] = _music_mod.get_voice_player(interaction.client, interaction.guild) if interaction.guild else None
             elif name == "schedules":
                 raw_scheds = _data().get("music_schedules")
                 kwargs[name] = list(raw_scheds) if isinstance(raw_scheds, list) else []
@@ -15381,19 +15384,49 @@ def get_timestamp_galaxy_bar(start_ms: int, end_ms: int):
     return f"{bar} **{int(percent)}%** (남은 시간: `{d}일 {h}시간 {m}분`)"
 
 
+_SPOTIFY_TOKEN_LOCK = threading.Lock()
+_SPOTIFY_TOKEN_CACHE: dict[str, Any] = {"token": "", "exp": 0.0, "key": ("", "")}
+
+
+def clear_spotify_token_cache() -> None:
+    """Spotify client-credentials 토큰 캐시를 즉시 비웁니다."""
+    with _SPOTIFY_TOKEN_LOCK:
+        _SPOTIFY_TOKEN_CACHE["token"] = ""
+        _SPOTIFY_TOKEN_CACHE["exp"] = 0.0
+        _SPOTIFY_TOKEN_CACHE["key"] = ("", "")
+
+
 def get_spotify_access_token():
     if not SPOTIPY_CLIENT_ID or not SPOTIPY_CLIENT_SECRET:
         return None, "SPOTIPY_CLIENT_ID 또는 SECRET 값이 비어 있습니다."
+    cred_key = (SPOTIPY_CLIENT_ID, SPOTIPY_CLIENT_SECRET)
+    now_m = time.monotonic()
+    with _SPOTIFY_TOKEN_LOCK:
+        if _SPOTIFY_TOKEN_CACHE.get("key") == cred_key and _SPOTIFY_TOKEN_CACHE.get("token") and now_m < float(_SPOTIFY_TOKEN_CACHE.get("exp") or 0.0):
+            return _SPOTIFY_TOKEN_CACHE["token"], None
     try:
         res = requests.post(
             "https://accounts.spotify.com/api/token",
             data={"grant_type": "client_credentials"},
-            auth=(SPOTIPY_CLIENT_ID, SPOTIPY_CLIENT_SECRET),
+            auth=cred_key,
             timeout=8
         )
         if res.status_code != 200:
             return None, f"토큰 발급 실패 (HTTP {res.status_code})"
-        return res.json().get("access_token"), None
+        payload = as_dict(res.json())
+        token = str(payload.get("access_token") or "").strip()
+        if not token:
+            return None, "토큰 발급 실패 (응답 토큰 없음)"
+        try:
+            expires_in = float(payload.get("expires_in") or 3600)
+        except (TypeError, ValueError):
+            expires_in = 3600.0
+        ttl = min(3000.0, max(60.0, expires_in - 60.0))
+        with _SPOTIFY_TOKEN_LOCK:
+            _SPOTIFY_TOKEN_CACHE["token"] = token
+            _SPOTIFY_TOKEN_CACHE["exp"] = time.monotonic() + ttl
+            _SPOTIFY_TOKEN_CACHE["key"] = cred_key
+        return token, None
     except Exception as e:
         return None, f"토큰 요청 오류: {e}"
 
@@ -15565,6 +15598,22 @@ def clear_ytdlp_client_cooldowns() -> None:
         _YTDLP_CLIENT_COOLDOWN_UNTIL.clear()
 
 
+_YTDLP_PREFER_IPV4: bool = False
+_YTDLP_SUPPORTED_CLIENTS_CACHE: Optional[frozenset[str]] = None
+
+
+def set_ytdlp_prefer_ipv4(enabled: bool) -> None:
+    """듀얼스택 IPv6/IPv4 불일치 403 발생 후 YouTube 추출 시 IPv4(0.0.0.0) 우선 사용 여부를 설정합니다."""
+    global _YTDLP_PREFER_IPV4
+    with _YTDLP_CLIENT_COOLDOWN_LOCK:
+        _YTDLP_PREFER_IPV4 = bool(enabled)
+
+
+def get_ytdlp_prefer_ipv4() -> bool:
+    with _YTDLP_CLIENT_COOLDOWN_LOCK:
+        return bool(_YTDLP_PREFER_IPV4)
+
+
 def _detect_ytdlp_js_runtimes() -> dict[str, dict[str, str]]:
     """시스템에 설치된 yt-dlp 호환 최우선 단일 JS 런타임(deno > node > bun > quickjs)을 탐색·캐싱합니다."""
     global _YTDLP_JS_RUNTIMES_CACHE
@@ -15594,6 +15643,24 @@ def _has_ytdlp_ejs_package() -> bool:
         except Exception:
             _YTDLP_HAS_EJS_CACHE = False
     return bool(_YTDLP_HAS_EJS_CACHE)
+
+
+def _get_supported_ytdlp_youtube_clients() -> Optional[frozenset[str]]:
+    """현재 설치된 실제 yt-dlp가 지원하는 YouTube INNERTUBE_CLIENTS 집합을 반환합니다."""
+    global _YTDLP_SUPPORTED_CLIENTS_CACHE
+    if not getattr(yt_dlp, "__file__", None):
+        return None
+    if _YTDLP_SUPPORTED_CLIENTS_CACHE is None:
+        try:
+            yt_base = importlib.import_module("yt_dlp.extractor.youtube._base")
+            clients_map = getattr(yt_base, "INNERTUBE_CLIENTS", None)
+            if isinstance(clients_map, dict) and clients_map:
+                _YTDLP_SUPPORTED_CLIENTS_CACHE = frozenset(str(k).strip().lower() for k in clients_map.keys() if k)
+            else:
+                return None
+        except Exception:
+            return None
+    return _YTDLP_SUPPORTED_CLIENTS_CACHE
 
 
 def demote_ytdlp_good_profile(clients: Optional[Sequence[str]] = None) -> None:
@@ -15762,18 +15829,37 @@ def get_ytdlp_youtube_client_profiles(has_cookies: bool) -> list[tuple[list[str]
             return profiles
 
     if has_cookies:
-        return [
+        raw_profiles: list[tuple[list[str], bool]] = [
             (["web", "mweb", "tv"], True),
             (["tv_samsung", "tv_downgraded"], True),
             (["visionos", "ios_producer"], False),
             (["android_vr"], False),
         ]
-    return [
-        (["visionos", "ios_producer"], False),
-        (["tv_samsung", "tv_downgraded"], False),
-        (["android_vr"], False),
-        (["web_safari", "web", "mweb"], False),
-    ]
+    else:
+        raw_profiles = [
+            (["visionos", "ios_producer"], False),
+            (["tv_samsung", "tv_downgraded"], False),
+            (["android_vr"], False),
+            (["web_safari", "web", "mweb"], False),
+        ]
+
+    supported = _get_supported_ytdlp_youtube_clients()
+    if not supported:
+        return raw_profiles
+
+    filtered: list[tuple[list[str], bool]] = []
+    for clients, use_cookies in raw_profiles:
+        kept = [c for c in clients if c.lower() in supported]
+        if kept:
+            filtered.append((kept, use_cookies))
+
+    if len(filtered) < 2:
+        for legacy_clients, legacy_ck in ((["ios", "tv"], False), (["android"], False)):
+            kept = [c for c in legacy_clients if c.lower() in supported]
+            if kept and (kept, legacy_ck) not in filtered:
+                filtered.append((kept, legacy_ck))
+
+    return filtered or raw_profiles
 
 
 def build_ytdlp_options(
@@ -17127,6 +17213,19 @@ class _SafeProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, abs_new)
 
 
+def _build_probe_ssl_context() -> ssl.SSLContext:
+    if (os.getenv("SSL_CERT_FILE") or "").strip():
+        return ssl.create_default_context()
+    try:
+        certifi = importlib.import_module("certifi")
+        cafile = certifi.where()
+        if cafile and os.path.isfile(cafile):
+            return ssl.create_default_context(cafile=cafile)
+    except Exception:
+        pass
+    return ssl.create_default_context()
+
+
 def _probe_single_stream_url(
     url: str,
     *,
@@ -17137,7 +17236,10 @@ def _probe_single_stream_url(
 ) -> tuple[bool, str]:
     if not is_safe_external_url(url):
         return False, "unsafe_url"
-    handlers: list[Any] = [_SafeProbeRedirectHandler(max_redirects=3)]
+    handlers: list[Any] = [
+        _SafeProbeRedirectHandler(max_redirects=3),
+        urllib.request.HTTPSHandler(context=_build_probe_ssl_context()),
+    ]
     clean_proxy = str(proxy or "").strip()
     if clean_proxy.lower().startswith(("http://", "https://")):
         handlers.append(urllib.request.ProxyHandler({"http": clean_proxy, "https": clean_proxy}))
@@ -17216,6 +17318,290 @@ def probe_voice_stream_url(
     return _probe_single_stream_url(url, http_headers=http_headers, proxy=proxy, timeout=timeout, _depth=0)
 
 
+_FALLBACK_MUSIC_KW_RE = re.compile(
+    r"((?:j-?pop|k-?pop|c-?pop|pop|lo-?fi|ost|bgm|ballad|hip\s*hop|r&b|rock|jazz|anime|vocaloid|synthwave)"
+    r"(?:\s+(?:노래\s*모음|플레이\s*리스트|playlist|mix|믹스|모음|추천|bgm))?)",
+    re.IGNORECASE,
+)
+
+
+def _clean_search_fragment(text: str) -> str:
+    cleaned = re.sub(r"[^\w\s가-힣ぁ-ゔァ-ヴー一-龥&-]", " ", str(text or ""))
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _build_fallback_search_queries(title: str, clean_artist: str = "") -> list[str]:
+    """장식 유니코드·이모지·구분자가 많은 플레이리스트/모음 제목에서 간결한 대체 검색어(최대 2개)를 생성합니다."""
+    nfkc = unicodedata.normalize("NFKC", str(title or ""))
+    stripped = re.sub(r"\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|【[^】]*】|《[^》]*》|「[^」]*」", " ", nfkc)
+    raw_segments = [s.strip() for s in re.split(r"[|ㅣ/—–·]+", stripped) if s.strip()]
+
+    candidates: list[str] = []
+    seen_low: set[str] = set()
+
+    def _add(q: str) -> None:
+        words = _clean_search_fragment(q).split()[:6]
+        cand = " ".join(words).strip()
+        if len(cand) < 4:
+            return
+        low = cand.lower()
+        if low not in seen_low:
+            seen_low.add(low)
+            candidates.append(cand)
+
+    # 1) 장르/모음 키워드 기반 간결 검색어 우선 (예: "J-POP 노래모음")
+    for seg in raw_segments:
+        m_kw = _FALLBACK_MUSIC_KW_RE.search(seg)
+        if m_kw:
+            _add(m_kw.group(1))
+            if len(candidates) >= 2:
+                return candidates[:2]
+
+    # 2) 쉼표로 나열된 아티스트 목록 (예: "Mrs. GREEN APPLE, Aimyon, ..." -> "Mrs GREEN APPLE Aimyon")
+    for seg in raw_segments:
+        if "," in seg:
+            parts = [_clean_search_fragment(p) for p in seg.split(",")]
+            parts = [p for p in parts if len(p) >= 2]
+            if len(parts) >= 2:
+                _add(f"{parts[0]} {parts[1]}")
+                if len(candidates) >= 2:
+                    return candidates[:2]
+
+    # 3) 일반 세그먼트 정제 폴백 (아티스트/제목 핵심 6단어)
+    for seg in raw_segments:
+        _add(seg)
+        if len(candidates) >= 2:
+            return candidates[:2]
+
+    if not candidates and clean_artist:
+        _add(clean_artist)
+    return candidates[:2]
+
+
+_COMPILATION_TITLE_RE = re.compile(
+    r"(?:playlist|플레이\s*리스트|노래\s*모음|모음집|노래\s*추천|"
+    r"\b\d+\s*(?:시간|hours?|hrs?)\b|\b(?:dj\s*)?mix\b|믹스|메들리|"
+    r"\bmedley\b|매쉬업|\bmashup\b|\bcompilation\b|노동요|플리|\bbgm\b)",
+    re.IGNORECASE,
+)
+_TRACK_NOISE_TOKENS = frozenset({
+    "official", "video", "music", "audio", "lyrics", "lyric", "mv", "ver", "version",
+    "full", "hd", "4k", "feat", "ft", "topic", "auto", "the", "and", "for", "with",
+    "from", "live", "cover", "inst", "instrumental", "가사", "뮤비", "공식", "풀버전",
+    "음원", "오디오",
+})
+_CJK_HANGUL_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]")
+_SP_BRACKET_NOISE_RE = re.compile(
+    r"[\(\[\{【《「][^)\]\}】》」]*(?:official|mv|m/v|music\s*video|lyrics?|audio|full\s*ver\.?|ver\.?|4k|hd|feat\.?|ft\.?|remastered|explicit|가사|뮤비|공식|풀버전|음원|오디오)[^)\]\}】》」]*[\)\]\}】》」]",
+    re.IGNORECASE,
+)
+
+
+def _extract_youtube_video_id(url: str) -> str:
+    """YouTube URL에서 11자리 영상 ID를 추출합니다."""
+    cleaned = clean_youtube_url(str(url or ""))
+    m = re.search(r"[?&]v=([a-zA-Z0-9_-]{11})", cleaned)
+    return m.group(1) if m else ""
+
+
+def _is_compilation_or_mix_title(title: str) -> bool:
+    """플레이리스트·노래모음·믹스 등 단일 곡이 아닌 제목인지 판별합니다."""
+    nfkc = unicodedata.normalize("NFKC", str(title or ""))
+    return bool(_COMPILATION_TITLE_RE.search(nfkc))
+
+
+def _tokenize_track_text(text: str) -> set[str]:
+    """트랙 제목/아티스트를 비교용 핵심 토큰 집합으로 정규화합니다."""
+    nfkc = unicodedata.normalize("NFKC", str(text or ""))
+    cleaned = _clean_search_fragment(nfkc).lower()
+    tokens: set[str] = set()
+    for tok in cleaned.split():
+        if tok in _TRACK_NOISE_TOKENS:
+            continue
+        if len(tok) >= 2 or (len(tok) >= 1 and _CJK_HANGUL_CHAR_RE.search(tok)):
+            tokens.add(tok)
+    return tokens
+
+
+def _spotify_result_matches_track(orig_title: str, clean_artist: str, sp_title: str, sp_artist: str) -> bool:
+    """Spotify 검색 결과가 원본 단일 곡과 실제로 일치하는지 검증합니다."""
+    if not sp_title or _is_compilation_or_mix_title(orig_title):
+        return False
+    orig_all_tokens = _tokenize_track_text(f"{orig_title} {clean_artist}")
+    sp_title_tokens = _tokenize_track_text(sp_title)
+    sp_artist_tokens = _tokenize_track_text(sp_artist)
+    if orig_all_tokens & sp_title_tokens:
+        return True
+    orig_title_compact = _clean_search_fragment(unicodedata.normalize("NFKC", str(orig_title or ""))).lower().replace(" ", "")
+    sp_title_compact = _clean_search_fragment(unicodedata.normalize("NFKC", str(sp_title or ""))).lower().replace(" ", "")
+    if len(sp_title_compact) >= 2 and (
+        sp_title_compact in orig_title_compact
+        or (len(orig_title_compact) >= 2 and orig_title_compact in sp_title_compact)
+    ):
+        return True
+    if sp_artist_tokens and (orig_all_tokens & sp_artist_tokens):
+        return True
+    return False
+
+
+def _fetch_spotify_track_embed_metadata(track_id: str) -> Optional[dict[str, Any]]:
+    """Spotify API 키가 없거나 실패할 때 공개 embed 페이지에서 단일 트랙 메타데이터를 추출합니다."""
+    tid = str(track_id or "").strip()
+    if not tid:
+        return None
+    try:
+        embed_url = f"https://open.spotify.com/embed/track/{tid}"
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            "Accept-Language": "ko,en;q=0.8",
+        }
+        res = requests.get(embed_url, headers=headers, timeout=5)
+        if res.status_code != 200:
+            return None
+        match = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', res.text)
+        if not match:
+            return None
+        next_data = as_dict(json.loads(match.group(1)))
+        entity = safe_get_dict(next_data, "props", "pageProps", "state", "data", "entity")
+        sp_title = str(entity.get("name") or entity.get("title") or "").strip()
+        if not sp_title:
+            return None
+        artists_raw = entity.get("artists")
+        if isinstance(artists_raw, list) and artists_raw:
+            sp_artist = ", ".join(
+                str(a.get("name") or "").strip() for a in artists_raw if isinstance(a, dict) and str(a.get("name") or "").strip()
+            )
+        else:
+            sp_artist = str(entity.get("subtitle") or "").strip()
+        try:
+            dur_ms = int(entity.get("duration") or entity.get("duration_ms") or 0)
+        except (TypeError, ValueError):
+            dur_ms = 0
+        return {
+            "title": sp_title,
+            "artist": sp_artist,
+            "url": f"https://open.spotify.com/track/{tid}",
+            "duration": max(0, dur_ms // 1000),
+        }
+    except Exception:
+        return None
+
+
+def _build_spotify_youtube_queries(sp_title: str, sp_artist: str) -> list[str]:
+    """Spotify 정제 메타데이터로부터 YouTube 재검색 쿼리(최대 2개)를 생성합니다."""
+    t = str(sp_title or "").strip()
+    a = str(sp_artist or "").strip()
+    if not t:
+        return []
+    base = f"{a} {t}".strip() if (a and a.lower() not in t.lower()) else t
+    out: list[str] = []
+    for q in (f"{base} official audio".strip(), base):
+        if q and q not in out:
+            out.append(q)
+    return out[:2]
+
+
+def _lookup_spotify_refined_metadata(title: str, clean_artist: str = "", raw_url: str = "") -> Optional[dict[str, Any]]:
+    """Spotify API(또는 track URL embed 폴백)로 정제된 곡제목·아티스트·길이와 YouTube 재검색 쿼리를 조회합니다."""
+    try:
+        raw_u = str(raw_url or "")
+        # Path A: 직접 Spotify 트랙 URL
+        if "spotify.com/track/" in raw_u.lower():
+            m_tid = re.search(r"spotify\.com/track/([a-zA-Z0-9]+)", raw_u)
+            if m_tid:
+                tid = m_tid.group(1)
+                sp_meta: Optional[dict[str, Any]] = None
+                token, err = get_spotify_access_token()
+                if token and not err:
+                    res = requests.get(
+                        f"https://api.spotify.com/v1/tracks/{tid}",
+                        headers={"Authorization": f"Bearer {token}", "Accept-Language": "ko,en;q=0.8"},
+                        params={"market": "KR"},
+                        timeout=4,
+                    )
+                    if res.status_code == 200:
+                        t_data = as_dict(res.json())
+                        sp_title = str(t_data.get("name") or "").strip()
+                        artists_raw = t_data.get("artists", [])
+                        sp_artist = ", ".join(
+                            str(a.get("name") or "").strip()
+                            for a in (artists_raw if isinstance(artists_raw, list) else [])
+                            if isinstance(a, dict) and str(a.get("name") or "").strip()
+                        )
+                        try:
+                            dur_ms = int(t_data.get("duration_ms") or 0)
+                        except (TypeError, ValueError):
+                            dur_ms = 0
+                        ext_url = safe_get_dict(t_data, "external_urls").get("spotify") or f"https://open.spotify.com/track/{tid}"
+                        if sp_title:
+                            sp_meta = {
+                                "title": sp_title,
+                                "artist": sp_artist,
+                                "url": str(ext_url),
+                                "duration": max(0, dur_ms // 1000),
+                            }
+                if not sp_meta:
+                    sp_meta = _fetch_spotify_track_embed_metadata(tid)
+                if sp_meta and sp_meta.get("title"):
+                    sp_meta["queries"] = _build_spotify_youtube_queries(sp_meta["title"], sp_meta.get("artist", ""))
+                    return sp_meta
+
+        # Path B: 단일 곡 제목/아티스트 Spotify 검색 (플레이리스트/모음집 제목은 오매칭 방지를 위해 제외)
+        if _is_compilation_or_mix_title(title):
+            return None
+        token, err = get_spotify_access_token()
+        if err or not token:
+            return None
+        nfkc_title = unicodedata.normalize("NFKC", str(title or ""))
+        stripped_title = _SP_BRACKET_NOISE_RE.sub(" ", nfkc_title)
+        frag_title = _clean_search_fragment(stripped_title)
+        frag_artist = _clean_search_fragment(unicodedata.normalize("NFKC", str(clean_artist or "")))
+        if frag_artist and frag_artist.lower() not in frag_title.lower():
+            sp_query = f"{frag_artist} {frag_title}".strip()
+        else:
+            sp_query = frag_title or frag_artist
+        if not sp_query:
+            return None
+        res = requests.get(
+            "https://api.spotify.com/v1/search",
+            headers={"Authorization": f"Bearer {token}", "Accept-Language": "ko,en;q=0.8"},
+            params={"q": sp_query[:120], "type": "track", "market": "KR", "limit": 5},
+            timeout=4,
+        )
+        if res.status_code != 200:
+            return None
+        items = safe_get_dict(as_dict(res.json()), "tracks").get("items", [])
+        if not isinstance(items, list):
+            return None
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_title = str(item.get("name") or "").strip()
+            artists_raw = item.get("artists", [])
+            item_artist = ", ".join(
+                str(a.get("name") or "").strip()
+                for a in (artists_raw if isinstance(artists_raw, list) else [])
+                if isinstance(a, dict) and str(a.get("name") or "").strip()
+            )
+            if not _spotify_result_matches_track(title, clean_artist, item_title, item_artist):
+                continue
+            try:
+                dur_ms = int(item.get("duration_ms") or 0)
+            except (TypeError, ValueError):
+                dur_ms = 0
+            ext_url = str(safe_get_dict(item, "external_urls").get("spotify") or "")
+            return {
+                "title": item_title,
+                "artist": item_artist,
+                "url": ext_url,
+                "duration": max(0, dur_ms // 1000),
+                "queries": _build_spotify_youtube_queries(item_title, item_artist),
+            }
+        return None
+    except Exception:
+        return None
+
+
 def resolve_voice_stream_sync(
     track: dict,
     *,
@@ -17223,16 +17609,18 @@ def resolve_voice_stream_sync(
     exclude_yt_clients: Optional[Sequence[str]] = None,
     prefer_fallback_source: bool = False,
     verify_stream: Optional[bool] = None,
+    force_ipv4: bool = False,
 ) -> tuple[dict | None, str | None]:
     """
     플레이리스트 트랙 객체(유튜브 / 스포티파이 / 사운드클라우드)로부터
     디스코드 음성채널에서 즉시 재생 가능한 실제 오디오 스트림 URL(stream_url)과 메타데이터를 추출합니다.
     - TTL 스트림 캐시(25분) 및 동시 요청 중복 병합(in-flight dedup)으로 트랙 전환 지연을 최소화합니다.
-    - 유튜브/사운드클라우드 직접 링크: 해당 링크에서 순수 영상 URL 추출 (실패 시 검색 폴백)
-    - 스포티파이 트랙 또는 검색 링크: '곡제목 + 아티스트'로 유튜브/사운드클라우드 고음질 오디오 스트림 자동 매칭
+    - YouTube / Spotify 트랙은 SoundCloud로 자동 폴백하지 않으며, 단일 영상 실패 또는 prefer_fallback_source=True 시
+      Spotify 메타데이터로 곡제목/아티스트를 정제하여 YouTube에서 대체 업로드를 재검색합니다(차단/실패 시 안내 후 스킵).
+    - 명시적 SoundCloud 트랙(platform == "SoundCloud")은 SoundCloud 우선 검색 후 YouTube 폴백을 유지합니다.
     """
     cache_key = _voice_stream_cache_key(track)
-    force_fresh = bool(bypass_cache or exclude_yt_clients or prefer_fallback_source)
+    force_fresh = bool(bypass_cache or exclude_yt_clients or prefer_fallback_source or force_ipv4)
     if not force_fresh:
         cached = _get_cached_voice_stream(cache_key)
         if cached is not None:
@@ -17270,6 +17658,22 @@ def resolve_voice_stream_sync(
             "-", "none", "unknown", "미상", "미지정", "아티스트 미상", "null", ""
         ) else artist
 
+        spotify_refinement_attempted = False
+        spotify_refined_meta: Optional[dict[str, Any]] = None
+        spotify_refined_targets: set[str] = set()
+
+        # Spotify 트랙 URL인데 제목이 비어 있거나 플레이스홀더인 경우 사전에 메타데이터를 정제
+        if "spotify.com/track/" in raw_url.lower() and (
+            title in ("제목 없음", "") or "직접 등록" in title or title.lower().startswith("http")
+        ):
+            spotify_refinement_attempted = True
+            spotify_refined_meta = _lookup_spotify_refined_metadata(title, clean_artist, raw_url=raw_url)
+            if spotify_refined_meta:
+                if spotify_refined_meta.get("title"):
+                    title = str(spotify_refined_meta["title"]).strip()
+                if not clean_artist and spotify_refined_meta.get("artist"):
+                    clean_artist = str(spotify_refined_meta["artist"]).strip()
+
         # 1. 아티스트와 곡제목 정제 (중복 아티스트명 방지)
         if clean_artist and clean_artist.lower() in title.lower():
             base_query = title
@@ -17278,8 +17682,9 @@ def resolve_voice_stream_sync(
         else:
             base_query = title
 
-        # 괄호 안의 불필요한 부제([Official MV], (feat. ...), (Explicit), (Remastered) 등) 제거한 정제 검색어
-        clean_title = re.sub(r'[\(\[\{](?:feat\.?|official|remastered|explicit|mv|m/v|lyrics|가사|full ver\.?|audio).*?[\)\]\}]', '', title, flags=re.IGNORECASE).strip()
+        # 장식 유니코드 NFKC 정규화 및 괄호 안 불필요한 부제([Official MV], (feat. ...), (Explicit), (Remastered) 등) 제거
+        nfkc_title = unicodedata.normalize("NFKC", title)
+        clean_title = re.sub(r'[\(\[\{](?:feat\.?|official|remastered|explicit|mv|m/v|lyrics|가사|full ver\.?|audio).*?[\)\]\}]', '', nfkc_title, flags=re.IGNORECASE).strip()
         clean_title = re.sub(r'\s+', ' ', clean_title).strip()
         if clean_artist and clean_artist.lower() in clean_title.lower():
             clean_query = clean_title
@@ -17288,8 +17693,10 @@ def resolve_voice_stream_sync(
         else:
             clean_query = clean_title
 
-        candidates = []
-        seen = set()
+        candidates: list[str] = []
+        seen: set[str] = set()
+        direct_yt_video_ids: set[str] = set()
+        failed_yt_video_ids: set[str] = set()
 
         def add_candidate(cand: str):
             if cand and cand not in seen:
@@ -17303,6 +17710,9 @@ def resolve_voice_stream_sync(
                 cleaned_yt = clean_youtube_url(raw_url)
                 if "watch?v=" in cleaned_yt:
                     add_candidate(cleaned_yt)
+                    vid_raw = _extract_youtube_video_id(cleaned_yt)
+                    if vid_raw:
+                        direct_yt_video_ids.add(vid_raw)
             elif "soundcloud.com/" in raw_url.lower() and "/search" not in raw_url.lower() and "/sets/" not in raw_url.lower():
                 add_candidate(raw_url)
 
@@ -17310,39 +17720,56 @@ def resolve_voice_stream_sync(
             cleaned_yt2 = clean_youtube_url(yt_url)
             if "watch?v=" in cleaned_yt2:
                 add_candidate(cleaned_yt2)
+                vid_yt = _extract_youtube_video_id(cleaned_yt2)
+                if vid_yt:
+                    direct_yt_video_ids.add(vid_yt)
 
         # 3. 플랫폼 우선순위별 스마트 검색 쿼리 등록
         if plat == "SoundCloud":
+            fallback_sc_queries = _build_fallback_search_queries(title, clean_artist)
             add_candidate(f"scsearch3:{base_query}")
             if clean_query and clean_query != base_query:
                 add_candidate(f"scsearch3:{clean_query}")
+            for fb_q in fallback_sc_queries:
+                add_candidate(f"scsearch3:{fb_q}")
             add_candidate(f"ytsearch2:{base_query}")
             if clean_query and clean_query != base_query:
                 add_candidate(f"ytsearch1:{clean_query}")
         else:
-            # 유튜브 및 스포티파이 등:
-            # 1순위: 가장 정확한 아티스트 + 곡제목 원본 검색 (official audio 같은 불필요한 수식어 없이 순수 검색)
+            # 유튜브 및 스포티파이 등: SoundCloud 자동 폴백 없이 YouTube 전용 검색 유지
             add_candidate(f"ytsearch2:{base_query}")
-            # 2순위: 괄호나 부제가 정리된 깔끔한 검색어
             if clean_query and clean_query != base_query:
                 add_candidate(f"ytsearch1:{clean_query}")
-            # 3순위: 제목 + 아티스트 순서 검색
             if clean_artist and not (clean_artist.lower() in title.lower()):
                 add_candidate(f"ytsearch1:{title} {clean_artist}")
-            # 4순위: 유튜브 403 차단 대비 사운드클라우드 자동 폴백
-            add_candidate(f"scsearch3:{base_query}")
-            if clean_query and clean_query != base_query:
-                add_candidate(f"scsearch3:{clean_query}")
-            # 5순위: 최후의 수단으로 audio 검색
             add_candidate(f"ytsearch1:{base_query} audio")
 
         if prefer_fallback_source:
             if plat == "SoundCloud":
                 alt_cands = [c for c in candidates if not c.lower().startswith("scsearch") and "soundcloud.com" not in c.lower()]
+                if alt_cands:
+                    candidates = alt_cands
+                    seen = set(candidates)
             else:
-                alt_cands = [c for c in candidates if not is_youtube_ytdlp_target(c)]
-            if alt_cands:
-                candidates = alt_cands
+                failed_yt_video_ids.update(direct_yt_video_ids)
+                if not spotify_refinement_attempted:
+                    spotify_refinement_attempted = True
+                    spotify_refined_meta = _lookup_spotify_refined_metadata(title, clean_artist, raw_url=raw_url)
+                alt_cands = []
+                alt_seen: set[str] = set()
+                for sq in (spotify_refined_meta or {}).get("queries") or []:
+                    cand_sp = f"ytsearch2:{sq}"
+                    if cand_sp not in alt_seen:
+                        alt_seen.add(cand_sp)
+                        alt_cands.append(cand_sp)
+                        spotify_refined_targets.add(cand_sp)
+                for c in candidates:
+                    if c.lower().startswith("ytsearch") and c not in alt_seen:
+                        alt_seen.add(c)
+                        alt_cands.append(c)
+                if alt_cands:
+                    candidates = alt_cands
+                    seen = set(candidates)
 
         ydl_base_opts = {
             "format": (
@@ -17359,6 +17786,7 @@ def resolve_voice_stream_sync(
         }
 
         should_verify = verify_stream if verify_stream is not None else bool(getattr(yt_dlp, "__file__", None))
+        prefer_ipv4_global = bool(force_ipv4 or get_ytdlp_prefer_ipv4())
         local_excluded_yt: set[str] = {str(c).strip().lower() for c in (exclude_yt_clients or []) if str(c).strip()}
         if not (os.getenv("YTDLP_YOUTUBE_CLIENTS") or "").strip():
             local_excluded_yt.update(get_cooled_down_ytdlp_clients())
@@ -17367,11 +17795,17 @@ def resolve_voice_stream_sync(
         yt_bot_blocked = False
         yt_stream_blocked = False
         yt_probe_403_count = 0
-        for target in candidates:
+        cand_idx = 0
+        while cand_idx < len(candidates):
+            target = candidates[cand_idx]
+            cand_idx += 1
             is_yt = is_youtube_ytdlp_target(target)
-            # 유튜브 전 클라이언트 폴백이 이미 봇 확인/403 차단된 경우 중복 ytsearch 재시도를 건너뛰고 SoundCloud 폴백으로 즉시 전환
+            # 유튜브 전 클라이언트 폴백이 이미 봇 확인/403 차단된 경우 중복 ytsearch 재시도를 건너뛰고 즉시 종료
             if (yt_bot_blocked or yt_stream_blocked) and is_yt and target.lower().startswith("ytsearch"):
                 continue
+
+            use_ipv4_for_target = bool(is_yt and prefer_ipv4_global)
+            target_ydl_opts = {**ydl_base_opts, "source_address": "0.0.0.0"} if use_ipv4_for_target else ydl_base_opts
 
             active_target = target
             max_profile_tries = 2 if is_yt else 1
@@ -17380,38 +17814,59 @@ def resolve_voice_stream_sync(
                     prof_out: dict[str, Any] = {}
                     info, err_txt, hit_bot = extract_ytdlp_info_with_fallback(
                         active_target,
-                        ydl_base_opts,
+                        target_ydl_opts,
                         exclude_clients=sorted(local_excluded_yt) if (is_yt and local_excluded_yt) else None,
                         profile_out=prof_out,
                     )
                     failed_yt: list[str] = []
                     if is_yt:
-                        failed_yt = [str(c) for c in (prof_out.get("failed_clients") or []) if c]
-                        if failed_yt:
-                            local_excluded_yt.update(c.lower() for c in failed_yt)
                         bot_yt = [str(c) for c in (prof_out.get("bot_blocked_clients") or []) if c]
                         if bot_yt:
                             yt_bot_blocked = True
+                            local_excluded_yt.update(c.lower() for c in bot_yt)
                             mark_ytdlp_clients_cooldown(bot_yt, ttl_sec=180.0)
+                        failed_yt = [str(c) for c in (prof_out.get("failed_clients") or []) if c]
                     if err_txt:
                         last_err = err_txt
                     if hit_bot and is_yt:
                         yt_bot_blocked = True
-                    if not info:
-                        if is_yt and (yt_probe_403_count > 0 or hit_bot or not err_txt):
-                            yt_stream_blocked = True
-                            if failed_yt:
-                                mark_ytdlp_clients_cooldown(failed_yt, ttl_sec=180.0)
+
+                    raw_list = info.get("entries") if isinstance(info, dict) and "entries" in info else ([info] if info else [])
+                    candidate_entries = [e for e in (raw_list or []) if isinstance(e, dict)]
+
+                    if not info or not candidate_entries:
+                        if is_yt:
+                            vid_fail = _extract_youtube_video_id(active_target)
+                            if vid_fail:
+                                failed_yt_video_ids.add(vid_fail)
+                            if yt_probe_403_count > 0 or hit_bot or not err_txt:
+                                yt_stream_blocked = True
+                                if failed_yt:
+                                    mark_ytdlp_clients_cooldown(failed_yt, ttl_sec=180.0)
+                            elif (
+                                plat != "SoundCloud"
+                                and not yt_bot_blocked
+                                and not yt_stream_blocked
+                                and not spotify_refinement_attempted
+                                and not target.lower().startswith("ytsearch")
+                            ):
+                                spotify_refinement_attempted = True
+                                spotify_refined_meta = _lookup_spotify_refined_metadata(title, clean_artist, raw_url=raw_url)
+                                if spotify_refined_meta and spotify_refined_meta.get("queries"):
+                                    new_sp_targets: list[str] = []
+                                    for sq in spotify_refined_meta["queries"]:
+                                        cand_sp = f"ytsearch2:{sq}"
+                                        if cand_sp not in seen:
+                                            seen.add(cand_sp)
+                                            spotify_refined_targets.add(cand_sp)
+                                            new_sp_targets.append(cand_sp)
+                                    if new_sp_targets:
+                                        candidates[cand_idx:cand_idx] = new_sp_targets
                         break
 
-                    raw_list = info.get("entries") if isinstance(info, dict) and "entries" in info else [info]
-                    candidate_entries = [e for e in (raw_list or []) if isinstance(e, dict)]
-                    if not candidate_entries:
-                        if is_yt and (yt_probe_403_count > 0 or hit_bot or not err_txt):
-                            yt_stream_blocked = True
-                            if failed_yt:
-                                mark_ytdlp_clients_cooldown(failed_yt, ttl_sec=180.0)
-                        break
+                    # 동일 영상에서 후속 클라이언트가 성공한 경우에만 앞서 실패한 클라이언트를 제외(영상 자체 오류 오염 방지)
+                    if is_yt and failed_yt:
+                        local_excluded_yt.update(c.lower() for c in failed_yt)
 
                     # 사운드클라우드 검색 시 30초 프리뷰(Go+) 및 장시간 루프보다 일반 길이 트랙을 우선 선택
                     if active_target.lower().startswith("scsearch"):
@@ -17437,6 +17892,12 @@ def resolve_voice_stream_sync(
                             continue
                         if cur_entry.get("_type") in ("playlist", "multi_video", "url") and not cur_entry.get("formats"):
                             continue
+                        if is_yt and active_target.lower().startswith("ytsearch") and failed_yt_video_ids:
+                            entry_vid = str(cur_entry.get("id") or "").strip() or _extract_youtube_video_id(
+                                str(cur_entry.get("webpage_url") or cur_entry.get("url") or "")
+                            )
+                            if entry_vid and entry_vid in failed_yt_video_ids:
+                                continue
 
                         chosen_fmt: Optional[dict[str, Any]] = None
                         raw_stream_url = str(cur_entry.get("url") or "")
@@ -17516,7 +17977,11 @@ def resolve_voice_stream_sync(
                                     break
                                 continue
 
-                        duration = _extract_entry_duration_seconds(cur_entry, chosen_fmt) or int(norm.get("duration") or 0)
+                        duration = (
+                            _extract_entry_duration_seconds(cur_entry, chosen_fmt)
+                            or int(norm.get("duration") or 0)
+                            or int((spotify_refined_meta or {}).get("duration") or 0)
+                        )
                         webpage_url = cur_entry.get("webpage_url") or cur_entry.get("url") or raw_url
                         thumb = cur_entry.get("thumbnail") or norm.get("image")
                         ext_title = cur_entry.get("title") or title
@@ -17545,6 +18010,8 @@ def resolve_voice_stream_sync(
                             "proxy": proxy_str,
                             "protocol": chosen_protocol,
                             "source_platform": source_platform,
+                            "force_ipv4": use_ipv4_for_target,
+                            "spotify_refined": bool(target in spotify_refined_targets),
                             "_from_cache": False,
                         }
                         _put_cached_voice_stream(cache_key, result_meta)
@@ -17561,6 +18028,11 @@ def resolve_voice_stream_sync(
 
         if yt_bot_blocked:
             return None, format_ytdlp_bot_check_guidance()
+        if yt_stream_blocked and any(code in str(last_err or "") for code in ("403", "401", "429")):
+            return (
+                None,
+                f"유튜브 스트림 접근이 차단되었습니다 ({last_err}). 서버 IP 차단일 수 있어 cookies.txt 또는 YTDLP_COOKIES_FILE 설정을 권장합니다.",
+            )
         return None, f"오디오 스트림을 추출하지 못했습니다. ({last_err or '검색 결과 없음'})"
     finally:
         if own_ev is not None:
@@ -17577,6 +18049,7 @@ async def resolve_voice_stream(
     exclude_yt_clients: Optional[Sequence[str]] = None,
     prefer_fallback_source: bool = False,
     verify_stream: Optional[bool] = None,
+    force_ipv4: bool = False,
 ) -> tuple[dict | None, str | None]:
     return await asyncio.to_thread(
         resolve_voice_stream_sync,
@@ -17585,6 +18058,7 @@ async def resolve_voice_stream(
         exclude_yt_clients=exclude_yt_clients,
         prefer_fallback_source=prefer_fallback_source,
         verify_stream=verify_stream,
+        force_ipv4=force_ipv4,
     )
 
 

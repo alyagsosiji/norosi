@@ -2479,6 +2479,7 @@ class GuildVoicePlaylistPlayer:
         exclude_yt_clients: Optional[list[str]] = None,
         prefer_fallback_source: bool = False,
         is_recovery_retry: bool = False,
+        force_ipv4: bool = False,
     ) -> str:
         if self._stop_requested or not self.tracks:
             return "failed"
@@ -2517,6 +2518,8 @@ class GuildVoicePlaylistPlayer:
             resolve_kwargs["exclude_yt_clients"] = exclude_yt_clients
         if prefer_fallback_source:
             resolve_kwargs["prefer_fallback_source"] = prefer_fallback_source
+        if force_ipv4:
+            resolve_kwargs["force_ipv4"] = True
         stream_meta, err = await core.resolve_voice_stream(target_track, **resolve_kwargs)
 
         # 스트림 변환 중 사용자가 스킵하거나 멈춘 경우 무시
@@ -2524,6 +2527,24 @@ class GuildVoicePlaylistPlayer:
             return "failed" if self._stop_requested else "superseded"
 
         if err or not stream_meta or not stream_meta.get("stream_url"):
+            # 자가 복구 1차(대체 YT 클라이언트/IPv4)에서 비차단 추출 실패 시 곡을 건너뛰기 전에 Spotify 메타데이터 정제 + YouTube 재검색을 1회 시도
+            if (
+                is_recovery_retry
+                and not prefer_fallback_source
+                and not core.is_ytdlp_bot_check_error(err)
+                and "cookies.txt" not in str(err or "")
+            ):
+                return await self._play_current_index(
+                    initial=initial,
+                    retry_count=retry_count,
+                    seek_sec=seek_sec,
+                    bypass_cache=True,
+                    refresh_panel=refresh_panel,
+                    exclude_yt_clients=exclude_yt_clients,
+                    prefer_fallback_source=True,
+                    is_recovery_retry=True,
+                    force_ipv4=force_ipv4,
+                )
             # 현재 곡 추출 실패 시 텍스트 채널에 안내 메시지 전송 후 다음 순번 곡으로 자동 전환
             bad_title = target_track.get("title", "알 수 없는 곡")
             bad_artist = target_track.get("artist", "")
@@ -2817,10 +2838,11 @@ class GuildVoicePlaylistPlayer:
                         core.mark_ytdlp_clients_cooldown(failed_clients, ttl_sec=180.0)
                     self._track_failed_yt_clients.update(str(c) for c in failed_clients if c)
 
-                # 동일 곡 최대 2회 자동 자가 복구 (캐시 갱신 -> 대체 YouTube 클라이언트 -> SoundCloud/교차 소스 폴백)
+                # 동일 곡 최대 2회 자동 자가 복구 (캐시 갱신 -> 대체 YouTube 클라이언트/IPv4 -> Spotify 메타데이터 정제 + YouTube 재검색)
                 if is_recov and self._track_recovery_attempts < 2:
                     self._track_recovery_attempts += 1
                     resume_seek = self.get_elapsed_seconds() if (played_wall >= 5.0 and not zero_audio) else int(self._track_seek_offset)
+                    next_force_ipv4 = False
                     if cur_meta.get("_from_cache") and self._track_recovery_attempts == 1:
                         self._cache_retry_track_idx = self.current_index
                         next_exclude = None
@@ -2828,13 +2850,16 @@ class GuildVoicePlaylistPlayer:
                     elif (
                         self._track_recovery_attempts == 1
                         and cur_meta.get("source_platform") != "SoundCloud"
-                        and self._track_failed_yt_clients
+                        and (self._track_failed_yt_clients or (is_block and zero_audio and not cur_meta.get("force_ipv4")))
                     ):
-                        next_exclude = sorted(self._track_failed_yt_clients)
+                        next_exclude = sorted(self._track_failed_yt_clients) or None
                         next_fallback = False
+                        if is_block and zero_audio and not cur_meta.get("force_ipv4"):
+                            next_force_ipv4 = True
                     else:
                         next_exclude = sorted(self._track_failed_yt_clients) or None
                         next_fallback = True
+                        next_force_ipv4 = bool(cur_meta.get("force_ipv4") or (is_block and zero_audio))
                     await self._play_current_index(
                         initial=False,
                         seek_sec=resume_seek,
@@ -2843,6 +2868,7 @@ class GuildVoicePlaylistPlayer:
                         prefer_fallback_source=next_fallback,
                         is_recovery_retry=True,
                         refresh_panel=True,
+                        force_ipv4=next_force_ipv4,
                     )
                     return
 
@@ -2872,6 +2898,8 @@ class GuildVoicePlaylistPlayer:
 
                 await self._report_playback_error(reason_txt, is_block=is_block)
             else:
+                if cur_meta.get("force_ipv4"):
+                    core.set_ytdlp_prefer_ipv4(True)
                 self._consecutive_playback_errors = 0
                 self._track_recovery_idx = -1
                 self._track_recovery_attempts = 0

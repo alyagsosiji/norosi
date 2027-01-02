@@ -749,6 +749,98 @@ class TestGachaCacheUpscaleMusic(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_play_current_index_recovery_retry_falls_back_to_spotify_refined_youtube_before_skipping(self):
+        async def _run():
+            fake_vc = MagicMock()
+            fake_vc.is_connected.return_value = True
+            fake_vc.is_playing.return_value = False
+            fake_vc.is_paused.return_value = False
+            fake_vc.channel = MagicMock(id=555, name="음성방")
+            fake_guild = MagicMock(id=996, name="테스트서버", voice_client=fake_vc)
+            fake_bot = MagicMock()
+            player = music_cog.GuildVoicePlaylistPlayer(fake_bot, fake_guild)
+            player.tracks = [
+                {"title": "곡1", "artist": "가수1", "platform": "YouTube", "url": "https://www.youtube.com/watch?v=11111111111"},
+                {"title": "곡2", "artist": "가수2", "platform": "YouTube", "url": "https://www.youtube.com/watch?v=22222222222"},
+            ]
+            player.current_index = 0
+            resolve_calls: list[dict] = []
+
+            async def _fake_resolve(track, **kwargs):
+                resolve_calls.append({"title": track["title"], **kwargs})
+                if kwargs.get("prefer_fallback_source"):
+                    return {
+                        "stream_url": "https://rr1---sn.googlevideo.com/alt_audio.webm",
+                        "title": "곡1",
+                        "duration": 180,
+                        "source_platform": "YouTube",
+                        "spotify_refined": True,
+                    }, None
+                return None, "Requested format is not available"
+
+            class _FakeSrc:
+                def cleanup(self):
+                    pass
+
+            with (
+                patch.object(core, "resolve_voice_stream", side_effect=_fake_resolve),
+                patch.object(core, "is_safe_external_url", return_value=True),
+                patch.object(core, "get_ffmpeg_executable", return_value="ffmpeg"),
+                patch.object(core, "ensure_opus_loaded", return_value=True),
+                patch.object(music_cog.discord, "FFmpegPCMAudio", return_value=_FakeSrc()),
+                patch.object(music_cog.discord, "PCMVolumeTransformer", side_effect=lambda s, volume=1.0: s),
+                patch.object(music_cog, "JitterFreeAudioBuffer", side_effect=lambda s, **kw: s),
+            ):
+                status = await player._play_current_index(
+                    initial=False,
+                    bypass_cache=True,
+                    is_recovery_retry=True,
+                    prefer_fallback_source=False,
+                    force_ipv4=True,
+                    refresh_panel=False,
+                )
+            player._cancel_prefetch()
+            player._cancel_live_panel_task()
+            self.assertEqual(status, "started")
+            self.assertEqual(player.current_index, 0)
+            self.assertEqual(len(resolve_calls), 2)
+            self.assertTrue(resolve_calls[0].get("force_ipv4"))
+            self.assertFalse(resolve_calls[0].get("prefer_fallback_source", False))
+            self.assertEqual(resolve_calls[1]["title"], "곡1")
+            self.assertTrue(resolve_calls[1].get("prefer_fallback_source"))
+            self.assertTrue(resolve_calls[1].get("force_ipv4"))
+            self.assertTrue(player.current_stream_meta.get("spotify_refined"))
+
+            # 봇 확인/cookies.txt 차단 오류 시 중복 재시도 없이 즉시 다음 곡으로 전환(실패 안내)
+            bot_resolve_calls: list[dict] = []
+            player.current_index = 0
+
+            async def _fake_bot_block(track, **kwargs):
+                bot_resolve_calls.append({"title": track["title"], **kwargs})
+                return None, "유튜브 봇 확인 차단으로 영상을 불러오지 못했습니다. cookies.txt를 설정해 주세요."
+
+            with (
+                patch.object(core, "resolve_voice_stream", side_effect=_fake_bot_block),
+                patch.object(player, "_should_notify_error", return_value=False),
+            ):
+                status_bot = await player._play_current_index(
+                    initial=False,
+                    bypass_cache=True,
+                    is_recovery_retry=True,
+                    prefer_fallback_source=False,
+                    force_ipv4=True,
+                    refresh_panel=False,
+                )
+            self.assertEqual(status_bot, "failed")
+            self.assertEqual(len(bot_resolve_calls), 2)
+            # 곡1은 봇 차단 시 prefer_fallback_source=True 재시도 없이 바로 곡2로 넘어가야 함
+            self.assertEqual(bot_resolve_calls[0]["title"], "곡1")
+            self.assertFalse(bot_resolve_calls[0].get("prefer_fallback_source", False))
+            self.assertEqual(bot_resolve_calls[1]["title"], "곡2")
+            self.assertFalse(bot_resolve_calls[1].get("prefer_fallback_source", False))
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()
